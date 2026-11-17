@@ -1,3 +1,4 @@
+#include <array>
 #include <map>
 #include <string>
 #include "llama-context.h"
@@ -2025,6 +2026,23 @@ bool llama_context::set_adapter_cvec(
 }
 
 llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+    // research: time reused vs rebuilt graphs (LLAMA_GSTAT=1)
+    static const bool lp_gtime_on = getenv("LLAMA_GSTAT") != nullptr;
+    bool lp_rebuilt = false;
+    struct lp_gtime_t {
+        bool on; const void * c; int64_t t0; bool & rb;
+        ~lp_gtime_t() {
+            if (!on) { return; }
+            static thread_local std::map<const void *, std::array<double, 4>> acc;
+            auto & x = acc[c];
+            const double dt = (double) (ggml_time_us() - t0);
+            if (rb) { x[0] += dt; x[1] += 1; } else { x[2] += dt; x[3] += 1; }
+            if (((long) (x[1] + x[3])) % 1000 == 0) {
+                LLAMA_LOG_WARN("GTIME ctx %p rebuilt %.0f avg %.1f us | reused %.0f avg %.1f us\n", c, x[1], x[1] > 0 ? x[0]/x[1] : 0.0,
+                               x[3], x[3] > 0 ? x[2]/x[3] : 0.0);
+            }
+        }
+    } lp_gtime{lp_gtime_on, this, ggml_time_us(), lp_rebuilt};
     if (mctx && !mctx->apply()) {
         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
         ret = GGML_STATUS_FAILED;
@@ -2050,6 +2068,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         n_reused++;
     } else {
+        lp_rebuilt = true;
         {   // research: graph rebuild statistics (LLAMA_GSTAT=1)
             static const bool gstat = getenv("LLAMA_GSTAT") != nullptr;
             if (gstat) {
