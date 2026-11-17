@@ -2052,7 +2052,16 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     llama_set_nextn_layer_offset(ctx_dft, head);
                 }
 
+                static const bool cstat = getenv("LLAMA_DSTAT") != nullptr;
+                static double cs_t = 0, cs_tok = 0; static long cs_n = 0;
+                const int64_t cs_t0 = ggml_time_us();
                 const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+                if (cstat) {
+                    cs_t += ggml_time_us() - cs_t0; cs_tok += batch.size();
+                    if (++cs_n % 200 == 0) {
+                        LOG_WRN("CSTAT catchups %ld wall/call %.1f us tokens/call %.2f\n", cs_n, cs_t / cs_n, cs_tok / cs_n);
+                    }
+                }
                 if (rc != 0) {
                     SPC_ERR("llama_process(ctx_dft) head=%d failed rc=%d (pos=%d)\n",
                             head, (int) rc, (int) batch_in.tokens[0].pos[0]);
