@@ -65,6 +65,18 @@ static void spec_retune(
     // must be explicit, the default reseeds at random; mixed so it differs from the target's
     sparams.seed     = cur.seed == LLAMA_DEFAULT_SEED ? cur.seed : cur.seed ^ 0x85ebca6bu;
     sparams.samplers = { COMMON_SAMPLER_TYPE_TOP_K, COMMON_SAMPLER_TYPE_TEMPERATURE };
+    {   // local patch 0088: truncate the draft like the target (top-p / min-p before temperature)
+        static const float lp88_top_p = [] { const char * e = getenv("LLAMA_LP0088_TOP_P"); return e ? (float) atof(e) : 0.0f; }();
+        static const float lp88_min_p = [] { const char * e = getenv("LLAMA_LP0088_MIN_P"); return e ? (float) atof(e) : 0.0f; }();
+        if (lp88_top_p > 0.0f && lp88_top_p < 1.0f) {
+            sparams.top_p = lp88_top_p;
+            sparams.samplers.insert(sparams.samplers.end() - 1, COMMON_SAMPLER_TYPE_TOP_P);
+        }
+        if (lp88_min_p > 0.0f) {
+            sparams.min_p = lp88_min_p;
+            sparams.samplers.insert(sparams.samplers.end() - 1, COMMON_SAMPLER_TYPE_MIN_P);
+        }
+    }
 
     smpls[seq_id].reset(common_sampler_init(model, sparams));
 }
