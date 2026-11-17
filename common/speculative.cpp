@@ -2112,6 +2112,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
     void draft(common_speculative_draft_params_vec & dparams) override {
         auto & ctx_dft = params.ctx_dft;
+        // research: draft-loop timing (LLAMA_DSTAT=1)
+        static const bool dstat = getenv("LLAMA_DSTAT") != nullptr;
+        static double ds_call = 0, ds_proc[4] = {0}, ds_samp[4] = {0}, ds_n[4] = {0}; static long ds_calls = 0;
+        const int64_t ds_t0 = ggml_time_us();
 
         batch.clear();
 
@@ -2172,7 +2176,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 llama_set_nextn_layer_offset(ctx_dft, i);
             }
 
+            const int64_t ds_tp = ggml_time_us();
             int ret = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+            if (dstat && i < 4) { ds_proc[i] += ggml_time_us() - ds_tp; ds_n[i] += 1; }
+            const int64_t ds_ts = ggml_time_us();
             if (ret != 0) {
                 SPC_ERR("llama_process[%d] returned %d\n", i, ret);
                 break;
@@ -2253,11 +2260,20 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 }
             }
 
+            if (dstat && i < 4) { ds_samp[i] += ggml_time_us() - ds_ts; }
             if (batch.size() == 0) {
                 break;
             }
 
             ++i;
+        }
+        if (dstat) {
+            ds_call += ggml_time_us() - ds_t0;
+            if (++ds_calls % 200 == 0) {
+                LOG_WRN("DSTAT calls %ld wall/call %.1f us | step0 proc %.1f samp %.1f | step1 proc %.1f samp %.1f | step2 n %.0f\n",
+                        ds_calls, ds_call / ds_calls, ds_n[0] ? ds_proc[0] / ds_n[0] : 0.0, ds_n[0] ? ds_samp[0] / ds_n[0] : 0.0,
+                        ds_n[1] ? ds_proc[1] / ds_n[1] : 0.0, ds_n[1] ? ds_samp[1] / ds_n[1] : 0.0, ds_n[2]);
+            }
         }
 
         if (chain_heads) {
