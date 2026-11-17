@@ -1,3 +1,5 @@
+#include <map>
+#include <string>
 #include "llama-context.h"
 
 #include "ggml.h"
@@ -2048,6 +2050,21 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         n_reused++;
     } else {
+        {   // research: graph rebuild statistics (LLAMA_GSTAT=1)
+            static const bool gstat = getenv("LLAMA_GSTAT") != nullptr;
+            if (gstat) {
+                static thread_local std::map<const void *, std::map<std::string, int>> hist;
+                static thread_local std::map<const void *, int> nb;
+                auto & h = hist[this];
+                h[std::to_string(ubatch.n_tokens) + "t/" + std::to_string(n_outputs) + "o/g" + std::to_string((int) gtype)]++;
+                if (++nb[this] % 500 == 0) {
+                    std::string top;
+                    for (auto & kv : h) { top += " " + kv.first + ":" + std::to_string(kv.second); }
+                    LLAMA_LOG_WARN("GSTAT ctx %p reused %d rebuilt %d last500:%s\n", (const void *) this, n_reused, nb[this], top.c_str());
+                    h.clear();
+                }
+            }
+        }
         gf_res_prev_active = nullptr;
         res->reset();
 
