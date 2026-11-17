@@ -1835,6 +1835,63 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int32_t n_batch_tgt = 0;
     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
 
+    // local patch 0087: deferred catch-up rows (decoded together with the next draft decode)
+    struct lp87_row { llama_token tok; llama_pos pos; llama_seq_id seq; };
+    std::vector<lp87_row> lp87_rows;
+    std::vector<float>    lp87_embd; // n_embd floats per row
+
+    static bool lp87_enabled() {
+        static const bool on = [] { const char * e = getenv("LLAMA_LP0087"); return !(e && atoi(e) == 0); }();
+        return on;
+    }
+
+    // drop the pending rows of seq at pos >= p0 (all of seq when p0 < 0 is not used)
+    void lp87_trim(llama_seq_id seq, llama_pos p0) {
+        size_t w = 0;
+        for (size_t r = 0; r < lp87_rows.size(); ++r) {
+            if (lp87_rows[r].seq == seq && lp87_rows[r].pos >= p0) {
+                continue;
+            }
+            if (w != r) {
+                lp87_rows[w] = lp87_rows[r];
+                std::memmove(lp87_embd.data() + w * (size_t) n_embd, lp87_embd.data() + r * (size_t) n_embd, (size_t) n_embd * sizeof(float));
+            }
+            ++w;
+        }
+        lp87_rows.resize(w);
+        lp87_embd.resize(w * (size_t) n_embd);
+    }
+
+    // append the pending rows (of the seqs in mask, or all when mask is empty) to batch, without outputs
+    void lp87_add_to(common_batch & b, const std::vector<bool> & mask) {
+        for (size_t r = 0; r < lp87_rows.size(); ++r) {
+            const auto & row = lp87_rows[r];
+            if (!mask.empty() && !mask[row.seq]) {
+                continue;
+            }
+            const int32_t idx = b.add(row.tok, row.pos, row.seq, false);
+            b.set_embd_state(idx, { lp87_embd.data() + r * (size_t) n_embd, 1, (size_t) n_embd });
+        }
+    }
+
+    // decode all pending rows on their own (the old catch-up), then forget them
+    bool lp87_flush() {
+        if (lp87_rows.empty()) {
+            return true;
+        }
+        batch.clear();
+        lp87_add_to(batch, {});
+        const int32_t rc = llama_process(params.ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+        lp87_rows.clear();
+        lp87_embd.clear();
+        batch.clear();
+        if (rc != 0) {
+            SPC_ERR("llama_process(ctx_dft, deferred catch-up) failed rc=%d\n", (int) rc);
+            return false;
+        }
+        return true;
+    }
+
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
         , params(params.draft)
@@ -1994,8 +2051,35 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
 
+        // local patch 0087: keep small catch-up batches for the next draft decode
+        bool lp87_deferred = false;
+        if (!is_mem_shared && (lp87_enabled() || !lp87_rows.empty())) {
+            // rows of this batch supersede pending rows at or past its first position (rejected drafts, replays)
+            for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                if (i_batch_beg[seq_id] >= 0) {
+                    lp87_trim(seq_id, batch_in.tokens[i_batch_beg[seq_id]].pos[0]);
+                }
+            }
+            bool can_defer = lp87_enabled() && !chain_heads && !dev_rows && n_tokens <= 32;
+            for (int k = 0; k < n_tokens && can_defer; ++k) {
+                can_defer = batch_in.tokens[k].id != LLAMA_TOKEN_NULL;
+            }
+            if (can_defer) {
+                const float * h_tgt = llama_get_embeddings_nextn(ctx_tgt);
+                for (int k = 0; k < n_tokens; ++k) {
+                    const auto & t = batch_in.tokens[k];
+                    const float * h_row = k == i_batch_beg[t.seq_id] ? pending_h[t.seq_id].data() : h_tgt + (size_t) (k - 1) * n_embd;
+                    lp87_rows.push_back({ t.id, t.pos[0], t.seq_id });
+                    lp87_embd.insert(lp87_embd.end(), h_row, h_row + n_embd);
+                }
+                lp87_deferred = true;
+            } else if (!lp87_flush()) {
+                return false;
+            }
+        }
+
         // if kv is shared with target (e.g Gemma4), then we can skip this catch-up decode
-        if (!is_mem_shared) {
+        if (!is_mem_shared && !lp87_deferred) {
             batch.clear();
 
             // pair each token with the tgt embedding shifted right by one position, and
@@ -2115,6 +2199,26 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         batch.clear();
 
+        // local patch 0087: rejected verify rows never reach the draft context; the accepted ones ride along with the
+        // first draft decode, in front of the draft rows (earlier positions first)
+        std::vector<bool> lp87_mask;
+        if (!lp87_rows.empty()) {
+            lp87_mask.assign(n_seq, false);
+            bool any = false;
+            for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                if (dparams[seq_id].drafting) {
+                    lp87_trim(seq_id, dparams[seq_id].pos0);
+                    lp87_mask[seq_id] = true;
+                    any = true;
+                }
+            }
+            if (any) {
+                lp87_add_to(batch, lp87_mask);
+            } else {
+                lp87_mask.clear();
+            }
+        }
+
         // keep track of which sequences are still drafting
         int n_drafting = 0;
         std::vector<bool> drafting(n_seq);
@@ -2176,6 +2280,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (ret != 0) {
                 SPC_ERR("llama_process[%d] returned %d\n", i, ret);
                 break;
+            }
+
+            if (i == 0 && !lp87_mask.empty()) {   // local patch 0087: the merged rows are in the draft context now
+                for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+                    if (lp87_mask[seq_id]) {
+                        lp87_trim(seq_id, -1);
+                    }
+                }
+                lp87_mask.clear();
             }
 
             // rebuild the batch for the next step: the growing-KV paths re-add only the
