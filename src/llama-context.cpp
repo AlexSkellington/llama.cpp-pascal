@@ -5492,7 +5492,7 @@ size_t llama_state_seq_get_data_ext(llama_context * ctx, uint8_t * dst, size_t s
 
     const size_t r = ctx->state_seq_get_data(seq_id, dst, size, flags);
     const int64_t t2 = ggml_time_us();
-    LLAMA_LOG_INFO("STATE-GET sync %.2f ms copy %.2f ms (%.2f MiB)\n", (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, size / 1048576.0);
+    LLAMA_LOG_WARN("STATE-GET sync %.2f ms copy %.2f ms (%.2f MiB)\n", (t1 - t0) / 1000.0, (t2 - t1) / 1000.0, size / 1048576.0);
     return r;
 }
 size_t llama_state_seq_set_data_ext(llama_context * ctx, const uint8_t * src, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags) {
