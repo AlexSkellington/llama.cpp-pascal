@@ -1672,7 +1672,8 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2),
-                  (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044
+                  (kv_q8 && ncols2 == 8 &&
+                  !(DKQ == 256 && DV == 256 && ncols1 == 3 && !v_q4 && !dual_staging)) ? 2 : 3) // local patch 0044
 static __global__ void lpdp4a_tile(
         const char * Q_ptr,
         const char * K_ptr,
