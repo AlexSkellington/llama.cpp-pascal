@@ -126,7 +126,8 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 
 #pragma unroll
         for (int j0 = 0; j0 < J; j0 += nwarps) {
-            const int j = j0 + threadIdx.y;
+            const int j = ggml_cuda_mmq_uses_warp_major_y<type, J, fallback, prec_src1>() ?
+                threadIdx.y*(J/nwarps) + j0/nwarps : j0 + threadIdx.y;
 
 #pragma unroll
             for (int i0 = 0; i0 < I; i0 += warp_size) {

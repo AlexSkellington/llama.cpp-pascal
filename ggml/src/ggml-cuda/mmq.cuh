@@ -487,6 +487,15 @@ static __device__ __forceinline__ const block_t * ggml_cuda_mmq_x_row(
 }
 
 #include "mmq-load-tiles.cuh"
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1>
+static constexpr __device__ bool ggml_cuda_mmq_uses_warp_major_y() {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    return type == GGML_TYPE_IQ4_XS && J == 64 && !fallback && prec_src1 == GGML_PREC_Q8;
+#else
+    return false;
+#endif
+}
+
 #include "mmq-vec-dot.cuh"
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
@@ -1001,38 +1010,60 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
 
     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
 
-    for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
-        load_tiles(x, x_gate, tile_x, offset_x + kb0, tile_x_i_max, stride_row_x);
-        {
-            const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
+    constexpr bool warp_stages_y = !has_fusion &&
+        ggml_cuda_mmq_uses_warp_major_y<type, J, fallback, prec_src1>();
+    const auto stage_y = [&](const int * src) {
+        if constexpr (warp_stages_y) {
+            constexpr int cols_per_warp = J / nwarps;
+            constexpr int tail = MMQ_TILE_Y_K - warp_size;
+            static_assert(J % nwarps == 0 && tail > 0 && cols_per_warp * tail == warp_size);
+
+            // Group a warp's activation columns together in shared memory.
+            const int lane = threadIdx.x;
+            const int warp = threadIdx.y;
+#pragma unroll
+            for (int col = 0; col < cols_per_warp; ++col) {
+                const int global_col = col*nwarps + warp;
+                const int shared_col = warp*cols_per_warp + col;
+                tile_y[shared_col*MMQ_TILE_Y_K + lane] = src[global_col*MMQ_TILE_Y_K + lane];
+            }
+
+            // One whole warp moves the four metadata/quant words left in each column.
+            const int col = lane / tail;
+            const int word = warp_size + lane % tail;
+            const int global_col = col*nwarps + warp;
+            const int shared_col = warp*cols_per_warp + col;
+            tile_y[shared_col*MMQ_TILE_Y_K + word] = src[global_col*MMQ_TILE_Y_K + word];
+        } else {
 #pragma unroll
             for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
-                int l = l0 + threadIdx.y*warp_size + threadIdx.x;
-
-                tile_y[l] = by0[l];
+                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+                tile_y[l] = src[l];
             }
         }
+    };
 
+    for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
+        load_tiles(x, x_gate, tile_x, offset_x + kb0, tile_x_i_max, stride_row_x);
+        const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
+        stage_y(by0);
         __syncthreads();
 
         vec_dot(tile_x, tile_y, sum, 0);
 
-        __syncthreads();
-
-        {
-            const int * by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
-#pragma unroll
-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
-                int l = l0 + threadIdx.y*warp_size + threadIdx.x;
-
-                tile_y[l] = by0[l];
-            }
+        if constexpr (warp_stages_y) {
+            ggml_cuda_syncwarp();
+        } else {
+            __syncthreads();
+        }
+        stage_y(y + ncols_y * ((kb0 * qk / ne_block) * sz + sz));
+        if constexpr (warp_stages_y) {
+            ggml_cuda_syncwarp();
+        } else {
+            __syncthreads();
         }
 
-        __syncthreads();
-
         vec_dot(tile_x, tile_y, sum, MMQ_TILE_NE_K);
-
         __syncthreads();
     }
 
