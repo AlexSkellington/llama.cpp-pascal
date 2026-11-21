@@ -487,7 +487,13 @@ static __device__ __forceinline__ void flash_attn_tile_load_tile(
 // Lab patch: q8_0 -> FP32 tile, fused dequantization (no f16 conversion buffer). KV points at row 0 and the first
 // q8_0 block of the J-column slab; stride_KV is in blocks. Each work item converts 8 elements (a quarter block):
 // 4 consecutive threads share one block, so a warp reads 8 consecutive blocks (272 contiguous bytes).
-template<int warp_size, int nwarps, int I, int J, int J_padding, bool oob_check>
+static __device__ __forceinline__ const block_q8_0 * flash_attn_tile_q8_row_bytes(
+        const block_q8_0 * base, const int row, const int stride) {
+    const uint32_t offset = uint32_t(row) * uint32_t(stride);
+    return reinterpret_cast<const block_q8_0 *>(reinterpret_cast<const char *>(base) + offset);
+}
+
+template<int warp_size, int nwarps, int I, int J, int J_padding, bool oob_check, bool byte_stride = false>
 static __device__ __forceinline__ void flash_attn_tile_load_tile_q8(
         const block_q8_0 * const __restrict__ KV, float * const __restrict__ tile_KV, const int stride_KV, const int i_sup) {
     static_assert(J % QK8_0 == 0, "bad J for q8_0");
@@ -510,7 +516,8 @@ static __device__ __forceinline__ void flash_attn_tile_load_tile_q8(
 
         __align__(16) float out[8];
         if (!oob_check || i < i_sup) {
-            const block_q8_0 * blk = KV + int64_t(i)*stride_KV + b;
+            const block_q8_0 * blk = byte_stride ? flash_attn_tile_q8_row_bytes(KV, i, stride_KV) + b :
+                KV + int64_t(i)*stride_KV + b;
             const float dk = __half2float(__ldg((const half *) &blk->d));
             const uint16_t * qs = (const uint16_t *) (blk->qs + 8*q); // q8_0 blocks are only 2-byte aligned
 #pragma unroll
@@ -1288,7 +1295,7 @@ static __global__ void flash_attn_tile(
 
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
 template <int warp_size, int nwarps, int ncols1, int ncols2, int DKQ, int DV, int nbatch_fa, int nbatch_K,
-    bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool dual_staging, typename T_vec_dot, typename T_KQ, typename T_acc>
+    bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool dual_staging, bool byte_stride, typename T_vec_dot, typename T_KQ, typename T_acc>
 static __device__ __forceinline__ void lpdp4a_tile_iter(
         T_vec_dot * const Q_tmp,
         const void  * const __restrict__ K_h2,
@@ -1366,7 +1373,9 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         const int row=t/words, word=t%words, block=word/8;
         int packed=0; float d=0.0f;
         if (!oob_check || row < k_VKQ_sup) {
-            const block_q8_0 * key=keys+int64_t(k_VKQ_0+row)*stride_K2+block;
+            const block_q8_0 * key = byte_stride ?
+                flash_attn_tile_q8_row_bytes(keys, k_VKQ_0 + row, stride_K2) + block :
+                keys+int64_t(k_VKQ_0+row)*stride_K2+block;
             ggml_cuda_memcpy_1<4,2>(&packed, key->qs+4*(word%8));
             if (word%8 == 0) d=__half2float(key->d);
         }
@@ -1593,6 +1602,11 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         if constexpr (kv_q8 && v_q4) { // local patch 0071
             flash_attn_tile_load_tile_q4<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
                 ((const block_q4_0 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+        } else if constexpr (byte_stride) {
+            const auto * values = flash_attn_tile_q8_row_bytes(
+                static_cast<const block_q8_0 *>(V_h2), k_VKQ_0 + k0, stride_V2);
+            flash_attn_tile_load_tile_q8<warp_size, nwarps, nbatch_V, DV, 0, oob_check, true>(
+                values, KV_tmp, stride_V2, k_VKQ_sup - k0);
         } else if constexpr (kv_q8) {
             flash_attn_tile_load_tile_q8<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
                 ((const block_q8_0 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
@@ -1670,7 +1684,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
 }
 
-template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false> // D == head size (v_q4: local patch 0071)
+template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, bool byte_stride = false> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2),
                   (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044
 static __global__ void lpdp4a_tile(
@@ -1758,8 +1772,10 @@ static __global__ void lpdp4a_tile(
     const half * maskh = mask ? (const half *) (mask + nb33*(sequence % ne33)) : nullptr;
 
     // q8_0: strides in blocks, f16: strides in half2.
-    const int stride_K2 = nb11 / int(sizeof(block_q8_0));
-    const int stride_V2   = kv_q8 ? (v_q4 ? nb21 / int(sizeof(block_q4_0)) : nb21 / int(sizeof(block_q8_0))) : nb21 / int(sizeof(half2)); // 0071
+    static_assert(!byte_stride || (kv_q8 && !v_q4 && !dual_staging && DKQ == 256 && DV == 256 && ncols1 == 3));
+    const int stride_K2 = byte_stride ? nb11 : nb11 / int(sizeof(block_q8_0));
+    const int stride_V2 = byte_stride ? nb21 :
+        kv_q8 ? (v_q4 ? nb21 / int(sizeof(block_q4_0)) : nb21 / int(sizeof(block_q8_0))) : nb21 / int(sizeof(half2)); // 0071
     const int stride_mask = nb31 / sizeof(half);
 
     const float slope = ncols2 == 1 ? get_alibi_slope(max_bias, head0, n_head_log2, m0, m1) : 1.0f;
@@ -1832,14 +1848,14 @@ static __global__ void lpdp4a_tile(
         int k_VKQ_0 = blockIdx.y*nbatch_fa;
         while (k_VKQ_0 <= k_VKQ_max - nbatch_fa) {
             constexpr bool oob_check = false;
-            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging>
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, byte_stride>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
             k_VKQ_0 += gridDim.y*nbatch_fa;
         }
         if (k_VKQ_0 < k_VKQ_max) {
             constexpr bool oob_check = true;
-            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging>
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, byte_stride>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
@@ -1847,7 +1863,7 @@ static __global__ void lpdp4a_tile(
         // Branch without out-of-bounds checks.
         for (int k_VKQ_0 = blockIdx.y*nbatch_fa; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nbatch_fa) {
             constexpr bool oob_check = false;
-            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging>
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, byte_stride>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
@@ -2122,8 +2138,21 @@ template <int q_columns, bool fold_gqa>
 static void ggml_cuda_fattn_pascal_q8_short(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     constexpr int warp_size = 32;
     constexpr int nwarps = q_columns == 3 ? 8 : 4;
-    launch_fattn<256, q_columns, 8, fold_gqa>(ctx, dst,
-        lpdp4a_tile<256, 256, q_columns, 8, false, true, fold_gqa>, nwarps, 0, 32,
+    auto kernel = lpdp4a_tile<256, 256, q_columns, 8, false, true, fold_gqa>;
+    if constexpr (q_columns == 3) {
+        static const bool byte_stride = [] {
+            const char * value = getenv("GGML_CUDA_PASCAL_DECODE_BYTE_STRIDE");
+            return !value || value[0] != '0' || value[1] != '\0';
+        }();
+        const auto small_aligned_rows = [](const ggml_tensor * tensor) {
+            return tensor->ne[1] >= 32768 && tensor->nb[1] % sizeof(block_q8_0) == 0 &&
+                tensor->nb[1] <= UINT32_MAX / uint64_t(tensor->ne[1]);
+        };
+        if (byte_stride && small_aligned_rows(dst->src[1]) && small_aligned_rows(dst->src[2])) {
+            kernel = lpdp4a_tile<256, 256, q_columns, 8, false, true, fold_gqa, false, false, true>;
+        }
+    }
+    launch_fattn<256, q_columns, 8, fold_gqa>(ctx, dst, kernel, nwarps, 0, 32,
         false, false, false, false, warp_size);
 }
 
