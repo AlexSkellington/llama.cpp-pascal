@@ -1374,25 +1374,34 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         if (word%8 == 0) KV_tmp[(words+block)*pitch+row]=d;
     }
     __syncthreads();
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr bool folded_short_q8 = kv_q8 && fold_gqa && ncols1 == 3 && ncols2 == 8 && !v_q4;
+#else
+    constexpr bool folded_short_q8 = false;
+#endif
+    // The folded three-query launcher has six heads and three queries. Keep
+    // all eight warps in cooperative loads and the existing block barriers.
+    if (!folded_short_q8 || threadIdx.y * cpw < ncols1 * 6) {
 #pragma unroll
-    for (int block=0; block<DKQ/32; ++block) {
-        int sums[cpw]={0};
+        for (int block=0; block<DKQ/32; ++block) {
+            int sums[cpw]={0};
 #pragma unroll
-        for (int word=0; word<8; ++word) {
-            const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
+            for (int word=0; word<8; ++word) {
+                const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
+#pragma unroll
+                for (int col=0; col<cpw; ++col) {
+                    const int jc=col+threadIdx.y*cpw;
+                    const int q=((const int *)Q_tmp)[jc*(words+DKQ/32)+block*8+word];
+                    sums[col]=ggml_cuda_dp4a(k,q,sums[col]);
+                }
+            }
+            const float kd=KV_tmp[(words+block)*pitch+threadIdx.x];
 #pragma unroll
             for (int col=0; col<cpw; ++col) {
                 const int jc=col+threadIdx.y*cpw;
-                const int q=((const int *)Q_tmp)[jc*(words+DKQ/32)+block*8+word];
-                sums[col]=ggml_cuda_dp4a(k,q,sums[col]);
+                const float qd=((const float *)Q_tmp)[jc*(words+DKQ/32)+words+block];
+                KQ_acc[col] += float(sums[col])*(kd*qd);
             }
-        }
-        const float kd=KV_tmp[(words+block)*pitch+threadIdx.x];
-#pragma unroll
-        for (int col=0; col<cpw; ++col) {
-            const int jc=col+threadIdx.y*cpw;
-            const float qd=((const float *)Q_tmp)[jc*(words+DKQ/32)+words+block];
-            KQ_acc[col] += float(sums[col])*(kd*qd);
         }
     }
     if constexpr (stage_values) {
