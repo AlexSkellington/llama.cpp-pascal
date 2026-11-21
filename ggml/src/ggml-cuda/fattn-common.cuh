@@ -1298,6 +1298,19 @@ void launch_fattn(
             }
         }
 
+        if (cc == GGML_CUDA_CC_DP4A && n_kv_cols > 131072 && n_kv_cols <= 262144 &&
+                Q->ne[0] == 256 && Q->ne[1] == 1024 && DV == 256 &&
+                (gqa_ratio == 6 || gqa_ratio == 8) &&
+                K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
+            static const int split_limit = [] {
+                const char * value = getenv("GGML_CUDA_PASCAL_WIDE_PREFILL_SPLIT");
+                return value && (value[0] == '1' || value[0] == '2') && value[1] == '\0' ? value[0] - '0' : 0;
+            }();
+            if (split_limit > 0) {
+                parallel_blocks = std::min(parallel_blocks, split_limit);
+            }
+        }
+
         blocks_num.x = ntiles_x;
         blocks_num.y = parallel_blocks;
         blocks_num.z = ntiles_z_gqa*K->ne[2]*Q->ne[3];
