@@ -1374,7 +1374,12 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         if (word%8 == 0) KV_tmp[(words+block)*pitch+row]=d;
     }
     __syncthreads();
-#pragma unroll
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int kq_unroll = kv_q8 && fold_gqa && ncols1 == 3 && ncols2 == 8 && !v_q4 ? 2 : DKQ/32;
+#else
+    constexpr int kq_unroll = DKQ/32;
+#endif
+#pragma unroll kq_unroll
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
 #pragma unroll
