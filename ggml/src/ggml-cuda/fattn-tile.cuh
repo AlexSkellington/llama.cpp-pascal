@@ -1287,8 +1287,17 @@ static __global__ void flash_attn_tile(
 }
 
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
+#ifdef PASCAL_DECODE_TIMING
+static __device__ unsigned long long pascal_decode_ticks[2][8][6];
+static __device__ __forceinline__ unsigned pascal_decode_clock() {
+    unsigned ticks;
+    asm volatile("mov.u32 %0, %%clock;" : "=r"(ticks) :: "memory");
+    return ticks;
+}
+#endif
+
 template <int warp_size, int nwarps, int ncols1, int ncols2, int DKQ, int DV, int nbatch_fa, int nbatch_K,
-    bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool dual_staging, typename T_vec_dot, typename T_KQ, typename T_acc>
+    bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool dual_staging, bool profile, typename T_vec_dot, typename T_KQ, typename T_acc>
 static __device__ __forceinline__ void lpdp4a_tile_iter(
         T_vec_dot * const Q_tmp,
         const void  * const __restrict__ K_h2,
@@ -1355,6 +1364,13 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         __shared__ int4 value_tile[(nbatch_fa/4 + 1)*DV/4];
         staged_V = value_tile;
     }
+#ifdef PASCAL_DECODE_TIMING
+    static_assert(!profile || (kv_q8 && ncols1 == 3 && nbatch_fa == 32 && nbatch_K == 64));
+    const bool sample = profile && threadIdx.x == 0 && threadIdx.y == 0 && k_VKQ_max >= 32768 &&
+        ((unsigned(k_VKQ_0 / 256) + 3u*blockIdx.y + 7u*blockIdx.z) & 63u) == 3u;
+    [[maybe_unused]] __shared__ __align__(16) volatile unsigned stamps[12];
+    if (sample) stamps[0] = pascal_decode_clock();
+#endif
     if constexpr (lp73) {
         constexpr int tile_i4 = (words*nbatch_fa + (DKQ/32)*nbatch_fa)/4;
         const int4 * const src = (const int4 *) ((const int *) K_h2 + int64_t(k_VKQ_0/nbatch_fa)*(tile_i4*4));
@@ -1374,6 +1390,9 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         if (word%8 == 0) KV_tmp[(words+block)*pitch+row]=d;
     }
     __syncthreads();
+#ifdef PASCAL_DECODE_TIMING
+    if (sample) stamps[1] = pascal_decode_clock();
+#endif
 #pragma unroll
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
@@ -1395,6 +1414,9 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             KQ_acc[col] += float(sums[col])*(kd*qd);
         }
     }
+#ifdef PASCAL_DECODE_TIMING
+    if (sample) stamps[2] = pascal_decode_clock();
+#endif
     if constexpr (stage_values) {
         constexpr int values_per_tile = (nbatch_fa/4 + 1)*DV;
         const int4 * const value_src = (const int4 *) ((const int *) V_h2 + int64_t(k_VKQ_0/nbatch_fa)*values_per_tile);
@@ -1587,6 +1609,9 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     constexpr int nbatch_V = (DV % nbatch_K == 0 ? nbatch_K : nbatch_K*2/3) * nbatch_fa / DV; // Number of V columns that fit in SRAM for K.
     static_assert(nbatch_fa % nbatch_V == 0, "bad nbatch_V");
     static_assert(nbatch_V % np == 0, "bad nbatch_V");
+#ifdef PASCAL_DECODE_TIMING
+    if (sample) stamps[3] = pascal_decode_clock();
+#endif
 #pragma unroll
     for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
 #ifndef FAST_FP16_AVAILABLE
@@ -1603,6 +1628,9 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
                 ((const half2 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         }
         __syncthreads();
+#ifdef PASCAL_DECODE_TIMING
+        if (sample) stamps[4 + 2*(k0/nbatch_V)] = pascal_decode_clock();
+#endif
 
 #ifdef FAST_FP16_AVAILABLE
 #pragma unroll
@@ -1667,10 +1695,31 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #endif // FAST_FP16_AVAILABLE
 
         __syncthreads();
+#ifdef PASCAL_DECODE_TIMING
+        if (sample) stamps[5 + 2*(k0/nbatch_V)] = pascal_decode_clock();
+#endif
     }
+#ifdef PASCAL_DECODE_TIMING
+    if (sample) {
+        unsigned load = 0;
+        unsigned accumulate = 0;
+#pragma unroll
+        for (int i = 0; i < nbatch_fa/nbatch_V; ++i) {
+            load += stamps[4 + 2*i] - stamps[3 + 2*i];
+            accumulate += stamps[5 + 2*i] - stamps[4 + 2*i];
+        }
+        auto * row = pascal_decode_ticks[fold_gqa][min(k_VKQ_0 / 32768, 7)];
+        atomicAdd(&row[0], 1ULL);
+        atomicAdd(&row[1], stamps[1] - stamps[0]);
+        atomicAdd(&row[2], stamps[2] - stamps[1]);
+        atomicAdd(&row[3], stamps[3] - stamps[2]);
+        atomicAdd(&row[4], load);
+        atomicAdd(&row[5], accumulate);
+    }
+#endif
 }
 
-template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false> // D == head size (v_q4: local patch 0071)
+template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, bool profile = false> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2),
                   (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044
 static __global__ void lpdp4a_tile(
@@ -1832,14 +1881,14 @@ static __global__ void lpdp4a_tile(
         int k_VKQ_0 = blockIdx.y*nbatch_fa;
         while (k_VKQ_0 <= k_VKQ_max - nbatch_fa) {
             constexpr bool oob_check = false;
-            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging>
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, profile>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
             k_VKQ_0 += gridDim.y*nbatch_fa;
         }
         if (k_VKQ_0 < k_VKQ_max) {
             constexpr bool oob_check = true;
-            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging>
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, profile>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
@@ -1847,7 +1896,7 @@ static __global__ void lpdp4a_tile(
         // Branch without out-of-bounds checks.
         for (int k_VKQ_0 = blockIdx.y*nbatch_fa; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nbatch_fa) {
             constexpr bool oob_check = false;
-            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging>
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, profile>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
@@ -2122,8 +2171,15 @@ template <int q_columns, bool fold_gqa>
 static void ggml_cuda_fattn_pascal_q8_short(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     constexpr int warp_size = 32;
     constexpr int nwarps = q_columns == 3 ? 8 : 4;
-    launch_fattn<256, q_columns, 8, fold_gqa>(ctx, dst,
-        lpdp4a_tile<256, 256, q_columns, 8, false, true, fold_gqa>, nwarps, 0, 32,
+    auto kernel = lpdp4a_tile<256, 256, q_columns, 8, false, true, fold_gqa>;
+#ifdef PASCAL_DECODE_TIMING
+    if constexpr (q_columns == 3) {
+        if (dst->src[1]->ne[1] >= 32768 && pascal_decode_profile_enabled(ggml_cuda_get_device())) {
+            kernel = lpdp4a_tile<256, 256, q_columns, 8, false, true, fold_gqa, false, false, true>;
+        }
+    }
+#endif
+    launch_fattn<256, q_columns, 8, fold_gqa>(ctx, dst, kernel, nwarps, 0, 32,
         false, false, false, false, warp_size);
 }
 
