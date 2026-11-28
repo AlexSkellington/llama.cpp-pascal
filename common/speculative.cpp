@@ -1378,6 +1378,7 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
     // the Markov head reads the context state of the last committed token (Inkling2 f_rnn)
     // it comes back from the injection as h_nextn, kept for the last ctx_rows positions of each sequence
     bool has_markov_context = false;
+    bool has_conf = false; // dflash.has_confidence_head == "true" (p_min reads it; otherwise the draft probabilities)
     size_t ctx_rows = 0;
     std::vector<float>     ctx_embd;
     std::vector<llama_pos> ctx_pos;
@@ -1412,13 +1413,14 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
             draw_seed.assign(n_seq, -1);
         }
 
-        if (this->params.p_min > 0.0f) {
+        {
             char buf[16] = {};
-            const bool has_conf =
-                llama_model_meta_val_str(model_dft, "dflash.has_confidence_head", buf, sizeof(buf)) < 0 ||
+            has_conf = llama_model_meta_val_str(model_dft, "dflash.has_confidence_head", buf, sizeof(buf)) >= 0 &&
                 std::strcmp(buf, "true") == 0;
-            if (!has_conf) {
-                throw std::runtime_error("DSpark draft has no confidence head: please set --spec-draft-p-min 0");
+            if (this->params.p_min > 0.0f && !has_conf) {
+                LOG_INF("%s: no confidence head: --spec-draft-p-min %.2f gates on the draft token probabilities
+",
+                        __func__, this->params.p_min);
             }
         }
 
@@ -1579,6 +1581,16 @@ public:
                     const float * row = draws + (size_t) (beg + i) * n_embd_dec;
                     const int32_t n_cand = (int32_t) row[1];
 
+                    if (params.p_min > 0.0f && !has_conf) {
+                        // probabilistic drafting: stop where the drawn token was unlikely under its own distribution
+                        float p_drawn = 0.0f;
+                        for (int32_t k = 0; k < n_cand; ++k) {
+                            if ((llama_token) row[2 + k] == (llama_token) row[0]) { p_drawn = row[2 + n_cand + k]; break; }
+                        }
+                        if (p_drawn < params.p_min) {
+                            break;
+                        }
+                    }
                     auto & q = dp.result_q->emplace_back();
                     q.reserve(n_cand);
                     for (int32_t k = 0; k < n_cand; ++k) {
@@ -1595,7 +1607,7 @@ public:
             }
 
             // DSpark: read from the first draft slot, truncate below the confidence threshold
-            const float * conf = params.p_min > 0.0f ? llama_get_embeddings_nextn(ctx_dft) : nullptr;
+            const float * conf = params.p_min > 0.0f && has_conf ? llama_get_embeddings_nextn(ctx_dft) : nullptr;
             for (int32_t i = i_draft_beg; i < n_block_tokens; ++i) {
                 const int32_t idx = beg + i;
 
@@ -1611,6 +1623,10 @@ public:
                     LOG_DBG(" - seq_id %d, draft candidate %3d, pos %3d: %6d (%8.3f) '%s'\n",
                             seq_id, k, i, cur_p->data[k].id, cur_p->data[k].p,
                             common_token_to_piece(ctx_dft, cur_p->data[k].id).c_str());
+                }
+
+                if (!has_conf && params.p_min > 0.0f && cur_p->data[0].p < params.p_min) {
+                    break; // no confidence head: truncate on the draft's own top probability
                 }
 
                 const llama_token id = cur_p->data[0].id;
