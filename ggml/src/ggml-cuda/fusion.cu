@@ -1881,8 +1881,22 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
         ggml_cuda_tensors_overlap(cell, dst) || (resid && ggml_cuda_tensors_overlap(resid, cell))) {
         return 0;
     }
+    static const bool allow_in_place_history = [] {
+        const char * env = std::getenv("GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE");
+        return !env || env[0] != '0' || env[1] != '\0';
+    }();
+    // A single token uses one thread per channel and sequence. The thread loads its
+    // entire history into registers before replacing those same independent values.
+    const int device_cc = ggml_cuda_info().devices[cuda_ctx->device].cc;
+    const bool updates_own_history = allow_in_place_history && device_cc == GGML_CUDA_CC_DP4A && Ts == 1 && kw == 1 &&
+            cell->data == past->data && ch_s == K1 && seq_s >= C*K1 &&
+            past->nb[1] == (size_t) ch_s*sizeof(float) &&
+            past->nb[2] == (size_t) seq_s*sizeof(float);
     for (const ggml_tensor * t : { cell, (const ggml_tensor *) dst }) {
         for (const ggml_tensor * src : { past, w, dyn }) {
+            if (updates_own_history && t == cell && src == past) {
+                continue;
+            }
             if (src && ggml_cuda_tensors_overlap(t, src)) {
                 return 0;
             }
