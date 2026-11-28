@@ -475,6 +475,17 @@ bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
                 return ne11 <= MMVQ_MAX_BATCH_SIZE;
         }
     }
+    // VEGA20 devices are the only devices with dense MMQ -> ggml_cuda_should_use_mmq()
+    if (cc == GGML_CUDA_CC_VEGA20) {
+        switch (type) { // tuned on MI50 (gfx906)
+            case GGML_TYPE_Q4_K:
+                return ne11 <= 7;
+            case GGML_TYPE_NVFP4:
+                return ne11 <= 6;
+            default:
+                return ne11 <= MMVQ_MAX_BATCH_SIZE;
+        }
+    }
     return ne11 <= MMVQ_MAX_BATCH_SIZE;
 }
 
@@ -1051,10 +1062,11 @@ static __global__ void mul_mat_vec_q(
                     }
                 }
             }
-            tmp[j][i] = warp_reduce_sum<warp_size>(tmp[j][i]);
+
+            tmp[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[j][i]) : warp_reduce_sum<warp_size>(tmp[j][i]);
             if constexpr (has_fusion) {
                 if (use_gate) {
-                    tmp_gate[j][i] = warp_reduce_sum<warp_size>(tmp_gate[j][i]);
+                    tmp_gate[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp_gate[j][i]) : warp_reduce_sum<warp_size>(tmp_gate[j][i]);
                 }
             }
 
@@ -1809,7 +1821,7 @@ static void mul_mat_vec_q_switch_type(
 static void lp0018_mul_mat_vec_q_impl(
         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
         const ggml_cuda_mm_fusion_args_host * fusion, const void * quantized_src1) {
-    GGML_ASSERT(        src1->type == GGML_TYPE_F32);
+    GGML_ASSERT(        src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16);
     GGML_ASSERT(        dst->type  == GGML_TYPE_F32);
     GGML_ASSERT(!ids || ids->type  == GGML_TYPE_I32); // Optional, used for batched GGML_MUL_MAT_ID.
 
@@ -1828,7 +1840,6 @@ static void lp0018_mul_mat_vec_q_impl(
 
     GGML_ASSERT(!ids || ne12 <= MMVQ_MOE_MAX_BATCH_SIZE); // 0062
 
-    const float   * src1_d =       (const float   *) src1->data;
     const int32_t *  ids_d = ids ? (const int32_t *)  ids->data : nullptr;
     float         *  dst_d =       (float         *)  dst->data;
 
@@ -1909,7 +1920,7 @@ static void lp0018_mul_mat_vec_q_impl(
         const int64_t s11 = src1->nb[1] / ts_src1;
         const int64_t s12 = src1->nb[2] / ts_src1;
         const int64_t s13 = src1->nb[3] / ts_src1;
-        quantize_row_q8_1_cuda(src1_d, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
+        quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
         quantized_src1 = src1_q8_1.get();
     }
 
@@ -1955,7 +1966,7 @@ void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * c
     const int64_t padded = GGML_PAD(x->ne[0], MATRIX_ROW_PADDING);
     ggml_cuda_pool_alloc<char> q(ctx.pool(), x->ne[3]*x->ne[2]*x->ne[1]*padded*sizeof(block_q8_1)/QK8_1);
     const size_t ts = ggml_type_size(x->type);
-    quantize_row_q8_1_cuda((const float *) x->data, q.get(),
+    quantize_row_q8_1_cuda(x->data, x->type, q.get(),
             x->ne[0], x->nb[1]/ts, x->nb[2]/ts, x->nb[3]/ts, padded, x->ne[1], x->ne[2], x->ne[3], ctx.stream());
     for (int k = 0; k < n; k++) {
         GGML_ASSERT(nodes[k]->src[1] == x);
