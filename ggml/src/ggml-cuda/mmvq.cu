@@ -338,9 +338,7 @@ bool ggml_cuda_should_use_pascal_iq4_mmvq(const ggml_tensor * dst, int cc) {
     // on the existing MMQ dispatch while retaining the same host API.
     const bool gate_up = weights->type == GGML_TYPE_IQ4_XS && weights->ne[0] == 2304 &&
             (weights->ne[1] == 1024 || weights->ne[1] == 1280);
-    const bool down = weights->type == GGML_TYPE_IQ4_NL && tokens == 7 && weights->ne[1] == 2304 &&
-            (weights->ne[0] == 512 || weights->ne[0] == 640);
-    if ((!gate_up && !down) || ggml_get_src_scale(dst, 0) || ggml_get_src_scale(dst, 1)) {
+    if (!gate_up || ggml_get_src_scale(dst, 0) || ggml_get_src_scale(dst, 1)) {
         return false;
     }
 
@@ -1204,7 +1202,7 @@ static void mul_mat_vec_q_moe_launch(
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
 
-    if constexpr (type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_IQ4_NL) {
+    if constexpr (type == GGML_TYPE_IQ4_XS) {
         if (!has_fusion && ncols_dst > get_mmvq_mmid_max_batch_pascal_older(type) &&
                 ncols_dst <= 7 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A) {
             ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, rows_per_block, false, 7>, launch_params,
