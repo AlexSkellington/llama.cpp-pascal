@@ -176,18 +176,36 @@ ggml_tensor * llm_build_delta_net_base::build_conv_state_replay(
     ggml_tensor * win_cols = n_conv == inp->rep_cols_r->ne[0] ? inp->rep_cols_r : inp->rep_cols_p;
     GGML_ASSERT(win_cols && win_cols->ne[0] == n_conv);
 
-    // [channels, n_conv + n_seq_tokens]: the window after the kept pending tokens, then the new tokens
-    // (built channels first, a transposed concat is much slower than a concat and a transpose)
-    ggml_tensor * cols = ggml_concat(ctx0, ggml_get_rows(ctx0, hist, win_cols), x, 1);
-
-    ggml_tensor * conv_input = ggml_cont(ctx0, ggml_transpose(ctx0, cols));
-    cb(conv_input, "conv_input", il);
-
     // keep: the new tokens stay pending behind the committed window, else commit the last n_conv columns
     const int64_t n_dst = rs_replay_keep(cparams, n_seq_tokens) ? n_conv + n_seq_tokens : n_conv;
 
-    ggml_tensor * tail = ggml_view_3d(ctx0, cols, channels, n_dst, n_seqs, cols->nb[1], cols->nb[2],
-            (n_conv + n_seq_tokens - n_dst)*cols->nb[1]);
+    // local patch 0119: on Pascal the time-major build (one strided concat straight into the ssm_conv layout, the small
+    // history tail copied back through a transposed view) beats upstream's channels-first concat + transposed copy
+    // (P5000, Qwen3.6 16k prefill: concat 300 ms + transpose 282 ms vs 242 ms; decode keeps 0025's packed concat).
+    // LLAMA_CONV_REPLAY_TIME_MAJOR=0: upstream layout.
+    static const bool time_major = [] { const char * e = getenv("LLAMA_CONV_REPLAY_TIME_MAJOR"); return !(e && atoi(e) == 0); }();
+
+    ggml_tensor * conv_input = nullptr;
+    ggml_tensor * tail       = nullptr;
+    if (time_major) {
+        // [n_conv + n_seq_tokens, channels, n_seqs]: the window after the kept pending tokens, then the new tokens
+        conv_input = ggml_concat(ctx0, ggml_transpose(ctx0, ggml_get_rows(ctx0, hist, win_cols)), ggml_transpose(ctx0, x), 0);
+        cb(conv_input, "conv_input", il);
+
+        ggml_tensor * tail_t = ggml_view_3d(ctx0, conv_input, n_dst, channels, n_seqs, conv_input->nb[1], conv_input->nb[2],
+                (n_conv + n_seq_tokens - n_dst)*conv_input->nb[0]);
+        tail = ggml_transpose(ctx0, tail_t);
+    } else {
+        // [channels, n_conv + n_seq_tokens]: the window after the kept pending tokens, then the new tokens
+        // (built channels first, a transposed concat is much slower than a concat and a transpose)
+        ggml_tensor * cols = ggml_concat(ctx0, ggml_get_rows(ctx0, hist, win_cols), x, 1);
+
+        conv_input = ggml_cont(ctx0, ggml_transpose(ctx0, cols));
+        cb(conv_input, "conv_input", il);
+
+        tail = ggml_view_3d(ctx0, cols, channels, n_dst, n_seqs, cols->nb[1], cols->nb[2],
+                (n_conv + n_seq_tokens - n_dst)*cols->nb[1]);
+    }
     // the rows as [channels, n_blk*n_hist, cells], so that the view of the ubatch cells keeps their strides (-sm tensor)
     ggml_tensor * hist_all = ggml_reshape_3d(ctx0, conv_states_all, channels, n_blk*n_hist, conv_states_all->ne[1]);
     ggml_tensor * hist_dst = ggml_view_3d(ctx0, hist_all, channels, n_dst, n_seqs, hist_all->nb[1], hist_all->nb[2],
