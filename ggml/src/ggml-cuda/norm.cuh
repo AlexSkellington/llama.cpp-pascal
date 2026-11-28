@@ -28,3 +28,6 @@ bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add,
 // local patch 0023 v3: shape-based gated normalization.
 bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         ggml_tensor *rms, ggml_tensor *weighted, ggml_tensor *silu, ggml_tensor *out);
+// [MUL by w ->] L2_NORM -> SCALE [-> MUL by f], w broadcasts over the rows, f is one value per channel/sample
+void ggml_cuda_op_l2_clip(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * w, const ggml_tensor * l2_norm,
+        const ggml_tensor * scale, const ggml_tensor * f, ggml_tensor * dst);
