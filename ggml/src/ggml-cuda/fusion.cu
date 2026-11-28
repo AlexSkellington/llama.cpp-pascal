@@ -1884,7 +1884,20 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
     for (const ggml_tensor * t : { cell, (const ggml_tensor *) dst }) {
         for (const ggml_tensor * src : { past, w, dyn }) {
             if (src && ggml_cuda_tensors_overlap(t, src)) {
-                return 0;
+                // At one token each thread loads its own history into registers before
+                // replacing that same channel and sequence range.
+                if (t != cell || src != past || Ts != 1 || kw != 1 || cell->data != past->data ||
+                        ch_s != K1 || seq_s < C*K1 || past->nb[1] != (size_t) ch_s*sizeof(float) ||
+                        past->nb[2] != (size_t) seq_s*sizeof(float)) {
+                    return 0;
+                }
+                static const bool allow_in_place_history = [] {
+                    const char * env = std::getenv("GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE");
+                    return !env || env[0] != '0' || env[1] != '\0';
+                }();
+                if (!allow_in_place_history || ggml_cuda_info().devices[cuda_ctx->device].cc != GGML_CUDA_CC_DP4A) {
+                    return 0;
+                }
             }
         }
     }
