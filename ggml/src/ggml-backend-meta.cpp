@@ -1832,6 +1832,31 @@ static void ggml_backend_meta_buffer_set_tensor(ggml_backend_buffer_t buffer, gg
             GGML_ASSERT(row_start + row_count <= tensor->ne[1]);
 
             const int64_t blck_size = ggml_blck_size(tensor->type);
+            if (row_count == 1) {
+                // local patch 0120: a single row (e.g. one recurrent-state cell split by heads): the repeats of a segment
+                // are contiguous on each GPU, so one strided copy per GPU and segment (was one synchronous copy per repeat)
+                for (size_t s = 0; s < split_state.n_segments; s++) {
+                    size_t seg_bytes = 0;
+                    for (size_t j = 0; j < n_bufs; j++) {
+                        GGML_ASSERT(split_state.ne[s*n_bufs + j] % blck_size == 0);
+                        seg_bytes += split_state.ne[s*n_bufs + j]/blck_size * tensor->nb[0];
+                    }
+                    size_t off_j = 0;
+                    for (size_t j = 0; j < n_bufs; j++) {
+                        ggml_tensor * simple_tensor = ggml_backend_meta_buffer_simple_tensor(tensor, j);
+                        const size_t nbytes = split_state.ne[s*n_bufs + j]/blck_size * tensor->nb[0];
+                        if (nbytes > 0) {
+                            ggml_backend_tensor_set_2d(simple_tensor, (const char *) data + offset_data + off_j,
+                                simple_offsets[j] + row_start * simple_tensor->nb[1], nbytes, split_state.nr[s], nbytes, seg_bytes);
+                        }
+                        off_j             += nbytes;
+                        simple_offsets[j] += split_state.nr[s]*nbytes;
+                    }
+                    offset_data += split_state.nr[s]*seg_bytes;
+                }
+                GGML_ASSERT(offset_data == size);
+                return;
+            }
             for (size_t s = 0; s < split_state.n_segments; s++) {
                 for (size_t r = 0; r < split_state.nr[s]; r++) {
                     for (size_t j = 0; j < n_bufs; j++) {
@@ -1968,6 +1993,31 @@ static void ggml_backend_meta_buffer_get_tensor(ggml_backend_buffer_t buffer, co
             GGML_ASSERT(row_start + row_count <= tensor->ne[1]);
 
             const int64_t blck_size = ggml_blck_size(tensor->type);
+            if (row_count == 1) {
+                // local patch 0120: a single row (e.g. one recurrent-state cell split by heads): the repeats of a segment
+                // are contiguous on each GPU, so one strided copy per GPU and segment (was one synchronous copy per repeat)
+                for (size_t s = 0; s < split_state.n_segments; s++) {
+                    size_t seg_bytes = 0;
+                    for (size_t j = 0; j < n_bufs; j++) {
+                        GGML_ASSERT(split_state.ne[s*n_bufs + j] % blck_size == 0);
+                        seg_bytes += split_state.ne[s*n_bufs + j]/blck_size * tensor->nb[0];
+                    }
+                    size_t off_j = 0;
+                    for (size_t j = 0; j < n_bufs; j++) {
+                        const ggml_tensor * simple_tensor = ggml_backend_meta_buffer_simple_tensor(tensor, j);
+                        const size_t nbytes = split_state.ne[s*n_bufs + j]/blck_size * tensor->nb[0];
+                        if (nbytes > 0) {
+                            ggml_backend_tensor_get_2d(simple_tensor, (char *) data + offset_data + off_j,
+                                simple_offsets[j] + row_start * simple_tensor->nb[1], nbytes, split_state.nr[s], nbytes, seg_bytes);
+                        }
+                        off_j             += nbytes;
+                        simple_offsets[j] += split_state.nr[s]*nbytes;
+                    }
+                    offset_data += split_state.nr[s]*seg_bytes;
+                }
+                GGML_ASSERT(offset_data == size);
+                return;
+            }
             for (size_t s = 0; s < split_state.n_segments; s++) {
                 for (size_t r = 0; r < split_state.nr[s]; r++) {
                     for (size_t j = 0; j < n_bufs; j++) {
