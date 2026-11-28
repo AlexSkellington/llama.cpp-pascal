@@ -1418,8 +1418,7 @@ struct common_speculative_impl_draft_dspark final : public common_speculative_im
             has_conf = llama_model_meta_val_str(model_dft, "dflash.has_confidence_head", buf, sizeof(buf)) >= 0 &&
                 std::strcmp(buf, "true") == 0;
             if (this->params.p_min > 0.0f && !has_conf) {
-                LOG_INF("%s: no confidence head: --spec-draft-p-min %.2f gates on the draft token probabilities
-",
+                LOG_INF("%s: no confidence head: --spec-draft-p-min %.2f gates on the draft token probabilities\n",
                         __func__, this->params.p_min);
             }
         }
