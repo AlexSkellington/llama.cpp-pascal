@@ -964,8 +964,17 @@ static void ggml_cuda_op_gated_delta_net_impl(
             GDN_LAUNCH(true, false, false);
         }
     } else {
+        static const bool lp0122 = [] { const char * e = getenv("GGML_CUDA_LP0122"); return !(e && atoi(e) == 0); }();
         if (keep_rs) {
             GDN_LAUNCH(false, true, false);
+        } else if (src_pend && lp0122 && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {
+            // local patch 0122: replay into the state output, then the 85-register plain kernel in place
+            gdn_replay_args rep_only = rep;
+            rep_only.keep = true;
+            GDN_LAUNCH_N(false, false, true, 0, rep_only);
+            launch_gated_delta_net<false, false, false>(q_d, k_d, v_d, g_d, b_d, state_d, dst_d, state_d,
+                S_v, H, n_tokens, n_seqs, sq1, sq2, sq3, sv1, sv2, sv3,
+                sb1, sb2, sb3, neqk1, rq3, scale, state_slot_stride, K, gdn_replay_args{}, stream);
         } else if (src_pend) {
             GDN_LAUNCH(false, false, true);
         } else {
