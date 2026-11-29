@@ -4718,6 +4718,21 @@ private:
         int32_t n_batch  = llama_n_batch(ctx_tgt);
         int32_t n_ubatch = llama_n_ubatch(ctx_tgt);
 
+        // local patch 0136: while a slot is generating, other slots' prompt tokens fill the batch only up to a budget
+        // (LLAMA_GEN_PROMPT_BUDGET: 0/unset = off, -1 = one ubatch in total, N = N tokens), so the generating chat gets a step
+        // every budget instead of every n_batch. Q36 2-chat: stall 2.78 -> 0.83 s (-1) / 0.49 s (512), other chat's prefill -13 / -27 %
+        int32_t n_batch_prompt = n_batch;
+        if (!generating.empty()) {
+            static const int32_t budget = [] {
+                const char * e = getenv("LLAMA_GEN_PROMPT_BUDGET");
+                return e ? atoi(e) : 0; // default OFF; -1 = one ubatch, N = N tokens
+            }();
+            const int32_t b = budget < 0 ? n_ubatch : budget;
+            if (b > 0) {
+                n_batch_prompt = std::min(n_batch, std::max(b, batch.size() + 1));
+            }
+        }
+
         auto & alora_scale       = batch.alora_scale;
         auto & alora_disabled_id = batch.alora_disabled_id;
 
@@ -4726,7 +4741,7 @@ private:
             bool add_ok = true; // false means the batch is full, skip remaining slots
 
             iterate(slots, [&](server_slot & slot) {
-                if (!add_ok || batch.size() >= n_batch) {
+                if (!add_ok || batch.size() >= n_batch_prompt) { // local patch 0136
                     return; // batch is full, skip remaining slots
                 }
 
@@ -5188,7 +5203,7 @@ private:
                     const int32_t n_decision_first = slot.task->type == SERVER_TASK_TYPE_DECISION ? slot.task->decision.pos_first() : -1;
 
                     // add prompt tokens for processing in the current batch
-                    while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch) {
+                    while (slot.prompt.n_tokens() < slot.task->n_tokens() && batch.size() < n_batch_prompt) { // 0136
                         // get next token to process
                         llama_token cur_tok = input_tokens[slot.prompt.n_tokens()];
                         if (cur_tok == LLAMA_TOKEN_NULL) {
