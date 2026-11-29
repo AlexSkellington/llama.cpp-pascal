@@ -1246,6 +1246,27 @@ extern "C" {
     struct ggml_backend_meta_split_state ggml_backend_meta_tensor_split_state(const struct ggml_tensor * tensor);
 }
 
+// local patch 0135: one logits row of t as a full-vocab row (a reduced draft head scatters through ids, -inf elsewhere)
+static void lp135_get_row(ggml_tensor * t, int64_t phys, int64_t n_vocab, const std::vector<int32_t> & ids, float * out) {
+    if (t->ne[0] == n_vocab) {
+        ggml_backend_tensor_get(t, out, (size_t) phys*t->nb[1], (size_t) n_vocab*sizeof(float));
+        return;
+    }
+    const int64_t K = t->ne[0];
+    GGML_ASSERT(K == (int64_t) ids.size());
+    std::vector<float> tmp(K);
+    ggml_backend_tensor_get(t, tmp.data(), (size_t) phys*t->nb[1], (size_t) K*sizeof(float));
+    std::fill(out, out + n_vocab, -INFINITY);
+    for (int64_t k = 0; k < K; ++k) {
+        out[ids[k]] = tmp[k];
+    }
+}
+
+static bool lp135_enabled() {
+    static const bool on = [] { const char * e = getenv("LLAMA_LP135"); return !(e && atoi(e) == 0); }();
+    return on;
+}
+
 static bool lp66_enabled() {
     static const bool on = [] { const char * e = getenv("LLAMA_LP66"); return !(e && atoi(e) == 0); }();
     return on;
@@ -1313,6 +1334,8 @@ bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_o
         ggml_free(d[j].ctx);
     }
     lp66.ids.assign(n_out, {}); lp66.vals.assign(n_out, {}); lp66.dev_min.assign(n_out, {});
+    const bool lp135 = t->ne[0] != (int64_t) model.vocab.n_tokens(); // local patch 0135: reduced draft head -> map the ids
+    const std::vector<int32_t> & lp135_ids = model.mtp_draft_ids;
     std::vector<std::pair<float, int32_t>> m;
     for (int64_t r = 0; r < n_out; r++) {
         m.clear();
@@ -1321,7 +1344,8 @@ bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_o
             float mn = INFINITY;
             for (int q = 0; q < d[j].k; q++) {
                 const float v = d[j].val[(size_t) r*d[j].k + q];
-                m.emplace_back(v, (int32_t) (d[j].idx[(size_t) r*d[j].k + q] + d[j].off));
+                const int32_t id = (int32_t) (d[j].idx[(size_t) r*d[j].k + q] + d[j].off);
+                m.emplace_back(v, lp135 ? lp135_ids[id] : id);
                 mn = std::min(mn, v);
             }
             if (d[j].k < ss.ne[j]) {
@@ -1346,7 +1370,13 @@ void llama_context::lp66_materialize() {
     lp66.pending = false;
     const int64_t n_vocab = model.vocab.n_tokens();
     for (int64_t r = 0; r < lp66.n_out; r++) {
-        ggml_backend_tensor_get(lp66.t, logits.data + r*n_vocab, (size_t) lp66.phys[r]*lp66.t->nb[1], (size_t) n_vocab*sizeof(float));
+        float * row = logits.data + r*n_vocab;
+        lp135_get_row(lp66.t, lp66.phys[r], n_vocab, model.mtp_draft_ids, row); // local patch 0135
+        if (lp66.t->ne[0] != n_vocab) {
+            lp58_pattern_rows.insert(row);  // the row now holds the -inf pattern + the draft ids
+        } else {
+            lp58_pattern_rows.erase(row);
+        }
         lp66.full[r] = 1;
     }
 }
@@ -1378,7 +1408,7 @@ int32_t llama_context::lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids,
     if (check) {   // proof mode: rebuild the CPU prefilter list from the full row and compare
         const int64_t n_vocab = model.vocab.n_tokens();
         std::vector<float> row(n_vocab);
-        ggml_backend_tensor_get(lp66.t, row.data(), (size_t) lp66.phys[r]*lp66.t->nb[1], (size_t) n_vocab*sizeof(float));
+        lp135_get_row(lp66.t, lp66.phys[r], n_vocab, model.mtp_draft_ids, row.data()); // local patch 0135
         std::vector<float> s(row); std::nth_element(s.begin(), s.begin() + (k - 1), s.end(), std::greater<float>());
         const float thr_cpu = s[k - 1];
         std::vector<int32_t> want;
@@ -2778,7 +2808,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                 GGML_ASSERT((n_outputs_prev + n_outputs)*n_vocab <= (int64_t) logits.size);
                 // local patch 0066: GPU top-K candidates now, full rows only if someone asks
                 const bool lp66_try = lp66_enabled() && n_outputs_prev == 0 && (uint32_t) n_outputs == n_outputs_all &&
-                                      t_logits->ne[0] == n_vocab && model.split_mode() == LLAMA_SPLIT_MODE_TENSOR;
+                                      (t_logits->ne[0] == n_vocab ||   // local patch 0135: + reduced draft heads
+                                       (lp135_enabled() && t_logits->ne[0] == (int64_t) model.mtp_draft_ids.size())) &&
+                                      model.split_mode() == LLAMA_SPLIT_MODE_TENSOR;
                 if (!(lp66_try && lp66_compute(backend_res, t_logits, n_outputs))) {
                     lp45_get_logits(backend_res, t_logits, logits_out, n_outputs, n_vocab, model.mtp_draft_ids);
                 }
