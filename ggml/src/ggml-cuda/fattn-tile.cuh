@@ -2361,6 +2361,41 @@ static __global__ void lpt_flash_attn_tile(
 #endif // FLASH_ATTN_AVAILABLE
 }
 
+// local patch 0123: raw K prefetch for the DP4A verify tile (see p0123.py)
+#ifndef LP123_ON
+#define LP123_ON 1
+#endif
+template <bool kv_q8, int kt, int ncols2, int nbatch_fa, int nwarps, int DKQ, bool dual_staging>
+static constexpr __host__ __device__ bool lp123_on() {
+    return LP123_ON && kv_q8 && !dual_staging && ncols2 == 8 && nbatch_fa == 32 && nwarps == 8 && DKQ == 256 &&
+        (kt == GGML_TYPE_Q4_0 || kt == GGML_TYPE_IQ4_NL); // q8_0 K: +1-3% (register spills), not enabled
+}
+// items per thread: q8_0 = one 4-byte word per (row, word), nibble types = one 4-byte qs load per (row, word pair)
+template <int kt, int nbatch_fa, int DKQ, int NT>
+static constexpr __host__ __device__ int lp123_n() {
+    return kt == GGML_TYPE_Q8_0 ? nbatch_fa*(DKQ/4)/NT : nbatch_fa*(DKQ/8)/NT;
+}
+// issue the raw 16-bit loads of tile k (no dependent instruction: the values are consumed one iteration later)
+template <int kt, int nbatch_fa, int DKQ, int NT>
+static __device__ __forceinline__ void lp123_issue(const void * __restrict__ K_h2, const int stride_K2, const int k,
+        uint16_t * lo, uint16_t * hi, uint16_t * dh) {
+    constexpr int N = lp123_n<kt, nbatch_fa, DKQ, NT>();
+    constexpr int per_row = kt == GGML_TYPE_Q8_0 ? DKQ/4 : DKQ/8;
+    const int tid = threadIdx.y*32 + threadIdx.x;
+    const int item = tid % per_row;
+    const int block = kt == GGML_TYPE_Q8_0 ? item/8 : item/4;
+    const int off = kt == GGML_TYPE_Q8_0 ? 2 + 4*(item%8) : lp111_qs_off(kt) + 4*(item%4);
+#pragma unroll
+    for (int m = 0; m < N; ++m) {
+        const int row = (tid + m*NT)/per_row;
+        const char * blk = (const char *) K_h2 + (int64_t(k + row)*stride_K2 + block)*lp111_bsz(kt);
+        const uint16_t * h = (const uint16_t *) (blk + off);
+        lo[m] = __ldg(h);
+        hi[m] = __ldg(h + 1);
+        dh[m] = __ldg((const uint16_t *) blk);
+    }
+}
+
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
 template <int warp_size, int nwarps, int ncols1, int ncols2, int DKQ, int DV, int nbatch_fa, int nbatch_K,
     bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool dual_staging, int kt, int vt, typename T_vec_dot, typename T_KQ, typename T_acc>
@@ -2382,7 +2417,8 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         T_acc * const VKQ,
         const int k_VKQ_0,
         const int k_VKQ_max,
-        const int col_Q_0) {
+        const int col_Q_0,
+        uint16_t * pf_lo = nullptr, uint16_t * pf_hi = nullptr, uint16_t * pf_d = nullptr, const int k_next = 0) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
     constexpr bool stage_values = dual_staging;
 #else
@@ -2433,7 +2469,44 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         __shared__ int4 value_tile[(nbatch_fa/4 + 1)*DV/4];
         staged_V = value_tile;
     }
-    if constexpr (lp73) {
+    constexpr bool lp123 = !oob_check && lp123_on<kv_q8, kt, ncols2, nbatch_fa, nwarps, DKQ, dual_staging>();
+    if constexpr (lp123) {
+        // local patch 0123: this tile's raw K arrived during the previous iteration; store it, then prefetch the next tile
+        constexpr int NT = nwarps*warp_size;
+        constexpr int N = lp123_n<kt, nbatch_fa, DKQ, NT>();
+        const int tid = threadIdx.y*warp_size + threadIdx.x;
+        if constexpr (kt == GGML_TYPE_Q8_0) {
+            const int word = tid % words, block = word/8;
+#pragma unroll
+            for (int m = 0; m < N; ++m) {
+                const int row = (tid + m*NT)/words;
+                packed_K[word*pitch+row] = int(uint32_t(pf_lo[m]) | (uint32_t(pf_hi[m]) << 16));
+                if (word%8 == 0) KV_tmp[(words+block)*pitch+row] = __half2float(__ushort_as_half(pf_d[m]));
+            }
+        } else {
+            constexpr int halfw = words/2;
+            const int hw = tid % halfw, block = hw/4, j = hw%4, word = block*8+j;
+#pragma unroll
+            for (int m = 0; m < N; ++m) {
+                const int row = (tid + m*NT)/halfw;
+                const uint32_t x = uint32_t(pf_lo[m]) | (uint32_t(pf_hi[m]) << 16);
+                int2 packed;
+                if constexpr (kt == GGML_TYPE_IQ4_NL) {
+                    packed = get_int_from_table_16(int(x), kvalues_iq4nl);
+                } else {
+                    const uint32_t c = uint32_t(lp111_center(kt))*0x01010101u;
+                    packed = make_int2(int((((x & 0x0F0F0F0Fu) | 0x80808080u) - c) ^ 0x80808080u),
+                                       int(((((x >> 4) & 0x0F0F0F0Fu) | 0x80808080u) - c) ^ 0x80808080u));
+                }
+                packed_K[word*pitch+row]     = packed.x;
+                packed_K[(word+4)*pitch+row] = packed.y;
+                if (j == 0) KV_tmp[(words+block)*pitch+row] = __half2float(__ushort_as_half(pf_d[m]));
+            }
+        }
+        if (k_next < k_VKQ_max) {
+            lp123_issue<kt, nbatch_fa, DKQ, NT>(K_h2, stride_K2, k_next, pf_lo, pf_hi, pf_d);
+        }
+    } else if constexpr (lp73) {
         constexpr int tile_i4 = (words*nbatch_fa + (k_aff ? 2 : 1)*(DKQ/32)*nbatch_fa)/4; // 0111: + m' rows
         const int4 * const src = (const int4 *) ((const int *) K_h2 + int64_t(k_VKQ_0/nbatch_fa)*(tile_i4*4));
         for (int e = threadIdx.y*warp_size+threadIdx.x; e < tile_i4; e += nwarps*warp_size) {
@@ -2970,6 +3043,20 @@ static __global__ void lpdp4a_tile(
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
+        }
+    } else if constexpr (lp123_on<kv_q8, kt, ncols2, nbatch_fa, nwarps, DKQ, dual_staging>()) {
+        // local patch 0123: same loop with the raw K of the next tile in flight
+        constexpr int N = lp123_n<kt, nbatch_fa, DKQ, nwarps*warp_size>();
+        uint16_t pf_lo[N], pf_hi[N], pf_d[N];
+        if (int(blockIdx.y)*nbatch_fa < k_VKQ_max) {
+            lp123_issue<kt, nbatch_fa, DKQ, nwarps*warp_size>(K_h2, stride_K2, blockIdx.y*nbatch_fa, pf_lo, pf_hi, pf_d);
+        }
+        for (int k_VKQ_0 = blockIdx.y*nbatch_fa; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nbatch_fa) {
+            constexpr bool oob_check = false;
+            lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
+                (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0,
+                pf_lo, pf_hi, pf_d, k_VKQ_0 + int(gridDim.y)*nbatch_fa);
         }
     } else {
         // Branch without out-of-bounds checks.
