@@ -5818,6 +5818,11 @@ private:
 
                 GGML_ASSERT(accepted.size() >= 1);
 
+                // --spec-select learns the draft's outcome here, before a restore (the replay reports one more)
+                if (!slot.spec_is_replay) {
+                    common_speculative_verified(spec.get(), slot.id, accepted.size() - 1, batch.size(), true);
+                }
+
                 const uint32_t n_rollback = slot.spec_draft.size() + 1 - accepted.size();
 
                 // the recurrent snapshots are only guaranteed for batches of up to n_rs_seq + 1 tokens, so a longer draft uses its checkpoint
