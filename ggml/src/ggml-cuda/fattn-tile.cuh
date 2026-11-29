@@ -2853,9 +2853,15 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
 }
 
+// local patch 0130: min resident blocks of the DP4A prefill tiles with ncols2 < 8 (GQA 6): 3 = 80 registers + 160 B spills,
+// 2 = 128 registers, no spills: -11.5 / -8.7 / -6.1 % kernel time at 4k / 16k / 32k (fa_op_ab, 1024 queries). GQA 8 (ncols2 = 8)
+// keeps 3: 2 blocks were -4.5 % at 4k but +0.9 / +3.7 % at 16k / 32k.
+#ifndef LP130_PREFILL_MINB
+#define LP130_PREFILL_MINB 2
+#endif
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, int kt = GGML_TYPE_Q8_0, int vt = -1> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2),
-                  (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044
+                  !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) : (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044 / 0130 (GQA-6 prefill tiles)
 static __global__ void lpdp4a_tile(
         const float2 * Q_f2,
         const char   * K_ptr,
