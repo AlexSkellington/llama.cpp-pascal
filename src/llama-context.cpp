@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <atomic> // local patch 0066
+#include <thread> // local patch 0124
 #include <unordered_set>
 #include <cinttypes>
 #include <cmath>
@@ -3706,6 +3707,69 @@ static void llama_state_stage_init(const llama_model & model) {
     }
 }
 
+// local patch 0124: one stream sync per device for a batched state copy + multi-threaded stage memcpy
+static void llama_state_defer_sync(bool begin) {
+    using fn_t = void (*)(void);
+    static fn_t fb = nullptr;
+    static fn_t fe = nullptr;
+    static const bool init = [] {
+        const char * e = getenv("LLAMA_STATE_DEFER");
+        if (e != nullptr && atoi(e) == 0) {
+            return true;
+        }
+        ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
+        if (reg != nullptr) {
+            fb = (fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_defer_sync_begin");
+            fe = (fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_defer_sync_end");
+            if (fb == nullptr || fe == nullptr) {
+                fb = fe = nullptr;
+            }
+        }
+        return true;
+    }();
+    GGML_UNUSED(init);
+    if (begin) {
+        if (fb) { fb(); }
+    } else {
+        if (fe) { fe(); }
+    }
+}
+
+static bool llama_ckpt_timing() {
+    static const bool on = [] { const char * e = getenv("LLAMA_CKPT_TIMING"); return e != nullptr && atoi(e) != 0; }();
+    return on;
+}
+
+// copy n ranges (dst_base + off[i] <- src_base + off[i], sz[i] bytes) on up to LLAMA_STATE_MEMCPY_THREADS threads (default 8)
+template <typename F>
+static void llama_state_par_ranges(size_t n, size_t total, F && copy_range) {
+    static const int n_thr = [] {
+        const char * e = getenv("LLAMA_STATE_MEMCPY_THREADS");
+        return std::max(1, e != nullptr ? atoi(e) : 8);
+    }();
+    if (n_thr <= 1 || total < ((size_t) 8 << 20) || n < 2) {
+        for (size_t i = 0; i < n; ++i) {
+            copy_range(i);
+        }
+        return;
+    }
+    std::atomic<size_t> next{0};
+    auto work = [&] {
+        for (size_t i = next.fetch_add(1); i < n; i = next.fetch_add(1)) {
+            copy_range(i);
+        }
+    };
+    std::vector<std::thread> pool;
+    pool.reserve(n_thr - 1);
+    for (int t = 1; t < n_thr; ++t) {
+        pool.emplace_back(work);
+    }
+    work();
+    for (auto & th : pool) {
+        th.join();
+    }
+}
+
 class llama_io_write_host : public llama_io_write_i {
 public:
     llama_io_write_host(
@@ -3738,14 +3802,21 @@ public:
             end = std::max(end, winfo.data_offset + winfo.size);
         }
         uint8_t * stage = llama_state_stage_get().get(end);
+        const int64_t t0 = llama_ckpt_timing() ? ggml_time_us() : 0;
+        llama_state_defer_sync(true);    // local patch 0124
+        ggml_backend_tensor_get_n(const_tensors.data(), stage != nullptr ? stage : base_ptr, offsets.data(), sizes.data(),
+            data_offsets.data(), winfos.size());
+        llama_state_defer_sync(false);
+        const int64_t t1 = llama_ckpt_timing() ? ggml_time_us() : 0;
         if (stage != nullptr) {
-            ggml_backend_tensor_get_n(const_tensors.data(), stage, offsets.data(), sizes.data(), data_offsets.data(), winfos.size());
-            for (const auto & winfo : winfos) {
-                memcpy(base_ptr + winfo.data_offset, stage + winfo.data_offset, winfo.size);
-            }
-            return;
+            llama_state_par_ranges(winfos.size(), end, [&](size_t i) {
+                memcpy(base_ptr + winfos[i].data_offset, stage + winfos[i].data_offset, winfos[i].size);
+            });
         }
-        ggml_backend_tensor_get_n(const_tensors.data(), base_ptr, offsets.data(), sizes.data(), data_offsets.data(), winfos.size());
+        if (llama_ckpt_timing()) {
+            LLAMA_LOG_WARN("%s: state read %zu copies %.1f MiB: device copies %.2f ms, stage memcpy %.2f ms\n", __func__,
+                winfos.size(), end/1048576.0, (t1 - t0)/1000.0, (ggml_time_us() - t1)/1000.0);
+        }
     }
 
     void write(const void * src, size_t size) override {
@@ -3821,13 +3892,14 @@ public:
         }
         uint8_t * stage = llama_state_stage_get().get(end);
         if (stage != nullptr) {
-            for (const auto & rinfo : rinfos) {
-                memcpy(stage + rinfo.data_offset, base_ptr + rinfo.data_offset, rinfo.size);
-            }
-            ggml_backend_tensor_set_n(tensors.data(), stage, offsets.data(), sizes.data(), data_offsets.data(), rinfos.size());
-            return;
+            llama_state_par_ranges(rinfos.size(), end, [&](size_t i) {   // local patch 0124
+                memcpy(stage + rinfos[i].data_offset, base_ptr + rinfos[i].data_offset, rinfos[i].size);
+            });
         }
-        ggml_backend_tensor_set_n(tensors.data(), base_ptr, offsets.data(), sizes.data(), data_offsets.data(), rinfos.size());
+        llama_state_defer_sync(true);    // local patch 0124
+        ggml_backend_tensor_set_n(tensors.data(), stage != nullptr ? stage : base_ptr, offsets.data(), sizes.data(),
+            data_offsets.data(), rinfos.size());
+        llama_state_defer_sync(false);
     }
 
     void read(void * dst, size_t size) override {
@@ -5221,6 +5293,10 @@ float * llama_get_embeddings_nextn(llama_context * ctx) {
 float * llama_get_embeddings_nextn_ith(llama_context * ctx, int32_t i) {
     ctx->synchronize();
 
+    return ctx->get_embeddings_nextn_ith(i);
+}
+
+float * llama_get_embeddings_nextn_ith_nosync(llama_context * ctx, int32_t i) {   // local patch 0126
     return ctx->get_embeddings_nextn_ith(i);
 }
 

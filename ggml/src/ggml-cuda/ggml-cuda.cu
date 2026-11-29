@@ -1103,13 +1103,41 @@ static inline void lp0077_note_tensor(const ggml_tensor * t) {
     }
 }
 
+// local patch 0124: deferred stream syncs for batched host state copies (see p0124.py)
+static thread_local int      lp124_defer = 0;
+static thread_local uint64_t lp124_mask  = 0;
+static inline bool lp124_skip_sync(int device) {
+    if (lp124_defer > 0 && device >= 0 && device < 64) {
+        lp124_mask |= uint64_t(1) << device;
+        return true;
+    }
+    return false;
+}
+static void ggml_backend_cuda_defer_sync_begin(void) {
+    lp124_defer++;
+}
+static void ggml_backend_cuda_defer_sync_end(void) {
+    if (lp124_defer <= 0 || --lp124_defer > 0) {
+        return;
+    }
+    for (int d = 0; d < 64; ++d) {
+        if (lp124_mask & (uint64_t(1) << d)) {
+            ggml_cuda_set_device(d);
+            CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+        }
+    }
+    lp124_mask = 0;
+}
+
 static void ggml_backend_cuda_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
     lp0077_note_tensor(tensor);   // local patch 0077
     ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *) buffer->context;
 
     ggml_cuda_set_device(ctx->device);
     CUDA_CHECK(cudaMemcpyAsync((char *) tensor->data + offset, data, size, cudaMemcpyHostToDevice, cudaStreamPerThread));
-    CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    if (!lp124_skip_sync(ctx->device)) {   // local patch 0124
+        CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    }
 }
 
 static void ggml_backend_cuda_buffer_get_tensor(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, void * data, size_t offset, size_t size) {
@@ -1117,7 +1145,9 @@ static void ggml_backend_cuda_buffer_get_tensor(ggml_backend_buffer_t buffer, co
 
     ggml_cuda_set_device(ctx->device);
     CUDA_CHECK(cudaMemcpyAsync(data, (const char *) tensor->data + offset, size, cudaMemcpyDeviceToHost, cudaStreamPerThread));
-    CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    if (!lp124_skip_sync(ctx->device)) {   // local patch 0124
+        CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    }
 }
 
 static void ggml_backend_cuda_buffer_set_tensor_2d(ggml_backend_buffer_t buffer, struct ggml_tensor * tensor, const void * data,
@@ -1128,7 +1158,9 @@ static void ggml_backend_cuda_buffer_set_tensor_2d(ggml_backend_buffer_t buffer,
     ggml_cuda_set_device(ctx->device);
     CUDA_CHECK(cudaMemcpy2DAsync(
         (char *) tensor->data + offset, stride_tensor, data, stride_data, size, n_copies, cudaMemcpyHostToDevice, cudaStreamPerThread));
-    CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    if (!lp124_skip_sync(ctx->device)) {   // local patch 0124
+        CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    }
 }
 
 static void ggml_backend_cuda_buffer_get_tensor_2d(ggml_backend_buffer_t buffer, const struct ggml_tensor * tensor, void * data,
@@ -1138,7 +1170,9 @@ static void ggml_backend_cuda_buffer_get_tensor_2d(ggml_backend_buffer_t buffer,
     ggml_cuda_set_device(ctx->device);
     CUDA_CHECK(cudaMemcpy2DAsync(
         data, stride_data, (const char *) tensor->data + offset, stride_tensor, size, n_copies, cudaMemcpyDeviceToHost, cudaStreamPerThread));
-    CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    if (!lp124_skip_sync(ctx->device)) {   // local patch 0124
+        CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
+    }
 }
 
 static void ggml_backend_cuda_buffer_set_tensor_n(ggml_backend_buffer_t buffer, struct ggml_tensor * const * tensors, const void * const * data, const size_t * offsets, const size_t * sizes, size_t n_tensors) {
@@ -5925,6 +5959,12 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_unregister_host_buffer") == 0) {
         return (void *)ggml_backend_cuda_unregister_host_buffer;
+    }
+    if (strcmp(name, "ggml_backend_cuda_defer_sync_begin") == 0) {   // local patch 0124
+        return (void *)ggml_backend_cuda_defer_sync_begin;
+    }
+    if (strcmp(name, "ggml_backend_cuda_defer_sync_end") == 0) {
+        return (void *)ggml_backend_cuda_defer_sync_end;
     }
     if (strcmp(name, "ggml_backend_get_features") == 0) {
         return (void *)ggml_backend_cuda_get_features;
