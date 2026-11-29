@@ -1967,6 +1967,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int32_t n_batch_tgt = 0;
     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
 
+    // local patch 0138: context-dependent MTP draft length. A longer draft (spec-draft-n-max) pays at short context,
+    // but the bigger verify batch costs more than the extra accepted tokens once attention dominates (Qwen3.8 on
+    // 2x P5000: n-max 3 vs 2 = +3 % decode at 4k-14k, +1 % at 30k, -4 % at 61k). LLAMA_DRAFT_NMAX_LONG=N caps MTP
+    // drafts to N tokens once the slot position reaches LLAMA_DRAFT_NMAX_LONG_CTX (default 32768). Buffers keep the
+    // configured n-max size; models whose n-max is <= N are unaffected. Unset = upstream behaviour.
+    int32_t n_max_long     = 0;
+    int32_t n_max_long_ctx = 32768;
+    std::vector<int32_t> n_max_seq; // [n_seq] draft length of the current draft() call
+
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
         , params(params.draft)
@@ -1979,6 +1988,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         GGML_ASSERT(n_embd == llama_model_n_embd_out(llama_get_model(ctx_tgt)) &&
                 "MTP input row width must match the target h_nextn width");
         n_mtp_layers = std::max(1, (int) llama_model_n_layer_nextn(llama_get_model(ctx_dft)));
+
+        if (const char * e = std::getenv("LLAMA_DRAFT_NMAX_LONG")) {
+            n_max_long = std::max(0, atoi(e));
+        }
+        if (const char * e = std::getenv("LLAMA_DRAFT_NMAX_LONG_CTX")) {
+            n_max_long_ctx = std::max(0, atoi(e));
+        }
 
         SPC_TRC("%s", "adding speculative implementation 'draft-mtp'\n");
         SPC_TRC("- n_max=%d, n_min=%d, p_min=%.2f, n_embd=%d, backend_sampling=%d\n", this->params.n_max, this->params.n_min, this->params.p_min, n_embd, (int) this->params.backend_sampling);
@@ -2032,6 +2048,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
         }
         this->n_max = this->params.n_max;
+
+        n_max_seq.assign(n_seq, this->params.n_max);
+        if (n_max_long > 0 && n_max_long < this->params.n_max) {
+            LOG_INF("%s: draft-mtp n_max %d, capped to %d from position %d (local patch 0138)\n",
+                    __func__, this->params.n_max, n_max_long, n_max_long_ctx);
+        }
 
         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
 
@@ -2262,6 +2284,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
             n_drafting++;
             drafting[seq_id] = true;
+            n_max_seq[seq_id] = (n_max_long > 0 && dp.pos0 >= n_max_long_ctx) ? std::min(params.n_max, n_max_long)
+                                                                               : params.n_max;
             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
             if (!params.probabilistic) {
                 dp.result_q = nullptr;
@@ -2357,7 +2381,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     dp.result_q->emplace_back(cur_p->data, cur_p->data + cur_p->size);
                 }
 
-                if (params.n_max <= (int) result.size()) {
+                if (n_max_seq[seq_id] <= (int) result.size()) {
                     drafting[seq_id] = false;
                     n_drafting--;
                     continue;
