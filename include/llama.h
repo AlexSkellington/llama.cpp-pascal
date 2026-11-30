@@ -1163,6 +1163,85 @@ extern "C" {
     LLAMA_API int32_t llama_get_logits_topk_ith(struct llama_context * ctx, int32_t i, int32_t k,
                                                 const int32_t ** ids, const float ** logits);
 
+    // local patch 0140: target sampling on the devices (tensor split). The devices run the sampler chain (logit bias, top-k,
+    // penalties, top-p, min-p, temperature, dist / greedy) on the per-device top-k lists of the last decode and prove per row
+    // that the result equals the full-vocabulary host result; a row that cannot be proven reports why and the host samples it.
+    // Kill switch: LLAMA_LP140=0. Proof mode (host reference on every row): LLAMA_LP140_CHECK=1.
+    enum llama_devs_reason {
+        LLAMA_DEVS_OK               = 0,
+        LLAMA_DEVS_OFF              = 1,
+        LLAMA_DEVS_UNAVAILABLE      = 2,  // no device lists for this decode (no tensor split, outputs in several ubatches, ...)
+        LLAMA_DEVS_MATERIALIZED     = 3,  // the host fetched (and may have edited) the full logits of this decode
+        LLAMA_DEVS_ROWS             = 4,
+        LLAMA_DEVS_LAUNCH           = 5,
+        LLAMA_DEVS_BAD_IDX          = 6,
+        LLAMA_DEVS_NO_PARTS         = 7,  // the wide lists / gathered tokens need the logits, a later ubatch overwrote them
+        LLAMA_DEVS_OPEN_GRAMMAR     = 8,  // grammar resample on a chain without a top-k (normalization unknown)
+        LLAMA_DEVS_TOPK_FRONTIER    = 10, // the k-th kept token is not above every token outside the lists (ties, grammar)
+        LLAMA_DEVS_OPEN_TOPP        = 11, // top-p over the whole vocabulary (no top-k before it)
+        LLAMA_DEVS_OPEN_DIST        = 12,
+        LLAMA_DEVS_MINP_FRONTIER    = 13,
+        LLAMA_DEVS_TEMP0_FRONTIER   = 14,
+        LLAMA_DEVS_GREEDY_FRONTIER  = 15,
+        LLAMA_DEVS_OPEN_END         = 16,
+        LLAMA_DEVS_TOO_MANY         = 17,
+        LLAMA_DEVS_NAN              = 18,
+        LLAMA_DEVS_BAD_OP           = 19,
+        LLAMA_DEVS_NOT_CHAIN        = 30,
+        LLAMA_DEVS_UNSUPPORTED      = 31, // a sampler the devices do not run (dry, xtc, typical, mirostat, ...)
+        LLAMA_DEVS_BIAS_RAISE       = 32,
+        LLAMA_DEVS_BIAS_DUP         = 33,
+        LLAMA_DEVS_PEN_RAISE        = 34,
+        LLAMA_DEVS_DYNATEMP         = 35,
+        LLAMA_DEVS_TOPK_LARGE       = 36,
+        LLAMA_DEVS_PEN_WINDOW       = 37,
+        LLAMA_DEVS_GRAMMAR_FIRST    = 40, // set by common/sampling.cpp
+        LLAMA_DEVS_RBUDGET_FORCING  = 41,
+        LLAMA_DEVS_GRAMMAR_FALLBACK = 42,
+    };
+
+#define LLAMA_DEVS_MAXC 1024
+
+    typedef struct llama_devs_row {
+        int32_t status;    // LLAMA_DEVS_OK, else the reason the host samples this row
+        int32_t n;         // entries left by the chain: data[0..n), in the host chain's order
+        int32_t selected;  // index into data
+        int32_t sorted;
+        int32_t draws;     // draws of the chain's dist sampler this row consumed
+        llama_token_data data[LLAMA_DEVS_MAXC];
+    } llama_devs_row;
+
+    // sample the rows idxs[0..n_rows) of the last decode in one launch; row r assumes prefix[0..r) was accepted (speculative
+    // verify) and takes the r-th next draw. Results are kept and handed out by llama_devs_sample_ith when still valid.
+    LLAMA_API void    llama_devs_prepare(struct llama_context * ctx, struct llama_sampler * chain, const int32_t * idxs,
+                                         int32_t n_rows, const llama_token * prefix);
+    // sample output idx now (a prepared row if the chain is exactly where it assumed). LLAMA_DEVS_OK = out is the chain's
+    // result and its draw is consumed; any other value = nothing changed, sample on the host. disallowed: ids the grammar
+    // rejects (from llama_devs_candidates_ith)
+    LLAMA_API int32_t llama_devs_sample_ith(struct llama_context * ctx, struct llama_sampler * chain, int32_t idx,
+                                            const llama_token * disallowed, int32_t n_disallowed, llama_devs_row * out);
+    // the device candidate list of output idx (logit-descending) for the grammar, -1 if unavailable
+    LLAMA_API int32_t llama_devs_candidates_ith(struct llama_context * ctx, int32_t idx, const llama_token ** ids, const float ** logits);
+    LLAMA_API const char * llama_devs_reason_str(int32_t reason);
+    // vLLM-dialect bans of output idx (min_tokens, bad_words; set before sampling it): -inf on the devices and on the host row
+    LLAMA_API void    llama_devs_set_bans(struct llama_context * ctx, int32_t idx, const llama_token * ids, int32_t n);
+    // pre-sampling probabilities of output idx from the devices: the top n_top tokens (logit-descending) and token tok
+    // (appended if not among them), normalized over the whole vocabulary; returns the count written to out, -1 = unavailable
+    LLAMA_API int32_t llama_devs_token_probs_ith(struct llama_context * ctx, int32_t idx, int32_t n_top, llama_token tok,
+                                                 llama_token_data * out);
+    // local patch 0143: the rejection sampler of a speculative verify on the devices. Like llama_devs_prepare (prefix = draft)
+    // plus, per draft row, the accept test and the residual draw; q ids/probs padded to qk per row (id -1), u = the next
+    // n_draft + 1 draws of the caller's accept stream (uniform floats).
+    LLAMA_API void    llama_devs_prepare_verify(struct llama_context * ctx, struct llama_sampler * chain, const int32_t * idxs,
+                                                int32_t n_rows, const llama_token * draft, int32_t n_draft, const llama_token * qid,
+                                                const float * qp, int32_t qk, const float * u);
+    // the devices' decision for output idx, right after llama_devs_sample_ith served it from the prepared rows: 1 = accept the
+    // draft token, 0 = reject (resid = the token to emit), 2 = bonus row; draws_before/after = accept-stream draws consumed
+    // before / through this row. Returns 0 when there is no valid decision (the caller decides on the host).
+    LLAMA_API int32_t llama_devs_verify_row(struct llama_context * ctx, int32_t idx, int32_t * decision, int32_t * draws_before,
+                                            int32_t * draws_after, llama_token * resid);
+    LLAMA_API bool    llama_devs_grammar_idle(const struct llama_sampler * smpl);
+
     // local patch 0137: MTP draft chain. llama_mtp_chain_init puts the draft-vocabulary token embeddings of the model on
     // the devices (false when the model has no reduced draft head); afterwards every 1-token draft step of this context
     // feeds llama_mtp_chain_token(ctx, id) (a table row) instead of the token id.

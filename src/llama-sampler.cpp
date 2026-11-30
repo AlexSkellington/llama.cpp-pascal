@@ -1,4 +1,5 @@
 #include "llama-sampler.h"
+#include "llama-lp140.h" // local patch 0140
 
 #include "llama-impl.h"
 #include "llama-vocab.h"
@@ -4382,4 +4383,240 @@ void llama_perf_sampler_reset(struct llama_sampler * chain) {
 
     ctx->t_sample_us = 0;
     ctx->n_sample    = 0;
+}
+
+//
+// local patch 0140: the chain as device operations (see llama-lp140.h, ggml-cuda/lp140.cu)
+//
+
+bool lp140_make_plan(llama_sampler * chain, lp140_plan & pl) {
+    pl = lp140_plan();
+    if (chain == nullptr || chain->iface != &llama_sampler_chain_i) {
+        pl.why = LLAMA_DEVS_NOT_CHAIN;
+        return false;
+    }
+    const auto * cc = (const llama_sampler_chain *) chain->ctx;
+    bool closed = false;   // a truncation before: everything after works on a set inside the device candidates
+    bool temp   = false;   // a temperature before the first truncation (the row statistics are at temperature 1)
+    for (const auto & info : cc->samplers) {
+        llama_sampler * s = info.ptr;
+        const llama_sampler_i * it = s->iface;
+        if (it == &llama_sampler_empty_i) {
+            continue;
+        }
+        if (it == &llama_sampler_logit_bias_i) {
+            const auto * c = (const llama_sampler_logit_bias *) s->ctx;
+            std::vector<std::pair<llama_token, float>> b;
+            for (const auto & lb : c->logit_bias) {
+                if (std::isnan(lb.bias)) {
+                    pl.why = LLAMA_DEVS_UNSUPPORTED;
+                    return false;
+                }
+                if (lb.bias == 0.0f) {
+                    continue;
+                }
+                pl.raise = pl.raise || (lb.bias > 0.0f && !closed);   // a raised token is gathered (it may be outside the lists)
+                b.emplace_back(lb.token, lb.bias);
+            }
+            std::sort(b.begin(), b.end());
+            for (size_t i = 1; i < b.size(); ++i) {
+                if (b[i].first == b[i - 1].first && !(b[i].second == -INFINITY && b[i - 1].second == -INFINITY)) {
+                    pl.why = LLAMA_DEVS_BIAS_DUP;   // the host applies duplicates differently depending on the layout
+                    return false;
+                }
+            }
+            b.erase(std::unique(b.begin(), b.end(), [](const auto & x, const auto & y) { return x.first == y.first; }), b.end());
+            if (!pl.bias_ids.empty()) {
+                pl.why = LLAMA_DEVS_BIAS_DUP;      // two logit-bias samplers
+                return false;
+            }
+            for (const auto & x : b) {
+                pl.bias_ids.push_back(x.first);
+                pl.bias_vals.push_back(x.second);
+            }
+            if (!b.empty()) {
+                pl.ops.push_back({ LP140_OP_BIAS, 0, 0, 0.0f, 0.0f, 0.0f });
+            }
+        } else if (it == &llama_sampler_top_k_i) {
+            const auto * c = (const llama_sampler_top_k *) s->ctx;
+            if (c->k > 1024) {
+                pl.why = LLAMA_DEVS_TOPK_LARGE;
+                return false;
+            }
+            pl.wide = pl.wide || (c->k > 64 && !closed);   // more than the 64 + 64 lists can prove: the wide lists
+            pl.ops.push_back({ LP140_OP_TOPK, c->k, 0, 0.0f, 0.0f, 0.0f });
+            closed = closed || c->k > 0;
+        } else if (it == &llama_sampler_penalties_i) {
+            const auto * c = (const llama_sampler_penalties *) s->ctx;
+            if (c->is_disabled()) {
+                continue;
+            }
+            if (pl.pen != nullptr) {
+                pl.why = LLAMA_DEVS_UNSUPPORTED;   // two penalties samplers
+                return false;
+            }
+            const bool raise = c->penalty_repeat < 1.0f || c->penalty_freq < 0.0f || c->penalty_present < 0.0f;
+            pl.pen_before_close = !closed;
+            pl.pen_raise = raise && !closed;
+            pl.raise = pl.raise || pl.pen_raise;
+            pl.pen = s;
+            pl.ops.push_back({ LP140_OP_PEN, 0, 0, c->penalty_repeat, c->penalty_freq, c->penalty_present });
+        } else if (it == &llama_sampler_top_p_i) {
+            const auto * c = (const llama_sampler_top_p *) s->ctx;
+            if (!closed) {
+                if (temp) {
+                    pl.why = LLAMA_DEVS_OPEN_TOPP;   // whole-vocabulary normalization after a temperature: host
+                    return false;
+                }
+                pl.open = true;
+            }
+            closed = true;
+            pl.ops.push_back({ LP140_OP_TOPP, (int32_t) c->min_keep, 0, c->p, 0.0f, 0.0f });
+        } else if (it == &llama_sampler_min_p_i) {
+            const auto * c = (const llama_sampler_min_p *) s->ctx;
+            pl.open = pl.open || !closed;
+            closed = true;
+            pl.ops.push_back({ LP140_OP_MINP, (int32_t) c->min_keep, 0, c->p, logf(c->p), 0.0f });
+        } else if (it == &llama_sampler_temp_i || it == &llama_sampler_temp_ext_i) {
+            float t;
+            if (it == &llama_sampler_temp_i) {
+                t = ((const llama_sampler_temp *) s->ctx)->temp;
+            } else {
+                const auto * c = (const llama_sampler_temp_ext *) s->ctx;
+                if (c->delta > 0) {
+                    pl.why = LLAMA_DEVS_DYNATEMP;
+                    return false;
+                }
+                t = c->temp;
+            }
+            temp = temp || !closed;
+            closed = closed || t <= 0.0f;   // temperature 0 keeps one token
+            pl.ops.push_back({ LP140_OP_TEMP, 0, 0, t, 0.0f, 0.0f });
+        } else if (it == &llama_sampler_dist_i) {
+            if (!closed) {
+                pl.why = LLAMA_DEVS_OPEN_DIST;    // a draw over the whole vocabulary: host
+                return false;
+            }
+            pl.dist = s;
+            pl.ops.push_back({ LP140_OP_DIST, 0, 0, 0.0f, 0.0f, 0.0f });
+        } else if (it == &llama_sampler_greedy_i) {
+            pl.ops.push_back({ LP140_OP_GREEDY, 0, 0, 0.0f, 0.0f, 0.0f });
+        } else {
+            pl.why = LLAMA_DEVS_UNSUPPORTED;   // dry, xtc, typical, top-n-sigma, mirostat, adaptive-p, infill, grammar, ...
+            return false;
+        }
+    }
+    if (pl.ops.empty() || (pl.ops.back().type != LP140_OP_DIST && pl.ops.back().type != LP140_OP_GREEDY)) {
+        pl.why = LLAMA_DEVS_UNSUPPORTED;
+        return false;
+    }
+    for (size_t i = 0; i + 1 < pl.ops.size(); ++i) {
+        if (pl.ops[i].type == LP140_OP_DIST || pl.ops[i].type == LP140_OP_GREEDY) {
+            pl.why = LLAMA_DEVS_UNSUPPORTED;   // a selecting sampler in the middle of the chain
+            return false;
+        }
+    }
+    return true;
+}
+
+bool lp140_pen_counts(const llama_sampler * pen, const llama_token * prefix, int32_t n_prefix,
+                      std::vector<int32_t> & ids, std::vector<int32_t> & counts) {
+    ids.clear(); counts.clear();
+    if (pen == nullptr) {
+        return true;
+    }
+    const auto * c = (const llama_sampler_penalties *) pen->ctx;
+    if (c->token_count.size() + (size_t) n_prefix > 16384) {
+        return false;
+    }
+    std::unordered_map<llama_token, int> cnt = c->token_count;
+    if (n_prefix > 0) {
+        // replay llama_sampler_penalties_accept on a copy of the window
+        std::vector<llama_token> win;
+        const size_t ws = c->prev.size();
+        win.reserve(ws + n_prefix);
+        for (size_t i = 0; i < ws; ++i) {
+            win.push_back(c->prev.rat(ws - 1 - i));   // oldest first
+        }
+        size_t first = 0;
+        for (int32_t p = 0; p < n_prefix; ++p) {
+            const llama_token t = prefix[p];
+            cnt[t]++;
+            if (win.size() - first >= (size_t) c->penalty_last_n) {
+                const llama_token old = win[first++];
+                if (--cnt[old] == 0) {
+                    cnt.erase(old);
+                }
+            }
+            win.push_back(t);
+        }
+    }
+    std::vector<std::pair<int32_t, int32_t>> v(cnt.begin(), cnt.end());
+    std::sort(v.begin(), v.end());
+    for (const auto & x : v) {
+        if (x.second > 0) {
+            ids.push_back(x.first);
+            counts.push_back(x.second);
+        }
+    }
+    return true;
+}
+
+void lp140_dist_peek(llama_sampler * dist, int32_t draw0, int32_t n, double * u) {
+    auto * c = (llama_sampler_dist *) dist->ctx;
+    std::mt19937 rng = c->rng;
+    std::uniform_real_distribution<double> d(0.0f, 1.0f);   // the same distribution as llama_sampler_dist_apply
+    for (int32_t i = 0; i < draw0; ++i) {
+        (void) d(rng);
+    }
+    for (int32_t i = 0; i < n; ++i) {
+        u[i] = d(rng);
+    }
+}
+
+void lp140_dist_commit(llama_sampler * dist, int32_t n) {
+    if (dist == nullptr) {
+        return;
+    }
+    auto * c = (llama_sampler_dist *) dist->ctx;
+    std::uniform_real_distribution<double> d(0.0f, 1.0f);
+    for (int32_t i = 0; i < n; ++i) {
+        (void) d(c->rng);
+    }
+}
+
+std::mt19937 lp140_dist_rng(llama_sampler * dist) {
+    return ((llama_sampler_dist *) dist->ctx)->rng;
+}
+
+bool lp140_dist_at(llama_sampler * dist, const std::mt19937 & base, int32_t n_draws) {
+    std::mt19937 rng = base;
+    std::uniform_real_distribution<double> d(0.0f, 1.0f);
+    for (int32_t i = 0; i < n_draws; ++i) {
+        (void) d(rng);
+    }
+    return rng == ((llama_sampler_dist *) dist->ctx)->rng;
+}
+
+bool lp140_pen_matches(const llama_sampler * pen, const std::vector<int32_t> & ids, const std::vector<int32_t> & counts) {
+    const auto * c = (const llama_sampler_penalties *) pen->ctx;
+    if (c->token_count.size() != ids.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const auto it = c->token_count.find(ids[i]);
+        if (it == c->token_count.end() || it->second != counts[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// local patch 0143: a lazy grammar still waiting for its trigger passes every token (its apply is a no-op)
+bool llama_devs_grammar_idle(const struct llama_sampler * smpl) {
+    if (smpl == nullptr || smpl->iface != &llama_sampler_grammar_i) {
+        return false;
+    }
+    const auto * c = (const llama_sampler_grammar *) smpl->ctx;
+    return c->grammar != nullptr && c->grammar->lazy && c->grammar->awaiting_trigger;
 }

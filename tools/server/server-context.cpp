@@ -2434,7 +2434,14 @@ private:
                 });
             }
         } else {
-            std::vector<llama_token_data> cur = get_token_probabilities(ctx_tgt, idx, n_probs_request);
+            // local patch 0140: the device lists + row statistics when they prove the top n (no host row)
+            std::vector<llama_token_data> cur(n_probs_request + 1);
+            const int32_t n_devs = llama_devs_token_probs_ith(ctx_tgt, idx, (int32_t) n_probs_request, result.tok, cur.data());
+            if (n_devs > 0) {
+                cur.resize(n_devs);
+            } else {
+                cur = get_token_probabilities(ctx_tgt, idx, n_probs_request);
+            }
             const size_t max_probs = cur.size();
             const size_t n_probs = std::min(max_probs, n_probs_request);
 
@@ -5658,13 +5665,10 @@ private:
             if (!v.logits_active()) {
                 return;
             }
-            float * logits = llama_get_logits_ith(slot.ctx_tgt, idx);
-            if (logits == nullptr) {
-                return;
-            }
+            std::vector<llama_token> ban; // local patch 0140: bans on the devices (and on the host row when the host samples)
             if ((int64_t) slot.stats.n_gen + (int64_t) n_prefix < v.min_tokens) {
-                for (llama_token t : v.eog_ids)        { logits[t] = -INFINITY; }
-                for (llama_token t : v.stop_token_ids) { logits[t] = -INFINITY; }
+                ban.insert(ban.end(), v.eog_ids.begin(), v.eog_ids.end());
+                ban.insert(ban.end(), v.stop_token_ids.begin(), v.stop_token_ids.end());
             }
             for (const auto & w : v.bad_words) {
                 const size_t L = w.size();
@@ -5682,8 +5686,11 @@ private:
                     match = h == w[i];
                 }
                 if (match) {
-                    logits[w[L - 1]] = -INFINITY;
+                    ban.push_back(w[L - 1]);
                 }
+            }
+            if (!ban.empty()) {
+                llama_devs_set_bans(slot.ctx_tgt, idx, ban.data(), (int32_t) ban.size());
             }
         };
 
