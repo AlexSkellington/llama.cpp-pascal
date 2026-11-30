@@ -14,7 +14,9 @@
 
 #include <array>
 #include <map>
+#include <random> // local patch 0140
 #include <vector>
+#include <unordered_map> // local patch 0140
 
 struct llama_model;
 class llama_batch_allocr;
@@ -358,6 +360,7 @@ private:
     // local patch 0066: GPU top-K candidates + lazy full-logits fetch (tensor split)
     struct lp66_state {
         bool pending = false;                     // full rows of the last decode not copied yet
+        bool lazy = false;                        // local patch 0140: ids/vals/dev_min not merged on the host yet (lp66_fetch)
         ggml_backend_t be = nullptr;              // meta backend that holds t
         ggml_tensor * t = nullptr;                // logits tensor of the last decode
         int64_t n_out = 0;
@@ -372,8 +375,78 @@ private:
     bool lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_out);
     void lp66_materialize();
     void lp66_flush(); // local patch 0141
+
+    // local patch 0140: target sampling on the devices (tensor split)
+    struct lp140_state {
+        bool     valid = false;          // the device lists of the last decode are resident
+        bool     materialized = false;   // the host fetched the full logits of the last decode
+        uint64_t epoch = 0;
+        bool     building = false;       // lists of a multi-ubatch decode partly written
+        ggml_backend_t b0 = nullptr;     // device 0 (runs the sampling kernel)
+        int k0 = 0, k1 = 0, off0 = 0, off1 = 0;
+        bool trunc0 = false, trunc1 = false;
+        int64_t n_out = 0, cap_rows = 0;
+        std::vector<int64_t> phys;       // logical output row -> row in the lists (output_reorder swaps it)
+        ggml_context * lctx[2] = {}; ggml_backend_buffer_t lbuf[2] = {};
+        ggml_tensor * lv[2] = {}; ggml_tensor * li[2] = {};      // device j's lists [k_j per row]
+        ggml_tensor * rv = nullptr; ggml_tensor * ri = nullptr;  // copy of device 1's lists on device 0
+        ggml_gallocr_t galloc[2] = {};
+        std::vector<ggml_context *> pending;                     // mini-graph contexts of the last decode
+        std::vector<llama_token> cand_ids; std::vector<float> cand_vals;
+        ggml_context * ioctx = nullptr; ggml_backend_buffer_t iobuf = nullptr;
+        ggml_tensor * ti = nullptr; ggml_tensor * toi = nullptr; ggml_tensor * tmap = nullptr;   // packed inputs, outputs, draft id map
+        bool reduced = false, map_set = false;   // reduced draft head (local patch 0135) lists
+        size_t cap_i = 0, cap_oi = 0;
+        std::vector<int32_t> hi; std::vector<float> hf; std::vector<double> hd; std::vector<int32_t> hoi;
+        ggml_tensor * rsb[2] = {}; ggml_tensor * rrs = nullptr;  // row statistics (max, sum exp) per device, device 1's on 0
+        ggml_backend_t pb[2] = {}; const void * pdata[2] = {}; ggml_backend_buffer_t pbuf[2] = {}; int64_t pnv[2] = {};
+        bool parts_valid = false;                                // the logits of the decode are still on the devices
+        uint64_t big_epoch = 0; int64_t cap_big = 0; int kb0 = 0, kb1 = 0;                // wide lists (open chains)
+        uint64_t stats_epoch = 0;                                // row statistics computed for this decode
+        ggml_context * bctx[2] = {}; ggml_backend_buffer_t bbuf[2] = {};
+        ggml_tensor * lvb[2] = {}; ggml_tensor * lib[2] = {}; ggml_tensor * rvb = nullptr; ggml_tensor * rib = nullptr;
+        int64_t cap_x = 0;                                       // gathered extra tokens
+        ggml_context * xctx[2] = {}; ggml_backend_buffer_t xbuf[2] = {};
+        ggml_tensor * xr[2] = {}; ggml_tensor * xi[2] = {}; ggml_tensor * xo[2] = {}; ggml_tensor * rxo = nullptr;
+        std::unordered_map<int64_t, std::vector<llama_token>> bans;   // logical row -> banned ids (local patch 0053 controls)
+        // local patch 0143: verify request of the next lp140_run (rejection sampler inputs) and where its results go
+        const int32_t * v_draft = nullptr; int32_t v_n = 0, v_qk = 0; const int32_t * v_qid = nullptr;
+        const float * v_qp = nullptr; const float * v_u = nullptr; std::vector<int32_t> * v_res = nullptr;
+    } lp140;
+    struct lp140_cache {   // rows of one verify, prepared in one launch
+        llama_sampler * chain = nullptr;
+        uint64_t epoch = 0;
+        bool has_dist = false;
+        std::mt19937 rng0;
+        std::vector<int32_t> idxs;
+        std::vector<llama_devs_row> rows;
+        std::vector<std::vector<int32_t>> pen_ids, pen_cnt;
+        std::vector<int32_t> ver;          // local patch 0143: per row decision, draws before, draws after, residual token
+        int32_t last_served = -1;          // the prepared row lp140_sample_ith handed out last
+    } lp140c;
+    bool lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_out, int64_t row_off, int64_t n_total);
+    bool lp140_topk_into(int j, ggml_backend_t b, const void * pdata, ggml_backend_buffer_t pbuf, int64_t nv, int64_t n_out,
+                         int k, ggml_tensor * lv, ggml_tensor * li, int64_t row_off);
+    void lp140_copy10(ggml_backend_t b1, ggml_backend_t b0, ggml_tensor * t1, ggml_tensor * t0, int64_t e0, int64_t n);
+    bool lp140_big();
+    bool lp140_stats();
+    void lp140_apply_bans_host(int64_t lr);
+    void lp140_fetch_rows(int64_t r0, int64_t n, std::vector<float> & v0, std::vector<int32_t> & i0,
+                          std::vector<float> & v1, std::vector<int32_t> & i1);
+    void lp66_fetch();
+    int32_t lp140_run(llama_sampler * chain, const int32_t * idxs, int32_t n_rows, const llama_token * prefix, int32_t draw0,
+                      const llama_token * dis, int32_t n_dis, llama_devs_row * out,
+                      std::vector<std::vector<int32_t>> * pen_ids, std::vector<std::vector<int32_t>> * pen_cnt);
 public:
     int32_t lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids, const float ** vals);
+    void    lp140_prepare(llama_sampler * chain, const int32_t * idxs, int32_t n_rows, const llama_token * prefix);
+    int32_t lp140_sample_ith(llama_sampler * chain, int32_t idx, const llama_token * dis, int32_t n_dis, llama_devs_row * out);
+    int32_t lp140_candidates(int32_t i, const llama_token ** ids, const float ** vals);
+    void    lp140_set_bans(int32_t idx, const llama_token * ids, int32_t n);
+    void    lp140_prepare_verify(llama_sampler * chain, const int32_t * idxs, int32_t n_rows, const llama_token * draft,
+                                 int32_t n_draft, const llama_token * qid, const float * qp, int32_t qk, const float * u);
+    int32_t lp140_verify_row(int32_t idx, int32_t * decision, int32_t * draws_before, int32_t * draws_after, llama_token * resid);
+    int32_t lp140_token_probs(int32_t idx, int32_t n_top, llama_token tok, llama_token_data * out);
     bool        lp137_init();                 // local patch 0137
     llama_token lp137_token(llama_token id);
     llama_token lp137_row_token(int32_t row);
