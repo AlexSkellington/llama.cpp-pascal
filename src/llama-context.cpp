@@ -826,7 +826,7 @@ static int lp85_slots() {   // local patch 0085: 0 = off
             return 0;
         }
         const char * sl = getenv("LLAMA_LP0085_SLOTS");
-        const int v = sl ? atoi(sl) : 4;
+        const int v = sl ? atoi(sl) : 8; // local patch 0137: 4 -> 8 (chained draft steps use two more shapes)
         return v < 0 ? 0 : (v > 8 ? 8 : v);
     }();
     return n;
@@ -2158,9 +2158,11 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
     // local patch 0085: MTP draft shapes get their own scheduler slots
     lp85_slot * slot = nullptr;
+    static const int lp137_keymod = [] { const char * e = getenv("LLAMA_LP137_KEYMOD"); const int v = e ? atoi(e) : 2; return v < 1 ? 1 : v; }();
+    const int lp137_key = cparams.lp137_step > 0 ? 1 + (cparams.lp137_step - 1) % lp137_keymod : 0; // local patch 0137
     if (lp85_slots() > 0 && gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) {
         for (auto & s : lp85_pool) {
-            if (s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs) {
+            if (s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key) {
                 slot = &s;
                 break;
             }
@@ -2186,6 +2188,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             }
             slot->n_tokens  = ubatch.n_tokens;
             slot->n_outputs = (uint32_t) n_outputs;
+            slot->lp137     = lp137_key;
         }
         slot->last_used = ++lp85_tick;
     }
@@ -2795,8 +2798,16 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             t_embd = res->get_embd_pooled();
         }
 
+        // local patch 0137 stage B: a chained draft step samples on the devices and feeds the next step there
+        const bool lp137_now = cparams.lp137_step > 0 && t_logits && n_outputs == 1 && ubatch.n_tokens == 1;
+        if (lp137_now) {
+            if (!lp137_sample(t_logits, t_h_nextn)) {
+                lp137b.failed = true;
+            }
+        }
+
         // extract logits
-        if (logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
+        if (!lp137_now && logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched_cur(), t_logits);
             GGML_ASSERT(backend_res != nullptr);
             GGML_ASSERT(logits.data != nullptr);
@@ -2888,7 +2899,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             const int64_t offset = masked ? n_outputs_prev  : n_tokens_prev;
 
             // the device buffer replaces the host extraction, see build_h_nextn_dev()
-            if (embd_nextn.data && t_h_nextn && n_rows > 0 && cparams.pooling_type == LLAMA_POOLING_TYPE_NONE && !write_h_nextn) {
+            if (!lp137_now && embd_nextn.data && t_h_nextn && n_rows > 0 && cparams.pooling_type == LLAMA_POOLING_TYPE_NONE && !write_h_nextn) {
                 ggml_backend_t backend_h = ggml_backend_sched_get_tensor_backend(sched_cur(), t_h_nextn);
                 GGML_ASSERT(backend_h != nullptr);
 
@@ -5234,6 +5245,224 @@ float * llama_get_logits(llama_context * ctx) {
     ctx->synchronize();
 
     return ctx->get_logits();
+}
+
+// ---- local patch 0137 ----------------------------------------------------------------------------------------------
+bool llama_context::lp137_init() {
+    if (model.mtp_draft_ids.empty() || model.tok_embd == nullptr || model.tok_embd->buffer == nullptr ||
+            !ggml_backend_buffer_is_host(model.tok_embd->buffer) || model.tok_embd->data == nullptr) {
+        return false;
+    }
+    if (model.lp137_embd == nullptr) {
+        const ggml_tensor * te  = model.tok_embd;
+        const uint32_t      il  = model.hparams.n_layer();
+        if (il >= model.layers.size() || model.layers[il].nextn.eh_proj == nullptr || model.layers[il].nextn.eh_proj->buffer == nullptr) {
+            return false;
+        }
+        ggml_backend_buffer_type_t buft = ggml_backend_buffer_get_type(model.layers[il].nextn.eh_proj->buffer);
+        const int64_t K = (int64_t) model.mtp_draft_ids.size();
+        ggml_init_params ip = { 4*ggml_tensor_overhead(), nullptr, true };
+        model.lp137_ctx  = ggml_init(ip);
+        model.lp137_embd = ggml_new_tensor_2d(model.lp137_ctx, te->type, te->ne[0], K + 1);
+        ggml_set_name(model.lp137_embd, "lp137.draft_embd");
+        model.lp137_tok = ggml_new_tensor_1d(model.lp137_ctx, GGML_TYPE_I32, 1);
+        ggml_set_name(model.lp137_tok, "lp137.draft_tok");
+        model.lp137_h = ggml_new_tensor_2d(model.lp137_ctx, GGML_TYPE_F32, model.hparams.n_embd, 1);
+        ggml_set_name(model.lp137_h, "lp137.draft_h");
+        model.lp137_buf = ggml_backend_alloc_ctx_tensors_from_buft(model.lp137_ctx, buft);
+        if (model.lp137_buf == nullptr) {
+            ggml_free(model.lp137_ctx);
+            model.lp137_ctx = nullptr; model.lp137_embd = nullptr; model.lp137_tok = nullptr; model.lp137_h = nullptr;
+            LLAMA_LOG_WARN("lp137: could not allocate the draft embedding table, chain off\n");
+            return false;
+        }
+        const size_t rb = ggml_row_size(te->type, te->ne[0]);
+        std::vector<uint8_t> tmp(rb*(size_t) (K + 1), 0);
+        for (int64_t r = 0; r < K; r++) {
+            memcpy(tmp.data() + (size_t) r*rb, (const uint8_t *) te->data + (size_t) model.mtp_draft_ids[r]*te->nb[1], rb);
+        }
+        ggml_backend_tensor_set(model.lp137_embd, tmp.data(), 0, tmp.size());
+        model.lp137_rev.assign((size_t) te->ne[1], -1);
+        for (int64_t r = 0; r < K; r++) {
+            model.lp137_rev[model.mtp_draft_ids[r]] = (int32_t) r;
+        }
+        model.lp137_spare_id = -1;
+        LLAMA_LOG_INFO("lp137: draft-vocabulary embeddings on the devices: %lld rows, %.1f MiB per copy\n",
+                (long long) K + 1, tmp.size()/1048576.0);
+    }
+    cparams.lp137 = true;
+    return true;
+}
+
+llama_token llama_context::lp137_token(llama_token id) {
+    if (!cparams.lp137 || model.lp137_embd == nullptr) {
+        return id;
+    }
+    const int32_t r = id >= 0 && id < (llama_token) model.lp137_rev.size() ? model.lp137_rev[id] : -1;
+    if (r >= 0) {
+        return r;
+    }
+    const int64_t K = (int64_t) model.mtp_draft_ids.size();
+    if (model.lp137_spare_id != id) { // a token outside the draft vocabulary: load its row into the spare slot
+        const ggml_tensor * te = model.tok_embd;
+        const size_t rb = ggml_row_size(te->type, te->ne[0]);
+        ggml_backend_tensor_set(model.lp137_embd, (const uint8_t *) te->data + (size_t) id*te->nb[1], (size_t) K*rb, rb);
+        model.lp137_spare_id = id;
+    }
+    return (llama_token) K;
+}
+
+llama_token llama_context::lp137_row_token(int32_t row) {
+    const int64_t K = (int64_t) model.mtp_draft_ids.size();
+    if (row >= 0 && row < K) {
+        return model.mtp_draft_ids[row];
+    }
+    return row == K ? model.lp137_spare_id : -1;
+}
+
+void llama_context::lp137_set_step(int step, float u) {
+    cparams.lp137_step = step;
+    cparams.lp137_u    = u;
+    if (step == 1) {
+        lp137b.failed = false;
+    }
+}
+
+bool llama_context::lp137_feed(llama_token row, const float * h, int32_t n_embd) {
+    if (model.lp137_tok == nullptr || model.lp137_h == nullptr || n_embd != (int32_t) model.lp137_h->ne[0]) {
+        return false;
+    }
+    ggml_backend_tensor_set(model.lp137_tok, &row, 0, sizeof(row));
+    ggml_backend_tensor_set(model.lp137_h, h, 0, (size_t) n_embd*sizeof(float));
+    return true;
+}
+
+#define LP137_MAXSTEP 8
+#define LP137_K       10
+
+bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
+    using fn_t = bool (*)(ggml_backend_t, const float *, const int32_t *, int, int, const float *, const int32_t *, int, int,
+                          int, float, int32_t *, int32_t *, int32_t *, float *);
+    static const fn_t fs = [] {
+        ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
+        return reg ? (fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp137_sample") : (fn_t) nullptr;
+    }();
+    const int step = cparams.lp137_step;
+    ggml_backend_t be = ggml_backend_sched_get_tensor_backend(sched_cur(), t_logits);
+    if (fs == nullptr || t_h == nullptr || be == nullptr || !ggml_backend_is_meta(be) || step < 1 || step > LP137_MAXSTEP ||
+            t_logits->type != GGML_TYPE_F32 || t_logits->ne[1] != 1 || model.lp137_tok == nullptr || model.lp137_h == nullptr) {
+        return false;
+    }
+    const size_t n_dev = ggml_backend_meta_n_backends(be);
+    const ggml_backend_meta_split_state ss = ggml_backend_meta_tensor_split_state(t_logits);
+    const ggml_backend_meta_split_state sh = ggml_backend_meta_tensor_split_state(t_h);
+    if (n_dev != 2 || ss.axis != GGML_BACKEND_SPLIT_AXIS_0 || ss.n_segments != 1 || ss.nr[0] != 1 ||
+            sh.axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED || t_h->ne[1] != 1) {
+        return false;
+    }
+    constexpr int K = LP137_K;
+    if (lp137b.galloc.empty()) {
+        lp137b.galloc.assign(n_dev, nullptr); lp137b.ctx.assign(n_dev, nullptr); lp137b.buf.assign(n_dev, nullptr);
+        lp137b.rv.assign(n_dev, nullptr); lp137b.ri.assign(n_dev, nullptr); lp137b.orow.assign(n_dev, nullptr);
+        lp137b.oids.assign(n_dev, nullptr); lp137b.op.assign(n_dev, nullptr);
+        for (size_t j = 0; j < n_dev; j++) {
+            ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
+            ggml_init_params ip = { 8*ggml_tensor_overhead(), nullptr, true };
+            lp137b.ctx[j]  = ggml_init(ip);
+            lp137b.rv[j]   = ggml_new_tensor_3d(lp137b.ctx[j], GGML_TYPE_F32, 1, K, 1);
+            lp137b.ri[j]   = ggml_new_tensor_2d(lp137b.ctx[j], GGML_TYPE_I32, K, 1);
+            lp137b.orow[j] = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_I32, LP137_MAXSTEP);
+            lp137b.oids[j] = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_I32, LP137_MAXSTEP*K);
+            lp137b.op[j]   = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, LP137_MAXSTEP*K);
+            lp137b.buf[j]  = ggml_backend_alloc_ctx_tensors(lp137b.ctx[j], b);
+            lp137b.galloc[j] = ggml_gallocr_new(ggml_backend_get_default_buffer_type(b));
+            if (lp137b.buf[j] == nullptr) {
+                return false;
+            }
+        }
+    }
+    // 1) local top-K of each device's vocabulary part (no host copy)
+    ggml_tensor * tv[2] = {}; ggml_tensor * ti[2] = {}; int64_t off[2] = {}; int64_t o = 0;
+    for (size_t j = 0; j < n_dev; j++) {
+        ggml_tensor * part = ggml_backend_meta_tensor_part(t_logits, j);
+        const int64_t nv = ss.ne[j];
+        off[j] = o; o += nv;
+        if (part == nullptr || part->ne[0] != nv || part->data == nullptr || part->nb[1] != (size_t) nv*sizeof(float) || nv < K) {
+            return false;
+        }
+        ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
+        ggml_init_params ip = { 8*ggml_tensor_overhead() + ggml_graph_overhead_custom(16, false), nullptr, true };
+        ggml_context * gc = ggml_init(ip);
+        lp137b.pending.push_back(gc);
+        ggml_tensor * a = ggml_new_tensor_2d(gc, GGML_TYPE_F32, nv, 1);
+        a->data = part->data; a->buffer = part->buffer;
+        ti[j] = ggml_top_k(gc, a, K);
+        tv[j] = ggml_get_rows(gc, ggml_reshape_3d(gc, a, 1, nv, 1), ti[j]);
+        ggml_cgraph * gf = ggml_new_graph_custom(gc, 16, false);
+        ggml_build_forward_expand(gf, tv[j]);
+        if (!ggml_gallocr_alloc_graph(lp137b.galloc[j], gf) || ggml_backend_graph_compute_async(b, gf) != GGML_STATUS_SUCCESS) {
+            return false;
+        }
+    }
+    // 2) every device receives the other device's list
+    for (size_t j = 0; j < n_dev; j++) {
+        const size_t q = 1 - j;
+        ggml_backend_tensor_copy_async(ggml_backend_meta_simple_backend(be, q), ggml_backend_meta_simple_backend(be, j), tv[q], lp137b.rv[j]);
+        ggml_backend_tensor_copy_async(ggml_backend_meta_simple_backend(be, q), ggml_backend_meta_simple_backend(be, j), ti[q], lp137b.ri[j]);
+    }
+    // 3) the same draw on both devices -> the next step's token row; 4) the step's hidden state for the next step
+    for (size_t j = 0; j < n_dev; j++) {
+        const size_t q = 1 - j;
+        ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
+        int32_t * tok = (int32_t *) ggml_backend_meta_tensor_part(model.lp137_tok, j)->data;
+        if (!fs(b, (const float *) tv[j]->data, (const int32_t *) ti[j]->data, K, (int) off[j],
+                (const float *) lp137b.rv[j]->data, (const int32_t *) lp137b.ri[j]->data, K, (int) off[q],
+                K, cparams.lp137_u, tok, (int32_t *) lp137b.orow[j]->data + (step - 1),
+                (int32_t *) lp137b.oids[j]->data + (step - 1)*K, (float *) lp137b.op[j]->data + (step - 1)*K)) {
+            return false;
+        }
+        ggml_backend_tensor_copy_async(b, b, ggml_backend_meta_tensor_part(t_h, j), ggml_backend_meta_tensor_part(model.lp137_h, j));
+    }
+    return true;
+}
+
+bool llama_context::lp137_results(int32_t n, int32_t * rows, int32_t * ids, float * p, int32_t k) {
+    synchronize();
+    for (auto * gc : lp137b.pending) {
+        ggml_free(gc);
+    }
+    lp137b.pending.clear();
+    if (lp137b.failed || lp137b.orow.empty() || n < 1 || n > LP137_MAXSTEP || k != LP137_K) {
+        return false;
+    }
+    ggml_backend_tensor_get(lp137b.orow[0], rows, 0, (size_t) n*sizeof(int32_t));
+    ggml_backend_tensor_get(lp137b.oids[0], ids,  0, (size_t) n*k*sizeof(int32_t));
+    ggml_backend_tensor_get(lp137b.op[0],   p,    0, (size_t) n*k*sizeof(float));
+    return true;
+}
+
+void llama_mtp_chain_step(llama_context * ctx, int32_t step, float u) {
+    ctx->lp137_set_step(step, u);
+}
+
+bool llama_mtp_chain_feed(llama_context * ctx, llama_token row, const float * h, int32_t n_embd) {
+    return ctx->lp137_feed(row, h, n_embd);
+}
+
+bool llama_mtp_chain_results(llama_context * ctx, int32_t n, int32_t * rows, int32_t * ids, float * p, int32_t k) {
+    return ctx->lp137_results(n, rows, ids, p, k);
+}
+
+llama_token llama_mtp_chain_row_token(llama_context * ctx, int32_t row) {
+    return ctx->lp137_row_token(row);
+}
+
+bool llama_mtp_chain_init(llama_context * ctx) {
+    return ctx->lp137_init();
+}
+
+llama_token llama_mtp_chain_token(llama_context * ctx, llama_token id) {
+    return ctx->lp137_token(id);
 }
 
 int32_t llama_get_logits_topk_ith(llama_context * ctx, int32_t i, int32_t k, const int32_t ** ids, const float ** logits) {

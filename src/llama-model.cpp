@@ -1558,6 +1558,12 @@ llama_model::~llama_model() {
     for (auto * lora : loras) {
         delete lora;
     }
+    if (lp137_buf) { // local patch 0137
+        ggml_backend_buffer_free(lp137_buf);
+    }
+    if (lp137_ctx) {
+        ggml_free(lp137_ctx);
+    }
 }
 
 void llama_model_base::load_stats(llama_model_loader & ml) {

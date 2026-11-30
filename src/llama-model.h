@@ -975,6 +975,14 @@ struct llama_model {
 
     std::vector<llama_layer> layers;
     std::vector<int32_t> mtp_draft_ids; // local patch 0045: token ids of a reduced-vocabulary MTP draft head
+    // local patch 0137: device copy of the draft-vocabulary tok_embd rows (+1 spare row) for chained MTP draft steps
+    mutable struct ggml_tensor *  lp137_embd     = nullptr;
+    mutable struct ggml_tensor *  lp137_tok      = nullptr; // stage B: token row of the next chained draft step (I32 [1])
+    mutable struct ggml_tensor *  lp137_h        = nullptr; // stage B: its hidden state (F32 [n_embd, 1])
+    mutable struct ggml_context * lp137_ctx      = nullptr;
+    mutable ggml_backend_buffer_t lp137_buf      = nullptr;
+    mutable std::vector<int32_t>  lp137_rev;            // full token id -> table row, -1 when absent
+    mutable int32_t               lp137_spare_id = -1;  // token currently held by the spare row
 
     //Dense linear projections for SentenceTransformers models like embeddinggemma
     // For Sentence Transformers models structure see

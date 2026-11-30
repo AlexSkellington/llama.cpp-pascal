@@ -1941,6 +1941,59 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     //   chain_heads (step35): n_mtp_layers trained heads, one per draft step.
     //   neither (qwen35 / qwen35moe): a single trained MTP head.
     int32_t n_mtp_layers  = 1;
+    int     lp137_state   = -1; // local patch 0137: device-side draft embeddings (LLAMA_LP137=0 disables), decided on first use
+    std::mt19937 lp137_rng{0x0137u};
+    bool lp137b_on() {   // stage B: chained draft steps on the devices (default; LLAMA_LP137=1 = table only)
+        static const bool on = [] { const char * e = getenv("LLAMA_LP137"); return !e || atoi(e) >= 2; }();
+        return on && lp137_on();
+    }
+    // one chained round for sequence sq; false = not done (the KV of the draft region is removed, the caller drafts as usual)
+    bool lp137_chain(llama_seq_id sq, common_speculative_draft_params & dp, int n_steps) {
+        auto * ctx_dft = this->params.ctx_dft;
+        const llama_token row0 = llama_mtp_chain_token(ctx_dft, dp.id_last);
+        if (!llama_mtp_chain_feed(ctx_dft, row0, pending_h[sq].data(), (int32_t) n_embd)) {
+            return false;
+        }
+        std::uniform_real_distribution<float> uni(0.0f, 1.0f);
+        bool ok = true;
+        for (int s = 0; s < n_steps && ok; ++s) {
+            llama_mtp_chain_step(ctx_dft, s + 1, dp.result_q ? uni(lp137_rng) : 0.0f); // greedy drafting: top candidate
+            batch.clear();
+            const int32_t idx = batch.add(row0, dp.pos0 + s, sq, true);
+            batch.set_embd_state(idx, { pending_h[sq].data(), 1, (size_t) n_embd });
+            ok = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0;
+        }
+        llama_mtp_chain_step(ctx_dft, 0, 0.0f);
+        std::vector<int32_t> rows(n_steps), ids((size_t) n_steps*10);
+        std::vector<float>   p((size_t) n_steps*10);
+        ok = ok && llama_mtp_chain_results(ctx_dft, n_steps, rows.data(), ids.data(), p.data(), 10);
+        if (!ok) {
+            llama_memory_seq_rm(llama_get_memory(ctx_dft), sq, dp.pos0, -1);
+            return false;
+        }
+        auto & result = *dp.result;
+        for (int s = 0; s < n_steps; ++s) {
+            result.push_back(llama_mtp_chain_row_token(ctx_dft, rows[s]));
+            if (dp.result_q) {
+                std::vector<llama_token_data> q(10);
+                for (int k = 0; k < 10; ++k) {
+                    q[k] = { llama_mtp_chain_row_token(ctx_dft, ids[(size_t) s*10 + k]), 0.0f, p[(size_t) s*10 + k] };
+                }
+                dp.result_q->push_back(std::move(q));
+            }
+        }
+        if ((int) result.size() < this->params.n_min) {
+            result.clear();
+        }
+        return true;
+    }
+    bool lp137_on() {
+        if (lp137_state < 0) {
+            const char * e = getenv("LLAMA_LP137");
+            lp137_state = (!e || atoi(e) != 0) && !chain_heads && !is_mem_shared && llama_mtp_chain_init(this->params.ctx_dft) ? 1 : 0;
+        }
+        return lp137_state == 1;
+    }
     bool    is_mem_shared = false;   // gemma4
     bool    chain_heads   = false;   // derived in the ctor: n_mtp_layers > 1 && !is_mem_shared
 
@@ -2301,13 +2354,31 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 common_sampler_reset(smpls[seq_id].get());
             }
 
-            const int32_t idx = batch.add(dp.id_last, dp.pos0, seq_id, true);
+            // local patch 0137: a chained context feeds table rows instead of token ids
+            const int32_t idx = batch.add(lp137_on() ? llama_mtp_chain_token(ctx_dft, dp.id_last) : dp.id_last, dp.pos0, seq_id, true);
             batch.set_embd_state(idx, { pending_h[seq_id].data(), 1, (size_t) n_embd });
 
             i_last[seq_id] = idx;
 
             if (chain_heads) {
                 chain_h[seq_id].assign(pending_h[seq_id].begin(), pending_h[seq_id].end());
+            }
+        }
+
+        // local patch 0137 stage B: one sequence drafting -> chained draft steps on the devices
+        if (n_drafting == 1 && params.p_min <= 0.0f && lp137b_on()) {
+            llama_seq_id sq = -1;
+            for (llama_seq_id s = 0; s < (llama_seq_id) n_seq; ++s) {
+                if (drafting[s]) {
+                    sq = s;
+                }
+            }
+            if (sq >= 0) {
+                auto & dp = dparams[sq];
+                const int n_steps = std::min(dp.n_max > 0 ? std::min((int) n_max_seq[sq], (int) dp.n_max) : (int) n_max_seq[sq], 8); // 0138 cap
+                if (n_steps >= 1 && lp137_chain(sq, dp, n_steps)) {
+                    return;
+                }
             }
         }
 
@@ -2405,7 +2476,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
                     i_last[seq_id] = idx;
                 } else {
-                    const int32_t idx = batch.add(id, dp.pos0 + i + 1, seq_id, true);
+                    const int32_t idx = batch.add(lp137_on() ? llama_mtp_chain_token(ctx_dft, id) : id, dp.pos0 + i + 1, seq_id, true);
                     batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
                     i_last[seq_id] = idx;
                 }

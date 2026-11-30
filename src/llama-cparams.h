@@ -34,6 +34,9 @@ struct llama_cparams {
     float yarn_beta_slow;
 
     bool embeddings;
+    bool lp137 = false;           // local patch 0137: 1-token MTP draft steps embed from model.lp137_embd (table rows)
+    int   lp137_step = 0;         // 0137 stage B: > 0 = step of a chained draft round (inputs + sampling on the devices)
+    float lp137_u    = 0.0f;      // 0137 stage B: uniform draw of that step
     bool embeddings_nextn;        // also extract the hidden state before the final output norm
     bool embeddings_nextn_masked; // extract for only rows where batch.logits != 0
     bool causal_attn;

@@ -373,6 +373,21 @@ private:
     void lp66_materialize();
 public:
     int32_t lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids, const float ** vals);
+    bool        lp137_init();                 // local patch 0137
+    llama_token lp137_token(llama_token id);
+    llama_token lp137_row_token(int32_t row);
+    bool        lp137_sample(struct ggml_tensor * t_logits, struct ggml_tensor * t_h); // stage B
+    void        lp137_set_step(int step, float u);
+    bool        lp137_feed(llama_token row, const float * h, int32_t n_embd);
+    bool        lp137_results(int32_t n, int32_t * rows, int32_t * ids, float * p, int32_t k);
+    struct {
+        std::vector<ggml_gallocr_t>        galloc;
+        std::vector<struct ggml_context *> ctx;
+        std::vector<ggml_backend_buffer_t> buf;
+        std::vector<struct ggml_tensor *>  rv, ri, orow, oids, op;
+        std::vector<struct ggml_context *> pending; // per-step graph contexts, freed after the round's sync
+        bool failed = false;
+    } lp137b;
 private:
 
     // embeddings output (2-dimensional array: [n_outputs][n_embd])
@@ -504,6 +519,7 @@ private:
     struct lp85_slot {
         uint32_t n_tokens  = 0;
         uint32_t n_outputs = 0;
+        int      lp137     = 0; // local patch 0137: 0 = plain, 1/2 = odd/even step of a chained draft round
         uint64_t last_used = 0;
         ggml_backend_sched_ptr            sched;
         std::unique_ptr<llm_graph_result> gf_res;
