@@ -348,6 +348,31 @@ int get_mmvq_mmid_max_batch(ggml_type type, int cc) {
     return MMVQ_MAX_BATCH_SIZE;
 }
 
+bool ggml_cuda_should_use_pascal_iq4_mmvq(const ggml_tensor * dst, int cc) {
+    const ggml_tensor * weights = dst->src[0];
+    const ggml_tensor * activations = dst->src[1];
+    const int64_t tokens = dst->ne[2];
+
+    if (cc != GGML_CUDA_CC_DP4A || weights->ne[2] != 128 || dst->ne[1] != 8 ||
+            activations->type != GGML_TYPE_F32 || (tokens != 6 && tokens != 7)) {
+        return false;
+    }
+
+    // The measured SM 6.1 cases are the two expert shards. Keep other layouts
+    // on the existing MMQ dispatch while retaining the same host API.
+    const bool gate_up = weights->type == GGML_TYPE_IQ4_XS && weights->ne[0] == 2304 &&
+            (weights->ne[1] == 1024 || weights->ne[1] == 1280);
+    if (!gate_up || ggml_get_src_scale(dst, 0) || ggml_get_src_scale(dst, 1)) {
+        return false;
+    }
+
+    static const bool enabled = [] {
+        const char * env = std::getenv("GGML_CUDA_PASCAL_IQ4_MOE_MMVQ");
+        return !env || env[0] != '0' || env[1] != '\0';
+    }();
+    return enabled;
+}
+
 bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
     if (!ggml_is_quantized(type)) {
         return false;
@@ -1119,8 +1144,9 @@ static __global__ void mul_mat_vec_q(
 // Grid: (ceil(nrows_x / c_rows_per_block), nchannels_dst)
 // Block: (warp_size, ncols_dst) - each warp handles one token independently.
 // No shared memory reduction needed since each warp works alone.
-template <ggml_type type, int c_rows_per_block, bool has_fusion = false, int c_g = 1>
-__launch_bounds__(get_mmvq_mmid_max_batch_for_device<type>()*ggml_cuda_get_physical_warp_size(), 1)
+template <ggml_type type, int c_rows_per_block, bool has_fusion = false, int c_g = 1,
+          int c_batch_limit = get_mmvq_mmid_max_batch_for_device<type>()>   // 0011 lane groups + PR #40 batch limit
+__launch_bounds__(c_batch_limit*ggml_cuda_get_physical_warp_size(), 1)
 static __global__ void mul_mat_vec_q_moe(
         const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion,
         float * dst_ptr,
@@ -1341,6 +1367,18 @@ static void mul_mat_vec_q_moe_launch(
 
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+
+    if constexpr (type == GGML_TYPE_IQ4_XS) {
+        if (!has_fusion && ncols_dst > get_mmvq_mmid_max_batch_pascal_older(type) &&
+                ncols_dst <= 7 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A) {
+            ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, rows_per_block, false, 1, 7>, launch_params,
+                    vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x,
+                    stride_row_x, stride_col_y, stride_col_dst,
+                    stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
+            return;
+        }
+    }
+
 #ifdef MMVQ_MOE_LANEGROUPS
     {   // local patch 0011: tiny K -> G lane groups per warp, each on its own rows (bit-identical)
         const int bpi = get_vdr_mmvq_moe(type) * warp_size / ggml_cuda_type_traits<type>::qi; // 0038   // K blocks per warp pass
