@@ -371,6 +371,7 @@ private:
     } lp66;
     bool lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_out);
     void lp66_materialize();
+    void lp66_flush(); // local patch 0141
 public:
     int32_t lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids, const float ** vals);
     bool        lp137_init();                 // local patch 0137

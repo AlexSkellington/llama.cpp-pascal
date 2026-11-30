@@ -1363,6 +1363,18 @@ bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_o
     return true;
 }
 
+// local patch 0141: 0066 defers the full logits rows of a decode whose outputs are all in its first ubatch. When more ubatches
+// follow (another sequence's prompt in the same batch), they reuse the compute buffer that holds lp66.t, and a later host read
+// (n_probs, grammar resample, any sampler 0066 does not cover) got overwritten rows: both vocabulary halves alike, garbage tokens.
+// Copy the rows to the host before the next ubatch runs.
+void llama_context::lp66_flush() {
+    if (!lp66.pending) {
+        return;
+    }
+    ggml_backend_synchronize(lp66.be);
+    lp66_materialize();
+}
+
 void llama_context::lp66_materialize() {
     if (!lp66.pending) {
         return;
@@ -2750,6 +2762,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         } else {
             lane_switch(0);
         }
+
+        lp66_flush(); // local patch 0141: an earlier ubatch deferred its full logits rows, this one reuses their memory
 
         const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
 
