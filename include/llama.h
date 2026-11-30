@@ -1163,6 +1163,19 @@ extern "C" {
     LLAMA_API int32_t llama_get_logits_topk_ith(struct llama_context * ctx, int32_t i, int32_t k,
                                                 const int32_t ** ids, const float ** logits);
 
+    // local patch 0137: MTP draft chain. llama_mtp_chain_init puts the draft-vocabulary token embeddings of the model on
+    // the devices (false when the model has no reduced draft head); afterwards every 1-token draft step of this context
+    // feeds llama_mtp_chain_token(ctx, id) (a table row) instead of the token id.
+    LLAMA_API bool        llama_mtp_chain_init (struct llama_context * ctx);
+    LLAMA_API llama_token llama_mtp_chain_token(struct llama_context * ctx, llama_token id);
+    // stage B: a chained round = feed(row of id_last, its hidden state), then step 1..n (each a 1-token llama_process at
+    // pos0 + step - 1, sampled on the devices with uniform u), step 0 to leave chain mode, then results (one sync):
+    // rows[n] chosen table rows, ids[n*k] / p[n*k] the k candidates (rows) + probabilities of every step. false = failed.
+    LLAMA_API void        llama_mtp_chain_step     (struct llama_context * ctx, int32_t step, float u);
+    LLAMA_API bool        llama_mtp_chain_feed     (struct llama_context * ctx, llama_token row, const float * h, int32_t n_embd);
+    LLAMA_API bool        llama_mtp_chain_results  (struct llama_context * ctx, int32_t n, int32_t * rows, int32_t * ids, float * p, int32_t k);
+    LLAMA_API llama_token llama_mtp_chain_row_token(struct llama_context * ctx, int32_t row);
+
     // Get all output token embeddings.
     // when pooling_type == LLAMA_POOLING_TYPE_NONE or when using a generative model,
     // the embeddings for which llama_batch.logits[i] != 0 are stored contiguously
