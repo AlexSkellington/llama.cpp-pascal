@@ -268,6 +268,142 @@ static __global__ void depth_mix_f32(
     }
 }
 
+// local patch 0144: decode depth mix split over the hidden dimension (see apply0144.py)
+static bool lp144_enabled() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP144"); return !e || atoi(e) != 0; }();
+    return on;
+}
+
+template <int block_size>
+static __global__ void lp144_depth_mix_partial(
+        const float * stack, const float * cur, const float * query, float * part, const int n, const int B,
+        const int64_t stack_s1, const int64_t stack_s2, const int64_t cur_s1, const int64_t query_s1) {
+    ggml_cuda_pdl_lc();
+    constexpr int MAX = GGML_CUDA_DEPTH_MIX_MAX_ROWS;
+    constexpr int NW  = block_size/WARP_SIZE;
+
+    const int q    = blockIdx.x;
+    const int t    = blockIdx.y;
+    const int c    = blockIdx.z;
+    const int tid  = threadIdx.x;
+    const int lane = tid % WARP_SIZE;
+    const int warp = tid / WARP_SIZE;
+    const int i    = c*block_size + tid;
+
+    float acc[MAX + 2];
+#pragma unroll
+    for (int r = 0; r < MAX + 2; ++r) {
+        acc[r] = 0.0f;
+    }
+
+    ggml_cuda_pdl_sync();
+
+    if (i < n) {
+        const float   qi = query[q*query_s1 + i];
+        const float * st = stack + t*stack_s2;
+#pragma unroll
+        for (int r = 0; r < MAX; ++r) {
+            if (r < B) {
+                acc[r] = st[r*stack_s1 + i]*qi;
+            }
+        }
+        const float xi = cur[t*cur_s1 + i];
+        acc[MAX]     = xi*qi;
+        acc[MAX + 1] = xi*xi;
+    }
+
+    __shared__ float s_acc[NW][MAX + 2];
+#pragma unroll
+    for (int r = 0; r < MAX + 2; ++r) {
+        if (r < B || r >= MAX) {
+            acc[r] = warp_reduce_sum(acc[r]);
+            if (lane == 0) {
+                s_acc[warp][r] = acc[r];
+            }
+        }
+    }
+    __syncthreads();
+
+    if (tid < MAX + 2 && (tid < B || tid >= MAX)) {
+        float sum = 0.0f;
+#pragma unroll
+        for (int w = 0; w < NW; ++w) {
+            sum += s_acc[w][tid];
+        }
+        part[((int64_t) (t*gridDim.x + q)*gridDim.z + c)*(MAX + 2) + tid] = sum;
+    }
+}
+
+template <int block_size>
+static __global__ void lp144_depth_mix_out(
+        const float * stack, const float * cur, const float * part, float * dst, const int n, const int B, const int Q,
+        const int64_t stack_s1, const int64_t stack_s2, const int64_t cur_s1,
+        const bool norm_cur, const float eps, const float scale) {
+    ggml_cuda_pdl_lc();
+    constexpr int MAX = GGML_CUDA_DEPTH_MIX_MAX_ROWS;
+
+    const int q   = blockIdx.x;
+    const int t   = blockIdx.y;
+    const int c   = blockIdx.z;
+    const int C   = gridDim.z;
+    const int tid = threadIdx.x;
+    const int i   = c*block_size + tid;
+
+    __shared__ float s_tot[MAX + 2];
+
+    ggml_cuda_pdl_sync();
+
+    if (tid < MAX + 2 && (tid < B || tid >= MAX)) {
+        const float * pp = part + (int64_t) (t*Q + q)*C*(MAX + 2) + tid;
+        float sum = 0.0f;
+        for (int k = 0; k < C; ++k) {
+            sum += pp[k*(MAX + 2)];
+        }
+        s_tot[tid] = sum;
+    }
+    __syncthreads();
+
+    float acc[MAX];
+    const float sc = norm_cur ? rsqrtf(s_tot[MAX + 1]/n + eps) : 1.0f;
+
+    float mx = scale*(sc*s_tot[MAX]);
+#pragma unroll
+    for (int r = 0; r < MAX; ++r) {
+        acc[r] = 0.0f;
+        if (r < B) {
+            acc[r] = scale*s_tot[r];
+            mx = fmaxf(mx, acc[r]);
+        }
+    }
+
+    float p_cur = expf(scale*(sc*s_tot[MAX]) - mx);
+    float sum = 0.0f;
+#pragma unroll
+    for (int r = 0; r < MAX; ++r) {
+        if (r < B) {
+            acc[r] = expf(acc[r] - mx);
+            sum += acc[r];
+        }
+    }
+    sum += p_cur;
+
+    const float inv = 1.0f/sum;
+    p_cur *= inv*sc;
+
+    if (i < n) {
+        const float * st = stack + t*stack_s2;
+        float o = 0.0f;
+#pragma unroll
+        for (int r = 0; r < MAX; ++r) {
+            if (r < B) {
+                o += (acc[r]*inv)*st[r*stack_s1 + i];
+            }
+        }
+        o += p_cur*cur[t*cur_s1 + i];
+        dst[((int64_t) t*n + i)*Q + q] = o;
+    }
+}
+
 void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor * stack, const ggml_tensor * cur,
         bool norm_cur, float eps, const ggml_tensor * query, float scale, ggml_tensor * dst) {
     const int64_t n = cur->ne[0];
@@ -281,6 +417,28 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
     GGML_ASSERT(T <= 65535 && Q <= 65535);
 
     const int  block_size = 256;
+
+    // local patch 0144: few (query, token) pairs -> split the hidden dimension over blocks
+    const int64_t C = (n + block_size - 1)/block_size;
+    if (lp144_enabled() && C > 1 && C <= 65535 && Q*T < ggml_cuda_info().devices[ctx.device].nsm) {
+        constexpr int MAX = GGML_CUDA_DEPTH_MIX_MAX_ROWS;
+        ggml_cuda_pool_alloc<float> part(ctx.pool(), Q*T*C*(MAX + 2));
+        const dim3 grid2(Q, T, C);
+        const ggml_cuda_kernel_launch_params p1(grid2, dim3(block_size, 1, 1), 0, ctx.stream());
+        ggml_cuda_kernel_launch(lp144_depth_mix_partial<block_size>, p1,
+                (const float *) stack->data, (const float *) cur->data, (const float *) query->data, part.get(),
+                (int) n, (int) B,
+                (int64_t) (stack->nb[1]/sizeof(float)), (int64_t) (stack->nb[2]/sizeof(float)),
+                (int64_t) (cur->nb[2]/sizeof(float)), (int64_t) (query->nb[1]/sizeof(float)));
+        ggml_cuda_kernel_launch(lp144_depth_mix_out<block_size>, p1,
+                (const float *) stack->data, (const float *) cur->data, (const float *) part.get(), (float *) dst->data,
+                (int) n, (int) B, (int) Q,
+                (int64_t) (stack->nb[1]/sizeof(float)), (int64_t) (stack->nb[2]/sizeof(float)),
+                (int64_t) (cur->nb[2]/sizeof(float)),
+                norm_cur, eps, scale);
+        return;
+    }
+
     const dim3 grid(Q, T, 1);
 
     const ggml_cuda_kernel_launch_params params(grid, dim3(block_size, 1, 1), 0, ctx.stream());

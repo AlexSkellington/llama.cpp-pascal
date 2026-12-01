@@ -64,11 +64,44 @@ static __global__ void pad_f32(const float * src, size_t s00, size_t s01, size_t
 }
 
 
+// local patch 0146: narrow rows -> one thread per dst element over the flattened dst (see apply0146.py)
+static bool lp146_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP146"); return !e || atoi(e) != 0; }();
+    return on;
+}
+
+static __global__ void lp146_pad_f32_flat(const float * src, size_t s00, size_t s01, size_t s02, size_t s03, float * dst,
+                                          const int lp0, const int rp0, const int lp1, const int rp1,
+                                          const int lp2, const int rp2, const int lp3, const int rp3,
+                                          const int ne0, const int ne1, const int ne2, const int ne3, const int64_t n) {
+    for (int64_t idx = (int64_t) blockIdx.x*blockDim.x + threadIdx.x; idx < n; idx += (int64_t) gridDim.x*blockDim.x) {
+        const int i0 = idx % ne0;
+        const int64_t r1 = idx / ne0;
+        const int i1 = r1 % ne1;
+        const int64_t r2 = r1 / ne1;
+        const int i2 = r2 % ne2;
+        const int i3 = r2 / ne2;
+        float v = 0.0f;
+        if (i0 >= lp0 && i0 < ne0 - rp0 && i1 >= lp1 && i1 < ne1 - rp1 && i2 >= lp2 && i2 < ne2 - rp2 && i3 >= lp3 && i3 < ne3 - rp3) {
+            v = src[(int64_t) (i3 - lp3)*s03 + (int64_t) (i2 - lp2)*s02 + (int64_t) (i1 - lp1)*s01 + (int64_t) (i0 - lp0)*s00];
+        }
+        dst[idx] = v;
+    }
+}
+
 static void pad_f32_cuda(const float * src, size_t s00, size_t s01, size_t s02, size_t s03, float * dst,
     const int lp0, const int rp0, const int lp1, const int rp1,
     const int lp2, const int rp2, const int lp3, const int rp3,
     const int ne0, const int ne1, const int ne2, const int ne3,
     const bool circular, cudaStream_t stream) {
+    if (!circular && ne0 < CUDA_PAD_BLOCK_SIZE/2 && lp146_on()) {   // local patch 0146
+        const int64_t n  = (int64_t) ne0*ne1*ne2*ne3;
+        const int64_t nb = std::min<int64_t>((n + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE, 65535);
+        lp146_pad_f32_flat<<<nb, CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,
+                                                                    lp0, rp0, lp1, rp1, lp2, rp2, lp3, rp3,
+                                                                    ne0, ne1, ne2, ne3, n);
+        return;
+    }
     int  num_blocks = (ne0 + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE;
     dim3 gridDim(num_blocks, std::min(ne1, 65535), std::min(ne2 * ne3, 65535));
     pad_f32<<<gridDim, CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,
