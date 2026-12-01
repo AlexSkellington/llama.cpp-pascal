@@ -552,8 +552,47 @@ static constexpr __device__ int get_mmvq_mmid_max_batch_for_device() {
 static constexpr __host__ __device__ bool lp72_has(ggml_type type) {
     return type == GGML_TYPE_IQ4_XS;
 }
+// local patch 0145: tiny-K tier for the listed types (one or two warp passes of K blocks per row), see apply0145.py
+// per-type shapes from the 11-30 mvbench3 sweep (p0145/lp145sweep.sh, P5000): IQ4_NL 2 warps x 4 rows (Inkling MoE down
+// 42.9 -> 38.0 us, bit-identical), IQ4_XS 1 x 4 up to 3 passes (Qwen3.6 MoE down 51.2 -> 25.2 us bit-identical, Inkling
+// attn_gate 14.1 -> 12.1, gate_up 60.6 -> 57.2), Q8_0 1 x 4 (Qwen3.6 shexp down 9.4 -> 8.2, bit-identical).
+// A sweep variant header (mmvq-lp145.h) defining LP145_NW / LP145_RPB / LP145_MAXPASS overrides every type uniformly.
+#if __has_include("mmvq-lp145.h")
+#include "mmvq-lp145.h"
+#endif
+static constexpr __host__ __device__ bool lp145_tiny(ggml_type type) {
+    return type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_Q8_0;
+}
+static constexpr __host__ __device__ int lp145_nw(ggml_type type) {
+#ifdef LP145_NW
+    return type == type ? LP145_NW : 0;
+#else
+    return type == GGML_TYPE_IQ4_NL ? 2 : 1;
+#endif
+}
+static constexpr __host__ __device__ int lp145_rpb(ggml_type type) {
+#ifdef LP145_RPB
+    return type == type ? LP145_RPB : 0;
+#else
+    return type == type ? 4 : 0;
+#endif
+}
+static constexpr __host__ __device__ int lp145_maxpass(ggml_type type) {
+#ifdef LP145_MAXPASS
+    return type == type ? LP145_MAXPASS : 0;
+#else
+    return type == GGML_TYPE_IQ4_XS ? 3 : 2;
+#endif
+}
+static bool lp145_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP145"); return !e || atoi(e) != 0; }();
+    return on;
+}
 static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_dst, mmvq_parameter_table_id table_id, bool small_k = false, bool halve_iters = false) {
     if (table_id == MMVQ_PARAMETERS_GENERIC) {
+        if (ncols_dst == 1 && small_k && halve_iters && lp145_tiny(type)) {
+            return lp145_nw(type); // local patch 0145
+        }
 #ifdef MMVQ_Q40_TUNE
         if (type == GGML_TYPE_Q4_0 && ncols_dst >= 1 && ncols_dst <= 4) {
             if (ncols_dst == 1 && small_k) {
@@ -739,7 +778,10 @@ static constexpr __host__ __device__ bool mmvq_two_rows_ncols1(ggml_type type) {
     }
 }
 
-static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1, bool halve_iters = false) {
+    if (table_id == MMVQ_PARAMETERS_GENERIC && ncols_dst == 1 && small_k && halve_iters && lp145_tiny(type)) {
+        return lp145_rpb(type); // local patch 0145
+    }
 #ifdef MMVQ_Q40_TUNE
     if (table_id == MMVQ_PARAMETERS_GENERIC && type == GGML_TYPE_Q4_0 && ncols_dst >= 1 && ncols_dst <= 4) {
         if (ncols_dst == 1 && small_k) {
@@ -881,7 +923,7 @@ static __global__ void mul_mat_vec_q(
     constexpr int vdr = get_vdr_mmvq_dense(type); // 0036
     constexpr mmvq_parameter_table_id table_id = get_device_table_id();
     constexpr int nwarps = calc_nwarps(type, ncols_dst, table_id, small_k, halve_iters);
-    constexpr int rows_per_cuda_block = calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps);
+    constexpr int rows_per_cuda_block = calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps, halve_iters);
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
 
     constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda_dense(type); // 0036
@@ -1307,7 +1349,7 @@ static std::pair<dim3, dim3> calc_launch_params(
         const int ncols_dst, const int nrows_x, const int nchannels_dst, const int nsamples_or_ntokens,
         const int warp_size, const mmvq_parameter_table_id table_id, const bool small_k = false, const bool halve_iters = false) {
     const int nwarps = calc_nwarps(type, ncols_dst, table_id, small_k, halve_iters);
-    const int rpb = calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps);
+    const int rpb = calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps, halve_iters);
     const int64_t nblocks = (nrows_x + rpb - 1) / rpb;
     const dim3 block_nums(nblocks, nchannels_dst, nsamples_or_ntokens);
     const dim3 block_dims(warp_size, nwarps, 1);
@@ -1529,7 +1571,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
                 // Types the table does not promote would compile a second, identical kernel.
                 constexpr bool c_promoted =
                     calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_GB10, false, true) !=
-                    calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_GB10, false, false);
+                    calc_nwarps(type, c_ncols_dst, MMVQ_PARAMETERS_GB10, false, false) || lp145_tiny(type); // 0145
 
                 constexpr bool c_halve_iters = decltype(halve_iters_tag)::value && c_promoted;
 
@@ -1541,6 +1583,13 @@ static void mul_mat_vec_q_switch_ncols_dst(
                     stride_sample_x, stride_sample_y, stride_sample_dst, dims.first, dims.second, 0, ids_stride,
                     stream);
             };
+
+            // local patch 0145: tiny K on the listed types -> lp145_nw warps, lp145_rpb rows per block
+            if (lp145_tiny(type) && table_id == MMVQ_PARAMETERS_GENERIC && lp145_on() &&
+                    blocks_per_row_x <= lp145_maxpass(type)*lp145_nw(type)*blocks_per_iter_1warp) {
+                launch(std::true_type{}, std::true_type{});
+                break;
+            }
 
             if (should_use_small_k(c_ncols_dst)) {
 #ifdef MMVQ_Q40_TUNE
