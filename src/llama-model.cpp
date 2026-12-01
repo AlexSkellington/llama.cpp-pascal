@@ -724,7 +724,9 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         }
         // output
         if (std::regex_match(tensor_name, pattern_output_weight)) {
-            if (is_dsv4 || is_inkling2) {
+            // local patch 0153: Inkling's head is split again (the meta backend keeps the padded-vocab trim split)
+            static const bool lp153 = [] { const char * e = getenv("LLAMA_LP153"); return !e || atoi(e) != 0; }();
+            if (is_dsv4 || (is_inkling2 && !lp153)) {
                 return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
             }
             return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_1);
@@ -1069,6 +1071,17 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                 std::regex_match(tensor_name, pattern_ffn_down_shexp_weight)) {
             const int64_t blck_size_perf = std::lcm(blck_size, 128);
             GGML_ASSERT(segments.size() == 1);
+            // local patch 0150: prefer a granularity that splits the segment evenly (Inkling expert width 1152 = 9 x 128
+            // alternated 512 / 640 rows per GPU per layer), see apply0150.py
+            static const bool lp150 = [] { const char * e = getenv("LLAMA_LP150"); return !e || atoi(e) != 0; }();
+            if (lp150 && ud->n_devices > 1) {
+                const int64_t seg = segments[0].first;
+                for (const int64_t c : {blck_size_perf, std::lcm(blck_size, int64_t(64)), blck_size}) {
+                    if (c > 0 && seg % (c*int64_t(ud->n_devices)) == 0) {
+                        return {c};
+                    }
+                }
+            }
             return {blck_size_perf};
         }
 

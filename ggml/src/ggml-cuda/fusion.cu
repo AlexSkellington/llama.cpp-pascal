@@ -1938,8 +1938,77 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
     return n - 1;
 }
 
+// local patch 0152: PAD(W, rows +1) -> MUL_MAT(., R) -> SUB(., sinks) = the Inkling relative-position bias table
+static __global__ void lp152_rel_table_f32(const float * W, const float * R, const float * S, float * dst,
+        const int n_rel, const int n_ext, const int ne0, const int64_t w_s1, const int64_t r_s1, const int64_t r_s2,
+        const int64_t s_s1, const int64_t s_s2, const int64_t d_s1, const int64_t d_s2) {
+    const int e = blockIdx.x*blockDim.x + threadIdx.x;
+    const int h = blockIdx.y;
+    const int t = blockIdx.z;
+    __shared__ float r[64];
+    if (threadIdx.x < n_rel) {
+        r[threadIdx.x] = R[h*r_s1 + t*r_s2 + threadIdx.x];
+    }
+    __syncthreads();
+    if (e >= ne0) {
+        return;
+    }
+    float acc = 0.0f;
+    if (e < n_ext) {
+        const float * w = W + e*w_s1;
+        for (int k = 0; k < n_rel; ++k) {
+            acc += w[k]*r[k];
+        }
+    }
+    dst[e + h*d_s1 + t*d_s2] = acc - S[h*s_s1 + t*s_s2];
+}
+
+static int ggml_cuda_try_fuse_rel_table(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP152"); return !e || atoi(e) != 0; }();
+    if (!on || i + 2 >= cgraph->n_nodes) {
+        return 0;
+    }
+    const ggml_tensor * pad = cgraph->nodes[i];
+    const ggml_tensor * mm  = cgraph->nodes[i + 1];
+    ggml_tensor *       sub = cgraph->nodes[i + 2];
+    if (pad->op != GGML_OP_PAD || mm->op != GGML_OP_MUL_MAT || sub->op != GGML_OP_SUB || mm->src[0] != pad || sub->src[0] != mm) {
+        return 0;
+    }
+    const int32_t * pp = (const int32_t *) pad->op_params;
+    if (pp[0] != 0 || pp[1] != 0 || pp[2] != 0 || pp[3] != 1 || pp[4] != 0 || pp[5] != 0 || pp[6] != 0 || pp[7] != 0 || pp[8] != 0) {
+        return 0;
+    }
+    const ggml_tensor * W = pad->src[0];
+    const ggml_tensor * R = mm->src[1];
+    const ggml_tensor * S = sub->src[1];
+    for (const ggml_tensor * t : { W, R, S, (const ggml_tensor *) pad, mm, (const ggml_tensor *) sub }) {
+        if (t->type != GGML_TYPE_F32 || t->nb[0] != sizeof(float)) {
+            return 0;
+        }
+    }
+    const int64_t n_rel = W->ne[0], n_ext = W->ne[1], H = R->ne[1], T = R->ne[2];
+    if (n_rel < 1 || n_rel > 64 || W->ne[2] != 1 || W->ne[3] != 1 || R->ne[0] != n_rel || R->ne[3] != 1 ||
+            mm->ne[0] != n_ext + 1 || mm->ne[1] != H || mm->ne[2] != T || !ggml_are_same_shape(mm, sub) ||
+            S->ne[0] != 1 || S->ne[1] != H || S->ne[2] != T || S->ne[3] != 1 || H > 65535 || T > 65535) {
+        return 0;
+    }
+    const ggml_op ops[3] = { GGML_OP_PAD, GGML_OP_MUL_MAT, GGML_OP_SUB };
+    const int out = i + 2;
+    if (!ggml_can_fuse_subgraph(cgraph, i, 3, ops, &out, 1) || !ggml_cuda_check_fusion_memory_ranges(cgraph, i, 3, &out, 1)) {
+        return 0;
+    }
+    const int bs = 256;
+    const dim3 grid((n_ext + 1 + bs - 1)/bs, H, T);
+    lp152_rel_table_f32<<<grid, bs, 0, cuda_ctx->stream()>>>((const float *) W->data, (const float *) R->data, (const float *) S->data,
+            (float *) sub->data, (int) n_rel, (int) n_ext, (int) (n_ext + 1), W->nb[1]/4, R->nb[1]/4, R->nb[2]/4,
+            S->nb[1]/4, S->nb[2]/4, sub->nb[1]/4, sub->nb[2]/4);
+    return 2;
+}
+
 static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
     switch (cgraph->nodes[i]->op) {
+        case GGML_OP_PAD:
+            return ggml_cuda_try_fuse_rel_table(cuda_ctx, cgraph, i);
         case GGML_OP_CONCAT:
             if (int n = ggml_cuda_try_fuse_short_conv(cuda_ctx, cgraph, i)) {
                 return n;
@@ -2007,6 +2076,12 @@ bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b) {
     return a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
 }
 
+// local patch 0148: single-column groups (see apply0148.py)
+static int lp0148_min_ncols() {
+    static const int m = [] { const char * e = getenv("GGML_CUDA_LP0148_N1"); return (!e || atoi(e) != 0) ? 1 : 2; }();
+    return m;
+}
+
 static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int cc) {
     if (y->src[1] != x || !(y->flags & GGML_TENSOR_FLAG_COMPUTE) || ggml_get_src_scale(y, 0) != nullptr) {
         return false;
@@ -2014,7 +2089,7 @@ static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int
     const ggml_tensor * w = y->src[0];
     const int64_t ncols = y->op == GGML_OP_MUL_MAT_ID ? y->ne[2] : y->ne[1];
     if (!w || !w->buffer || !ggml_is_quantized(w->type) || y->type != GGML_TYPE_F32 || !ggml_is_contiguous(y) ||
-            w->ne[0] != x->ne[0] || ncols < 2 || ncols > 4 ||
+            w->ne[0] != x->ne[0] || ncols < lp0148_min_ncols() || ncols > 4 ||
             ggml_backend_buffer_get_usage(w->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS ||
             ggml_cuda_op_mul_mat_use_fwht(y)) {
         return false;

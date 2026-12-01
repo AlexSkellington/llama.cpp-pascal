@@ -1,3 +1,4 @@
+#include <set>
 #include "llama-context.h"
 
 #include "ggml.h"
@@ -1560,22 +1561,42 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
         for (auto * gc : lp140.pending) { ggml_free(gc); }
         lp140.pending.clear();
     }
-    auto bail = [&]() { lp140.building = false; lp140.valid = false; lp140.parts_valid = false; return false; };
+    auto bail = [&](int line) {
+        static const bool dbg = [] { const char * e = getenv("LLAMA_LP140_DEBUG"); return e && atoi(e) != 0; }();
+        static std::set<int> seen;   // lp149_dbg
+        if (dbg && seen.insert(line).second) {
+            const ggml_backend_meta_split_state ss = (be && ggml_backend_is_meta(be)) ? ggml_backend_meta_tensor_split_state(t)
+                                                                                      : ggml_backend_meta_split_state{};
+            LLAMA_LOG_WARN("lp140 debug: lists bail at llama-context.cpp:%d (t %s ne %lld,%lld,%lld type %d, meta %d, axis %d, "
+                           "segments %d, nr0 %d, n_out %lld, n_total %lld)\n", line, t->name, (long long) t->ne[0],
+                           (long long) t->ne[1], (long long) t->ne[2], (int) t->type, be ? (int) ggml_backend_is_meta(be) : -1,
+                           (int) ss.axis, (int) ss.n_segments, (int) ss.nr[0], (long long) n_out, (long long) n_total);
+            if (be && ggml_backend_is_meta(be)) {   // lp149_chain
+                const ggml_tensor * c = t;
+                for (int d = 0; c && d < 10; ++d, c = c->src[0]) {
+                    const ggml_backend_meta_split_state cs = ggml_backend_meta_tensor_split_state(c);
+                    LLAMA_LOG_WARN("lp140 debug:   [%d] %-10s %-24s ne %lld,%lld nb1 %zu axis %d seg %d ne_dev %lld/%lld\n", d, ggml_op_name(c->op),
+                                   c->name, (long long) c->ne[0], (long long) c->ne[1], c->nb[1], (int) cs.axis, (int) cs.n_segments,
+                                   (long long) cs.ne[0], (long long) cs.ne[1]);
+                }
+            }
+        }
+        lp140.building = false; lp140.valid = false; lp140.parts_valid = false; return false; };
     // full vocabulary, or a reduced draft head (local patch 0135: list ids are draft rows, mapped to token ids on the device)
     const bool reduced = t->ne[0] != (int64_t) model.vocab.n_tokens();
     if (!lp140.building || !lp140_enabled() || (reduced && !lp140_draft_enabled()) || be == nullptr || !ggml_backend_is_meta(be) ||
             t->type != GGML_TYPE_F32 || (reduced && (!lp135_enabled() || t->ne[0] != (int64_t) model.mtp_draft_ids.size())) ||
             t->ne[2] != 1 || t->ne[3] != 1 || n_total > LP140_MAX_ROWS || n_out < 1 || row_off + n_out > n_total) {
-        return bail();
+        return bail(__LINE__);
     }
     if (row_off == 0) {
         lp140.reduced = reduced;
     } else if (lp140.reduced != reduced) {
-        return bail();
+        return bail(__LINE__);
     }
     const ggml_backend_meta_split_state ss = ggml_backend_meta_tensor_split_state(t);
     if (ggml_backend_meta_n_backends(be) != 2 || ss.axis != GGML_BACKEND_SPLIT_AXIS_0 || ss.n_segments != 1 || ss.nr[0] != 1) {
-        return bail();
+        return bail(__LINE__);
     }
     ggml_backend_t b[2]; ggml_tensor * part[2]; int64_t nv[2]; int k[2];
     for (int j = 0; j < 2; ++j) {
@@ -1585,7 +1606,7 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
         k[j] = (int) std::min<int64_t>(LP140_K, nv[j]);
         if (part[j] == nullptr || part[j]->data == nullptr || part[j]->ne[0] != nv[j] || part[j]->ne[1] < n_out ||
                 part[j]->nb[1] != (size_t) nv[j]*sizeof(float)) {
-            return bail();
+            return bail(__LINE__);
         }
     }
     if (row_off == 0 && (lp140.cap_rows < n_total || lp140.k0 != k[0] || lp140.k1 != k[1] || lp140.b0 != b[0])) {
@@ -1601,17 +1622,17 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
                         { &lp140.li[j], { GGML_TYPE_I32, k[j]*cap } }, { &lp140.rsb[j], { GGML_TYPE_F32, 2*cap } } });
             if (!ok) {
                 LLAMA_LOG_WARN("lp140: could not allocate the device list buffers, host sampling\n");
-                return bail();
+                return bail(__LINE__);
             }
         }
         lp140.cap_rows = cap; lp140.k0 = k[0]; lp140.k1 = k[1]; lp140.b0 = b[0];
     }
     if (lp140.cap_rows < n_total) {
-        return bail();
+        return bail(__LINE__);
     }
     for (int j = 0; j < 2; ++j) {
         if (!lp140_topk_into(j, b[j], part[j]->data, part[j]->buffer, nv[j], n_out, k[j], lp140.lv[j], lp140.li[j], row_off)) {
-            return bail();
+            return bail(__LINE__);
         }
         lp140.pb[j] = b[j]; lp140.pdata[j] = part[j]->data; lp140.pbuf[j] = part[j]->buffer; lp140.pnv[j] = nv[j];
     }
