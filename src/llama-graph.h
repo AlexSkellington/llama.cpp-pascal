@@ -131,6 +131,24 @@ protected:
 
 using llm_graph_input_ptr = std::unique_ptr<llm_graph_input_i>;
 
+// local patch 0155: the embd-row gather reads the first R rows of ctx_other's layer input buffer, R = the largest row of the
+// batch + 1 rounded up to a power of two (>= 64, <= cap); LLAMA_LP155=0 -> the whole buffer
+static inline int64_t lp155_rows_bucket(const llama_ubatch & ub, int64_t cap) {
+    static const bool on = [] { const char * e = getenv("LLAMA_LP155"); return !e || atoi(e) != 0; }();
+    if (!on || ub.embd_row == nullptr || cap <= 0) {
+        return cap;
+    }
+    int32_t mx = 0;
+    for (uint32_t i = 0; i < ub.n_tokens; ++i) {
+        mx = ub.embd_row[i] > mx ? ub.embd_row[i] : mx;
+    }
+    int64_t r = 64;
+    while (r < (int64_t) mx + 1) {
+        r *= 2;
+    }
+    return r < cap ? r : cap;
+}
+
 class llm_graph_input_embd : public llm_graph_input_i {
 public:
     llm_graph_input_embd(int64_t n_embd) : n_embd(n_embd) {}
@@ -147,6 +165,10 @@ public:
     ggml_tensor * mixed_embd   = nullptr; // F32 [n_embd, n_batch], mixed path: embd rows, token rows are overwritten
     ggml_tensor * scale_rows   = nullptr; // F32 [1, n_batch], per-row scale: scale_tok for token rows, 1 for embd rows
     ggml_tensor * embd_rows    = nullptr; // I32 [n_batch], embd row path: rows of ctx_other's layer input device buffer
+
+    // local patch 0155 (lp155): rows of the source buffer the embd-row gather reads (0 = not a bucketed view) and the buffer rows
+    int64_t lp155_rows = 0;
+    int64_t lp155_cap  = 0;
 
     float scale_tok = 1.0f;
 
