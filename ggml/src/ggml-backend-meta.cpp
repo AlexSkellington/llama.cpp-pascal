@@ -1608,6 +1608,24 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
             }
         }
 
+        // local patch 0153 (lp153c): a VIEW with the strides of its meta source takes each device's strides from that device's
+        // source part. Same values as the proportional rescale for proportional splits; correct for exact padding trims
+        // (scaled strides there read every row after the first from the wrong place -> NaN logits in batched decode).
+        if (tensor->op == GGML_OP_VIEW && tensor->view_src != nullptr && ggml_backend_buffer_is_meta(tensor->view_src->buffer) &&
+                split_dim >= 0 && split_dim < GGML_MAX_DIMS) {
+            bool same = true;
+            for (int i = 0; same && i < GGML_MAX_DIMS; i++) {
+                same = tensor->nb[i] == tensor->view_src->nb[i];
+            }
+            const ggml_tensor * vp = same ? ggml_backend_meta_buffer_simple_tensor(tensor->view_src, j) : nullptr;
+            if (vp != nullptr) {
+                for (int i = 0; i < GGML_MAX_DIMS; i++) {
+                    if (tensor->nb[i] > tensor->nb[split_dim]) {
+                        nb[i] = vp->nb[i];
+                    }
+                }
+            }
+        }
         ggml_tensor * t_ij = ggml_new_tensor(simple_ctx, tensor->type, GGML_MAX_DIMS, ne);
         if (t_ij == nullptr) {
             GGML_LOG_ERROR("%s: shadow container exhausted for tensor '%s'\n", __func__, tensor->name);
