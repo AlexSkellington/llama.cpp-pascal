@@ -581,7 +581,7 @@ static constexpr __host__ __device__ int lp145_maxpass(ggml_type type) {
 #ifdef LP145_MAXPASS
     return type == type ? LP145_MAXPASS : 0;
 #else
-    return type == GGML_TYPE_IQ4_XS ? 3 : 2;
+    return type == GGML_TYPE_IQ4_XS ? 1 : 2; // 0145b: 1 pass for IQ4_XS (Qwen3.6 fused gate+up K=2048 regressed at 3)
 #endif
 }
 static bool lp145_on() {
