@@ -720,6 +720,15 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         if (scalar_only && ret.axis >= 0 && ret.axis < GGML_MAX_DIMS) {
             ret = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
         }
+        if (ret.axis == GGML_BACKEND_SPLIT_AXIS_UNKNOWN) {   // debug (0153 bring-up): name the op before aborting
+            GGML_LOG_ERROR("meta split UNKNOWN: op %s name %s scalar_only %d\n", ggml_op_name(tensor->op), tensor->name, (int) scalar_only);
+            for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                if (tensor->src[i]) {
+                    GGML_LOG_ERROR("   src%zu %s %s axis %d ne_dev %lld/%lld\n", i, ggml_op_name(tensor->src[i]->op), tensor->src[i]->name,
+                                   (int) src_ss[i].axis, (long long) src_ss[i].ne[0], (long long) src_ss[i].ne[1]);
+                }
+            }
+        }
         GGML_ASSERT(ret.axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
         return ret;
     };
@@ -1062,7 +1071,10 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return {GGML_BACKEND_SPLIT_AXIS_0, {0}, {1}, 1};
     };
 
+    // local patch 0153: a VIEW that only trims the tail of an axis-0 split keeps exact per-device sizes
+    bool lp153_exact = false;
     auto calculate_split_state = [&]() -> ggml_backend_meta_split_state {
+        lp153_exact = false;
         if (ggml_nelements(tensor) == 0) {
             return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
         }
@@ -1243,6 +1255,33 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             } break;
             case GGML_OP_VIEW: {
                 split_state = handle_view(src_ss);
+                {   // local patch 0153 (see apply0153.py)
+                    const ggml_tensor * vs = tensor->src[0];
+                    bool trim = vs != nullptr && src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[0].n_segments == 1 &&
+                        src_ss[0].nr[0] == 1 && tensor->view_offs == 0 && vs->view_src == nullptr && tensor->ne[0] < vs->ne[0] &&
+                        split_state.axis == GGML_BACKEND_SPLIT_AXIS_0;
+                    for (int d = 0; trim && d < GGML_MAX_DIMS; d++) {
+                        trim = tensor->nb[d] == vs->nb[d] && (d == 0 || tensor->ne[d] == vs->ne[d]);
+                    }
+                    // padding trims only: the cut lies inside the last device's share and is under 1/8 of it. A view that
+                    // takes a fused part (e.g. the gate half of gate_up, interleaved per device) keeps the proportional rule.
+                    if (trim) {
+                        const int64_t last = src_ss[0].ne[n_bufs - 1];
+                        const int64_t cut  = vs->ne[0] - tensor->ne[0];
+                        trim = last > 0 && cut > 0 && cut*8 < last;
+                    }
+                    if (trim) {
+                        int64_t left = tensor->ne[0];
+                        for (size_t j = 0; j < n_bufs; j++) {
+                            const int64_t take = std::min<int64_t>(src_ss[0].ne[j], left);
+                            split_state.ne[j] = take;
+                            left -= take;
+                        }
+                        split_state.n_segments = 1;
+                        split_state.nr[0]      = 1;
+                        lp153_exact = left == 0;
+                    }
+                }
             } break;
             case GGML_OP_PERMUTE: {
                 split_state = handle_permute(src_ss);
@@ -1374,7 +1413,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 split_state = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             } break;
         }
-        if (split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS) {
+        if (!lp153_exact && split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS) {   // 0153: exact tail-trim sizes stay
             bool first_src_split_by_axis = true;
             const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(tensor->buffer);
 

@@ -377,10 +377,16 @@ ggml_tensor * llama_model_inkling2::graph::build_layer(int il, int ip, ggml_tens
 
         ggml_tensor * sinks = build_lora_mm(layer.attn_sink_proj, inputs[0]);
 
+        // local patch 0152: R and the sink logits first, so that PAD -> MUL_MAT -> SUB are consecutive (CUDA fuses them)
+        ggml_tensor * sinks_q = ggml_reshape_3d(ctx0, sinks, 1, n_head, n_tokens);
+        ggml_build_forward_expand(gf, Rcur);
+        ggml_build_forward_expand(gf, sinks_q);
+
         ggml_tensor * table = ggml_mul_mat(ctx0, ggml_pad(ctx0, layer.attn_rel_bias, 0, 1, 0, 0), Rcur);
 
         // the sink logit t is per query: exp(s - t)/(1 + sum(exp(s - t))) = exp(s)/(exp(t) + sum(exp(s))), with a zero sink
-        table = ggml_sub(ctx0, table, ggml_reshape_3d(ctx0, sinks, 1, n_head, n_tokens));
+        table = ggml_sub(ctx0, table, sinks_q);
+        ggml_build_forward_expand(gf, table);
 
         // keep split state of sinks on the head axis
         sinks = ggml_view_1d(ctx0, sinks, n_head, 0);
