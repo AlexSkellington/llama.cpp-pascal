@@ -229,7 +229,15 @@ static ggml_tensor * build_inp_target_features(llm_graph_context & g, llm_graph_
         inp.embd_rows = ggml_new_tensor_1d(g.ctx0, GGML_TYPE_I32, g.n_tokens);
         ggml_set_input(inp.embd_rows);
 
-        return ggml_get_rows(g.ctx0, g.layer_inp_src, inp.embd_rows);
+        // local patch 0155: gather from the first R rows only, so a draft on another device copies R rows, not the buffer
+        const int64_t cap  = g.layer_inp_src->ne[1];
+        const int64_t rows = lp155_rows_bucket(g.ubatch, cap);
+        inp.lp155_cap  = cap;
+        inp.lp155_rows = rows;
+        ggml_tensor * src = rows < cap ?
+            ggml_view_2d(g.ctx0, g.layer_inp_src, g.layer_inp_src->ne[0], rows, g.layer_inp_src->nb[1], 0) : g.layer_inp_src;
+
+        return ggml_get_rows(g.ctx0, src, inp.embd_rows);
     }
 
     inp.embd = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, n_embd_inp, g.n_tokens);

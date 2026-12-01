@@ -206,6 +206,8 @@ bool llm_graph_input_embd::can_reuse(const llm_graph_params & params) {
     res &= (!mixed_embd)   || mixed_embd->ne[1]   == params.ubatch.n_tokens;
     res &= (!scale_rows) || scale_rows->ne[1] == params.ubatch.n_tokens;
     res &= (!params.ubatch.embd_row) || (embd_rows && embd_rows->ne[0] == params.ubatch.n_tokens);
+    // local patch 0155: the gathered view must cover the same row bucket
+    res &= (!params.ubatch.embd_row) || lp155_rows == 0 || lp155_rows == lp155_rows_bucket(params.ubatch, lp155_cap);
 
     return res;
 }
