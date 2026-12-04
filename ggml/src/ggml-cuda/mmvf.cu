@@ -694,6 +694,33 @@ static void mul_mat_vec_f_cuda(
         stride_channel_dst, nsamples_x, nsamples_dst, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride, stream);
 }
 
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+static __global__ void mul_mat_vec_bf16_pascal_256(
+        const nv_bfloat162 * GGML_CUDA_RESTRICT weights,
+        const float2 * GGML_CUDA_RESTRICT activation,
+        float * GGML_CUDA_RESTRICT result) {
+    const int row = blockIdx.x * blockDim.y + threadIdx.y;
+    const int lane = threadIdx.x;
+    const nv_bfloat162 * row_weights = weights + row * 128;
+
+    // Keep the same four partial reductions as the 128-thread-per-row kernel.
+    float partials[4];
+#pragma unroll
+    for (int part = 0; part < 4; ++part) {
+        const int pair = part * 32 + lane;
+        const nv_bfloat162 weight = row_weights[pair];
+        const float2 value = activation[pair];
+        float sum = 0.0f;
+        ggml_cuda_mad(sum, weight.x, value.x);
+        ggml_cuda_mad(sum, weight.y, value.y);
+        partials[part] = warp_reduce_sum<32, true>(sum);
+    }
+    if (lane == 0) {
+        result[row] = (partials[0] + partials[2]) + (partials[1] + partials[3]);
+    }
+}
+#endif
+
 void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
     const ggml_cuda_mm_fusion_args_host * fusion) {
     // a BF16 src1 only for BF16 and FP8 weights
@@ -800,6 +827,27 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
         } break;
         case GGML_TYPE_BF16: {
             const nv_bfloat16 * src0_d = (const nv_bfloat16 *) src0->data;
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+            if (cc == GGML_CUDA_CC_DP4A && !ids && !fusion &&
+                src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
+                ne00 == 256 && ne01 == 8192 && ncols_dst == 1 &&
+                ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 &&
+                ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
+                uintptr_t(src0_d) % alignof(nv_bfloat162) == 0 &&
+                uintptr_t(src1_d) % alignof(float2) == 0) {
+                static const bool enabled = [] {
+                    const char * value = getenv("GGML_CUDA_PASCAL_BF16_MMVF");
+                    return !value || atoi(value) != 0;
+                }();
+                if (enabled) {
+                    constexpr int rows_per_block = 4;
+                    mul_mat_vec_bf16_pascal_256<<<8192 / rows_per_block, dim3(32, rows_per_block), 0, ctx.stream()>>>(
+                        reinterpret_cast<const nv_bfloat162 *>(src0_d),
+                        reinterpret_cast<const float2 *>(src1_d), dst_d);
+                    return;
+                }
+            }
+#endif
             if (src1->type == GGML_TYPE_BF16) {
                 mul_mat_vec_f_cuda(src0_d, (const nv_bfloat16 *) src1->data, ids_d, fusion_local, dst_d, ne00, ne01, ncols_dst, s01,
                     stride_col_y, stride_col_dst, ne02, nchannels_y, nchannels_dst, s02, stride_channel_y, stride_channel_dst,
