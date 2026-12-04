@@ -331,6 +331,24 @@ void llama_model_qwen4exp::load_arch_tensors(llama_model_loader & ml) {
         nextn.hc_head_norm = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_NORM, "weight", il), { n_embd, hc }, mtp_flags | TENSOR_ALLOW_RESHAPE);
         nextn.hc_head_down = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_DOWN, "weight", il), { hc_dim, hc_lr }, mtp_flags);
         nextn.hc_head_up   = create_tensor(tn(LLM_TENSOR_NEXTN_HC_HEAD_UP,   "weight", il), { hc_lr, hc_dim }, mtp_flags);
+        {   // optional reduced-vocabulary draft head, same scheme as qwen35moe (local patch 0045):
+            // K rows of output.weight stored as nextn.shared_head_head + their token ids in lab.mtp_draft_ids
+            const int64_t kid = gguf_find_key(ml.metadata, "lab.mtp_draft_ids");
+            if (kid >= 0 && mtp_draft_ids.empty()) {
+                GGML_ASSERT(gguf_get_arr_type(ml.metadata, kid) == GGUF_TYPE_INT32);
+                const size_t n = gguf_get_arr_n(ml.metadata, kid);
+                const int32_t * d = (const int32_t *) gguf_get_arr_data(ml.metadata, kid);
+                mtp_draft_ids.assign(d, d + n);
+                for (const int32_t t : mtp_draft_ids) {
+                    GGML_ASSERT(t >= 0 && t < n_vocab);
+                }
+                LLAMA_LOG_INFO("%s: MTP draft head over %zu of %lld tokens\n", __func__, n, (long long) n_vocab);
+            }
+            if (!mtp_draft_ids.empty()) {
+                nextn.shared_head_head = create_tensor(tn(LLM_TENSOR_NEXTN_SHARED_HEAD_HEAD, "weight", il),
+                        { n_embd, (int64_t) mtp_draft_ids.size() }, mtp_flags | TENSOR_NOT_REQUIRED);
+            }
+        }
     }
 }
 
@@ -646,7 +664,10 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     e_norm = ggml_repeat_4d(ctx0, ggml_reshape_3d(ctx0, e_norm, n_embd, 1, n_tokens), n_embd, hc, n_tokens, 1);
     cb(e_norm, "mtp_enorm", il);
 
-    ggml_tensor * res_hc = build_lora_mm(layer.nextn.eh_proj, ggml_concat(ctx0, e_norm, h_norm, 0)); // [n_embd, hc, n_tokens]
+    // one matmul over all hc*n_tokens rows: a 3D input runs as n_tokens matmuls of hc columns each
+    ggml_tensor * eh_in  = ggml_concat(ctx0, e_norm, h_norm, 0); // [2*n_embd, hc, n_tokens]
+    ggml_tensor * res_hc = build_lora_mm(layer.nextn.eh_proj, ggml_reshape_2d(ctx0, eh_in, 2*n_embd, hc*n_tokens));
+    res_hc = ggml_reshape_3d(ctx0, res_hc, n_embd, hc, n_tokens);
     cb(res_hc, "mtp_eh_proj", il);
 
     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);
@@ -673,7 +694,9 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     cb(cur, "result_norm", -1);
     res->t_embd = cur;
 
-    cur = build_lora_mm(model.output, cur);
+    // LLAMA_MTP_DRAFT_VOCAB=0 drafts over the full output.weight even when a reduced head is present
+    static const bool dv_on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_VOCAB"); return !(e && atoi(e) == 0); }();
+    cur = build_lora_mm((layer.nextn.shared_head_head && dv_on) ? layer.nextn.shared_head_head : model.output, cur);
     cb(cur, "result_output", -1);
     res->t_logits = cur;
 }
