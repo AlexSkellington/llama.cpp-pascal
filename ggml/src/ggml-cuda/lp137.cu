@@ -5,6 +5,7 @@
 //   out_row[0]   = the chosen draft-vocabulary row (feeds the next draft step on the device),
 //   out_ids[0:k] = the k candidate rows sorted by probability, out_p[0:k] = their probabilities (the draft distribution q).
 #include "common.cuh"
+#include "sampling-device.cuh"
 #include "ggml-cuda.h"
 #include "ggml-backend-impl.h"
 
