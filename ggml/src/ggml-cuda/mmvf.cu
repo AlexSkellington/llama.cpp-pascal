@@ -695,6 +695,7 @@ static void mul_mat_vec_f_cuda(
 }
 
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+template<int columns>
 static __global__ void mul_mat_vec_bf16_pascal_256(
         const nv_bfloat162 * GGML_CUDA_RESTRICT weights,
         const float2 * GGML_CUDA_RESTRICT activation,
@@ -704,19 +705,27 @@ static __global__ void mul_mat_vec_bf16_pascal_256(
     const nv_bfloat162 * row_weights = weights + row * 128;
 
     // Keep the same four partial reductions as the 128-thread-per-row kernel.
-    float partials[4];
+    float partials[columns][4];
 #pragma unroll
     for (int part = 0; part < 4; ++part) {
         const int pair = part * 32 + lane;
         const nv_bfloat162 weight = row_weights[pair];
-        const float2 value = activation[pair];
-        float sum = 0.0f;
-        ggml_cuda_mad(sum, weight.x, value.x);
-        ggml_cuda_mad(sum, weight.y, value.y);
-        partials[part] = warp_reduce_sum<32, true>(sum);
+        const float wx = weight.x;
+        const float wy = weight.y;
+#pragma unroll
+        for (int col = 0; col < columns; ++col) {
+            const float2 value = activation[col * 128 + pair];
+            float sum = 0.0f;
+            ggml_cuda_mad(sum, wx, value.x);
+            ggml_cuda_mad(sum, wy, value.y);
+            partials[col][part] = warp_reduce_sum<32, true>(sum);
+        }
     }
     if (lane == 0) {
-        result[row] = (partials[0] + partials[2]) + (partials[1] + partials[3]);
+#pragma unroll
+        for (int col = 0; col < columns; ++col) {
+            result[col * 8192 + row] = (partials[col][0] + partials[col][2]) + (partials[col][1] + partials[col][3]);
+        }
     }
 }
 #endif
@@ -830,7 +839,7 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
             if (cc == GGML_CUDA_CC_DP4A && !ids && !fusion &&
                 src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32 &&
-                ne00 == 256 && ne01 == 8192 && ncols_dst == 1 &&
+                ne00 == 256 && ne01 == 8192 && ncols_dst >= 1 && ncols_dst <= 4 &&
                 ne02 == 1 && ne03 == 1 && ne12 == 1 && ne13 == 1 &&
                 ggml_is_contiguous(src0) && ggml_is_contiguous(src1) && ggml_is_contiguous(dst) &&
                 uintptr_t(src0_d) % alignof(nv_bfloat162) == 0 &&
@@ -841,10 +850,16 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
                 }();
                 if (enabled) {
                     constexpr int rows_per_block = 4;
-                    mul_mat_vec_bf16_pascal_256<<<8192 / rows_per_block, dim3(32, rows_per_block), 0, ctx.stream()>>>(
-                        reinterpret_cast<const nv_bfloat162 *>(src0_d),
-                        reinterpret_cast<const float2 *>(src1_d), dst_d);
-                    return;
+                    const auto * weights = reinterpret_cast<const nv_bfloat162 *>(src0_d);
+                    const auto * activation = reinterpret_cast<const float2 *>(src1_d);
+                    const dim3 grid(8192 / rows_per_block);
+                    const dim3 block(32, rows_per_block);
+                    switch (ncols_dst) {
+                        case 1: mul_mat_vec_bf16_pascal_256<1><<<grid, block, 0, ctx.stream()>>>(weights, activation, dst_d); return;
+                        case 2: mul_mat_vec_bf16_pascal_256<2><<<grid, block, 0, ctx.stream()>>>(weights, activation, dst_d); return;
+                        case 3: mul_mat_vec_bf16_pascal_256<3><<<grid, block, 0, ctx.stream()>>>(weights, activation, dst_d); return;
+                        case 4: mul_mat_vec_bf16_pascal_256<4><<<grid, block, 0, ctx.stream()>>>(weights, activation, dst_d); return;
+                    }
                 }
             }
 #endif
