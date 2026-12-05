@@ -19,6 +19,8 @@
 #include "ssm-scan.cuh"
 #include "topk-moe.cuh"
 #include "unary.cuh"
+#include "mmf.cuh"
+#include "kd-fuse.cuh"
 
 #include <cstring>
 #include <initializer_list>
@@ -2195,10 +2197,308 @@ bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int 
     return true;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// local patch kd-fuse (2026-12-05, sm_61 only): decode fusions for Qwen4-35B-A3B, each bit-identical and with its own
+// switch (default on): GGML_CUDA_KD_FUSE_SILU, GGML_CUDA_KD_FUSE_NORM, GGML_CUDA_KD_FUSE_SHEXP, GGML_CUDA_KD_FUSE_GLU.
+// The producers write every output of the nodes they replace, so other readers of those tensors are unaffected; the
+// matchers decline (and the unfused path runs) whenever a layout, an alias or the consumer's kernel choice differs.
+
+// the consumer would run the plain MMVQ (no other kernel, no fusion) on x
+static bool kd_prequant_ok(const ggml_tensor * y, const ggml_tensor * x, int cc) {
+    if (!x || x->type != GGML_TYPE_F32 || !ggml_is_contiguous(x) || !lp0018_consumer_ok(y, x, cc)) {
+        return false;
+    }
+    const ggml_tensor * w   = y->src[0];
+    const ggml_tensor * ids = y->op == GGML_OP_MUL_MAT_ID ? y->src[2] : nullptr;
+    if (ggml_cuda_should_use_mmq_few(w, x, ids, cc)) {
+        return false;
+    }
+    if (y->op == GGML_OP_MUL_MAT) {
+        const int ws = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
+        if (ggml_cuda_should_use_mmvf(w, x->type, cc, ws, x->ne[1], /*mul_mat_id =*/ false) ||
+                ggml_cuda_should_use_mmf(w->type, cc, ws, w->ne, w->nb, x->ne[1], /*mul_mat_id =*/ false)) {
+            return false;
+        }
+    } else if (y->ne[2] > MMVQ_MOE_MAX_BATCH_SIZE) {
+        return false;
+    }
+    // the consumer's output must not alias anything it or the producer reads
+    return !lp0018_overlap(y, x) && !lp0018_overlap(y, w) && !lp0018_overlap(y, ids);
+}
+
+static size_t kd_q8_1_bytes(const ggml_tensor * x, int64_t padded) {
+    return (size_t) (x->ne[3]*x->ne[2]*x->ne[1]*padded) * sizeof(block_q8_1) / QK8_1;
+}
+
+// next node index >= j that is not a view / no-op, or -1 past jmax
+static int kd_next_compute(const ggml_cgraph * g, int j, int jmax) {
+    jmax = std::min(jmax, g->n_nodes);
+    while (j < jmax && ggml_cuda_is_view_or_noop(g->nodes[j])) {
+        ++j;
+    }
+    return j < jmax ? j : -1;
+}
+
+// a and b either do not overlap or are the very same elements (same base, same contiguous layout)
+static bool kd_same_or_disjoint(const ggml_tensor * a, const ggml_tensor * b) {
+    if (!lp0018_overlap(a, b)) {
+        return true;
+    }
+    return a->data == b->data && ggml_is_contiguous(a) && ggml_is_contiguous(b) && ggml_nbytes(a) == ggml_nbytes(b);
+}
+
+// 1. SCALE -> (views) -> UNARY silu on the first n_lo rows of the scale output -> (views) -> MUL_MAT (MMVQ)
+static int kd_fuse_scale_silu(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, int cc) {
+    ggml_tensor * sc = g->nodes[i];
+    const ggml_tensor * x = sc->src[0];
+    if (sc->op != GGML_OP_SCALE || x->type != GGML_TYPE_F32 || sc->type != GGML_TYPE_F32 ||
+            x->nb[0] != sizeof(float) || sc->nb[0] != sizeof(float) || !ggml_are_same_shape(x, sc) ||
+            sc->ne[2] != 1 || sc->ne[3] != 1 || sc->ne[1] < 1 || sc->ne[1] > 4 || sc->ne[0] > 4096) {
+        return 0;
+    }
+    const int j = kd_next_compute(g, i + 1, i + 8);
+    if (j < 0) {
+        return 0;
+    }
+    ggml_tensor * si = g->nodes[j];
+    if (si->op != GGML_OP_UNARY || ggml_get_unary_op(si) != GGML_UNARY_OP_SILU || si->type != GGML_TYPE_F32 ||
+            !ggml_is_contiguous(si) || !(si->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+        return 0;
+    }
+    const ggml_tensor * v = si->src[0];
+    if (v->data != sc->data || v->type != GGML_TYPE_F32 || v->nb[0] != sizeof(float) || v->nb[1] != sc->nb[1] ||
+            v->ne[1] != sc->ne[1] || v->ne[2] != 1 || v->ne[3] != 1 || v->ne[0] > sc->ne[0]) {
+        return 0;
+    }
+    const int k = kd_next_compute(g, j + 1, j + 8);
+    if (k < 0) {
+        return 0;
+    }
+    ggml_tensor * mm = g->nodes[k];
+    if (mm->op != GGML_OP_MUL_MAT || !kd_prequant_ok(mm, si, cc)) {
+        return 0;
+    }
+    const int64_t n_lo   = si->ne[0];
+    const int64_t padded = GGML_PAD(n_lo, MATRIX_ROW_PADDING);
+    if (padded < sc->ne[0] || !kd_same_or_disjoint(sc, x) || lp0018_overlap(si, sc) || lp0018_overlap(si, x) ||
+            lp0018_overlap(mm, sc)) {
+        return 0;
+    }
+    float scale, bias;
+    memcpy(&scale, (const float *) sc->op_params + 0, sizeof(float));
+    memcpy(&bias,  (const float *) sc->op_params + 1, sizeof(float));
+    ggml_cuda_pool_alloc<char> q(ctx->pool(), kd_q8_1_bytes(si, padded));
+    kd_scale_silu_q8_1_cuda((const float *) x->data, (float *) sc->data, (float *) si->data, q.get(), (int) sc->ne[0], (int) n_lo,
+        x->nb[1] / sizeof(float), sc->nb[1] / sizeof(float), si->nb[1] / sizeof(float), (int) padded, (int) sc->ne[1],
+        scale, bias, ctx->stream());
+    kd_mul_mat_vec_q_prequant(*ctx, mm, q.get());
+    return k - i;
+}
+
+// 2. RMS_NORM -> MUL (weight) -> (reshapes) -> MUL_MAT (MMVQ) reading the MUL output
+static int kd_fuse_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, int cc) {
+    ggml_tensor * rms = g->nodes[i];
+    if (rms->op != GGML_OP_RMS_NORM || i + 2 >= g->n_nodes ||
+            !ggml_cuda_can_fuse(g, i, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
+        return 0;
+    }
+    ggml_tensor * mul = g->nodes[i + 1];
+    const int j = kd_next_compute(g, i + 2, i + 10);
+    if (j < 0) {
+        return 0;
+    }
+    ggml_tensor * mm = g->nodes[j];
+    if (mm->op != GGML_OP_MUL_MAT) {
+        return 0;
+    }
+    const ggml_tensor * x  = mm->src[1];
+    const ggml_tensor * xs = rms->src[0];
+    const ggml_tensor * m  = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+    if (!x || x->data != mul->data || ggml_nelements(x) != ggml_nelements(mul) || x->ne[0] % MATRIX_ROW_PADDING != 0 ||
+            !kd_prequant_ok(mm, x, cc)) {
+        return 0;
+    }
+    if (!kd_same_or_disjoint(mul, xs) || lp0018_overlap(mul, m) || lp0018_overlap(mm, mul) || lp0018_overlap(mm, xs) ||
+            lp0018_overlap(mm, m)) {
+        return 0;
+    }
+    ggml_cuda_pool_alloc<char> q(ctx->pool(), kd_q8_1_bytes(x, x->ne[0]));
+    if (!kd_rms_norm_mul_q8_1(*ctx, rms, mul, q.get())) {
+        return 0;
+    }
+    kd_mul_mat_vec_q_prequant(*ctx, mm, q.get());
+    return j - i;
+}
+
+// 3. MUL_MAT (F32 [2048,1] gate weight, MMVF) -> UNARY sigmoid -> MUL (broadcast over rows) -> ADD
+static int kd_fuse_shexp_tail(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, int cc) {
+    ggml_tensor * mm = g->nodes[i];
+    if (mm->op != GGML_OP_MUL_MAT || i + 3 >= g->n_nodes) {
+        return 0;
+    }
+    const ggml_tensor * w = mm->src[0];
+    const ggml_tensor * y = mm->src[1];
+    if (w->type != GGML_TYPE_F32 || y->type != GGML_TYPE_F32 || mm->type != GGML_TYPE_F32 || mm->src[2] ||
+            ggml_get_src_scale(mm, 0) != nullptr || ggml_cuda_op_mul_mat_use_fwht(mm) ||
+            w->ne[0] != 2048 || w->ne[1] != 1 || w->ne[2] != 1 || w->ne[3] != 1 || !ggml_is_contiguous(w) ||
+            y->ne[0] != 2048 || y->ne[1] < 1 || y->ne[1] > 4 || y->ne[2] != 1 || y->ne[3] != 1 || !ggml_is_contiguous(y) ||
+            !ggml_is_contiguous(mm) || ((uintptr_t) w->data) % 8 != 0 || ((uintptr_t) y->data) % 8 != 0) {
+        return 0;
+    }
+    const int ws = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
+    if (!ggml_cuda_should_use_mmvf(w, y->type, cc, ws, y->ne[1], /*mul_mat_id =*/ false)) {
+        return 0;
+    }
+    ggml_tensor * sig = g->nodes[i + 1];
+    ggml_tensor * mul = g->nodes[i + 2];
+    ggml_tensor * add = g->nodes[i + 3];
+    if (sig->op != GGML_OP_UNARY || ggml_get_unary_op(sig) != GGML_UNARY_OP_SIGMOID || sig->src[0] != mm ||
+            sig->type != GGML_TYPE_F32 || !ggml_is_contiguous(sig)) {
+        return 0;
+    }
+    if (mul->op != GGML_OP_MUL || mul->src[1] != sig || mul->type != GGML_TYPE_F32) {
+        return 0;
+    }
+    const ggml_tensor * sh = mul->src[0];
+    const int64_t nt = y->ne[1];
+    if (sh->type != GGML_TYPE_F32 || sh->ne[1] != nt || sh->ne[2] != 1 || sh->ne[3] != 1 || sh->nb[0] != sizeof(float) ||
+            !ggml_are_same_shape(mul, sh) || !ggml_is_contiguous(mul)) {
+        return 0;
+    }
+    if (add->op != GGML_OP_ADD || (add->src[0] != mul && add->src[1] != mul) || add->type != GGML_TYPE_F32 ||
+            !ggml_are_same_shape(add, mul) || !ggml_is_contiguous(add)) {
+        return 0;
+    }
+    const ggml_tensor * moe = add->src[0] == mul ? add->src[1] : add->src[0];
+    if (moe == mul || moe->type != GGML_TYPE_F32 || !ggml_are_same_shape(moe, mul) || moe->nb[0] != sizeof(float)) {
+        return 0;
+    }
+    for (int k = 1; k <= 3; ++k) {
+        if (!(g->nodes[i + k]->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+            return 0;
+        }
+    }
+    // the dot inputs are read by every block while others write: no output may touch them; the elementwise operands
+    // may only be shared element for element; the two tiny outputs touch nothing else
+    const ggml_tensor * outs[] = { mm, sig, mul, add };
+    for (const ggml_tensor * o : outs) {
+        if (lp0018_overlap(o, w) || lp0018_overlap(o, y)) {
+            return 0;
+        }
+    }
+    for (const ggml_tensor * o : { (const ggml_tensor *) mm, (const ggml_tensor *) sig }) {
+        if (lp0018_overlap(o, sh) || lp0018_overlap(o, moe) || lp0018_overlap(o, mul) || lp0018_overlap(o, add)) {
+            return 0;
+        }
+    }
+    if (lp0018_overlap(mm, sig) || !kd_same_or_disjoint(mul, sh) || !kd_same_or_disjoint(mul, moe) ||
+            !kd_same_or_disjoint(add, sh) || !kd_same_or_disjoint(add, moe) || !kd_same_or_disjoint(add, mul) ||
+            !ggml_is_contiguous(sh) || !ggml_is_contiguous(moe)) {
+        return 0;
+    }
+    if (!kd_shexp_tail(*ctx, mm, sig, mul, add)) {
+        return 0;
+    }
+    return 3;
+}
+
+// 4. GLU swiglu -> (a few nodes) -> MUL_MAT / MUL_MAT_ID (MMVQ) reading the GLU output; the consumer is computed early
+static bool kd_fuse_glu_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, int cc, std::vector<bool> & nodes_fused) {
+    ggml_tensor * glu = g->nodes[i];
+    if (glu->op != GGML_OP_GLU || ggml_get_glu_op(glu) != GGML_GLU_OP_SWIGLU || glu->type != GGML_TYPE_F32 ||
+            !ggml_is_contiguous(glu)) {
+        return false;
+    }
+    // the GLU output may only replace its inputs element for element (in-place allocation)
+    for (const ggml_tensor * s : { glu->src[0], glu->src[1] }) {
+        if (s && lp0018_overlap(glu, s) && !(glu->src[1] && kd_same_or_disjoint(glu, s))) {
+            return false;
+        }
+    }
+    const int j_end = std::min(i + 8, g->n_nodes);
+    for (int j = i + 1; j < j_end; ++j) {
+        ggml_tensor * dst = g->nodes[j];
+        if (dst->op != GGML_OP_MUL_MAT && dst->op != GGML_OP_MUL_MAT_ID) {
+            continue;
+        }
+        if (dst->src[1] != glu) {
+            continue;
+        }
+        if (nodes_fused[j] || lp0018_done.count(dst) || !kd_prequant_ok(dst, glu, cc)) {
+            return false;
+        }
+        bool safe = true;
+        for (int k = i + 1; k < j && safe; ++k) {
+            const ggml_tensor * t = g->nodes[k];
+            safe = !lp0018_overlap(dst, t);
+            for (int s = 0; s < GGML_MAX_SRC && safe; ++s) {
+                safe = t->src[s] == nullptr || !lp0018_overlap(dst, t->src[s]);
+            }
+            if (safe && !ggml_cuda_is_view_or_noop(t)) {
+                // nothing in between may rewrite what the early consumer reads
+                for (const ggml_tensor * s : { (const ggml_tensor *) glu, (const ggml_tensor *) dst->src[0], (const ggml_tensor *) dst->src[2] }) {
+                    if (s && lp0018_overlap(t, s)) {
+                        safe = false;
+                    }
+                }
+            }
+        }
+        if (!safe) {
+            return false;
+        }
+        const int64_t padded = GGML_PAD(glu->ne[0], MATRIX_ROW_PADDING);
+        ggml_cuda_pool_alloc<char> q(ctx->pool(), kd_q8_1_bytes(glu, padded));
+        if (!kd_swiglu_q8_1(*ctx, glu, q.get(), padded)) {
+            return false;
+        }
+        kd_mul_mat_vec_q_prequant(*ctx, dst, q.get());
+        nodes_fused[i] = true;
+        nodes_fused[j] = true;
+        return true;
+    }
+    return false;
+}
+
+static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {
+    static const bool on_silu  = kd_env_on("GGML_CUDA_KD_FUSE_SILU");
+    static const bool on_norm  = kd_env_on("GGML_CUDA_KD_FUSE_NORM");
+    static const bool on_shexp = kd_env_on("GGML_CUDA_KD_FUSE_SHEXP");
+    static const bool on_glu   = kd_env_on("GGML_CUDA_KD_FUSE_GLU");
+    if (!ctx->stream_context().concurrent_events.empty()) {
+        return 0;
+    }
+    const int cc = ggml_cuda_info().devices[ctx->device].cc;
+    if (cc != GGML_CUDA_CC_DP4A) {
+        return 0;
+    }
+    const ggml_op op = g->nodes[i]->op;
+    if (on_silu && op == GGML_OP_SCALE) {
+        return kd_fuse_scale_silu(ctx, g, i, cc);
+    }
+    if (on_norm && op == GGML_OP_RMS_NORM) {
+        return kd_fuse_norm_q8(ctx, g, i, cc);
+    }
+    if (on_shexp && op == GGML_OP_MUL_MAT) {
+        return kd_fuse_shexp_tail(ctx, g, i, cc);
+    }
+    if (on_glu && op == GGML_OP_GLU) {
+        kd_fuse_glu_q8(ctx, g, i, cc, nodes_fused);
+    }
+    return 0;
+}
+
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
         return n;
+    }
+
+    // local patch kd-fuse (sm_61): returns the nodes to skip, or marks nodes_fused[i] (consumer computed early)
+    if (const int n = kd_try_fuse(cuda_ctx, cgraph, i, nodes_fused)) {
+        return n;
+    }
+    if (nodes_fused[i]) {
+        return 0;
     }
 
     ggml_tensor * node = cgraph->nodes[i];

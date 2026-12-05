@@ -24,3 +24,4 @@ void ggml_cuda_op_mul_mat_vec_q(
 
 // local patch 0018: run several MMVQ nodes on one shared Q8_1 activation; caller validates all dispatch/alias rules.
 void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * const * nodes, int n);
+void kd_mul_mat_vec_q_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * node, const void * q); // local patch kd-fuse
