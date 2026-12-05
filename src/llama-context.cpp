@@ -848,6 +848,14 @@ static int lp85_slots() {   // local patch 0085: 0 = off
     return n;
 }
 
+// per-shape schedulers for short main-decoder batches too (2..4 tokens): a draft whose length changes from step to step
+// (--spec-draft-p-min) then reuses a ready graph per width instead of rebuilding the single main graph on every change.
+// LLAMA_LP0085_MAIN=1 enables it.
+static bool lp85_main() {
+    static const bool on = [] { const char * e = getenv("LLAMA_LP0085_MAIN"); return e && atoi(e) != 0; }();
+    return on;
+}
+
 void llama_context::sched_new(const sched_params & params) {
     // reusing the scheduler avoids reallocating its buffers (incl. the compute buffers)
     if (sched && params.can_reuse(sched_params_cur)) {
@@ -2952,9 +2960,11 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     lp85_slot * slot = nullptr;
     static const int lp137_keymod = [] { const char * e = getenv("LLAMA_LP137_KEYMOD"); const int v = e ? atoi(e) : 2; return v < 1 ? 1 : v; }();
     const int lp137_key = cparams.lp137_step > 0 ? 1 + (cparams.lp137_step - 1) % lp137_keymod : 0; // local patch 0137
-    if (lp85_slots() > 0 && gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) {
+    const bool lp85_main_shape = lp85_main() && (gtype == LLM_GRAPH_TYPE_DEFAULT || gtype == LLM_GRAPH_TYPE_DECODER) && ubatch.n_tokens >= 2 && ubatch.n_tokens <= 4 &&
+            (uint32_t) n_outputs == ubatch.n_tokens;
+    if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || lp85_main_shape)) {
         for (auto & s : lp85_pool) {
-            if (s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key) {
+            if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key) {
                 slot = &s;
                 break;
             }
@@ -2981,6 +2991,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             slot->n_tokens  = ubatch.n_tokens;
             slot->n_outputs = (uint32_t) n_outputs;
             slot->lp137     = lp137_key;
+            slot->gtype     = (int) gtype;
         }
         slot->last_used = ++lp85_tick;
     }
