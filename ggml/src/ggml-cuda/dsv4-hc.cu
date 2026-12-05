@@ -202,6 +202,76 @@ static __global__ void dsv4_hc_post_f32(
     dst[i0*sd0 + idst*sd1 + it*sd2] = sum;
 }
 
+
+// local patch kd-hc (Pascal sm_61, decode sizes): same per-element float expressions as dsv4_hc_pre_f32 / dsv4_hc_post_f32,
+// with 32-bit index math; hc_post (identity comb) gives each thread one (i0, token) and all hc streams, so x and the
+// token's index math are shared. Bit-identical (kd-bench + cmp). GGML_CUDA_KD_HC=0 disables.
+template <bool gated>
+static __global__ void kd_hc_pre_f32(
+        const float * __restrict__ x, const float * __restrict__ weights, float * __restrict__ dst,
+        const int n_embd, const int hc, const int nr,
+        const int sx0, const int sx1, const int sx2, const int sw0, const int sw1, const int sw2, const int sd0, const int sd1,
+        const float scale) {
+    const int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= nr) {
+        return;
+    }
+    const int i0 = ir % n_embd;
+    const int it = ir / n_embd;
+
+    float sum = 0.0f;
+    for (int ih = 0; ih < hc; ++ih) {
+        const float xv = x[i0*sx0 + ih*sx1 + it*sx2];
+        float wv;
+        if constexpr (gated) {
+            wv = 1.0f / (1.0f + expf(-weights[i0*sw0 + ih*sw1 + it*sw2]));
+        } else {
+            wv = weights[ih*sw0 + it*sw1];
+        }
+        sum += xv * wv;
+    }
+
+    dst[i0*sd0 + it*sd1] = scale * sum;
+}
+
+template <bool gated>
+static __global__ void kd_hc_post_f32(
+        const float * __restrict__ x, const float * __restrict__ residual, const float * __restrict__ post, float * __restrict__ dst,
+        const int n_embd, const int hc, const int nr,
+        const int sx0, const int sx1, const int sr0, const int sr1, const int sr2, const int sp0, const int sp1,
+        const int sd0, const int sd1, const int sd2, const float gate_scale_in, const float gate_scale_out) {
+    const int ir = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ir >= nr) {
+        return;
+    }
+    const int i0 = ir % n_embd;
+    const int it = ir / n_embd;
+    const float xv = x[i0*sx0 + it*sx1];
+    for (int idst = 0; idst < hc; ++idst) {
+        float p = post[idst*sp0 + it*sp1];
+        if constexpr (gated) {
+            p = gate_scale_out * (1.0f / (1.0f + expf(-(gate_scale_in * p))));
+        }
+        float sum = xv * p;
+        sum += residual[i0*sr0 + idst*sr1 + it*sr2];
+        dst[i0*sd0 + idst*sd1 + it*sd2] = sum;
+    }
+}
+
+static bool kd_hc_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_KD_HC"); return !(e && atoi(e) == 0); }();
+    return on;
+}
+
+static bool kd_hc_fits(std::initializer_list<int64_t> v) {
+    for (int64_t a : v) {
+        if (a < 0 || a > (int64_t(1) << 30)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void ggml_cuda_op_dsv4_hc_comb(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * mixes = dst->src[0];
     const ggml_tensor * scale = dst->src[1];
@@ -270,6 +340,17 @@ void ggml_cuda_op_dsv4_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * dst
     const dim3 grid_dims((nr + block_size - 1) / block_size, 1, 1);
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, ctx.stream());
 
+    if (ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A && kd_hc_on() &&
+            kd_hc_fits({nr, (int64_t) ggml_nelements(x), (int64_t) ggml_nelements(weights), (int64_t) ggml_nelements(dst),
+                        (int64_t) (ggml_nbytes(x)/sizeof(float)), (int64_t) (ggml_nbytes(weights)/sizeof(float)), (int64_t) (ggml_nbytes(dst)/sizeof(float))})) {
+        auto kkernel = gated ? kd_hc_pre_f32<true> : kd_hc_pre_f32<false>;
+        kkernel<<<grid_dims, block_dims, 0, ctx.stream()>>>((const float *) x->data, (const float *) weights->data, (float *) dst->data,
+            (int) n_embd, (int) hc, (int) nr,
+            (int) (nbx0 / sizeof(float)), (int) (nbx1 / sizeof(float)), (int) (nbx2 / sizeof(float)),
+            (int) (nbw0 / sizeof(float)), (int) (nbw1 / sizeof(float)), (int) (nbw2 / sizeof(float)),
+            (int) (nbd0 / sizeof(float)), (int) (nbd1 / sizeof(float)), scale);
+        return;
+    }
     auto kernel = gated ? dsv4_hc_pre_f32<true> : dsv4_hc_pre_f32<false>;
     ggml_cuda_kernel_launch(kernel, launch_params,
             (const float *) x->data, (const float *) weights->data, (float *) dst->data,
@@ -320,6 +401,21 @@ void ggml_cuda_op_dsv4_hc_post(ggml_backend_cuda_context & ctx, ggml_tensor * ds
     const dim3 grid_dims((nr + block_size - 1) / block_size, 1, 1);
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, ctx.stream());
 
+    if (comb == nullptr && ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A && kd_hc_on() &&
+            kd_hc_fits({nr, (int64_t) (ggml_nbytes(x)/sizeof(float)), (int64_t) (ggml_nbytes(residual)/sizeof(float)),
+                        (int64_t) (ggml_nbytes(post)/sizeof(float)), (int64_t) (ggml_nbytes(dst)/sizeof(float))})) {
+        const int nrk = (int) (n_embd * n_tokens);
+        const dim3 kgrid((nrk + block_size - 1) / block_size, 1, 1);
+        auto kkernel = gated ? kd_hc_post_f32<true> : kd_hc_post_f32<false>;
+        kkernel<<<kgrid, block_dims, 0, ctx.stream()>>>((const float *) x->data, (const float *) residual->data,
+            (const float *) post->data, (float *) dst->data, (int) n_embd, (int) hc, nrk,
+            (int) (nbx0 / sizeof(float)), (int) (nbx1 / sizeof(float)),
+            (int) (nbr0 / sizeof(float)), (int) (nbr1 / sizeof(float)), (int) (nbr2 / sizeof(float)),
+            (int) (nbp0 / sizeof(float)), (int) (nbp1 / sizeof(float)),
+            (int) (nbd0 / sizeof(float)), (int) (nbd1 / sizeof(float)), (int) (nbd2 / sizeof(float)),
+            gate_in, gate_out);
+        return;
+    }
     auto kernel = comb ? (gated ? dsv4_hc_post_f32<true,  true> : dsv4_hc_post_f32<true,  false>)
                        : (gated ? dsv4_hc_post_f32<false, true> : dsv4_hc_post_f32<false, false>);
     ggml_cuda_kernel_launch(kernel, launch_params,
