@@ -12688,7 +12688,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     }
 
     // QSA gathers 128-wide raw and pooled keys from views of wider quantized rows.
-    for (int n : {32, 128, 288}) {
+    for (int n : {32, 128, 288, 544}) {
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_IQ4_NL, n, 8, 5, 3, 2, false));
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_IQ4_NL, n, 8, 5, 3, 2, true, true, n));
     }
