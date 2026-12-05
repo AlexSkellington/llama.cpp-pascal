@@ -4,3 +4,4 @@
 
 DECL_MMQ_CASE(GGML_TYPE_Q5_K);
 DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q5_K); // local patch 0068
+DECL_MMQ_CASE_KTP(GGML_TYPE_Q5_K); // local patch kt-prefill

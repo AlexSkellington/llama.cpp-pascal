@@ -230,8 +230,13 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config lp0068_moe_config(cons
         ggml_cuda_mmq_config(c.type, 128, c.type == GGML_TYPE_Q5_K ? 4 : 3, c.I, c.J, c.sram_layout, c.K_vram, c.stream_k, c.fallback) : c;
 }
 
+// local patch kt-prefill (Qwen4 prefill, sm_61 only): GGML_PREC_Q8_KTP is another lab-local alias of GGML_PREC_Q8 that
+// selects a different tile shape only (see ktp_dense_config). Tiles never split K and every output element is still
+// accumulated by one thread in the same k order, so results are bit-identical to the GGML_PREC_Q8 launch.
+#define GGML_PREC_Q8_KTP ((ggml_prec) 32)
+
 static constexpr __host__ __device__ ggml_prec lp0068_tile_prec(const ggml_prec prec_src1) {
-    return prec_src1 == GGML_PREC_Q8_LPMOE ? GGML_PREC_Q8_LPMOE : GGML_PREC_Q8;
+    return prec_src1 == GGML_PREC_Q8_LPMOE || prec_src1 == GGML_PREC_Q8_KTP ? prec_src1 : GGML_PREC_Q8; // local patch kt-prefill: KTP keeps its tile shape
 }
 
 #define CASE(type_, nthreads_, occupancy_, I_, J_, sram_layout_, K_vram_, stream_k_, fallback_)                                           \
@@ -257,6 +262,18 @@ static constexpr __host__ __device__ ggml_prec lp0068_tile_prec(const ggml_prec 
 #include "mmq-config-rdna4.cuh"
 
 #undef CASE
+
+// local patch kt-prefill: Q8_0 tiles that need the row fallback (nrows % 128 != 0, e.g. Qwen4 hc_*_down_inject with 260 rows)
+// use I = 64 rows instead of 128, plus a J = 128 tile. Q5_K gets a J = 128 tile (I = 64). Anything else is unchanged.
+static constexpr __host__ __device__ ggml_cuda_mmq_config ktp_dense_config(
+        const ggml_cuda_mmq_config c, const ggml_type type, const int J, const bool fallback, const ggml_prec prec_src1) {
+    return prec_src1 != GGML_PREC_Q8_KTP ? c :
+        type == GGML_TYPE_Q8_0 && fallback && (c.type != GGML_TYPE_COUNT || J == 128) ?
+            ggml_cuda_mmq_config(type, 256, 2, 64, J, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true) :
+        type == GGML_TYPE_Q5_K && J == 128 ?
+            ggml_cuda_mmq_config(type, 256, 2, 64, 128, ggml_cuda_mmq_get_config_pascal_dp4a(type, 64, fallback).sram_layout,
+                MMQ_ITER_K, false, fallback) : c;
+}
 
 static __host__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
     if (GGML_CUDA_CC_IS_AMD(cc)) {
@@ -291,7 +308,7 @@ static __host__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(const ggml_type ty
         return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
     }
     if (ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A) {
-        return lp0068_moe_config(ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback), prec_src1); // local patch 0068
+        return ktp_dense_config(lp0068_moe_config(ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback), prec_src1), type, J, fallback, prec_src1); // local patch 0068, kt-prefill
     }
     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
 }
@@ -323,7 +340,7 @@ static constexpr __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(ggml_t
 #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_VOLTA
     return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
 #elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
-    return lp0068_moe_config(ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback), prec_src1); // local patch 0068
+    return ktp_dense_config(lp0068_moe_config(ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback), prec_src1), type, J, fallback, prec_src1); // local patch 0068, kt-prefill
 #else
     return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
 #endif // BLACKWELL_MMA_AVAILABLE
@@ -1719,6 +1736,10 @@ void mul_mat_q_case(ggml_backend_cuda_context & ctx, const mmq_args & args, cuda
 #define DECL_MMQ_CASE_LPMOE(type)                                                  \
     template void mul_mat_q_case<type, GGML_PREC_Q8_LPMOE>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
 
+// local patch kt-prefill: dense tile-shape variant (Q8_0, Q5_K).
+#define DECL_MMQ_CASE_KTP(type)                                                    \
+    template void mul_mat_q_case<type, GGML_PREC_Q8_KTP>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
+
 // FP4 variant: uses native FP4 MMA instead of keeping src1 at Q8_1.
 #define DECL_MMQ_CASE_W4A4(type)                                                   \
     template void mul_mat_q_case<type, GGML_PREC_Q4>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
@@ -1740,6 +1761,8 @@ extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q4_K); // local patch 0068
 extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q5_K); // local patch 0068
 extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q6_K); // local patch 0068
 extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_IQ4_XS); // local patch 0070
+extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q8_0); // local patch kt-prefill
+extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q5_K); // local patch kt-prefill
 // -----------------------------------------
 extern DECL_MMQ_CASE(GGML_TYPE_IQ1_S);
 extern DECL_MMQ_CASE(GGML_TYPE_IQ2_XXS);

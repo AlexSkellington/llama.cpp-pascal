@@ -30,6 +30,10 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
             mul_mat_q_case<GGML_TYPE_Q5_1, GGML_PREC_Q8>(ctx, args, stream);
             break;
         case GGML_TYPE_Q8_0:
+            if (prec_src1 == GGML_PREC_Q8_KTP) { // local patch kt-prefill
+                mul_mat_q_case<GGML_TYPE_Q8_0, GGML_PREC_Q8_KTP>(ctx, args, stream);
+                break;
+            }
             mul_mat_q_case<GGML_TYPE_Q8_0, GGML_PREC_Q8>(ctx, args, stream);
             break;
 // -----------------------------------------------------------------------
@@ -49,6 +53,10 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
         case GGML_TYPE_Q5_K:
             if (prec_src1 == GGML_PREC_Q8_LPMOE) { // local patch 0068
                 mul_mat_q_case<GGML_TYPE_Q5_K, GGML_PREC_Q8_LPMOE>(ctx, args, stream);
+                break;
+            }
+            if (prec_src1 == GGML_PREC_Q8_KTP) { // local patch kt-prefill
+                mul_mat_q_case<GGML_TYPE_Q5_K, GGML_PREC_Q8_KTP>(ctx, args, stream);
                 break;
             }
             mul_mat_q_case<GGML_TYPE_Q5_K, GGML_PREC_Q8>(ctx, args, stream);
@@ -154,7 +162,7 @@ static ggml_prec ggml_cuda_mmq_get_prec_src1(const ggml_type type, const ggml_pr
 // Tile width in ne11 (dense) / ne12 (MoE) direction with the fewest tiles that fits into shared memory, 0 if there is none.
 static int ggml_cuda_mmq_get_J_best(
         const ggml_type type, const int64_t ncols, const bool fallback, const int cc, const size_t smpbo, const ggml_prec prec_src1,
-        int * nthreads_best = nullptr, const bool is_moe = false) {
+        int * nthreads_best = nullptr, const bool is_moe = false, const bool ktp_q6_jcap = false) {
     int J_best        = 0;
     int ntiles_J_best = INT_MAX;
 
@@ -174,6 +182,14 @@ static int ggml_cuda_mmq_get_J_best(
             continue;
         }
 
+        // local patch kt-prefill: the I = 64 Q8_0 fallback tile only gains from J = 128 above 512 columns (measured on P5000).
+        if (prec_src1 == GGML_PREC_Q8_KTP && type == GGML_TYPE_Q8_0 && J > 64 && ncols <= 512) {
+            continue;
+        }
+        // local patch kt-prefill: dense Q6_K with short rows (Qwen4 hc_*_up, K = 256) is faster with J <= 64 on sm_61.
+        if (ktp_q6_jcap && J > 64) {
+            continue;
+        }
         if (mmq_get_nbytes_shared(config, cc) > smpbo) {
             continue;
         }
@@ -278,6 +294,21 @@ static bool lab_mmq_mul_mat_q(
             prec_src1 = GGML_PREC_Q8_LPMOE;
         }
     }
+    // local patch kt-prefill (sm_61 only): tile shapes for Qwen4 dense prefill matmuls, bit-identical (see ktp_dense_config).
+    //   GGML_CUDA_KTP_MMQ_Q8=0: Q8_0 with nrows % 128 != 0 keeps I = 128.
+    //   GGML_CUDA_KTP_MMQ_Q5=0: Q5_K with >= 4096 rows keeps J <= 96.
+    //   GGML_CUDA_KTP_MMQ_Q6=0: Q6_K with K <= 256 keeps J up to 128.
+    bool ktp_q6_jcap = false;
+    if (!ids && prec_src1 == GGML_PREC_Q8 && cc == 610) {
+        static const bool ktp_q8 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q8"); return !(e && e[0] == '0'); }();
+        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return !(e && e[0] == '0'); }();
+        static const bool ktp_q6 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q6"); return !(e && e[0] == '0'); }();
+        if ((ktp_q8 && src0->type == GGML_TYPE_Q8_0 && fallback) ||
+            (ktp_q5 && src0->type == GGML_TYPE_Q5_K && ne01 >= 4096)) {
+            prec_src1 = GGML_PREC_Q8_KTP;
+        }
+        ktp_q6_jcap = ktp_q6 && src0->type == GGML_TYPE_Q6_K && ne00 <= 256;
+    }
 
     const bool use_native_fp4 = prec_src1 == GGML_PREC_Q4;
     const size_t y_block_size       = use_native_fp4 ? sizeof(block_fp4_mmq) : sizeof(block_q8_1_mmq);
@@ -295,7 +326,7 @@ static bool lab_mmq_mul_mat_q(
             ncols_opt = (ne12*n_expert_used + ne02 - 1) / ne02;
         }
 
-        J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr);
+        J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr, ktp_q6_jcap);
     }
     GGML_ASSERT(J_best > 0);
 
