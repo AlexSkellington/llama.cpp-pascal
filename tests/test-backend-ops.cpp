@@ -2816,7 +2816,7 @@ struct test_get_rows : public test_case {
             ggml_set_name(in_padded, "in_padded");
             in = ggml_view_4d(ctx, in_padded, n, m, be1, be2,
                               in_padded->nb[1], in_padded->nb[2], in_padded->nb[3],
-                            offset_cols * in_padded->nb[0] + offset_rows * in_padded->nb[1]);
+                            ggml_row_size(type, offset_cols) + offset_rows * in_padded->nb[1]);
             ggml_set_name(in, "in_view");
         } else {
             in = ggml_new_tensor_4d(ctx, type, n, m, be1, be2);
@@ -12685,6 +12685,12 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     for (int n : { 31, 33, 64, 128, 256 }) {
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, n, 8, 5, 3, 2, false, false));
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_F16, n, 8, 5, 3, 2, false, true, 4));
+    }
+
+    // QSA gathers 128-wide raw and pooled keys from views of wider quantized rows.
+    for (int n : {32, 128, 288, 544}) {
+        test_cases.emplace_back(new test_get_rows(GGML_TYPE_IQ4_NL, n, 8, 5, 3, 2, false));
+        test_cases.emplace_back(new test_get_rows(GGML_TYPE_IQ4_NL, n, 8, 5, 3, 2, true, true, n));
     }
 
     test_cases.emplace_back(new test_get_rows_back(GGML_TYPE_F32, 1, 8, 2, 1, false));
