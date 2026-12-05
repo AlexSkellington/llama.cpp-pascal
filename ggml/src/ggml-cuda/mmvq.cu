@@ -2259,6 +2259,12 @@ void ggml_cuda_mul_mat_vec_q(
     lp0018_mul_mat_vec_q_impl(ctx, src0, src1, ids, dst, fusion, nullptr);
 }
 
+// local patch kd-fuse: run node's ORIGINAL MMVQ on a Q8_1 activation that the producing kernel already wrote.
+void kd_mul_mat_vec_q_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * node, const void * q) {
+    lp0018_mul_mat_vec_q_impl(ctx, node->src[0], node->src[1], node->op == GGML_OP_MUL_MAT_ID ? node->src[2] : nullptr,
+        node, nullptr, q);
+}
+
 // local patch 0018: quantize nodes[0]->src[1] once, then run each node's ORIGINAL MMVQ on it, in the given order.
 // The caller has validated every node (same src1, MMVQ-eligible, no aliasing). The buffer outlives all launches.
 void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * const * nodes, int n) {

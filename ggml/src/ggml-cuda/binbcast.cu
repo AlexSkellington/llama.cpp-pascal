@@ -165,6 +165,32 @@ static __global__ void k_bin_bcast_unravel(const src0_t *         src0,
     dst_row[i0] = ggml_cuda_cast<dst_t>(result);
 }
 
+// local patch kd-bcast (sm_61): small 2D binary ops (<= 64K elements after collapsing, one src1, src1 rows/cols either
+// full or broadcast) with one flat thread per element and 32-bit index math. Same bin_op on the same operands, so
+// bit-identical. GGML_CUDA_KD_BCAST=0 disables.
+template <float (*bin_op)(const float, const float), typename src0_t, typename src1_t, typename dst_t>
+static __global__ void kd_bin_small(const src0_t * src0, const src1_t * src1, dst_t * dst, const uint3 ne0, const uint32_t n,
+        const uint32_t s1, const uint32_t s00, const uint32_t s01, const uint32_t s10, const uint32_t s11,
+        const uint32_t full0, const uint32_t full1) {
+    ggml_cuda_pdl_lc();
+    const uint32_t i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i >= n) {
+        return;
+    }
+    const uint2 d = fast_div_modulo(i, ne0); // <i1, i0>
+    const uint32_t i1 = d.x;
+    const uint32_t i0 = d.y;
+    ggml_cuda_pdl_sync();
+    float result = ggml_cuda_cast<float>(src0[i1*s01 + i0*s00]);
+    result = bin_op(result, ggml_cuda_cast<float>(src1[(full1 ? i1 : 0)*s11 + (full0 ? i0 : 0)*s10]));
+    dst[i1*s1 + i0] = ggml_cuda_cast<dst_t>(result);
+}
+
+static bool kd_bcast_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_KD_BCAST"); return !(e && atoi(e) == 0); }();
+    return on && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A;
+}
+
 template <float (*bin_op)(const float, const float), typename src0_t, typename src1_t, typename dst_t, size_t... I>
 static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
                                   const src0_t * src0_dd, const src1_t * src1_dd, dst_t * dst_dd,
@@ -327,6 +353,20 @@ static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * 
         const uint3 ne12 = init_fastdiv_values((uint32_t) cne1[2]);
         const uint3 ne13 = init_fastdiv_values((uint32_t) cne1[3]);
 
+        if constexpr (sizeof...(I) == 1) { // the plain op: its one src1 pointer is dst->src[1]
+            const int64_t n = ne0 * ne1;
+            const uint64_t smax = 1u << 20;
+            if (kd_bcast_on() && src0_dd != nullptr && ne2 == 1 && ne3 == 1 && cne1[2] == 1 && cne1[3] == 1 &&
+                    n > 0 && n <= 65536 && (cne1[0] == ne0 || cne1[0] == 1) && (cne1[1] == ne1 || cne1[1] == 1) &&
+                    s1 <= smax && s00 <= smax && s01 <= smax && s10 <= smax && s11 <= smax) {
+                const int nb = (int) ((n + 255) / 256);
+                kd_bin_small<bin_op, src0_t, src1_t, dst_t><<<nb, 256, 0, stream>>>(src0_dd, (const src1_t *) dst->src[1]->data, dst_dd,
+                    init_fastdiv_values((uint32_t) ne0), (uint32_t) n, (uint32_t) s1, (uint32_t) s00, (uint32_t) s01,
+                    (uint32_t) s10, (uint32_t) s11, cne1[0] == ne0 ? 1u : 0u, cne1[1] == ne1 ? 1u : 0u);
+                CUDA_CHECK(cudaGetLastError());
+                return;
+            }
+        }
         if (block_nums.z > 65535 || block_nums.y > 65535) {
             int64_t     block_num   = (ne0 * ne1 * ne2 * ne3 + block_size - 1) / block_size;
 

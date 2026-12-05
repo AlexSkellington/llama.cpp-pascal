@@ -1,5 +1,6 @@
 #include "ggml.h"
 #include "common.cuh"
+#include "kd-fuse.cuh"
 #include "unary.cuh"
 #include "mmvf.cuh"
 #include "mmf.cuh"
@@ -831,6 +832,129 @@ static bool kd_mmvf_try(const T * x, const float * y, const int32_t * ids, const
         case 4: return by_rows(std::integral_constant<int, 4>{});
         default: return false;
     }
+}
+#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+// local patch kd-fuse: shared-expert tail. MUL_MAT with an F32 [2048, 1] weight (the dot exactly as kd_mmvf_k2048<float,
+// ncols, 1>, i.e. as mul_mat_vec_f with block 256) -> sigmoid (1/(1+expf(-v)), as op_sigmoid) -> MUL by the broadcast
+// gate -> ADD, all outputs written. Every block recomputes the (tiny) dot; each thread owns one row index (all columns) and loads its elementwise operands before the dot.
+template <int ncols_dst>
+__launch_bounds__(256, 1)
+static __global__ void kd_shexp_tail_k(const float * __restrict__ w, const float * __restrict__ y, float * mmdst, float * sigdst,
+        const float * sh, const float * moe, float * muldst, float * adddst,
+        const int stride_col_y2, const int stride_col_mm, const int stride_col_sig,
+        const int n, const int s_sh, const int s_moe, const int s_mul, const int s_add) {
+    constexpr int block_size = 256;
+    constexpr int warp_size  = 32;
+    constexpr int niter      = 2048 / (2*block_size);
+    const int tid = threadIdx.x;
+
+    __shared__ float buf[ncols_dst][block_size/warp_size];
+    __shared__ float gs[ncols_dst];
+
+    // the elementwise operands do not depend on the dot: load them first so their latency overlaps it
+    const int  i0  = blockIdx.x*block_size + tid;
+    const bool own = i0 < n;
+    float a[ncols_dst], b[ncols_dst];
+#pragma unroll
+    for (int j = 0; j < ncols_dst; ++j) {
+        a[j] = own ? sh[j*s_sh + i0]   : 0.0f;
+        b[j] = own ? moe[j*s_moe + i0] : 0.0f;
+    }
+
+    float sumf[ncols_dst];
+#pragma unroll
+    for (int j = 0; j < ncols_dst; ++j) {
+        sumf[j] = 0.0f;
+    }
+
+    const float2 * y2 = (const float2 *) y;
+#pragma unroll
+    for (int i = 0; i < niter; ++i) {
+        const int col2 = tid + i*block_size;
+        float2 tmpy[ncols_dst];
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            tmpy[j] = y2[j*stride_col_y2 + col2];
+        }
+        const float2 tmpx = ((const float2 *) w)[col2];
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            ggml_cuda_mad(sumf[j], tmpx.x, tmpy[j].x);
+            ggml_cuda_mad(sumf[j], tmpx.y, tmpy[j].y);
+        }
+    }
+
+#pragma unroll
+    for (int j = 0; j < ncols_dst; ++j) {
+        const float s = warp_reduce_sum<warp_size>(sumf[j]);
+        if (tid % warp_size == 0) {
+            buf[j][tid/warp_size] = s;
+        }
+    }
+    __syncthreads();
+    if (tid < warp_size) {
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            float v = tid < block_size/warp_size ? buf[j][tid] : 0.0f;
+            v = warp_reduce_sum<warp_size>(v);
+            if (tid == j) {
+                const float sg = 1.0f / (1.0f + expf(-v));
+                gs[j] = sg;
+                if (blockIdx.x == 0) {
+                    mmdst[j*stride_col_mm]   = v;
+                    sigdst[j*stride_col_sig] = sg;
+                }
+            }
+        }
+    }
+    __syncthreads();
+
+    if (own) {
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            const float m = kd_opaque(a[j] * gs[j]);
+            muldst[j*s_mul + i0] = m;
+            adddst[j*s_add + i0] = b[j] + m;
+        }
+    }
+}
+
+bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add) {
+    const ggml_tensor * w   = mm->src[0];
+    const ggml_tensor * y   = mm->src[1];
+    const ggml_tensor * sh  = mul->src[0];
+    const ggml_tensor * moe = add->src[0] == mul ? add->src[1] : add->src[0];
+    const int64_t nt = y->ne[1];
+    const int64_t n  = sh->ne[0];
+    if (w->ne[0] != 2048 || y->ne[0] != 2048 || nt < 1 || nt > 4 || n < 1 || n*nt > INT32_MAX) {
+        return false;
+    }
+    const int G = (int) ((n + 255) / 256); // one thread per row index, all columns
+    const int sy2 = int(y->nb[1] / sizeof(float) / 2);
+    const int smm = int(mm->nb[1] / sizeof(float));
+    const int ssg = int(sig->nb[1] / sizeof(float));
+    const int ssh = int(sh->nb[1] / sizeof(float)), smoe = int(moe->nb[1] / sizeof(float));
+    const int smul = int(mul->nb[1] / sizeof(float)), sadd = int(add->nb[1] / sizeof(float));
+    cudaStream_t stream = ctx.stream();
+#define KD_SHEXP_LAUNCH(NC) kd_shexp_tail_k<NC><<<G, 256, 0, stream>>>((const float *) w->data, (const float *) y->data, \
+        (float *) mm->data, (float *) sig->data, (const float *) sh->data, (const float *) moe->data, (float *) mul->data, \
+        (float *) add->data, sy2, smm, ssg, (int) n, ssh, smoe, smul, sadd)
+    switch (nt) {
+        case 1: KD_SHEXP_LAUNCH(1); break;
+        case 2: KD_SHEXP_LAUNCH(2); break;
+        case 3: KD_SHEXP_LAUNCH(3); break;
+        case 4: KD_SHEXP_LAUNCH(4); break;
+        default: return false;
+    }
+#undef KD_SHEXP_LAUNCH
+    CUDA_CHECK(cudaGetLastError());
+    return true;
+}
+#else
+bool kd_shexp_tail(ggml_backend_cuda_context &, ggml_tensor *, ggml_tensor *, ggml_tensor *, ggml_tensor *) {
+    return false;
 }
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 

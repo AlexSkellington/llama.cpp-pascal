@@ -1,4 +1,5 @@
 #include "norm.cuh"
+#include "kd-fuse.cuh"
 #include "unary.cuh" // local patch 0023 v3: original SiLU helper
 #include "convert.cuh"
 #include <cstdint>
@@ -476,6 +477,83 @@ static void norm_f32_cuda(const float * x,
         norm_f32<1024, do_multiply, do_add><<<blocks_num, block_dims, 32 * sizeof(float2), stream>>>(
             x, dst, ncols, nchannels, nsamples, stride_row, stride_channel, stride_sample, eps, mul, add);
     }
+}
+
+// local patch kd-fuse: RMS_NORM + MUL, the vectorised path of rms_norm_f32<float, 512, 1, true, do_multiply> for
+// ncols = 2048 (same loads, same squares, same block_reduce, same scale and products), plus the Q8_1 activation of the
+// product (8 lanes per 32-value block, flat layout).
+template <int block_size>
+__launch_bounds__(block_size, 1)
+static __global__ void kd_rms_norm_mul_q8_1_k(const float * x, float * dst, const float * mul, block_q8_1 * __restrict__ q,
+        const int ncols, const int64_t stride_row, const int64_t stride_channel, const int mul_nrows,
+        const int64_t mul_stride_row, const float eps) {
+    const int nrows   = gridDim.x;
+    const int row     = blockIdx.x;
+    const int channel = blockIdx.y;
+    const int tid     = threadIdx.x;
+
+    extern __shared__ float s_sum[];
+
+    const float * xc   = x + channel*stride_channel + row*stride_row;
+    const int64_t orow = (int64_t) channel*nrows + row;
+    float       * dstc = dst + orow*ncols;
+    const float4 * mul4 = (const float4 *) (mul + (row % mul_nrows)*mul_stride_row);
+
+    const int ncols4 = ncols / 4;
+    float4 xs = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    float  tmp = 0.0f;
+    const int i = tid;
+    if (i < ncols4) {
+        xs = rms_norm_load4(xc, i);
+        tmp += xs.x*xs.x + xs.y*xs.y + xs.z*xs.z + xs.w*xs.w;
+    }
+    tmp = block_reduce<block_reduce_method::SUM, block_size>(tmp, s_sum);
+    const float scale = rsqrtf(tmp / ncols + eps);
+
+    float4 r = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    if (i < ncols4) {
+        r = make_float4(scale*xs.x, scale*xs.y, scale*xs.z, scale*xs.w);
+        const float4 m = mul4[i];
+        r.x *= m.x;
+        r.y *= m.y;
+        r.z *= m.z;
+        r.w *= m.w;
+        rms_norm_store4(dstc, i, r);
+    }
+    r.x = kd_opaque(r.x);
+    r.y = kd_opaque(r.y);
+    r.z = kd_opaque(r.z);
+    r.w = kd_opaque(r.w);
+    kd_q8_1_quad(r, q, orow*ncols + 4*i);
+}
+
+bool kd_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * rms, ggml_tensor * mul_node, void * q) {
+    const ggml_tensor * x = rms->src[0];
+    const ggml_tensor * m = mul_node->src[0] == rms ? mul_node->src[1] : mul_node->src[0];
+    constexpr int block_size = 512;
+    const int64_t ncols = x->ne[0];
+    if (x->type != GGML_TYPE_F32 || rms->type != GGML_TYPE_F32 || mul_node->type != GGML_TYPE_F32 || m->type != GGML_TYPE_F32) {
+        return false;
+    }
+    if (ncols != 4*block_size || x->nb[0] != sizeof(float) || x->ne[3] != 1 || x->ne[2] > 65535 || x->ne[1] > INT32_MAX ||
+            x->nb[1] % 16 != 0 || x->nb[2] % 16 != 0 || ((uintptr_t) x->data) % 16 != 0) {
+        return false;
+    }
+    if (!ggml_is_contiguous(mul_node) || !ggml_are_same_shape(mul_node, x) || ((uintptr_t) mul_node->data) % 16 != 0) {
+        return false;
+    }
+    if (m->ne[0] != ncols || m->ne[2] != 1 || m->ne[3] != 1 || m->nb[0] != sizeof(float) || x->ne[1] % m->ne[1] != 0 ||
+            m->nb[1] % 16 != 0 || ((uintptr_t) m->data) % 16 != 0) {
+        return false;
+    }
+    float eps = 0.0f;
+    memcpy(&eps, rms->op_params, sizeof(float));
+    const dim3 blocks((unsigned) x->ne[1], (unsigned) x->ne[2], 1);
+    kd_rms_norm_mul_q8_1_k<block_size><<<blocks, block_size, 32*sizeof(float), ctx.stream()>>>(
+        (const float *) x->data, (float *) mul_node->data, (const float *) m->data, (block_q8_1 *) q, (int) ncols,
+        x->nb[1] / sizeof(float), x->nb[2] / sizeof(float), (int) m->ne[1], m->nb[1] / sizeof(float), eps);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
 }
 
 static void group_norm_f32_cuda(
