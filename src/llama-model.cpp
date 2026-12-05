@@ -1524,6 +1524,7 @@ struct llama_model::impl {
     std::vector<layer_dev> dev_layer;
 
     bool has_tensor_overrides;
+    bool has_layer_tensor_overrides = false; // local patch 0157
 
     std::vector<float> tensor_split_owned;
 };
@@ -2037,6 +2038,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     }
 
     ml.done_getting_tensors();
+    pimpl->has_layer_tensor_overrides = ml.tensor_overrides_layer; // local patch 0157
 
     if (per_layer_tok_embd && ml.lazy.has(per_layer_tok_embd)) {
         LLAMA_LOG_INFO("%s: enabling prefetch for '%s'\n", __func__, per_layer_tok_embd->name);
@@ -2969,6 +2971,10 @@ ggml_backend_buffer_type_t llama_model::select_buft(int il) const {
 
 bool llama_model::has_tensor_overrides() const {
     return pimpl->has_tensor_overrides;
+}
+
+bool llama_model::has_layer_tensor_overrides() const {
+    return pimpl->has_layer_tensor_overrides;
 }
 
 const ggml_tensor * llama_model::get_tensor(const char * name) const {

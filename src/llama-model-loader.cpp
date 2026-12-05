@@ -1391,6 +1391,11 @@ struct ggml_tensor * llama_model_loader::create_tensor(
             for (const auto * overrides = tensor_buft_overrides; overrides->pattern != nullptr; ++overrides) {
                 std::regex pattern(overrides->pattern);
                 if (std::regex_search(tensor_name, pattern)) {
+                    // local patch 0157: an input-layer table (token_embd, per_layer_token_embd) is gathered at the graph
+                    // input like the default CPU token_embd, so it does not count against split overlap
+                    if (info.layer != LLM_TENSOR_LAYER_INPUT) {
+                        tensor_overrides_layer = true;
+                    }
                     if (overrides->buft == ggml_backend_cpu_buffer_type()) {
                         // when overriding to a CPU buffer, consider the extra buffer types
                         buft = select_weight_buft(hparams, t_meta, scale_meta, op, buft_list_cpu);
