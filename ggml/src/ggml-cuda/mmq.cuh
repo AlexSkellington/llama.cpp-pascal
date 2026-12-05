@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include "common.cuh"
 #include "mmid.cuh"
 #include "unary.cuh"
@@ -235,8 +237,13 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config lp0068_moe_config(cons
 // accumulated by one thread in the same k order, so results are bit-identical to the GGML_PREC_Q8 launch.
 #define GGML_PREC_Q8_KTP ((ggml_prec) 32)
 
+// local patch kt-prefill r3 (sm_61): GGML_PREC_Q8_KTPHC, a third alias of GGML_PREC_Q8 (Q6_K only, same tile shape and
+// k order as GGML_PREC_Q8). Its tiles hold the rows e, n+e, 2n+e, 3n+e (n = nrows/4, the 4 hc streams of one element)
+// and its write-back also computes DSV4_HC_PRE (gated) of those elements, see ktp_mmq_write_back_hc_pre.
+#define GGML_PREC_Q8_KTPHC ((ggml_prec) 33)
+
 static constexpr __host__ __device__ ggml_prec lp0068_tile_prec(const ggml_prec prec_src1) {
-    return prec_src1 == GGML_PREC_Q8_LPMOE || prec_src1 == GGML_PREC_Q8_KTP ? prec_src1 : GGML_PREC_Q8; // local patch kt-prefill: KTP keeps its tile shape
+    return prec_src1 == GGML_PREC_Q8_LPMOE || prec_src1 == GGML_PREC_Q8_KTP || prec_src1 == GGML_PREC_Q8_KTPHC ? prec_src1 : GGML_PREC_Q8; // local patch kt-prefill: KTP keeps its tile shape
 }
 
 #define CASE(type_, nthreads_, occupancy_, I_, J_, sram_layout_, K_vram_, stream_k_, fallback_)                                           \
@@ -503,6 +510,22 @@ static __device__ __forceinline__ const block_t * ggml_cuda_mmq_x_row(
     }
 }
 
+// local patch kt-prefill r3: weight row of tile row i; GGML_PREC_Q8_KTPHC takes tile row i from hc stream i/(I/4)
+// (tiled launch only: it = blockIdx.y, nrows = i_max + 1 + it*I, no row fallback)
+template <typename block_t, bool has_fusion, ggml_prec prec_src1, int I>
+static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
+        const char * __restrict__ x, const char * __restrict__ x_gate, const int kbx0, const int i, const int stride, const int i_max) {
+    if constexpr (prec_src1 == GGML_PREC_Q8_KTPHC) {
+        constexpr int R = I/4;
+        const int it = blockIdx.y;
+        const int n  = (i_max + 1 + it*I) / 4;
+        return (const block_t *) x + kbx0 + ((i / R)*n + it*R + i % R - it*I)*stride;
+    } else {
+        GGML_UNUSED(i_max);
+        return ggml_cuda_mmq_x_row<block_t, has_fusion>(x, x_gate, kbx0, i, stride);
+    }
+}
+
 #include "mmq-load-tiles.cuh"
 #include "mmq-vec-dot.cuh"
 
@@ -547,6 +570,65 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __de
                 GGML_UNUSED(y_scale_used);
             }
             dst[ids_dst[j]*stride + i] = value * scale;
+        }
+    }
+}
+
+// local patch kt-prefill r3: write-back of a GGML_PREC_Q8_KTPHC tile (I = 64, 16 elements x 4 hc streams per column).
+// Lane l < 16 holds streams 0 and 2 of element l, lane l + 16 streams 1 and 3. The matmul values are written as by
+// ggml_cuda_mmq_write_back_dp4a when glu_op == SWIGLU (someone else reads them), then lane l < 16 computes
+// DSV4_HC_PRE (gated) of its element with the expressions of kd_hc_pre_f32 / dsv4_hc_pre_f32 (streams in order 0..3).
+// x_scale = hc_pre's x (contiguous [n, 4, ncols]), gate_scale = its dst (contiguous [n, ncols]), glu_limit = its scale.
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ktp_mmq_write_back_hc_pre(
+        const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, float * __restrict__ dst,
+        const float * __restrict__ y_scale, const int stride, const int i_max, const int j_sup,
+        const ggml_glu_op glu_op, const float glu_limit, const float * __restrict__ x_scale, const float * __restrict__ gate_scale) {
+    GGML_UNUSED_VARS(y_scale, i_max);
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    constexpr int nwarps    = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
+    constexpr int I         = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+    if constexpr (I != 2*warp_size || fallback || type != GGML_TYPE_Q6_K) {
+        GGML_UNUSED_VARS(sum, ids_dst, dst, stride, j_sup, glu_op, glu_limit, x_scale, gate_scale);
+        NO_DEVICE_CODE;
+    } else {
+        constexpr int R = I/4;
+        const int it   = blockIdx.y;
+        const int jt   = blockIdx.x;
+        const int n    = stride/4;
+        const int lane = threadIdx.x;
+        const int c0   = lane / R;          // stream of sum[.. + 0]; sum[.. + 1] holds stream c0 + 2
+        const int e    = it*R + lane % R;
+        float       * gate  = dst - it*I;   // dst points at row it*I of the tile's first column
+        float       * mixed = (float *) gate_scale;
+        const bool write_gate = glu_op == GGML_GLU_OP_SWIGLU;
+        const float hc_scale  = glu_limit;
+#pragma unroll
+        for (int j0 = 0; j0 < J; j0 += nwarps) {
+            const int j = j0 + threadIdx.y;
+            if (j >= j_sup) {
+                return;
+            }
+            const float g0 = sum[(j0/nwarps) * (I/warp_size) + 0];
+            const float g1 = sum[(j0/nwarps) * (I/warp_size) + 1];
+            if (write_gate) {
+                gate[ids_dst[j]*stride + c0*n + e]       = g0;
+                gate[ids_dst[j]*stride + (c0 + 2)*n + e] = g1;
+            }
+            const float p0 = __shfl_xor_sync(0xFFFFFFFF, g0, R, warp_size);
+            const float p1 = __shfl_xor_sync(0xFFFFFFFF, g1, R, warp_size);
+            if (lane < R) {
+                const int64_t t  = (int64_t) jt*J + ids_dst[j];
+                const float * xt = x_scale + t*stride;
+                const float w[4] = {g0, p0, g1, p1};
+                float s = 0.0f;
+#pragma unroll
+                for (int c = 0; c < 4; ++c) {
+                    const float xv = xt[c*n + e];
+                    const float wv = 1.0f / (1.0f + expf(-w[c]));
+                    s += xv * wv;
+                }
+                mixed[t*n + e] = hc_scale * s;
+            }
         }
     }
 }
@@ -718,6 +800,7 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                     VDR_Q6_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q6_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_vec_dot_q6_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    prec_src1 == GGML_PREC_Q8_KTPHC ? ktp_mmq_write_back_hc_pre<type, J, fallback, prec_src1> : // kt-prefill r3
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
 // ---------------------------------------------------------------------------------------------
             case GGML_TYPE_IQ1_S:
@@ -1740,6 +1823,10 @@ void mul_mat_q_case(ggml_backend_cuda_context & ctx, const mmq_args & args, cuda
 #define DECL_MMQ_CASE_KTP(type)                                                    \
     template void mul_mat_q_case<type, GGML_PREC_Q8_KTP>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
 
+// local patch kt-prefill r3: Q6_K hc_up + hc_pre write-back variant.
+#define DECL_MMQ_CASE_KTPHC(type)                                                  \
+    template void mul_mat_q_case<type, GGML_PREC_Q8_KTPHC>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
+
 // FP4 variant: uses native FP4 MMA instead of keeping src1 at Q8_1.
 #define DECL_MMQ_CASE_W4A4(type)                                                   \
     template void mul_mat_q_case<type, GGML_PREC_Q4>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
@@ -1763,6 +1850,7 @@ extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q6_K); // local patch 0068
 extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_IQ4_XS); // local patch 0070
 extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q8_0); // local patch kt-prefill
 extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q5_K); // local patch kt-prefill
+extern DECL_MMQ_CASE_KTPHC(GGML_TYPE_Q6_K); // local patch kt-prefill r3
 // -----------------------------------------
 extern DECL_MMQ_CASE(GGML_TYPE_IQ1_S);
 extern DECL_MMQ_CASE(GGML_TYPE_IQ2_XXS);
@@ -1785,6 +1873,11 @@ void ggml_cuda_mul_mat_q(
         const ggml_cuda_mm_fusion_args_host * fusion = nullptr, bool fuse_glu = false);
 
 bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, ggml_tensor * second);
+void ktp_mmq_moe_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, ggml_tensor * second); // local patch kt-prefill r3
+int  ktp_mmq_prequant_layout(ggml_backend_cuda_context & ctx, const ggml_tensor * mm, bool padded_k = true); // local patch kt-prefill r3
+bool ktp_mmq_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const ggml_tensor * hc, bool write_gate); // local patch kt-prefill r3
+bool ktp_mmq_prec_q8(ggml_type type, const ggml_tensor * y, int cc);                                  // local patch kt-prefill r3
+bool ktp_mmq_run_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const std::function<bool(void *)> & fill);
 
 bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t n_experts);
 

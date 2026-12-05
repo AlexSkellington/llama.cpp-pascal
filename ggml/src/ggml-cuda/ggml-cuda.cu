@@ -3292,6 +3292,53 @@ static bool ggml_cuda_mul_mat_id_needs_sync(const ggml_tensor * dst, const int c
 }
 
 // returns true if a scaled matmul applied its weight scale in-kernel (mmvq/mmq epilogue fold)
+// local patch kt-prefill r3: a and b are two MUL_MAT_IDs that ggml_cuda_mul_mat_id would both run on the plain MMQ path,
+// on the same input and the same ids, with no aliasing between b and anything a reads or writes
+static bool ktp_same_view(const ggml_tensor * a, const ggml_tensor * b) {
+    if (a == b) {
+        return true;
+    }
+    if (!a || !b || a->data != b->data || a->type != b->type) {
+        return false;
+    }
+    for (int d = 0; d < GGML_MAX_DIMS; ++d) {
+        if (a->ne[d] != b->ne[d] || a->nb[d] != b->nb[d]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b);
+
+static bool ktp_moe_pair_ok(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_KTP_MOE_PAIR"); return !(e && e[0] == '0'); }();
+    const int cc = ggml_cuda_info().devices[ctx.device].cc;
+    if (!on || cc != 610 || b->op != GGML_OP_MUL_MAT_ID || !(b->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+        return false;
+    }
+    const ggml_tensor * x   = a->src[1];
+    const ggml_tensor * ids = a->src[2];
+    if (!x || !ids || !ktp_same_view(x, b->src[1]) || !ktp_same_view(ids, b->src[2]) || x->type != GGML_TYPE_F32 ||
+            ids->type != GGML_TYPE_I32 || !a->src[0] || !b->src[0] || a->src[0]->type != b->src[0]->type ||
+            !ggml_are_same_shape(a->src[0], b->src[0]) || !ggml_are_same_shape(a, b)) {
+        return false;
+    }
+    for (const ggml_tensor * y : {a, b}) {
+        const ggml_tensor * w = y->src[0];
+        if (y->type != GGML_TYPE_F32 || !ggml_is_quantized(w->type) || ggml_get_src_scale(y, 0) != nullptr ||
+                y->src[3] != nullptr || y->ne[2] < 128 || y->ne[2] <= MMVQ_MOE_MAX_BATCH_SIZE ||
+                ggml_cuda_should_use_mmq_few(w, x, ids, cc) || !ggml_cuda_should_use_mmq(w->type, cc, x->ne[2], w->ne[2]) ||
+                !ktp_mmq_prec_q8(w->type, y, cc) ||
+                ggml_nelements(y) > INT32_MAX) {
+            return false;
+        }
+    }
+    // b must not write anything a reads or writes, nor its own inputs
+    return !lp0018_overlap(b, a) && !lp0018_overlap(b, x) && !lp0018_overlap(b, ids) && !lp0018_overlap(b, a->src[0]) &&
+           !lp0018_overlap(b, b->src[0]) && !lp0018_overlap(a, x) && !lp0018_overlap(a, ids) && !lp0018_overlap(a, b->src[0]);
+}
+
 static bool ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * src0 = dst->src[0];
     const ggml_tensor * src1 = dst->src[1];
@@ -4527,6 +4574,20 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     if (nodes_fused[i]) {
                         continue;
                     }
+                }
+                // local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_MOE_PAIR=0 disables): a MoE up/gate MUL_MAT_ID pair with the
+                // same input and ids at batch >= 128 builds the expert routing tables and the Q8_1 input once. Both
+                // matmuls run unchanged in graph order on the same data, so the outputs are bit-identical.
+                if (node->op == GGML_OP_MUL_MAT_ID && i + 1 < cgraph->n_nodes && !nodes_fused[i + 1] &&
+                        stream_ctx.concurrent_events.empty() && ktp_moe_pair_ok(*cuda_ctx, node, cgraph->nodes[i + 1])
+#ifdef USE_CUDA_GRAPH
+                        && (!use_cuda_graph || chunk_size <= 0 || i + 1 < chunk_end)
+#endif
+                    ) {
+                    lp0077_moe_seen.store(1, std::memory_order_relaxed);   // local patch 0077, as in ggml_cuda_compute_forward
+                    ktp_mmq_moe_pair(*cuda_ctx, node, cgraph->nodes[i + 1]);
+                    ++i;
+                    continue;
                 }
                 bool ok = ggml_cuda_compute_forward(*cuda_ctx, node);
                 if (!ok) {

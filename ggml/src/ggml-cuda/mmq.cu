@@ -1,3 +1,6 @@
+#include <functional>
+#include "fwht.cuh"    // local patch kt-prefill r3
+#include "mmq-few.cuh" // local patch kt-prefill r3
 #include "common.cuh"
 #include "mmq.cuh"
 #include "quantize.cuh"
@@ -62,6 +65,10 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
             mul_mat_q_case<GGML_TYPE_Q5_K, GGML_PREC_Q8>(ctx, args, stream);
             break;
         case GGML_TYPE_Q6_K:
+            if (prec_src1 == GGML_PREC_Q8_KTPHC) { // local patch kt-prefill r3
+                mul_mat_q_case<GGML_TYPE_Q6_K, GGML_PREC_Q8_KTPHC>(ctx, args, stream);
+                break;
+            }
             if (prec_src1 == GGML_PREC_Q8_LPMOE) { // local patch 0068
                 mul_mat_q_case<GGML_TYPE_Q6_K, GGML_PREC_Q8_LPMOE>(ctx, args, stream);
                 break;
@@ -207,9 +214,26 @@ static int ggml_cuda_mmq_get_J_best(
     return J_best;
 }
 
+// local patch kt-prefill r3 (sm_61): the expert routing tables and the Q8_1 copy of the input of a MoE gate/up pair,
+// kept from the first MUL_MAT_ID for the second one (same input, same ids, same tile size and Q8_1 layout).
+struct ktp_moe_pack {
+    ggml_cuda_pool_alloc<int32_t> ids_src1;
+    ggml_cuda_pool_alloc<int32_t> ids_dst;
+    ggml_cuda_pool_alloc<ggml_cuda_mm_id_tile_spec> tile_spec;
+    ggml_cuda_pool_alloc<char> q8;
+    bool    valid       = false;
+    int     J_best      = 0;
+    int     layout      = -1;
+    int64_t ne_get_rows = 0;
+    int64_t ne10_padded = 0;
+    size_t  nbytes      = 0;
+    explicit ktp_moe_pack(ggml_cuda_pool & pool) : ids_src1(pool), ids_dst(pool), tile_spec(pool), q8(pool) {}
+};
+
 static bool lab_mmq_mul_mat_q(
         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
-        const ggml_cuda_mm_fusion_args_host * fusion, const bool fuse_glu, ggml_cuda_pool_alloc<char> * shared_pack) {
+        const ggml_cuda_mm_fusion_args_host * fusion, const bool fuse_glu, ggml_cuda_pool_alloc<char> * shared_pack,
+        ktp_moe_pack * moe_pack = nullptr, const ggml_tensor * ktp_hc = nullptr, const bool ktp_hc_write_gate = true) {
     GGML_ASSERT(        src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16);
     GGML_ASSERT(        dst->type  == GGML_TYPE_F32);
     GGML_ASSERT(!ids || ids->type  == GGML_TYPE_I32); // Optional, used for batched GGML_MUL_MAT_ID.
@@ -310,6 +334,16 @@ static bool lab_mmq_mul_mat_q(
         ktp_q6_jcap = ktp_q6 && src0->type == GGML_TYPE_Q6_K && ne00 <= 256;
     }
 
+    // local patch kt-prefill r3: the hc_up + hc_pre variant (same tile shape, J and k order as the GGML_PREC_Q8 launch)
+    if (ktp_hc) {
+        GGML_ASSERT(!ids && !fusion && !fuse_glu && src0->type == GGML_TYPE_Q6_K && prec_src1 == GGML_PREC_Q8 && cc == 610);
+        prec_src1 = GGML_PREC_Q8_KTPHC;
+        fusion_device.x_scale    = ktp_hc->src[0]->data;
+        fusion_device.gate_scale = ktp_hc->data;
+        fusion_device.glu_op     = ktp_hc_write_gate ? GGML_GLU_OP_SWIGLU : GGML_GLU_OP_GEGLU;
+        fusion_device.glu_limit  = ggml_get_op_params_f32(ktp_hc, 0);
+    }
+
     const bool use_native_fp4 = prec_src1 == GGML_PREC_Q4;
     const size_t y_block_size       = use_native_fp4 ? sizeof(block_fp4_mmq) : sizeof(block_q8_1_mmq);
     const size_t y_values_per_block = use_native_fp4 ? QK_FP4_MMQ            : QK8_1_MMQ;
@@ -402,17 +436,34 @@ static bool lab_mmq_mul_mat_q(
     const int64_t ne_get_rows = ne12 * n_expert_used;
     GGML_ASSERT(ne1 == n_expert_used);
 
-    ggml_cuda_pool_alloc<int32_t> ids_src1(ctx.pool(), ne_get_rows);
-    ggml_cuda_pool_alloc<int32_t> ids_dst(ctx.pool(), ne_get_rows + J_best-1); // Needs to be padded for unconditional memory access.
+    // kt-prefill r3: with a pair pack the second MUL_MAT_ID reuses the routing tables and the Q8_1 input of the first
+    const int  ktp_layout = (int) mmq_get_q8_1_ds_layout(src0->type);
+    const bool ktp_reuse  = moe_pack && moe_pack->valid && !use_native_fp4 && !fuse_glu && moe_pack->J_best == J_best &&
+        moe_pack->layout == ktp_layout && moe_pack->ne_get_rows == ne_get_rows && moe_pack->ne10_padded == ne10_padded;
+    const bool ktp_use_pack = moe_pack && !use_native_fp4 && !fuse_glu && (ktp_reuse || !moe_pack->valid);
+    ggml_cuda_pool_alloc<int32_t> ids_src1_own(ctx.pool());
+    ggml_cuda_pool_alloc<int32_t> ids_dst_own(ctx.pool());
+    ggml_cuda_pool_alloc<ggml_cuda_mm_id_tile_spec> tile_spec_own(ctx.pool());
+    ggml_cuda_pool_alloc<char> src1_q8_1_own(ctx.pool());
+    auto & ids_src1  = ktp_use_pack ? moe_pack->ids_src1  : ids_src1_own;
+    auto & ids_dst   = ktp_use_pack ? moe_pack->ids_dst   : ids_dst_own;
+    auto & tile_spec = ktp_use_pack ? moe_pack->tile_spec : tile_spec_own;
+    auto & src1_q8_1 = ktp_use_pack ? moe_pack->q8        : src1_q8_1_own;
+    if (!ktp_reuse) {
+        ids_src1.alloc(ne_get_rows);
+        ids_dst.alloc(ne_get_rows + J_best-1); // Needs to be padded for unconditional memory access.
+    }
 
     const int ntj = (ne_get_rows + J_best - 1) / J_best + ne02;
-    ggml_cuda_pool_alloc<ggml_cuda_mm_id_tile_spec> tile_spec(ctx.pool(), ntj);
+    if (!ktp_reuse) {
+        tile_spec.alloc(ntj);
+    }
 
     // gate/up activations are broadcast across experts (ne11 == 1): quantize each token once and
     // scatter to its slots. ids_src1 then holds the inverse map (token slot -> compact row).
     const bool dedup_bcast = ne11 == 1 && n_expert_used > 1;
 
-    {
+    if (!ktp_reuse) {
         GGML_ASSERT(ids->nb[0] == ggml_element_size(ids));
         const int si1  = ids->nb[1] / ggml_element_size(ids);
         const int sis1 = nb12 / nb11;
@@ -423,7 +474,10 @@ static bool lab_mmq_mul_mat_q(
     }
 
     const size_t nbytes_src1_q8_1 = ne12*n_expert_used*ne10_padded * y_block_size/y_values_per_block + src1_q8_1_padding;
-    ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool(), nbytes_src1_q8_1);
+    GGML_ASSERT(!ktp_reuse || moe_pack->nbytes == nbytes_src1_q8_1);
+    if (!ktp_reuse) {
+        src1_q8_1.alloc(nbytes_src1_q8_1);
+    }
     ggml_cuda_pool_alloc<float> src1_scale(ctx.pool());
     if (src0->type == GGML_TYPE_NVFP4 && use_native_fp4) {
         src1_scale.alloc(ne12*n_expert_used + J_best-1); // Needs to be padded for unconditional memory access.
@@ -433,7 +487,7 @@ static bool lab_mmq_mul_mat_q(
     const int64_t ne12_flat = 1;
     const int64_t ne13_flat = 1;
 
-    {
+    if (!ktp_reuse) {
         const int64_t s11 = src1->nb[1] / ts_src1;
         const int64_t s12 = src1->nb[2] / ts_src1;
         const int64_t s13 = src1->nb[3] / ts_src1;
@@ -459,6 +513,15 @@ static bool lab_mmq_mul_mat_q(
                                    ne10_padded, ne11_flat, ne12_flat, ne13_flat, stream);
         }
         CUDA_CHECK(cudaGetLastError());
+    }
+
+    if (ktp_use_pack && !ktp_reuse) {
+        moe_pack->valid       = true;
+        moe_pack->J_best      = J_best;
+        moe_pack->layout      = ktp_layout;
+        moe_pack->ne_get_rows = ne_get_rows;
+        moe_pack->ne10_padded = ne10_padded;
+        moe_pack->nbytes      = nbytes_src1_q8_1;
     }
 
     static_assert(QK_FP4_MMQ == 8 * QK_MXFP4, "QK_FP4_MMQ needs to be 8 * QK_MXFP4");
@@ -528,6 +591,69 @@ bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, 
     return true;
 }
 
+
+// local patch kt-prefill r3: the activation of y is quantized to Q8_1 (not FP4)
+bool ktp_mmq_prec_q8(ggml_type type, const ggml_tensor * y, int cc) {
+    return ggml_cuda_mmq_get_prec_src1(type, ggml_prec_get_src(y, 1), cc) != GGML_PREC_Q4;
+}
+
+// local patch kt-prefill r3: the Q8_1 MMQ layout a plain dense MUL_MAT on the MMQ path would quantize its F32 src1 into,
+// or -1 when mm would not take exactly that path (ggml_cuda_mul_mat at >= 128 columns, no fusion, no scale)
+int ktp_mmq_prequant_layout(ggml_backend_cuda_context & ctx, const ggml_tensor * mm, const bool padded_k) {
+    const int cc = ggml_cuda_info().devices[ctx.device].cc;
+    const ggml_tensor * w = mm->src[0];
+    const ggml_tensor * x = mm->src[1];
+    if (cc != 610 || mm->op != GGML_OP_MUL_MAT || !w || !x || x->type != GGML_TYPE_F32 || !ggml_is_contiguous(x) ||
+            x->ne[1] < 128 || x->ne[2] != 1 || x->ne[3] != 1 || (padded_k && x->ne[0] % MATRIX_ROW_PADDING != 0)) {
+        return -1;
+    }
+    const auto buft = ggml_backend_cuda_buffer_type(ctx.device);
+    const int warp = ggml_cuda_info().devices[ctx.device].warp_size;
+    if (!w->buffer || ggml_backend_buffer_get_type(w->buffer) != buft ||
+            ggml_backend_buffer_get_usage(w->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS ||
+            !mm->buffer || ggml_backend_buffer_get_type(mm->buffer) != buft || !(mm->flags & GGML_TENSOR_FLAG_COMPUTE) ||
+            mm->type != GGML_TYPE_F32 || mm->src[2] || ggml_get_src_scale(mm, 0) != nullptr || !ggml_is_quantized(w->type) ||
+            w->ne[0] != x->ne[0] || w->ne[2] != 1 || w->ne[3] != 1 || ggml_get_op_params_i32(mm, 1) != GGML_HINT_NONE ||
+            ggml_cuda_op_mul_mat_use_fwht(mm) || ggml_nelements(mm) > INT32_MAX ||
+            ggml_cuda_should_use_mmvf(w, x->type, cc, warp, x->ne[1], false) ||
+            ggml_cuda_should_use_mmf(w->type, cc, warp, w->ne, w->nb, x->ne[1], false) ||
+            ggml_cuda_should_use_mmq_few(w, x, nullptr, cc) ||
+            ggml_cuda_should_use_mmvq(w->type, cc, x->ne[1]) ||
+            !ggml_cuda_should_use_mmq(w->type, cc, x->ne[1], 0) ||
+            ggml_cuda_mmq_get_prec_src1(w->type, ggml_prec_get_src(mm, 1), cc) == GGML_PREC_Q4) {
+        return -1;
+    }
+    const mmq_q8_1_ds_layout layout = mmq_get_q8_1_ds_layout(w->type);
+    return layout == MMQ_Q8_1_DS_LAYOUT_D4 || layout == MMQ_Q8_1_DS_LAYOUT_DS4 ? (int) layout : -1;
+}
+
+// local patch kt-prefill r3: mm (Q6_K, plain MMQ path) with hc (DSV4_HC_PRE gated, reading mm) in its write-back
+bool ktp_mmq_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const ggml_tensor * hc, const bool write_gate) {
+    GGML_ASSERT(ggml_nelements(mm) <= INT32_MAX);
+    lab_mmq_mul_mat_q(ctx, mm->src[0], mm->src[1], nullptr, mm, nullptr, false, nullptr, nullptr, hc, write_gate);
+    return true;
+}
+
+// allocates the activation (with the tile read-ahead padding), lets fill() write it, then runs mm on it
+bool ktp_mmq_run_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const std::function<bool(void *)> & fill) {
+    const ggml_tensor * x = mm->src[1];
+    const size_t nbytes = (size_t) x->ne[1]*x->ne[0]*sizeof(block_q8_1_mmq)/QK8_1_MMQ + 128*sizeof(block_q8_1_mmq) + 4096;
+    ggml_cuda_pool_alloc<char> pack(ctx.pool(), nbytes);
+    if (!fill(pack.get())) {
+        return false;
+    }
+    const bool reused = lab_mmq_mul_mat_q(ctx, mm->src[0], x, nullptr, mm, nullptr, false, &pack);
+    GGML_ASSERT(reused);
+    return true;
+}
+
+// local patch kt-prefill r3: a MoE gate/up MUL_MAT_ID pair on the MMQ path (the caller checked eligibility and order)
+void ktp_mmq_moe_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, ggml_tensor * second) {
+    GGML_ASSERT(ggml_nelements(first) <= INT32_MAX && ggml_nelements(second) <= INT32_MAX);
+    ktp_moe_pack pack(ctx.pool());
+    lab_mmq_mul_mat_q(ctx, first->src[0],  first->src[1],  first->src[2],  first,  nullptr, false, nullptr, &pack);
+    lab_mmq_mul_mat_q(ctx, second->src[0], second->src[1], second->src[2], second, nullptr, false, nullptr, &pack);
+}
 
 bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t n_experts) {
 #ifdef GGML_CUDA_FORCE_CUBLAS

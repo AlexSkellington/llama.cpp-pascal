@@ -2487,6 +2487,110 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
     return 0;
 }
 
+// local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_FUSE_NORM=0 disables): prefill form of kd_fuse_norm_q8.
+// RMS_NORM -> MUL (weight) -> (views) -> MUL_MAT on the MMQ path at >= 128 columns: the norm kernel also writes the MMQ
+// Q8_1 activation of the MUL output, the MUL_MAT then skips its own quantization. Values and order as unfused.
+static int ktp_fuse_norm_q8mmq(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = kd_env_on("GGML_CUDA_KTP_FUSE_NORM");
+    ggml_tensor * rms = g->nodes[i];
+    if (!on || rms->op != GGML_OP_RMS_NORM || i + 2 >= g->n_nodes || !ctx->stream_context().concurrent_events.empty() ||
+            ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A ||
+            !ggml_cuda_can_fuse(g, i, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
+        return 0;
+    }
+    ggml_tensor * mul = g->nodes[i + 1];
+    const int j = kd_next_compute(g, i + 2, i + 10);
+    if (j < 0) {
+        return 0;
+    }
+    ggml_tensor * mm = g->nodes[j];
+    if (mm->op != GGML_OP_MUL_MAT) {
+        return 0;
+    }
+    const ggml_tensor * x  = mm->src[1];
+    const ggml_tensor * xs = rms->src[0];
+    const ggml_tensor * m  = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+    if (!x || x->data != mul->data || ggml_nelements(x) != ggml_nelements(mul) || !ggml_is_contiguous(mul) ||
+            x->ne[1] != mul->ne[2] || x->ne[0] != mul->ne[0]*mul->ne[1] || mul->ne[3] != 1) {
+        return 0;
+    }
+    const int layout = ktp_mmq_prequant_layout(*ctx, mm);
+    if (layout < 0) {
+        return 0;
+    }
+    if (!kd_same_or_disjoint(mul, xs) || lp0018_overlap(mul, m) || lp0018_overlap(mm, mul) || lp0018_overlap(mm, xs) ||
+            lp0018_overlap(mm, m) || lp0018_overlap(mm, mm->src[0])) {
+        return 0;
+    }
+    const bool done = ktp_mmq_run_prequant(*ctx, mm, [&](void * q) {
+        return ktp_rms_norm_mul_q8mmq(*ctx, rms, mul, q, layout);
+    });
+    return done ? j - i : 0;
+}
+
+// local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_FUSE_HC=0 disables): MUL_MAT (Q6_K hc_up, MMQ, >= 128 columns)
+// -> (views) -> DSV4_HC_PRE (gated, 4 streams) reading the MUL_MAT output: hc_pre runs in the MMQ write-back. The
+// MUL_MAT output is still written when anything after hc_pre may read it.
+static int ktp_fuse_hc_pre(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = kd_env_on("GGML_CUDA_KTP_FUSE_HC");
+    ggml_tensor * mm = g->nodes[i];
+    if (!on || mm->op != GGML_OP_MUL_MAT || !mm->src[0] || mm->src[0]->type != GGML_TYPE_Q6_K ||
+            !ctx->stream_context().concurrent_events.empty() || ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A ||
+            ktp_mmq_prequant_layout(*ctx, mm, /*padded_k =*/ false) < 0) {
+        return 0;
+    }
+    const int k = kd_next_compute(g, i + 1, i + 8);
+    if (k < 0) {
+        return 0;
+    }
+    ggml_tensor * hc = g->nodes[k];
+    if (hc->op != GGML_OP_DSV4_HC_PRE || ggml_get_op_params_i32(hc, 1) == 0 || !(hc->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+        return 0;
+    }
+    const ggml_tensor * xn = hc->src[0];
+    const ggml_tensor * w  = hc->src[1];
+    const int64_t n = xn ? xn->ne[0] : 0;
+    if (!xn || !w || hc->src[2] || xn->type != GGML_TYPE_F32 || w->type != GGML_TYPE_F32 || hc->type != GGML_TYPE_F32 ||
+            !ggml_is_contiguous(xn) || !ggml_is_contiguous(w) || !ggml_is_contiguous(hc) || !ggml_is_contiguous(mm) ||
+            w->data != mm->data || xn->ne[1] != 4 || w->ne[0] != n || w->ne[1] != 4 || mm->ne[0] != 4*n ||
+            xn->ne[2] != mm->ne[1] || w->ne[2] != mm->ne[1] || xn->ne[3] != 1 || w->ne[3] != 1 ||
+            hc->ne[0] != n || hc->ne[1] != mm->ne[1] || hc->ne[2] != 1 || hc->ne[3] != 1 ||
+            n % 16 != 0 || (4*n) % 128 != 0 || ggml_nelements(mm) > INT32_MAX) {
+        return 0;
+    }
+    // the write-back reads xn and writes hc while mm's inputs are read: no aliasing between them
+    if (lp0018_overlap(hc, xn) || lp0018_overlap(hc, mm) || lp0018_overlap(hc, mm->src[0]) || lp0018_overlap(hc, mm->src[1]) ||
+            lp0018_overlap(mm, xn) || lp0018_overlap(mm, mm->src[1]) || lp0018_overlap(xn, mm->src[1]) ||
+            lp0018_overlap(mm, mm->src[0])) {
+        return 0;
+    }
+    // is the MUL_MAT output read by anything but hc (until its memory is rewritten)?
+    bool write_gate = (mm->flags & GGML_TENSOR_FLAG_OUTPUT) != 0;
+    for (int j = i + 1; j < g->n_nodes && !write_gate; ++j) {
+        const ggml_tensor * t = g->nodes[j];
+        if (j == k || ggml_cuda_is_view_or_noop(t)) {
+            if (j != k && t->flags & GGML_TENSOR_FLAG_OUTPUT && lp0018_overlap(t, mm)) {
+                write_gate = true;
+            }
+            continue;
+        }
+        for (const ggml_tensor * s : t->src) {
+            if (s && lp0018_overlap(s, mm)) {
+                write_gate = true;
+                break;
+            }
+        }
+        if (!write_gate && lp0018_overlap(t, mm)) {
+            break; // rewritten: later readers see other data
+        }
+    }
+    if (write_gate) {
+        return 0; // measured: the fused write-back plus the gate write is slower than unfused (+1..8 %), keep the original
+    }
+    ktp_mmq_hc_pre(*ctx, mm, hc, false);
+    return k - i;
+}
+
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
@@ -2495,6 +2599,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
 
     // local patch kd-fuse (sm_61): returns the nodes to skip, or marks nodes_fused[i] (consumer computed early)
     if (const int n = kd_try_fuse(cuda_ctx, cgraph, i, nodes_fused)) {
+        return n;
+    }
+    if (const int n = ktp_fuse_norm_q8mmq(cuda_ctx, cgraph, i)) {
+        return n;
+    }
+    if (const int n = ktp_fuse_hc_pre(cuda_ctx, cgraph, i)) {
         return n;
     }
     if (nodes_fused[i]) {
