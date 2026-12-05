@@ -904,8 +904,8 @@ static __device__ __forceinline__ float lp84_dot(const lp84_w & w, const block_q
     return d * sumi;
 }
 
-template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false>
-__launch_bounds__(calc_nwarps(type, ncols_dst, get_device_table_id(), small_k, halve_iters)*ggml_cuda_get_physical_warp_size(), 1)
+template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false, int kt_nw = 0, int kt_rpb = 0, int kt_g = 1>
+__launch_bounds__((kt_nw > 0 ? kt_nw : calc_nwarps(type, ncols_dst, get_device_table_id(), small_k, halve_iters))*ggml_cuda_get_physical_warp_size(), 1)
 static __global__ void mul_mat_vec_q(
         const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion, float * dst_ptr,
         const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_y,
@@ -922,16 +922,19 @@ static __global__ void mul_mat_vec_q(
     constexpr int qi  = ggml_cuda_type_traits<type>::qi;
     constexpr int vdr = get_vdr_mmvq_dense(type); // 0036
     constexpr mmvq_parameter_table_id table_id = get_device_table_id();
-    constexpr int nwarps = calc_nwarps(type, ncols_dst, table_id, small_k, halve_iters);
-    constexpr int rows_per_cuda_block = calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps, halve_iters);
+    constexpr int nwarps = kt_nw > 0 ? kt_nw : calc_nwarps(type, ncols_dst, table_id, small_k, halve_iters); // local patch kt
+    constexpr int rows_per_cuda_block = kt_rpb > 0 ? kt_rpb : calc_rows_per_block(type, ncols_dst, table_id, small_k, nwarps, halve_iters);
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
 
     constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda_dense(type); // 0036
 
-    const     int tid = warp_size*threadIdx.y + threadIdx.x;
-    const     int row0 = rows_per_cuda_block*blockIdx.x;
+    // local patch kt: kt_g > 1 splits the (single) warp into kt_g lane groups of kt_w lanes, each on its own rows_per_cuda_block rows
+    constexpr int kt_w = warp_size / kt_g;
+    static_assert(kt_g == 1 || (nwarps == 1 && !has_fusion), "kt lane groups: one warp, no fusion");
+    const     int tid = kt_g == 1 ? warp_size*threadIdx.y + threadIdx.x : threadIdx.x % kt_w;
+    const     int row0 = kt_g == 1 ? rows_per_cuda_block*blockIdx.x : rows_per_cuda_block*(kt_g*blockIdx.x + threadIdx.x / kt_w);
     const     int blocks_per_row_x = ncols_x / qk;
-    constexpr int blocks_per_iter = vdr * nwarps*warp_size / qi;
+    constexpr int blocks_per_iter = vdr * nwarps*kt_w / qi;
 
     const bool shared_expert = has_fusion && fusion.shared_up && blockIdx.y == gridDim.y - 1;
     const uint32_t channel_dst = shared_expert ? 0 : blockIdx.y;
@@ -1130,14 +1133,20 @@ static __global__ void mul_mat_vec_q(
                 }
             }
 
+            if constexpr (kt_g > 1) {
+                // the full-warp butterfly's first step(s) only add the zeros of the idle lanes; + 0.0f reproduces them bit for bit
+                tmp[j][i] = warp_reduce_sum<kt_w>(tmp[j][i] + 0.0f);
+            } else {
             tmp[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[j][i]) : warp_reduce_sum<warp_size>(tmp[j][i]);
+            }
             if constexpr (has_fusion) {
                 if (use_gate) {
                     tmp_gate[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp_gate[j][i]) : warp_reduce_sum<warp_size>(tmp_gate[j][i]);
                 }
             }
 
-            if (threadIdx.x == i && (rows_per_cuda_block == 1 || uint32_t(row0 + i) < stride_col_dst)) {
+            if ((kt_g == 1 ? threadIdx.x == i : threadIdx.x % kt_w == i) &&
+                    ((rows_per_cuda_block == 1 && kt_g == 1) || uint32_t(row0 + i) < stride_col_dst)) {
                 float result = tmp[j][i];
                 if constexpr (has_fusion) {
                     if constexpr (type == GGML_TYPE_NVFP4) {
@@ -1356,7 +1365,7 @@ static std::pair<dim3, dim3> calc_launch_params(
     return {block_nums, block_dims};
 }
 
-template<ggml_type type, int c_ncols_dst, bool small_k = false, bool halve_iters = false>
+template<ggml_type type, int c_ncols_dst, bool small_k = false, bool halve_iters = false, int kt_nw = 0, int kt_rpb = 0, int kt_g = 1>
 static void mul_mat_vec_q_switch_fusion(
         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
         const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t stride_row_x, const uint32_t stride_col_y,
@@ -1368,10 +1377,10 @@ static void mul_mat_vec_q_switch_fusion(
 
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
-    if constexpr (c_ncols_dst == 1) {
+    if constexpr (c_ncols_dst == 1 && kt_g == 1) { // local patch kt: lane-group launches never carry fusion
         if (has_fusion) {
             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
-            ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, true, small_k, halve_iters>, launch_params,
+            ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, true, small_k, halve_iters, kt_nw, kt_rpb, kt_g>, launch_params,
                  vx, vy, ids, fusion, dst, ncols_x, nchannels_y, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
                  sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
@@ -1382,7 +1391,7 @@ static void mul_mat_vec_q_switch_fusion(
     GGML_ASSERT(!has_fusion && "fusion only supported for ncols_dst=1");
 
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
-    ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, false, small_k, halve_iters>, launch_params,
+    ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, false, small_k, halve_iters, kt_nw, kt_rpb, kt_g>, launch_params,
         vx, vy, ids, fusion, dst, ncols_x, nchannels_y, stride_row_x, stride_col_y, stride_col_dst,
         channel_ratio, stride_channel_x, stride_channel_y, stride_channel_dst,
         sample_ratio, stride_sample_x, stride_sample_y, stride_sample_dst, ids_stride);
@@ -1458,6 +1467,50 @@ static void mul_mat_vec_q_moe_launch(
             stride_channel_x, stride_channel_y, stride_channel_dst,
             ncols_dst, ids_stride);
     }
+}
+
+// local patch kt: Pascal (sm_61, P5000) per-shape MMVQ launch shapes for the Qwen4-35B-A3B decode / verify matrices.
+// Only the launch shape changes (warps, rows per block, and for Q6_K tiny K two 16-lane groups per warp); the dot product
+// code and every per-row summation order are untouched, so results are bit-identical to the default shapes (checked on
+// random data for every entry, kt-bench + cmp, 2026-12-04). Entries that change the warp count are only listed where all
+// K blocks fit in the warps that keep them (the dropped warps would only add zeros). GGML_CUDA_KT_MMVQ=0 disables.
+struct kt_shape { int nw; int rpb; int g; };
+struct kt_entry { ggml_type type; int ncols; int kblocks; int mmin; int mmax; int nw; int rpb; int g; };
+static constexpr kt_entry kt_table[] = {
+    // type            cols  K blocks  rows (per card x0.5..x2)  warps rows/blk groups    default shape: default -> patched, us (kt-bench, P5000)
+    { GGML_TYPE_Q8_0,   2,    16,   512,   2048, 2, 4, 1 }, // K 512 ffn_down_shexp   4x2: 5.19 -> 4.71
+    { GGML_TYPE_Q8_0,   3,    16,   512,   2048, 2, 4, 1 }, //                        4x4: 5.45 -> 4.92
+    { GGML_TYPE_Q8_0,   3,    64,   128,    512, 4, 2, 1 }, // K 2048 shexp gate/up   4x4: 4.69 -> 4.57
+    { GGML_TYPE_Q8_0,   1,   256,    65,    260, 4, 2, 1 }, // K 8192 hc down_inject  4x4: 7.62 -> 7.31
+    { GGML_TYPE_Q8_0,   3,   256,    65,    260, 4, 2, 1 }, //                        4x4: 8.20 -> 7.95
+    { GGML_TYPE_Q6_K,   1,     1,  2048,   8192, 1, 2, 2 }, // K 256 hc up            2x8: 12.99 -> 6.34
+    { GGML_TYPE_Q6_K,   2,     1,  2048,   8192, 1, 2, 2 }, //                        2x4: 12.25 -> 6.88
+    { GGML_TYPE_Q6_K,   3,     1,  2048,   8192, 1, 2, 2 }, //                        2x4: 16.05 -> 7.57
+    { GGML_TYPE_Q6_K,   1,     8, 62080, 248320, 2, 4, 1 }, // K 2048 output.weight   2x8: 932.9 -> 921.0
+    { GGML_TYPE_Q5_K,   3,     8,  3072,  12288, 2, 2, 1 }, // K 2048 attn_qkv_gate  1x2: 47.05 -> 45.04
+};
+static constexpr __host__ __device__ bool kt_listed(ggml_type type) {
+    return type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q6_K || type == GGML_TYPE_Q5_K;
+}
+static constexpr bool kt_compiled(ggml_type type, int ncols, int nw, int rpb, int g) {
+    for (const kt_entry & e : kt_table) {
+        if (e.type == type && e.ncols == ncols && e.nw == nw && e.rpb == rpb && e.g == g) {
+            return true;
+        }
+    }
+    return false;
+}
+static bool kt_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_KT_MMVQ"); return !e || atoi(e) != 0; }();
+    return on;
+}
+static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
+    for (const kt_entry & e : kt_table) {
+        if (e.type == type && e.ncols == ncols && e.kblocks == kblocks && nrows >= e.mmin && nrows <= e.mmax) {
+            return {e.nw, e.rpb, e.g};
+        }
+    }
+    return {0, 0, 1};
 }
 
 template <ggml_type type>
@@ -1549,6 +1602,52 @@ static void mul_mat_vec_q_switch_ncols_dst(
 
         return idle * 8 <= iters_wide * 2;
     };
+
+    if constexpr (kt_listed(type)) { // local patch kt: per-shape launch shape on sm_61 (dense, 1..3 columns, no MoE ids)
+        if (!has_ids && fusion.shared_up == nullptr && table_id == MMVQ_PARAMETERS_GENERIC && GGML_CUDA_CC_IS_NVIDIA(cc) &&
+                cc == GGML_CUDA_CC_DP4A && ncols_dst >= 1 && ncols_dst <= 3 && kt_on()) {
+            const kt_shape ks = kt_pick(type, ncols_dst, blocks_per_row_x, nrows_x);
+            if (ks.nw > 0) {
+                const bool kt_fused = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
+                                      fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+                const auto go1 = [&](auto c_tag, auto nw_tag, auto rpb_tag, auto g_tag) -> bool {
+                    constexpr int C   = decltype(c_tag)::value;
+                    constexpr int NW  = decltype(nw_tag)::value;
+                    constexpr int RPB = decltype(rpb_tag)::value;
+                    constexpr int G   = decltype(g_tag)::value;
+                    if constexpr (kt_compiled(type, C, NW, RPB, G)) {
+                        // lane groups: whole K in one pass of one group, no fusion, no partial last block
+                        if (ncols_dst == C && ks.nw == NW && ks.rpb == RPB && ks.g == G &&
+                                (G == 1 || (!kt_fused && blocks_per_row_x*(qi/vdr) <= warp_size/G && nrows_x % (RPB*G) == 0))) {
+                            const dim3 bn((nrows_x + RPB*G - 1) / (RPB*G), nchannels_dst, nsamples_dst);
+                            const dim3 bd(warp_size, NW, 1);
+                            mul_mat_vec_q_switch_fusion<type, C, false, false, NW, RPB, G>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd,
+                                stride_row_x, stride_col_y, stride_col_dst, channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
+                                sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst, bn, bd, 0, ids_stride, stream);
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                const auto go = [&](auto c_tag, auto nw_tag, auto rpb_tag) -> bool {
+                    return go1(c_tag, nw_tag, rpb_tag, std::integral_constant<int, 1>{}) ||
+                           go1(c_tag, nw_tag, rpb_tag, std::integral_constant<int, 2>{});
+                };
+                using I1 = std::integral_constant<int, 1>; using I2 = std::integral_constant<int, 2>;
+                using I3 = std::integral_constant<int, 3>; using I4 = std::integral_constant<int, 4>;
+                using I8 = std::integral_constant<int, 8>;
+                const auto go_rpb = [&](auto c_tag, auto nw_tag) {
+                    return go(c_tag, nw_tag, I1{}) || go(c_tag, nw_tag, I2{}) || go(c_tag, nw_tag, I4{}) || go(c_tag, nw_tag, I8{});
+                };
+                const auto go_nw = [&](auto c_tag) {
+                    return go_rpb(c_tag, I1{}) || go_rpb(c_tag, I2{}) || go_rpb(c_tag, I4{}) || go_rpb(c_tag, I8{});
+                };
+                if (go_nw(I1{}) || go_nw(I2{}) || go_nw(I3{})) {
+                    return;
+                }
+            }
+        }
+    }
 
     if (has_ids && ncols_dst > 1) {
         // Multi-token MUL_MAT_ID path - dedicated MoE kernel
