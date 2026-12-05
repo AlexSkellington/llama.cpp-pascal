@@ -470,15 +470,15 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
     }
 }
 
-template <bool keep_rs_t>
-static __global__ void __launch_bounds__(LP49_NC*8, 1)
+template <bool keep_rs_t, int NC_T = LP49_NC>
+static __global__ void __launch_bounds__(NC_T*8, NC_T == LP49_NC ? 1 : 2)
 gdn49_scan(const float * q, const float * k, const float * v, const float * g, const float * beta,
            const float * W, const float * U, const float * QMg, const float * cumg,
            const float * curr_state, float * dst, float * state, int64_t H, int64_t n_tokens, int64_t n_main, int64_t nch,
            int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
            int64_t sb1, int64_t sb2, int64_t sb3, const uint3 neqk1_magic, const uint3 rq3_magic, float scale,
            int64_t state_slot_stride, int K) {
-    constexpr int C = LP49_C, D = LP49_D, NC = LP49_NC, D4 = D/4 + 1, NT = NC*8;
+    constexpr int C = LP49_C, D = LP49_D, NC = NC_T, D4 = D/4 + 1, NT = NC*8;
     static_assert(C*(D/4) % NT == 0 && (C*NC) % NT == 0 && C*C <= NT, "v6 fetch layout");
     __shared__ float4 Ws4[C][D4];
     __shared__ float4 Ks4[C][D4];
@@ -750,6 +750,23 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
         gdn49_prep<<<dim3(nch, H, n_seqs), 256, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(),
             H, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic);
         CUDA_CHECK(cudaGetLastError());
+    }
+    // local patch kt-prefill r3 (sm_61, OPT-IN, GGML_CUDA_KTP_GDN_NC=32; measured within 0.5 %): 32 state columns per block (4 blocks
+    // per head). Every column's arithmetic is the same (columns are independent), only the block split changes.
+    static const int ktp_nc = [] { const char * e = getenv("GGML_CUDA_KTP_GDN_NC"); return e ? atoi(e) : 64; }();
+    if (ktp_nc == 32 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610) {
+        const dim3 grid32(H, n_seqs, LP49_D / 32);
+        if (keep_rs) {
+            gdn49_scan<true, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), s_d, dst_d,
+                state_d, H, n_tokens, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale,
+                state_slot_stride, K);
+        } else {
+            gdn49_scan<false, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), s_d, dst_d,
+                state_d, H, n_tokens, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale,
+                state_slot_stride, K);
+        }
+        CUDA_CHECK(cudaGetLastError());
+        return true;
     }
     const dim3 grid(H, n_seqs, LP49_D / LP49_NC);
     if (keep_rs) {

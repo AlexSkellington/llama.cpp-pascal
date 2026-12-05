@@ -1009,7 +1009,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
             i = min(i, i_max);
         }
 
-        const block_q6_K * bxi = ggml_cuda_mmq_x_row<block_q6_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i, stride, i_max);
 
         const int ql = get_int_b2(bxi->ql, txi);
         const int ql0 = (ql >> 0) & 0x0F0F0F0F;
@@ -1039,7 +1039,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
             i = min(i, i_max);
         }
 
-        const block_q6_K * bxi = ggml_cuda_mmq_x_row<block_q6_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i, stride, i_max);
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride]                     = bxi->d;
@@ -1057,7 +1057,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
             i = min(i, i_max);
         }
 
-        const block_q6_K * bxi = ggml_cuda_mmq_x_row<block_q6_K, has_fusion>(x, x_gate, kbx0, i, stride) + (threadIdx.x % (MMQ_TILE_NE_K/8)) / 4;
+        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i, stride, i_max) + (threadIdx.x % (MMQ_TILE_NE_K/8)) / 4;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_sc[i*sram_stride + threadIdx.x%4] = get_int_b2(bxi->scales, threadIdx.x % (MMQ_TILE_NE_K/8));

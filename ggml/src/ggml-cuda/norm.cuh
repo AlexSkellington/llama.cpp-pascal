@@ -31,3 +31,6 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
 // [MUL by w ->] L2_NORM -> SCALE [-> MUL by f], w broadcasts over the rows, f is one value per channel/sample
 void ggml_cuda_op_l2_clip(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const ggml_tensor * w, const ggml_tensor * l2_norm,
         const ggml_tensor * scale, const ggml_tensor * f, ggml_tensor * dst);
+
+// local patch kt-prefill r3: RMS_NORM + MUL (2048 columns) that also writes the MMQ Q8_1 activation (layout = mmq_q8_1_ds_layout)
+bool ktp_rms_norm_mul_q8mmq(ggml_backend_cuda_context & ctx, const ggml_tensor * rms, ggml_tensor * mul_node, void * q, int layout);

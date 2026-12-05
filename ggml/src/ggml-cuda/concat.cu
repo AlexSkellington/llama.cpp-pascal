@@ -142,6 +142,44 @@ static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE)
     }
 }
 
+// local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_CONCAT=0 disables): dim-0 concat whose src1 is a transposed view
+// (src1->nb[1] == element size), e.g. the GDN conv input concat(state, transpose(x)). The stock kernel walks i0 with
+// consecutive threads, which reads src1 with a stride of one row per thread. Here a 32x32 tile is read along the
+// contiguous dimension of each source and written along i0 through shared memory. Pure copy -> bit-identical.
+template <typename T>
+static __global__ void ktp_concat0_tr(const T * __restrict__ src0, const T * __restrict__ src1, T * __restrict__ dst,
+        const int ne00, const int ne0, const int ne1, const int64_t s01, const int64_t s02, const int64_t s10,
+        const int64_t s12, const int64_t s1, const int64_t s2) {
+    __shared__ T tile[32][33];
+    const int i0b = blockIdx.x*32, i1b = blockIdx.y*32;
+    const int64_t i2 = blockIdx.z;
+    const int tx = threadIdx.x, ty = threadIdx.y;
+    src0 += i2*s02; src1 += i2*s12; dst += i2*s2;
+#pragma unroll
+    for (int j = 0; j < 32; j += 8) {
+        {   // src1 part: consecutive threads walk i1 (contiguous in the transposed view)
+            const int i0 = i0b + ty + j, i1 = i1b + tx;
+            if (i0 >= ne00 && i0 < ne0 && i1 < ne1) {
+                tile[tx][ty + j] = src1[(int64_t) (i0 - ne00)*s10 + i1];
+            }
+        }
+        {   // src0 part: consecutive threads walk i0
+            const int i0 = i0b + tx, i1 = i1b + ty + j;
+            if (i0 < ne00 && i1 < ne1) {
+                tile[ty + j][tx] = src0[(int64_t) i1*s01 + i0];
+            }
+        }
+    }
+    __syncthreads();
+#pragma unroll
+    for (int j = 0; j < 32; j += 8) {
+        const int i0 = i0b + tx, i1 = i1b + ty + j;
+        if (i0 < ne0 && i1 < ne1) {
+            dst[(int64_t) i1*s1 + i0] = tile[ty + j][tx];
+        }
+    }
+}
+
 // local patch 0025: packed-row path for narrow strided CONCAT; original strided address calculation.
 static bool lp0025_enabled() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0025"); return !(e && atoi(e) == 0); }();
@@ -255,6 +293,21 @@ static void concat_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml
                 dst->ne[0], dst->ne[1], dst->ne[2], dst->ne[3],
                 dst->nb[0], dst->nb[1], dst->nb[2], dst->nb[3]);
             return;
+        }
+        {
+            static const bool ktp = [] { const char * e = getenv("GGML_CUDA_KTP_CONCAT"); return !(e && e[0] == '0'); }();
+            const size_t ts = sizeof(T);
+            if (ktp && dim == 0 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610 &&
+                    src1->nb[1] == ts && src1->nb[0] % ts == 0 && src1->nb[0] > ts && src0->nb[0] == ts && dst->nb[0] == ts &&
+                    src0->nb[1] % ts == 0 && src0->nb[2] % ts == 0 && src1->nb[2] % ts == 0 && dst->nb[1] % ts == 0 && dst->nb[2] % ts == 0 &&
+                    dst->ne[3] == 1 && dst->ne[2] <= 65535 && dst->ne[0] < INT32_MAX && dst->ne[1] < 65535*32 &&
+                    src0->ne[1] == dst->ne[1] && src1->ne[1] == dst->ne[1] && src0->ne[2] == dst->ne[2] && src1->ne[2] == dst->ne[2]) {
+                const dim3 tg((unsigned) ((dst->ne[0] + 31)/32), (unsigned) ((dst->ne[1] + 31)/32), (unsigned) dst->ne[2]);
+                ktp_concat0_tr<T><<<tg, dim3(32, 8, 1), 0, stream>>>((const T *) src0->data, (const T *) src1->data, (T *) dst->data,
+                    (int) src0->ne[0], (int) dst->ne[0], (int) dst->ne[1], src0->nb[1]/ts, src0->nb[2]/ts, src1->nb[0]/ts,
+                    src1->nb[2]/ts, dst->nb[1]/ts, dst->nb[2]/ts);
+                return;
+            }
         }
         dim3 grid_dim(dst->ne[1], std::min<int64_t>(dst->ne[2], 65535), std::min<int64_t>(dst->ne[3], 65535));
         auto launch_kernel = [&](auto dim) {
