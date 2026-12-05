@@ -512,7 +512,7 @@ llama_context::llama_context(
         if (cparams.split_overlap && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT) {
             const bool full_offload = model.n_gpu_layers() > model.hparams.n_layer_all;
             if (model.devices.size() == 1 && model.devices[0].is_meta && backends.size() == 1 && cparams.n_ubatch >= lanes_min_tokens &&
-                    cparams.offload_kqv && full_offload && !model.has_tensor_overrides() && cparams.moe_cache_size == 0) {
+                    cparams.offload_kqv && full_offload && !model.has_layer_tensor_overrides() && cparams.moe_cache_size == 0) { // 0157
                 backend_lane1.reset(ggml_backend_dev_init(model.devices[0].dev, nullptr));
                 if (backend_lane1 && ggml_backend_meta_share_lanes(backends[0].get(), backend_lane1.get())) {
                     lanes = true;
