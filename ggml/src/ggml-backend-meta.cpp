@@ -1896,6 +1896,8 @@ struct dev_state {
     ggml_backend_event_t ev          = nullptr;
     ggml_backend_t       rec_backend = nullptr;
     bool                 valid       = false;
+    bool                 looked      = false; // 0169b
+    scatter_fn_t         scatter     = nullptr;
 };
 static std::mutex             mtx;
 static std::atomic<bool>      any{false};
@@ -1904,10 +1906,21 @@ static std::vector<uint8_t>   host;
 static std::vector<dev_state> devs;
 static ggml_backend_buffer_t  pinned = nullptr;
 
-static bool enabled() {
-    static const bool e = [] { const char * v = getenv("GGML_META_LP169"); return v == nullptr || atoi(v) != 0; }();
-    return e;
+// 0 = off, 1 = async copy per input, 2 (default) = one scatter kernel per GPU (0169b, CUDA only; falls back to 1)
+static int mode() {
+    static const int m = [] { const char * v = getenv("GGML_META_LP169"); return v == nullptr ? 2 : atoi(v); }();
+    return m;
 }
+static bool enabled() {
+    return mode() != 0;
+}
+typedef bool (*scatter_fn_t)(ggml_backend_t, const void *, int);
+struct seg {
+    unsigned long long src;
+    unsigned long long dst;
+    unsigned int       size;
+    unsigned int       pad;
+};
 static constexpr size_t MAX_BYTES = 16u << 20;
 
 static void fake_tensor(ggml_tensor & t, const entry & e) {
@@ -2010,7 +2023,8 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
             ggml_backend_event_synchronize(d.ev);
         }
     }
-    const size_t need = host.size();
+    const size_t data_bytes = (host.size() + 63) & ~size_t(63);
+    const size_t need = data_bytes + pending.size()*sizeof(seg) + 64*16;
     if (pinned == nullptr || ggml_backend_buffer_get_size(pinned) < need) {
         if (pinned != nullptr) {
             ggml_backend_buffer_free(pinned);
@@ -2023,10 +2037,39 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
     }
     const uint8_t * src = host.data();
     if (pinned != nullptr) {
-        memcpy(ggml_backend_buffer_get_base(pinned), host.data(), need);
+        memcpy(ggml_backend_buffer_get_base(pinned), host.data(), host.size());
         src = (const uint8_t *) ggml_backend_buffer_get_base(pinned);
     }
     bool used[16] = {};
+    bool done[16] = {};
+    if (mode() == 2 && pinned != nullptr) {
+        // 0169b: per GPU one segment table after the data, then one scatter kernel on that GPU's compute stream
+        size_t tab_off = data_bytes;
+        for (size_t j = 0; j < n && j < 16; j++) {
+            dev_state & d = state_for(ggml_backend_get_device(backends[j]));
+            if (!d.looked) {
+                d.looked = true;
+                ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(d.dev);
+                d.scatter = reg ? (scatter_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp169_scatter") : nullptr;
+            }
+            if (d.scatter == nullptr) {
+                continue;
+            }
+            ggml_backend_buffer_type_t bt = ggml_backend_get_default_buffer_type(backends[j]);
+            seg * tab = (seg *) ((char *) ggml_backend_buffer_get_base(pinned) + tab_off);
+            int cnt = 0;
+            for (const entry & e : pending) {
+                if (ggml_backend_buffer_get_type(e.sbuf) == bt) {
+                    tab[cnt++] = { (unsigned long long) (uintptr_t) (src + e.soff), (unsigned long long) (uintptr_t) e.dst, (unsigned int) e.size, 0u };
+                }
+            }
+            if (cnt > 0 && d.scatter(backends[j], tab, cnt)) {
+                used[j] = true;
+                done[j] = true;
+                tab_off += ((cnt*sizeof(seg)) + 63) & ~size_t(63);
+            }
+        }
+    }
     for (const entry & e : pending) {
         ggml_tensor t;
         fake_tensor(t, e);
@@ -2040,6 +2083,9 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
         if (j == n || j >= 16) {
             ggml_backend_tensor_set(&t, host.data() + e.soff, 0, e.size);
             continue;
+        }
+        if (done[j]) {
+            continue; // 0169b: uploaded by the scatter kernel
         }
         ggml_backend_tensor_set_async(backends[j], &t, src + e.soff, 0, e.size);
         used[j] = true;

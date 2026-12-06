@@ -16,3 +16,6 @@ bool ggml_backend_cuda_lp140_gather(ggml_backend_t backend, const float * x, int
 bool ggml_backend_cuda_lp137_sample(ggml_backend_t backend, const float * v0, const int32_t * i0, int n0, int off0,
         const float * v1, const int32_t * i1, int n1, int off1, int k, float u, int32_t * out_row, int32_t * out_row2,
         int32_t * out_ids, float * out_p);
+
+// local patch 0169b: scatter staged graph inputs from pinned host memory (lp169.cu); segs = {u64 src, u64 dst, u32 size, u32 pad}[n]
+bool ggml_backend_cuda_lp169_scatter(ggml_backend_t backend, const void * segs, int n);
