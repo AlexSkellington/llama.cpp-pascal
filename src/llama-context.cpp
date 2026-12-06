@@ -1299,9 +1299,37 @@ static bool lp66_enabled() {
 
 static constexpr int LP66_K = 64;
 
-bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_out) {
-    if (!be || !ggml_backend_is_meta(be) || t->type != GGML_TYPE_F32 || t->ne[2] != 1 || t->ne[3] != 1) {
+// local patch 0164: device sampling (0066/0140) on one non-meta CUDA backend (separate drafts, -sm none / layer)
+static bool lp164_single_ok(ggml_backend_t be) {
+    static const bool on = [] { const char * e = getenv("LLAMA_LP164"); return !(e && atoi(e) == 0); }();
+    if (!on || be == nullptr || ggml_backend_is_meta(be)) {
         return false;
+    }
+    ggml_backend_dev_t dev = ggml_backend_get_device(be);
+    if (dev == nullptr || ggml_backend_dev_type(dev) != GGML_BACKEND_DEVICE_TYPE_GPU) {
+        return false;
+    }
+    ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
+    return reg != nullptr && strcmp(ggml_backend_reg_name(reg), "CUDA") == 0;
+}
+
+bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_out) {
+    if (!be || t->type != GGML_TYPE_F32 || t->ne[2] != 1 || t->ne[3] != 1) {
+        return false;
+    }
+    auto lp140_lazy = [&]() {   // local patch 0140: the lists stay in lp140's device buffers; host merge on demand (lp66_fetch)
+        lp66.ids.assign(n_out, {}); lp66.vals.assign(n_out, {}); lp66.dev_min.assign(n_out, {});
+        lp66.phys.resize(n_out);
+        for (int64_t r = 0; r < n_out; r++) { lp66.phys[r] = r; }
+        lp66.full.assign(n_out, 0);
+        lp66.be = be; lp66.t = t; lp66.n_out = n_out; lp66.pending = true; lp66.lazy = true;
+    };
+    if (!ggml_backend_is_meta(be)) {   // local patch 0164: one GPU holds the whole row
+        if (!lp164_single_ok(be) || !lp140_lists(be, t, n_out, 0, n_out)) {
+            return false;
+        }
+        lp140_lazy();
+        return true;
     }
     const ggml_backend_meta_split_state ss = ggml_backend_meta_tensor_split_state(t);
     const size_t n_dev = ggml_backend_meta_n_backends(be);
@@ -1310,11 +1338,7 @@ bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_o
     }
     // local patch 0140: the lists stay in lp140's device buffers; the host merge waits until the host sampler asks (lp66_fetch)
     if (n_dev == 2 && lp140_lists(be, t, n_out, 0, n_out)) {
-        lp66.ids.assign(n_out, {}); lp66.vals.assign(n_out, {}); lp66.dev_min.assign(n_out, {});
-        lp66.phys.resize(n_out);
-        for (int64_t r = 0; r < n_out; r++) { lp66.phys[r] = r; }
-        lp66.full.assign(n_out, 0);
-        lp66.be = be; lp66.t = t; lp66.n_out = n_out; lp66.pending = true; lp66.lazy = true;
+        lp140_lazy();
         return true;
     }
     lp66.lazy = false;
@@ -1593,7 +1617,9 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
         lp140.building = false; lp140.valid = false; lp140.parts_valid = false; return false; };
     // full vocabulary, or a reduced draft head (local patch 0135: list ids are draft rows, mapped to token ids on the device)
     const bool reduced = t->ne[0] != (int64_t) model.vocab.n_tokens();
-    if (!lp140.building || !lp140_enabled() || (reduced && !lp140_draft_enabled()) || be == nullptr || !ggml_backend_is_meta(be) ||
+    if (!lp140.building || !lp140_enabled() || (reduced && !lp140_draft_enabled()) || be == nullptr ||
+            (!ggml_backend_is_meta(be) && !lp164_single_ok(be)) ||   // local patch 0164
+           
             t->type != GGML_TYPE_F32 || (reduced && (!lp135_enabled() || t->ne[0] != (int64_t) model.mtp_draft_ids.size())) ||
             t->ne[2] != 1 || t->ne[3] != 1 || n_total > LP140_MAX_ROWS || n_out < 1 || row_off + n_out > n_total) {
         return bail(__LINE__);
@@ -1603,19 +1629,36 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
     } else if (lp140.reduced != reduced) {
         return bail(__LINE__);
     }
-    const ggml_backend_meta_split_state ss = ggml_backend_meta_tensor_split_state(t);
-    if (ggml_backend_meta_n_backends(be) != 2 || ss.axis != GGML_BACKEND_SPLIT_AXIS_0 || ss.n_segments != 1 || ss.nr[0] != 1) {
+    // local patch 0164: a single GPU backend = device 0 holds the whole row, device 1's list is empty (k1 = 0)
+    const bool single = !ggml_backend_is_meta(be);
+    if (row_off == 0) {
+        lp140.single = single;
+    } else if (lp140.single != single) {
         return bail(__LINE__);
     }
-    ggml_backend_t b[2]; ggml_tensor * part[2]; int64_t nv[2]; int k[2];
-    for (int j = 0; j < 2; ++j) {
-        b[j] = ggml_backend_meta_simple_backend(be, j);
-        part[j] = ggml_backend_meta_tensor_part(t, j);
-        nv[j] = ss.ne[j];
-        k[j] = (int) std::min<int64_t>(LP140_K, nv[j]);
-        if (part[j] == nullptr || part[j]->data == nullptr || part[j]->ne[0] != nv[j] || part[j]->ne[1] < n_out ||
-                part[j]->nb[1] != (size_t) nv[j]*sizeof(float)) {
+    const int nd = single ? 1 : 2;
+    ggml_backend_t b[2]; ggml_tensor * part[2] = {}; int64_t nv[2]; int k[2];
+    if (single) {
+        if (t->data == nullptr || t->buffer == nullptr || ggml_backend_buffer_is_host(t->buffer) || t->ne[1] < n_out ||
+                t->nb[1] != (size_t) t->ne[0]*sizeof(float)) {
             return bail(__LINE__);
+        }
+        b[0] = b[1] = be; part[0] = t; nv[0] = t->ne[0]; nv[1] = 0;
+        k[0] = (int) std::min<int64_t>(LP140_K, nv[0]); k[1] = 0;
+    } else {
+        const ggml_backend_meta_split_state ss = ggml_backend_meta_tensor_split_state(t);
+        if (ggml_backend_meta_n_backends(be) != 2 || ss.axis != GGML_BACKEND_SPLIT_AXIS_0 || ss.n_segments != 1 || ss.nr[0] != 1) {
+            return bail(__LINE__);
+        }
+        for (int j = 0; j < 2; ++j) {
+            b[j] = ggml_backend_meta_simple_backend(be, j);
+            part[j] = ggml_backend_meta_tensor_part(t, j);
+            nv[j] = ss.ne[j];
+            k[j] = (int) std::min<int64_t>(LP140_K, nv[j]);
+            if (part[j] == nullptr || part[j]->data == nullptr || part[j]->ne[0] != nv[j] || part[j]->ne[1] < n_out ||
+                    part[j]->nb[1] != (size_t) nv[j]*sizeof(float)) {
+                return bail(__LINE__);
+            }
         }
     }
     if (row_off == 0 && (lp140.cap_rows < n_total || lp140.k0 != k[0] || lp140.k1 != k[1] || lp140.b0 != b[0])) {
@@ -1635,18 +1678,27 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
             }
         }
         lp140.cap_rows = cap; lp140.k0 = k[0]; lp140.k1 = k[1]; lp140.b0 = b[0];
+        if (single) {   // local patch 0164: device 1's row statistics = the merge identity (max -inf, sum 0), never rewritten
+            std::vector<float> id(2*cap);
+            for (int64_t r = 0; r < cap; ++r) { id[2*r] = -INFINITY; id[2*r + 1] = 0.0f; }
+            ggml_backend_tensor_set(lp140.rrs, id.data(), 0, id.size()*sizeof(float));
+        }
     }
     if (lp140.cap_rows < n_total) {
         return bail(__LINE__);
     }
-    for (int j = 0; j < 2; ++j) {
+    for (int j = 0; j < nd; ++j) {
         if (!lp140_topk_into(j, b[j], part[j]->data, part[j]->buffer, nv[j], n_out, k[j], lp140.lv[j], lp140.li[j], row_off)) {
             return bail(__LINE__);
         }
         lp140.pb[j] = b[j]; lp140.pdata[j] = part[j]->data; lp140.pbuf[j] = part[j]->buffer; lp140.pnv[j] = nv[j];
     }
-    lp140_copy10(b[1], b[0], lp140.lv[1], lp140.rv, row_off*k[1], k[1]*n_out);
-    lp140_copy10(b[1], b[0], lp140.li[1], lp140.ri, row_off*k[1], k[1]*n_out);
+    if (single) {   // local patch 0164
+        lp140.pb[1] = b[0]; lp140.pdata[1] = nullptr; lp140.pbuf[1] = nullptr; lp140.pnv[1] = 0;
+    } else {
+        lp140_copy10(b[1], b[0], lp140.lv[1], lp140.rv, row_off*k[1], k[1]*n_out);
+        lp140_copy10(b[1], b[0], lp140.li[1], lp140.ri, row_off*k[1], k[1]*n_out);
+    }
     if (row_off + n_out == n_total) {
         lp140.off0 = 0; lp140.off1 = (int) nv[0];
         lp140.trunc0 = k[0] < nv[0]; lp140.trunc1 = k[1] < nv[1];
@@ -1673,12 +1725,14 @@ bool llama_context::lp140_stats() {
     if (frs == nullptr || !lp140.parts_valid || lp140.reduced) {
         return false;
     }
-    for (int j = 0; j < 2; ++j) {
+    for (int j = 0; j < (lp140.single ? 1 : 2); ++j) {   // local patch 0164: single = rrs holds the identity
         if (!frs(lp140.pb[j], (const float *) lp140.pdata[j], (int) lp140.pnv[j], (int) lp140.n_out, (float *) lp140.rsb[j]->data)) {
             return false;
         }
     }
-    lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.rsb[1], lp140.rrs, 0, 2*lp140.n_out);
+    if (!lp140.single) {
+        lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.rsb[1], lp140.rrs, 0, 2*lp140.n_out);
+    }
     lp140.stats_epoch = lp140.epoch;
     return true;
 }
@@ -1710,13 +1764,15 @@ bool llama_context::lp140_big() {
         }
         lp140.cap_big = cap; lp140.kb0 = kb[0]; lp140.kb1 = kb[1];
     }
-    for (int j = 0; j < 2; ++j) {
+    for (int j = 0; j < (lp140.single ? 1 : 2); ++j) {   // local patch 0164
         if (!lp140_topk_into(j, lp140.pb[j], lp140.pdata[j], lp140.pbuf[j], lp140.pnv[j], n, kb[j], lp140.lvb[j], lp140.lib[j], 0)) {
             return false;
         }
     }
-    lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.lvb[1], lp140.rvb, 0, kb[1]*n);
-    lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.lib[1], lp140.rib, 0, kb[1]*n);
+    if (!lp140.single) {
+        lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.lvb[1], lp140.rvb, 0, kb[1]*n);
+        lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.lib[1], lp140.rib, 0, kb[1]*n);
+    }
     lp140.big_epoch = lp140.epoch;
     return true;
 }
@@ -1728,8 +1784,10 @@ void llama_context::lp140_fetch_rows(int64_t r0, int64_t n, std::vector<float> &
     v0.resize((size_t) n*k0); i0.resize((size_t) n*k0); v1.resize((size_t) n*k1); i1.resize((size_t) n*k1);
     ggml_backend_tensor_get_async(lp140.b0, lp140.lv[0], v0.data(), (size_t) r0*k0*sizeof(float),   v0.size()*sizeof(float));
     ggml_backend_tensor_get_async(lp140.b0, lp140.li[0], i0.data(), (size_t) r0*k0*sizeof(int32_t), i0.size()*sizeof(int32_t));
-    ggml_backend_tensor_get_async(lp140.b0, lp140.rv,    v1.data(), (size_t) r0*k1*sizeof(float),   v1.size()*sizeof(float));
-    ggml_backend_tensor_get_async(lp140.b0, lp140.ri,    i1.data(), (size_t) r0*k1*sizeof(int32_t), i1.size()*sizeof(int32_t));
+    if (k1 > 0) {   // local patch 0164: single mode has no device-1 list
+        ggml_backend_tensor_get_async(lp140.b0, lp140.rv, v1.data(), (size_t) r0*k1*sizeof(float),   v1.size()*sizeof(float));
+        ggml_backend_tensor_get_async(lp140.b0, lp140.ri, i1.data(), (size_t) r0*k1*sizeof(int32_t), i1.size()*sizeof(int32_t));
+    }
     ggml_backend_synchronize(lp140.b0);
 }
 
@@ -1949,7 +2007,7 @@ int32_t llama_context::lp140_run(llama_sampler * chain, const int32_t * idxs, in
             }
             lp140.cap_x = cap;
         }
-        for (int j = 0; j < 2; ++j) {
+        for (int j = 0; j < (lp140.single ? 1 : 2); ++j) {   // local patch 0164
             ggml_backend_tensor_set_async(lp140.pb[j], lp140.xr[j], xrows.data(), 0, nx*sizeof(int32_t));
             ggml_backend_tensor_set_async(lp140.pb[j], lp140.xi[j], xids.data(),  0, nx*sizeof(int32_t));
             if (!fg(lp140.pb[j], (const float *) lp140.pdata[j], (int) lp140.pnv[j], j == 0 ? lp140.off0 : lp140.off1,
@@ -1957,8 +2015,10 @@ int32_t llama_context::lp140_run(llama_sampler * chain, const int32_t * idxs, in
                 return fail(LLAMA_DEVS_LAUNCH);
             }
         }
-        lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.xo[1], lp140.rxo, 0, nx);
-        ev0 = (const float *) lp140.xo[0]->data; ev1 = (const float *) lp140.rxo->data;
+        if (!lp140.single) {
+            lp140_copy10(lp140.pb[1], lp140.pb[0], lp140.xo[1], lp140.rxo, 0, nx);
+        }
+        ev0 = (const float *) lp140.xo[0]->data; ev1 = lp140.single ? ev0 : (const float *) lp140.rxo->data;
     }
     ggml_backend_tensor_set_async(lp140.b0, lp140.ti, I.data(), 0, ni*sizeof(int32_t));
     if (!fs(lp140.b0, n_rows, big ? 1 : 0,
@@ -3629,10 +3689,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                 const bool lp66_try = lp66_enabled() && n_outputs_prev == 0 && (uint32_t) n_outputs == n_outputs_all &&
                                       (t_logits->ne[0] == n_vocab ||   // local patch 0135: + reduced draft heads
                                        (lp135_enabled() && t_logits->ne[0] == (int64_t) model.mtp_draft_ids.size())) &&
-                                      model.split_mode() == LLAMA_SPLIT_MODE_TENSOR;
+                                      (model.split_mode() == LLAMA_SPLIT_MODE_TENSOR || lp164_single_ok(backend_res)); // 0164
                 if (!(lp66_try && lp66_compute(backend_res, t_logits, n_outputs))) {
                     lp45_get_logits(backend_res, t_logits, logits_out, n_outputs, n_vocab, model.mtp_draft_ids);
-                    if (model.split_mode() == LLAMA_SPLIT_MODE_TENSOR) {   // local patch 0140: multi-ubatch decodes too
+                    // local patch 0140: multi-ubatch decodes too (0164: and single-GPU logits)
+                    if (model.split_mode() == LLAMA_SPLIT_MODE_TENSOR || lp164_single_ok(backend_res)) {
                         lp140_lists(backend_res, t_logits, n_outputs, n_outputs_prev, n_outputs_all);
                     }
                 }
