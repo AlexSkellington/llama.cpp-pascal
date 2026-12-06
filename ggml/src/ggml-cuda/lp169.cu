@@ -3,6 +3,8 @@
 // so the kernel reads them over PCIe directly; this replaces one cudaMemcpyAsync call per input (~4-5 us of host time each).
 #include "common.cuh"
 #include "sampling-device.cuh"
+#include "ggml-cuda.h"
+#include "ggml-backend-impl.h"
 
 struct lp169_seg {
     unsigned long long src;
