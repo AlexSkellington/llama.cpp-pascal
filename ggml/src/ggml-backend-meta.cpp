@@ -1900,13 +1900,22 @@ struct dev_state {
     bool                 looked      = false; // 0169b
     scatter_fn_t         scatter     = nullptr;
     ggml_backend_buffer_t stage      = nullptr; // 0169c: device copy of the packed blob (one DMA, then the scatter reads VRAM)
+    ggml_backend_event_t ring_ev[8]    = {};      // 0169f: per staging slot, recorded after that slot's uploads
+    bool                 ring_valid[8] = {};
+    int                  last_k        = -1;
 };
 static std::mutex             mtx;
 static std::atomic<bool>      any{false};
 static std::vector<entry>     pending;
 static std::vector<uint8_t>   host;
 static std::vector<dev_state> devs;
-static ggml_backend_buffer_t  pinned = nullptr;
+// 0169f: ring of pinned staging slots (and matching regions of each GPU's VRAM staging buffer). A flush waits only
+// for the uploads of the slot it reuses, RING flushes ago; 0169e waited for the previous flush, which blocked the host
+// behind queued graphs (TBS q38 32k +3.5 %).
+static constexpr int          RING = 8;
+static ggml_backend_buffer_t  ring_pin[RING] = {};
+static size_t                 ring_cap = 0;
+static int                    ring_i   = 0;
 
 // 0 = off, 1 = async copy per input, 2 (default) = one scatter kernel per GPU (0169b, CUDA only; falls back to 1)
 static int mode() {
@@ -2045,31 +2054,50 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
         // a graph of another meta backend may read inputs uploaded on the last flusher's streams
         for (size_t j = 0; j < n; j++) {
             for (dev_state & d : devs) {
-                if (d.valid && d.rec_backend != backends[j] && d.dev == ggml_backend_get_device(backends[j])) {
-                    ggml_backend_event_wait(backends[j], d.ev);
+                if (d.valid && d.last_k >= 0 && d.rec_backend != backends[j] && d.dev == ggml_backend_get_device(backends[j])) {
+                    ggml_backend_event_wait(backends[j], d.ring_ev[d.last_k]);
                 }
             }
         }
         return;
     }
-    // the pinned staging is reused: the previous flush's copies must have completed (they ran at that graph's start)
-    for (dev_state & d : devs) {
-        if (d.valid) {
-            ggml_backend_event_synchronize(d.ev);
-        }
-    }
     const size_t data_bytes = (host.size() + 63) & ~size_t(63);
     const size_t need = data_bytes + pending.size()*sizeof(seg) + 64*16;
-    if (pinned == nullptr || ggml_backend_buffer_get_size(pinned) < need) {
-        if (pinned != nullptr) {
-            ggml_backend_buffer_free(pinned);
-            pinned = nullptr;
+    if (need > ring_cap) {
+        // grow every slot: wait for all outstanding uploads first (rare: the first flushes only)
+        for (dev_state & d : devs) {
+            for (int k = 0; k < RING; k++) {
+                if (d.ring_valid[k]) {
+                    ggml_backend_event_synchronize(d.ring_ev[k]);
+                }
+            }
+            if (d.stage != nullptr) {
+                ggml_backend_buffer_free(d.stage);
+                d.stage = nullptr;
+            }
         }
-        ggml_backend_buffer_type_t hbt = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(backends[0]));
-        if (hbt != nullptr) {
-            pinned = ggml_backend_buft_alloc_buffer(hbt, std::max<size_t>(2*need, 1u << 20));
+        for (int k = 0; k < RING; k++) {
+            if (ring_pin[k] != nullptr) {
+                ggml_backend_buffer_free(ring_pin[k]);
+                ring_pin[k] = nullptr;
+            }
+        }
+        ring_cap = std::max<size_t>(2*need, 1u << 20);
+    }
+    const int slot = ring_i;
+    ring_i = (ring_i + 1) % RING;
+    for (dev_state & d : devs) {
+        if (d.ring_valid[slot]) {
+            ggml_backend_event_synchronize(d.ring_ev[slot]); // RING flushes ago: normally long done
         }
     }
+    if (ring_pin[slot] == nullptr) {
+        ggml_backend_buffer_type_t hbt = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(backends[0]));
+        if (hbt != nullptr) {
+            ring_pin[slot] = ggml_backend_buft_alloc_buffer(hbt, ring_cap);
+        }
+    }
+    ggml_backend_buffer_t pinned = ring_pin[slot];
     const uint8_t * src = host.data();
     if (pinned != nullptr) {
         memcpy(ggml_backend_buffer_get_base(pinned), host.data(), host.size());
@@ -2078,8 +2106,8 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
     bool used[16] = {};
     bool done[16] = {};
     if (mode() == 2 && pinned != nullptr) {
-        // 0169b/c: per GPU a segment table after the data; one DMA of data + table into a VRAM staging buffer,
-        // then one scatter kernel on that GPU's compute stream (0169b read the pinned memory over PCIe: slower kernel)
+        // 0169b/c: per GPU a segment table after the data; one DMA of data + table into this slot's region of the
+        // GPU's VRAM staging buffer, then one scatter kernel on that GPU's compute stream
         size_t tab_off = data_bytes;
         for (size_t j = 0; j < n && j < 16; j++) {
             dev_state & d = state_for(ggml_backend_get_device(backends[j]));
@@ -2101,17 +2129,16 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
             }
             const size_t tab_bytes = ((cnt*sizeof(seg)) + 63) & ~size_t(63);
             const size_t blob      = tab_off + tab_bytes; // data + earlier GPUs' tables (unused here) + this table
-            if (d.stage == nullptr || ggml_backend_buffer_get_size(d.stage) < blob) {
-                if (d.stage != nullptr) {
-                    ggml_backend_synchronize(backends[j]);
-                    ggml_backend_buffer_free(d.stage);
-                }
-                d.stage = ggml_backend_buft_alloc_buffer(bt, std::max<size_t>(2*blob, 1u << 20));
+            if (blob > ring_cap) {
+                continue;
+            }
+            if (d.stage == nullptr) {
+                d.stage = ggml_backend_buft_alloc_buffer(bt, RING*ring_cap);
             }
             if (d.stage == nullptr) {
                 continue;
             }
-            char * dbase = (char *) ggml_backend_buffer_get_base(d.stage);
+            char * dbase = (char *) ggml_backend_buffer_get_base(d.stage) + (size_t) slot*ring_cap;
             seg * tab = (seg *) ((char *) ggml_backend_buffer_get_base(pinned) + tab_off);
             int k = 0;
             for (const entry & e : pending) {
@@ -2157,19 +2184,18 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
         }
         ggml_backend_dev_t dev = ggml_backend_get_device(backends[j]);
         dev_state & d = state_for(dev);
-        if (d.ev == nullptr) {
-            d.ev = ggml_backend_event_new(dev);
+        if (d.ring_ev[slot] == nullptr) {
+            d.ring_ev[slot] = ggml_backend_event_new(dev);
         }
-        if (d.ev != nullptr) {
-            ggml_backend_event_record(d.ev, backends[j]);
-            d.rec_backend = backends[j];
-            d.valid       = true;
+        if (d.ring_ev[slot] != nullptr) {
+            ggml_backend_event_record(d.ring_ev[slot], backends[j]);
+            d.ring_valid[slot] = true;
+            d.last_k           = slot;
+            d.rec_backend      = backends[j];
+            d.valid            = true;
         } else {
             ggml_backend_synchronize(backends[j]);
         }
-    }
-    if (pinned == nullptr) {
-        // pageable source: the copies were staged by the driver before returning
     }
     pending.clear();
     host.clear();
