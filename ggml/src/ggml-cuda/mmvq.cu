@@ -1573,7 +1573,7 @@ static void mul_mat_vec_q_moe_launch(
 // K blocks fit in the warps that keep them (the dropped warps would only add zeros). GGML_CUDA_KT_MMVQ=0 disables.
 struct kt_shape { int nw; int rpb; int g; };
 #ifndef LP166_DEFAULT_RPB
-#define LP166_DEFAULT_RPB(ncols) ((ncols) == 1 ? 4 : 2) // local patch 0166, from the sweep
+#define LP166_DEFAULT_RPB(ncols) ((ncols) == 1 ? 0 : 2) // local patch 0166: 2-3 cols 27.8 -> 16.9 us (nsys sweep 12-06); 1 col keeps 0145 (14.8 us)
 #endif
 #ifndef KD_KT_IQ4_ENTRIES
 // local patch kd-kt: IQ4_XS K 256 (hc_*_up / output_hc_up of the all-IQ4_XS Qwen4 GGUF), 1 warp of 4 groups x 8 lanes
