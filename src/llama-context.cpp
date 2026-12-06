@@ -11,6 +11,35 @@
 #include "llama-memory.h"
 #include "llama-mmap.h"
 #include "llama-model.h"
+
+// LLAMA_UB_KV_BUDGET=N: halve n_ubatch (down to 64) until n_ubatch * n_kv <= N, so the indexer and attention buffers
+// that grow with n_ubatch * n_kv fit at long context while short prompts keep the full ubatch.
+// Applies only to models with a sparse-attention indexer and to n_ctx >= LLAMA_UB_KV_MIN_CTX. Unset or 0 = off.
+static uint64_t llama_ub_kv_budget(const llama_model & model, const llama_cparams & cparams) {
+    static const uint64_t budget = [] {
+        const char * e = getenv("LLAMA_UB_KV_BUDGET");
+        return e ? (uint64_t) strtoull(e, nullptr, 10) : (uint64_t) 0;
+    }();
+    static const uint64_t min_ctx = [] {
+        const char * e = getenv("LLAMA_UB_KV_MIN_CTX");
+        return e ? (uint64_t) strtoull(e, nullptr, 10) : (uint64_t) 0;
+    }();
+    if (budget == 0 || model.hparams.indexer_top_k == 0 || cparams.n_ctx < min_ctx) {
+        return 0;
+    }
+    return budget;
+}
+
+static uint32_t llama_ub_for_kv(uint32_t n_ubatch, uint64_t n_kv, uint64_t budget) {
+    if (budget == 0 || n_kv == 0) {
+        return n_ubatch;
+    }
+    uint32_t ub = n_ubatch;
+    while (ub > 64 && (uint64_t) ub * n_kv > budget) {
+        ub /= 2;
+    }
+    return ub;
+}
 #include "llama-moe-cache.h"
 #include "llama-ext.h"
 #include "llama-sampler.h"
@@ -916,7 +945,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
     const int64_t t_start_us = ggml_time_us();
 
     const uint32_t n_seqs = cparams.n_seq_max;
-    const uint32_t n_tokens = std::min(cparams.n_ctx, cparams.n_ubatch);
+    const uint32_t n_tokens = std::min(cparams.n_ctx, llama_ub_for_kv(cparams.n_ubatch, cparams.n_ctx, llama_ub_kv_budget(model, cparams)));
 
     const size_t max_nodes = this->graph_max_nodes();
 
@@ -1199,7 +1228,7 @@ bool llama_context::memory_update(bool optimize) {
         }
 
         const uint32_t n_seqs = cparams.n_seq_max;
-        const uint32_t n_tokens = std::min(cparams.n_ctx, cparams.n_ubatch);
+        const uint32_t n_tokens = std::min(cparams.n_ctx, llama_ub_for_kv(cparams.n_ubatch, cparams.n_ctx, llama_ub_kv_budget(model, cparams)));
 
         const uint32_t n_outputs_max = std::min(n_tokens, cparams.n_outputs_max);
 
@@ -3497,8 +3526,22 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
     llama_memory_context_ptr mctx;
 
+    // the ubatch for this batch follows the KV length it reaches (LLAMA_UB_KV_BUDGET)
+    llama_pos p_end = 0;
+    for (llama_seq_id s = 0; s < (llama_seq_id) cparams.n_seq_max; ++s) {
+        p_end = std::max(p_end, balloc->seq_pos_max(s) + 1);
+    }
+    const uint32_t n_ubatch_kv = llama_ub_for_kv(cparams.n_ubatch, (uint64_t) p_end, llama_ub_kv_budget(model, cparams));
+    {
+        static uint32_t ub_last = 0;
+        if (n_ubatch_kv != ub_last && getenv("LLAMA_UB_KV_LOG")) {
+            LLAMA_LOG_WARN("%s: ubatch %u for kv end %d (n_tokens_all %u)\n", __func__, n_ubatch_kv, (int) p_end, n_tokens_all);
+            ub_last = n_ubatch_kv;
+        }
+    }
+
     while (true) {
-        mctx = memory->init_batch(*balloc, cparams.n_ubatch, embd_all);
+        mctx = memory->init_batch(*balloc, n_ubatch_kv, embd_all);
         if (!mctx) {
             return -2;
         }
