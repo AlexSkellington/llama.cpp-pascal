@@ -20,6 +20,12 @@
 #include <stdexcept>
 #include <vector>
 
+extern "C" { // local patch 0163 (ggml-backend-impl.h)
+    GGML_API bool           ggml_backend_is_meta(ggml_backend_t backend);
+    GGML_API size_t         ggml_backend_meta_n_backends(ggml_backend_t meta_backend);
+    GGML_API ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index);
+}
+
 // ggml_backend_cpu_set_n_threads(backend_cpu, n_threads);
 static void mtmd_backend_cpu_set_n_threads(ggml_backend_t backend_cpu, int n_threads) {
     ggml_backend_dev_t dev = ggml_backend_get_device(backend_cpu);
@@ -117,7 +123,14 @@ mtmd_backends::~mtmd_backends() {
 std::map<ggml_backend_dev_t, size_t> mtmd_backends::get_mem_compute() const {
     std::map<ggml_backend_dev_t, size_t> res;
     for (ggml_backend_t b : ptrs) {
-        res[ggml_backend_get_device(b)] += ggml_backend_sched_get_buffer_size(sched.get(), b);
+        const size_t size = ggml_backend_sched_get_buffer_size(sched.get(), b);
+        if (ggml_backend_is_meta(b)) { // local patch 0163: full size on every simple device
+            for (size_t j = 0; j < ggml_backend_meta_n_backends(b); j++) {
+                res[ggml_backend_get_device(ggml_backend_meta_simple_backend(b, j))] += size;
+            }
+            continue;
+        }
+        res[ggml_backend_get_device(b)] += size;
     }
     return res;
 }

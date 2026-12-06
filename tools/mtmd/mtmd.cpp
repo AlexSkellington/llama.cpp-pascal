@@ -1,4 +1,5 @@
 #include "mtmd-subcontext.h"
+#include "mtmd-model.h" // local patch 0163
 #include "models/models.h"
 #include "mtmd-impl.h"
 #include "mtmd.h"
@@ -606,6 +607,8 @@ mtmd_context_params mtmd_context_params_default() {
         /* batch_max_tokens  */ 1024,
         /* progress_callback */ nullptr,
         /* progress_callback_user_data */ nullptr,
+        /* split_devices     */ nullptr, // local patch 0163
+        /* n_split_devices   */ 0,
     };
     return params;
 }
@@ -934,6 +937,12 @@ struct mtmd_context {
         }
 
         ggml_backend_dev_t device = mtmd_select_device(ctx_params.use_gpu, ctx_params.device);
+        // local patch 0163: tensor-split text model -> tensor-split projector (meta device over the same GPUs)
+        if (device != nullptr && ctx_params.split_devices != nullptr && ctx_params.n_split_devices > 1 &&
+                mtmd_lp163_splittable(mmproj_fname)) {
+            device = mtmd_lp163_meta_device(ctx_params.split_devices, (size_t) ctx_params.n_split_devices);
+            LOG_INF("%s: local patch 0163: projector tensor split over %d devices\n", __func__, ctx_params.n_split_devices);
+        }
 
         mtmd_model_params model_params;
         model_params.image_min_tokens            = ctx_params.image_min_tokens;

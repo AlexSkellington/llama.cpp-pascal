@@ -1612,6 +1612,10 @@ struct mtmd_models {
 };
 
 // the weights are allocated in buft, throws on error
+// local patch 0163: tensor-split projector (meta device + split rule), see mtmd-model.cpp
+bool mtmd_lp163_splittable(const char * fname);
+ggml_backend_dev_t mtmd_lp163_meta_device(const ggml_backend_dev_t * devs, size_t n_devs);
+
 mtmd_models mtmd_model_load(const char * fname, const mtmd_model_params & params, ggml_backend_buffer_type_t buft);
 
 struct mtmd_model_caps {

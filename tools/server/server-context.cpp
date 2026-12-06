@@ -1361,6 +1361,25 @@ private:
         if (has_mmproj) {
             mparams.use_gpu          = params_base.mmproj_use_gpu;
             mparams.device           = params_base.mmproj_device;
+            // local patch 0163: with -sm tensor the projector is split over the text model's devices
+            static std::vector<ggml_backend_dev_t> lp163_devs;
+            lp163_devs.clear();
+            if (params_base.split_mode == LLAMA_SPLIT_MODE_TENSOR && params_base.mmproj_use_gpu) {
+                for (ggml_backend_dev_t d : params_base.devices) {
+                    if (d != nullptr) {
+                        lp163_devs.push_back(d);
+                    }
+                }
+                if (lp163_devs.empty()) {
+                    for (size_t i = 0; i < ggml_backend_dev_count(); i++) {
+                        if (ggml_backend_dev_type(ggml_backend_dev_get(i)) == GGML_BACKEND_DEVICE_TYPE_GPU) {
+                            lp163_devs.push_back(ggml_backend_dev_get(i));
+                        }
+                    }
+                }
+            }
+            mparams.split_devices    = lp163_devs.size() > 1 ? lp163_devs.data() : nullptr;
+            mparams.n_split_devices  = lp163_devs.size() > 1 ? (int32_t) lp163_devs.size() : 0;
             mparams.print_timings    = false;
             mparams.n_threads        = params_base.cpuparams.n_threads;
             mparams.flash_attn_type  = params_base.flash_attn_type;

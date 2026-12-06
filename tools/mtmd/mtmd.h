@@ -133,6 +133,10 @@ struct mtmd_context_params {
     // If it returns false, model loading is immediately aborted.
     mtmd_progress_callback progress_callback;
     void * progress_callback_user_data;
+
+    // local patch 0163: devices of a tensor-split (-sm tensor) text model; with 2+ the projector is split over them
+    ggml_backend_dev_t * split_devices;
+    int32_t n_split_devices;
 };
 
 MTMD_API const char * mtmd_default_marker(void);
