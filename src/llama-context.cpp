@@ -3674,6 +3674,22 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             }
         }
 
+        {   // local patch 0164 debug: why a decode does / does not build device lists (LLAMA_LP140_DEBUG=1, once per context)
+            static const bool dbg164 = [] { const char * e = getenv("LLAMA_LP140_DEBUG"); return e && atoi(e) != 0; }();
+            if (dbg164 && !lp164_dbg_done && t_logits && n_outputs > 0) {
+                lp164_dbg_done = true;
+                ggml_backend_t br = ggml_backend_sched_get_tensor_backend(sched_cur(), t_logits);
+                ggml_backend_dev_t bd = br ? ggml_backend_get_device(br) : nullptr;
+                LLAMA_LOG_WARN("lp164 debug: ctx %p split_mode %d backend %s meta %d dev_type %d reg %s single_ok %d lp137_now %d "
+                               "logits.data %d needs_raw %d ne0 %lld n_vocab %lld n_out %d prev %lld all %u\n", (void *) this,
+                               (int) model.split_mode(), br ? ggml_backend_name(br) : "-", br ? (int) ggml_backend_is_meta(br) : -1,
+                               bd ? (int) ggml_backend_dev_type(bd) : -1,
+                               bd && ggml_backend_dev_backend_reg(bd) ? ggml_backend_reg_name(ggml_backend_dev_backend_reg(bd)) : "-",
+                               (int) lp164_single_ok(br), (int) lp137_now, (int) (logits.data != nullptr),
+                               (int) needs_raw_logits(ubatch, sampling.samplers), (long long) t_logits->ne[0], (long long) n_vocab,
+                               (int) n_outputs, (long long) n_outputs_prev, (unsigned) n_outputs_all);
+            }
+        }
         // extract logits
         if (!lp137_now && logits.data && t_logits && n_outputs > 0 && needs_raw_logits(ubatch, sampling.samplers)) {
             ggml_backend_t backend_res = ggml_backend_sched_get_tensor_backend(sched_cur(), t_logits);
