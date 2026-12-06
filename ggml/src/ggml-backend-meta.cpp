@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <mutex>   // local patch 0169
 #include <unordered_map>
 #include <memory>
 #include <set>
@@ -559,7 +560,9 @@ struct ggml_backend_meta_buffer_context {
     }
 };
 
+static void lp169_drop_fwd(ggml_backend_buffer_t buffer);
 static void ggml_backend_meta_buffer_free_buffer(ggml_backend_buffer_t buffer) {
+    lp169_drop_fwd(buffer); // local patch 0169
     GGML_ASSERT(ggml_backend_buffer_is_meta(buffer));
     ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) buffer->context;
     delete buf_ctx;
@@ -1760,8 +1763,10 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor(ggml_backend_buffer
     return GGML_STATUS_SUCCESS;
 }
 
+static void lp169_flush_sync_fwd();
 static void ggml_backend_meta_buffer_memset_tensor(
         ggml_backend_buffer_t buffer, ggml_tensor * tensor, uint8_t value, size_t offset, size_t size) {
+    lp169_flush_sync_fwd(); // local patch 0169
     const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(buffer);
     const ggml_backend_meta_split_state split_state =
             ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false);
@@ -1870,10 +1875,210 @@ static void ggml_backend_meta_buffer_memset_tensor(
     }
 }
 
+// local patch 0169: deferred upload of small MIRRORED graph inputs. llama sets every graph input with a synchronous
+// ggml_backend_tensor_set; on the meta backend that is one pageable cudaMemcpyAsync + cudaStreamSynchronize per input
+// and GPU (~15 inputs x 2 GPUs per graph, ~300 us of host time at every graph boundary while both GPUs idle; nsys 12-06).
+// Writes into COMPUTE buffers are staged on the host instead and uploaded at the next meta graph_compute: one host memcpy
+// into a pinned buffer, then async copies on each GPU's own compute stream (stream order covers the graph, no host sync).
+// Every other access to meta buffers (get/memset/clear/reset/non-deferred set) flushes synchronously first, so the
+// observable result is unchanged. Events: the pinned staging is reused only after the previous copies completed, and a
+// graph of another meta backend (another context / lane) waits for the last flush before it runs. GGML_META_LP169=0 disables.
+namespace lp169 {
+struct entry {
+    ggml_backend_buffer_t mbuf;
+    ggml_backend_buffer_t sbuf;
+    void *                dst;
+    size_t                size;
+    size_t                soff;
+};
+struct dev_state {
+    ggml_backend_dev_t   dev         = nullptr;
+    ggml_backend_event_t ev          = nullptr;
+    ggml_backend_t       rec_backend = nullptr;
+    bool                 valid       = false;
+};
+static std::mutex             mtx;
+static std::atomic<bool>      any{false};
+static std::vector<entry>     pending;
+static std::vector<uint8_t>   host;
+static std::vector<dev_state> devs;
+static ggml_backend_buffer_t  pinned = nullptr;
+
+static bool enabled() {
+    static const bool e = [] { const char * v = getenv("GGML_META_LP169"); return v == nullptr || atoi(v) != 0; }();
+    return e;
+}
+static constexpr size_t MAX_BYTES = 16u << 20;
+
+static void fake_tensor(ggml_tensor & t, const entry & e) {
+    memset(&t, 0, sizeof(t));
+    t.type   = GGML_TYPE_I8;
+    t.ne[0]  = (int64_t) e.size;
+    t.ne[1]  = t.ne[2] = t.ne[3] = 1;
+    t.nb[0]  = 1;
+    t.nb[1]  = t.nb[2] = t.nb[3] = e.size;
+    t.buffer = e.sbuf;
+    t.data   = e.dst;
+}
+
+static void flush_sync_locked() {
+    for (const entry & e : pending) {
+        ggml_tensor t;
+        fake_tensor(t, e);
+        ggml_backend_tensor_set(&t, host.data() + e.soff, 0, e.size);
+    }
+    pending.clear();
+    host.clear();
+    any.store(false, std::memory_order_release);
+}
+
+static void flush_sync() {
+    if (!any.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lk(mtx);
+    flush_sync_locked();
+}
+
+static void drop(ggml_backend_buffer_t mbuf) {
+    if (!any.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lk(mtx);
+    pending.erase(std::remove_if(pending.begin(), pending.end(), [mbuf](const entry & e) { return e.mbuf == mbuf; }), pending.end());
+    if (pending.empty()) {
+        host.clear();
+        any.store(false, std::memory_order_release);
+    }
+}
+
+static bool defer(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, size_t n_bufs, const void * data, size_t offset, size_t size) {
+    if (!enabled() || size == 0 || size > MAX_BYTES || ggml_backend_buffer_get_usage(buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+        return false;
+    }
+    entry es[16];
+    if (n_bufs > 16) {
+        return false;
+    }
+    for (size_t j = 0; j < n_bufs; j++) {
+        const ggml_tensor * st = ggml_backend_meta_buffer_simple_tensor(tensor, j);
+        ggml_backend_buffer_t sb = st->view_src ? st->view_src->buffer : st->buffer;
+        if (sb == nullptr || st->data == nullptr || offset + size > ggml_nbytes(st)) {
+            return false;
+        }
+        es[j] = { buffer, sb, (char *) st->data + offset, size, 0 };
+    }
+    std::lock_guard<std::mutex> lk(mtx);
+    const size_t soff = (host.size() + 63) & ~size_t(63);
+    host.resize(soff + size);
+    memcpy(host.data() + soff, data, size);
+    for (size_t j = 0; j < n_bufs; j++) {
+        es[j].soff = soff;
+        pending.push_back(es[j]);
+    }
+    any.store(true, std::memory_order_release);
+    return true;
+}
+
+static dev_state & state_for(ggml_backend_dev_t dev) {
+    for (dev_state & d : devs) {
+        if (d.dev == dev) {
+            return d;
+        }
+    }
+    devs.push_back({});
+    devs.back().dev = dev;
+    return devs.back();
+}
+
+static void flush_async(ggml_backend_t const * backends, size_t n) {
+    std::lock_guard<std::mutex> lk(mtx);
+    if (pending.empty()) {
+        // a graph of another meta backend may read inputs uploaded on the last flusher's streams
+        for (size_t j = 0; j < n; j++) {
+            for (dev_state & d : devs) {
+                if (d.valid && d.rec_backend != backends[j] && d.dev == ggml_backend_get_device(backends[j])) {
+                    ggml_backend_event_wait(backends[j], d.ev);
+                }
+            }
+        }
+        return;
+    }
+    // the pinned staging is reused: the previous flush's copies must have completed (they ran at that graph's start)
+    for (dev_state & d : devs) {
+        if (d.valid) {
+            ggml_backend_event_synchronize(d.ev);
+        }
+    }
+    const size_t need = host.size();
+    if (pinned == nullptr || ggml_backend_buffer_get_size(pinned) < need) {
+        if (pinned != nullptr) {
+            ggml_backend_buffer_free(pinned);
+            pinned = nullptr;
+        }
+        ggml_backend_buffer_type_t hbt = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(backends[0]));
+        if (hbt != nullptr) {
+            pinned = ggml_backend_buft_alloc_buffer(hbt, std::max<size_t>(2*need, 1u << 20));
+        }
+    }
+    const uint8_t * src = host.data();
+    if (pinned != nullptr) {
+        memcpy(ggml_backend_buffer_get_base(pinned), host.data(), need);
+        src = (const uint8_t *) ggml_backend_buffer_get_base(pinned);
+    }
+    bool used[16] = {};
+    for (const entry & e : pending) {
+        ggml_tensor t;
+        fake_tensor(t, e);
+        size_t j = n;
+        for (size_t k = 0; k < n && k < 16; k++) {
+            if (ggml_backend_get_default_buffer_type(backends[k]) == ggml_backend_buffer_get_type(e.sbuf)) {
+                j = k;
+                break;
+            }
+        }
+        if (j == n || j >= 16) {
+            ggml_backend_tensor_set(&t, host.data() + e.soff, 0, e.size);
+            continue;
+        }
+        ggml_backend_tensor_set_async(backends[j], &t, src + e.soff, 0, e.size);
+        used[j] = true;
+    }
+    for (size_t j = 0; j < n && j < 16; j++) {
+        if (!used[j]) {
+            continue;
+        }
+        ggml_backend_dev_t dev = ggml_backend_get_device(backends[j]);
+        dev_state & d = state_for(dev);
+        if (d.ev == nullptr) {
+            d.ev = ggml_backend_event_new(dev);
+        }
+        if (d.ev != nullptr) {
+            ggml_backend_event_record(d.ev, backends[j]);
+            d.rec_backend = backends[j];
+            d.valid       = true;
+        } else {
+            ggml_backend_synchronize(backends[j]);
+        }
+    }
+    if (pinned == nullptr) {
+        // pageable source: the copies were staged by the driver before returning
+    }
+    pending.clear();
+    host.clear();
+    any.store(false, std::memory_order_release);
+}
+} // namespace lp169
+
 static void ggml_backend_meta_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
     const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(buffer);
     const ggml_backend_meta_split_state split_state = ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false);
     GGML_ASSERT(ggml_is_contiguous(tensor) || split_state.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+    if (split_state.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && split_state.n_segments == 1 && split_state.nr[0] == 1 &&
+            lp169::defer(buffer, tensor, n_bufs, data, offset, size)) { // local patch 0169
+        return;
+    }
+    lp169::flush_sync(); // local patch 0169: keep write order
 
     if (split_state.n_segments != 1 || split_state.nr[0] != 1) {
         GGML_ASSERT(split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS);
@@ -2032,6 +2237,7 @@ static void ggml_backend_meta_buffer_set_tensor(ggml_backend_buffer_t buffer, gg
 }
 
 static void ggml_backend_meta_buffer_get_tensor(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, void * data, size_t offset, size_t size) {
+    lp169::flush_sync(); // local patch 0169
     const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(buffer);
     const ggml_backend_meta_split_state split_state = ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false);
     GGML_ASSERT(ggml_is_contiguous(tensor) || split_state.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
@@ -2165,7 +2371,11 @@ static void ggml_backend_meta_buffer_get_tensor(ggml_backend_buffer_t buffer, co
     }
 }
 
+static void lp169_flush_sync_fwd() { lp169::flush_sync(); }
+static void lp169_drop_fwd(ggml_backend_buffer_t buffer) { lp169::drop(buffer); }
+
 static void ggml_backend_meta_buffer_clear(ggml_backend_buffer_t buffer, uint8_t value) {
+    lp169::flush_sync(); // local patch 0169
     const size_t n_buffers = ggml_backend_meta_buffer_n_bufs(buffer);
     for (size_t i = 0; i < n_buffers; i++) {
         ggml_backend_buffer_clear(ggml_backend_meta_buffer_simple_buffer(buffer, i), value);
@@ -2173,6 +2383,7 @@ static void ggml_backend_meta_buffer_clear(ggml_backend_buffer_t buffer, uint8_t
 }
 
 static void ggml_backend_meta_buffer_reset(ggml_backend_buffer_t buffer) {
+    lp169::flush_sync(); // local patch 0169
     GGML_ASSERT(ggml_backend_buffer_is_meta(buffer));
     ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) buffer->context;
     for (size_t i = 0; i < buf_ctx->bufs.size(); i++) {
@@ -2443,7 +2654,22 @@ static void ggml_backend_meta_free(ggml_backend_t backend) {
     delete backend;
 }
 
+// local patch 0169: upload the staged graph inputs on this meta backend's GPU streams
+static void lp169_flush_backend(ggml_backend_t backend) {
+    if (!lp169::enabled()) {
+        return;
+    }
+    const size_t n = ggml_backend_meta_n_backends(backend);
+    GGML_ASSERT(n <= 16);
+    ggml_backend_t bk[16];
+    for (size_t j = 0; j < n; j++) {
+        bk[j] = ggml_backend_meta_simple_backend(backend, j);
+    }
+    lp169::flush_async(bk, n);
+}
+
 static void ggml_backend_meta_set_tensor_async(ggml_backend_t backend, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
+    lp169_flush_backend(backend); // local patch 0169
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     GGML_ASSERT(offset == 0);
     GGML_ASSERT(ggml_is_contiguous(tensor));
@@ -2497,6 +2723,7 @@ static void ggml_backend_meta_set_tensor_async(ggml_backend_t backend, ggml_tens
 }
 
 static void ggml_backend_meta_get_tensor_async(ggml_backend_t backend, const ggml_tensor * tensor, void * data, size_t offset, size_t size) {
+    lp169_flush_backend(backend); // local patch 0169
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     GGML_ASSERT(offset == 0);
     GGML_ASSERT(ggml_is_contiguous(tensor));
@@ -2552,6 +2779,7 @@ static void ggml_backend_meta_get_tensor_async(ggml_backend_t backend, const ggm
 }
 
 static void ggml_backend_meta_synchronize(ggml_backend_t backend) {
+    lp169_flush_backend(backend); // local patch 0169
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     for (size_t i = 0; i < n_backends; i++) {
         ggml_backend_synchronize(ggml_backend_meta_simple_backend(backend, i));
@@ -2562,6 +2790,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
     GGML_ASSERT(cgraph->grads == nullptr);
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) backend->context;
+    lp169_flush_backend(backend); // local patch 0169: staged graph inputs, async on the compute streams
 
     // Look up a cached subgraph decomposition for this graph. Several live graphs can
     // alternate under speculative decoding; a per-uid plan cache avoids re-deriving
