@@ -3297,6 +3297,23 @@ size_t ggml_backend_meta_n_backends(ggml_backend_t meta_backend) {
     return backend_ctx->backend_configs.size();
 }
 
+// local patch 0165: ask the backend's own comm context to reduce in exact FP32 (false = the backend's default heuristics)
+bool ggml_backend_meta_set_exact_allreduce(ggml_backend_t meta_backend, bool exact) {
+    GGML_ASSERT(ggml_backend_is_meta(meta_backend));
+    ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) meta_backend->context;
+    if (backend_ctx->comm_ctx == nullptr || backend_ctx->backend_configs.empty()) {
+        return false;
+    }
+    using set_exact_t = void (*)(void *, bool);
+    set_exact_t f = (set_exact_t) ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(
+        ggml_backend_get_device(backend_ctx->backend_configs[0].backend)), "ggml_backend_comm_set_exact");
+    if (f == nullptr) {
+        return false;
+    }
+    f(backend_ctx->comm_ctx, exact);
+    return true;
+}
+
 // local patch 0066
 struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index) {
     return ggml_backend_meta_buffer_simple_tensor(tensor, index);

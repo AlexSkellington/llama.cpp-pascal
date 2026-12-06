@@ -1469,6 +1469,8 @@ struct ggml_backend_cuda_comm_context {
     unsigned int *              lp0077_cnt[2]  = {nullptr, nullptr};
     // local patch 0091: copy-engine transport for 0077 (send = local quantized copy, recv = written by the peer's DMA)
     bool                        lp0091_on     = false;
+    // local patch 0165: always reduce in FP32 (no BF16 squeeze, no 0077 int8): the tensor-split vision projector
+    bool                        lp165_exact   = false;
     int8_t *                    lp0091_sq[2]  = {nullptr, nullptr};
     half *                      lp0091_sd[2]  = {nullptr, nullptr};
     int8_t *                    lp0091_rq[2]  = {nullptr, nullptr};
@@ -1952,7 +1954,8 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
 
     // For small tensors, simply reduce them as FP32.
     // The following heuristic for how "small" a tensor should be is based on RTX 4090s connected via 16x PCIe 4.0.
-    if ((n_ranks <= 2 && ne < 32768) || (n_ranks == 3 && ne < 131072) || (n_ranks >= 4 && ne < 262144)) {
+    if (comm_ctx->lp165_exact ||   // local patch 0165
+            (n_ranks <= 2 && ne < 32768) || (n_ranks == 3 && ne < 131072) || (n_ranks >= 4 && ne < 262144)) {
         for (size_t i = 0; i < n_backends; ++i) {
             if ((tensors[i]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
                 ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) comm_ctx->backends[i]->context;
@@ -5939,8 +5942,18 @@ static ggml_backend_feature * ggml_backend_cuda_get_features(ggml_backend_reg_t 
     GGML_UNUSED(reg);
 }
 
+// local patch 0165: a comm context that always reduces in FP32
+static void ggml_backend_cuda_comm_set_exact(void * comm_ctx_v, bool exact) {
+    if (comm_ctx_v != nullptr) {
+        ((ggml_backend_cuda_comm_context *) comm_ctx_v)->lp165_exact = exact;
+    }
+}
+
 static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
     GGML_UNUSED(reg);
+    if (strcmp(name, "ggml_backend_comm_set_exact") == 0) {   // local patch 0165
+        return (void *)ggml_backend_cuda_comm_set_exact;
+    }
     if (strcmp(name, "ggml_backend_comm_init") == 0) {
         return (void *)ggml_backend_cuda_comm_init;
     }

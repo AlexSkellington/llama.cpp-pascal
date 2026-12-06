@@ -112,6 +112,7 @@ extern "C" {
     GGML_API bool ggml_backend_buft_is_meta  (ggml_backend_buffer_type_t buft);
 
     GGML_API size_t         ggml_backend_meta_n_backends    (ggml_backend_t meta_backend);
+    GGML_API bool           ggml_backend_meta_set_exact_allreduce(ggml_backend_t meta_backend, bool exact); // local patch 0165
     GGML_API ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index);
     // local patch 0066: per-device part of a meta tensor and its split state
     GGML_API struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index);
