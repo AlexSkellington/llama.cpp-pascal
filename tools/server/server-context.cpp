@@ -1463,6 +1463,20 @@ private:
                 model_dft = spec_init->model();
                 ctx_dft   = spec_init->context();
 
+                // local patch 0160: a draft that cannot load split over the target's devices falls back to one card
+                if (has_draft && model_dft == nullptr && params_dft.split_mode == LLAMA_SPLIT_MODE_TENSOR) {
+                    common_params params_pin = common_base_params_to_speculative_pinned(params_base);
+                    if (params_pin.split_mode != LLAMA_SPLIT_MODE_TENSOR) {
+                        SRV_WRN("%s", "draft model did not load with -sm tensor, retrying on its single --device-draft\n");
+                        params_pin.load_progress_callback           = load_progress_callback;
+                        params_pin.load_progress_callback_user_data = &load_progress_spec;
+                        spec_init = common_speculative_init_from_params(params_pin, model_tgt, ctx_tgt);
+                        model_dft = spec_init->model();
+                        ctx_dft   = spec_init->context();
+                        params_dft = params_pin;
+                    }
+                }
+
                 if (has_draft && model_dft == nullptr) {
                     SRV_ERR("failed to load draft model, '%s'\n", params_dft.model.path.c_str());
                     return false;

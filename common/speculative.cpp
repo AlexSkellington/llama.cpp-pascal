@@ -3251,7 +3251,19 @@ const std::vector<double> & common_speculative_get_synth_probs(const common_spec
     return spec->synth_probs;
 }
 
+// local patch 0160: pin = true is upstream's behaviour (a single --device-draft forces LAYER mode on that device)
+static common_params lp160_base_params_to_speculative(const common_params & params, bool pin);
+
 common_params common_base_params_to_speculative(const common_params & params) {
+    static const bool pin = [] { const char * e = getenv("LLAMA_DRAFT_PIN"); return e && atoi(e) != 0; }();
+    return lp160_base_params_to_speculative(params, pin);
+}
+
+common_params common_base_params_to_speculative_pinned(const common_params & params) {
+    return lp160_base_params_to_speculative(params, true);
+}
+
+static common_params lp160_base_params_to_speculative(const common_params & params, bool pin) {
     const bool has_draft = params.speculative.has_dft();
 
     const auto & params_spec = params.speculative.draft;
@@ -3274,7 +3286,14 @@ common_params common_base_params_to_speculative(const common_params & params) {
         const size_t n_devs = std::count_if(params_spec.devices.begin(), params_spec.devices.end(),
                 [](ggml_backend_dev_t d) { return d != nullptr; });
         if (n_devs == 1) {
-            result.split_mode = LLAMA_SPLIT_MODE_LAYER;
+            const size_t n_tgt = std::count_if(params.devices.begin(), params.devices.end(),
+                    [](ggml_backend_dev_t d) { return d != nullptr; });
+            if (!pin && params.split_mode == LLAMA_SPLIT_MODE_TENSOR && (params.devices.empty() || n_tgt >= 2)) {
+                // 0160: split like the target (its device list), not pinned to the one --device-draft
+                result.devices = params.devices;
+            } else {
+                result.split_mode = LLAMA_SPLIT_MODE_LAYER;
+            }
         }
 
         if (params_spec.cpuparams.n_threads > 0) {
