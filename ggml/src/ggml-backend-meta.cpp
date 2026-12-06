@@ -2852,7 +2852,9 @@ static void ggml_backend_meta_get_tensor_async(ggml_backend_t backend, const ggm
 }
 
 static void ggml_backend_meta_synchronize(ggml_backend_t backend) {
-    lp169_flush_backend(backend); // local patch 0169
+    // local patch 0169d: no flush here. ggml_backend_sched synchronizes before every user-input copy, so a flush here
+    // split the staged inputs into one upload per input (nsys: 43 scatter kernels per token). Staged data is already
+    // owned by the host staging; every reader (graph_compute, get_tensor, async get/set) flushes first.
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     for (size_t i = 0; i < n_backends; i++) {
         ggml_backend_synchronize(ggml_backend_meta_simple_backend(backend, i));
