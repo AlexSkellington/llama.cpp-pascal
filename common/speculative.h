@@ -36,6 +36,7 @@ std::vector<double> common_speculative_synth_rates_resolve(const common_params_s
 const std::vector<double> & common_speculative_get_synth_probs(const common_speculative * spec);
 
 common_params common_base_params_to_speculative(const common_params & params);
+common_params common_base_params_to_speculative_pinned(const common_params & params); // local patch 0160
 
 struct common_speculative_output_limits {
     int32_t total;
