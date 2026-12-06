@@ -1899,6 +1899,7 @@ struct dev_state {
     bool                 valid       = false;
     bool                 looked      = false; // 0169b
     scatter_fn_t         scatter     = nullptr;
+    ggml_backend_buffer_t stage      = nullptr; // 0169c: device copy of the packed blob (one DMA, then the scatter reads VRAM)
 };
 static std::mutex             mtx;
 static std::atomic<bool>      any{false};
@@ -2043,7 +2044,8 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
     bool used[16] = {};
     bool done[16] = {};
     if (mode() == 2 && pinned != nullptr) {
-        // 0169b: per GPU one segment table after the data, then one scatter kernel on that GPU's compute stream
+        // 0169b/c: per GPU a segment table after the data; one DMA of data + table into a VRAM staging buffer,
+        // then one scatter kernel on that GPU's compute stream (0169b read the pinned memory over PCIe: slower kernel)
         size_t tab_off = data_bytes;
         for (size_t j = 0; j < n && j < 16; j++) {
             dev_state & d = state_for(ggml_backend_get_device(backends[j]));
@@ -2056,17 +2058,42 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
                 continue;
             }
             ggml_backend_buffer_type_t bt = ggml_backend_get_default_buffer_type(backends[j]);
-            seg * tab = (seg *) ((char *) ggml_backend_buffer_get_base(pinned) + tab_off);
             int cnt = 0;
             for (const entry & e : pending) {
+                cnt += ggml_backend_buffer_get_type(e.sbuf) == bt;
+            }
+            if (cnt == 0) {
+                continue;
+            }
+            const size_t tab_bytes = ((cnt*sizeof(seg)) + 63) & ~size_t(63);
+            const size_t blob      = tab_off + tab_bytes; // data + earlier GPUs' tables (unused here) + this table
+            if (d.stage == nullptr || ggml_backend_buffer_get_size(d.stage) < blob) {
+                if (d.stage != nullptr) {
+                    ggml_backend_synchronize(backends[j]);
+                    ggml_backend_buffer_free(d.stage);
+                }
+                d.stage = ggml_backend_buft_alloc_buffer(bt, std::max<size_t>(2*blob, 1u << 20));
+            }
+            if (d.stage == nullptr) {
+                continue;
+            }
+            char * dbase = (char *) ggml_backend_buffer_get_base(d.stage);
+            seg * tab = (seg *) ((char *) ggml_backend_buffer_get_base(pinned) + tab_off);
+            int k = 0;
+            for (const entry & e : pending) {
                 if (ggml_backend_buffer_get_type(e.sbuf) == bt) {
-                    tab[cnt++] = { (unsigned long long) (uintptr_t) (src + e.soff), (unsigned long long) (uintptr_t) e.dst, (unsigned int) e.size, 0u };
+                    tab[k++] = { (unsigned long long) (uintptr_t) (dbase + e.soff), (unsigned long long) (uintptr_t) e.dst, (unsigned int) e.size, 0u };
                 }
             }
-            if (cnt > 0 && d.scatter(backends[j], tab, cnt)) {
+            // one H2D DMA: the data and this GPU's table (the region in between holds other GPUs' tables, harmless)
+            ggml_tensor st;
+            entry se = { nullptr, d.stage, dbase, blob, 0 };
+            fake_tensor(st, se);
+            ggml_backend_tensor_set_async(backends[j], &st, ggml_backend_buffer_get_base(pinned), 0, blob);
+            if (d.scatter(backends[j], dbase + tab_off, cnt)) {
                 used[j] = true;
                 done[j] = true;
-                tab_off += ((cnt*sizeof(seg)) + 63) & ~size_t(63);
+                tab_off += tab_bytes;
             }
         }
     }
