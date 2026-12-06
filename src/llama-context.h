@@ -384,6 +384,7 @@ private:
         bool     building = false;       // lists of a multi-ubatch decode partly written
         ggml_backend_t b0 = nullptr;     // device 0 (runs the sampling kernel)
         int k0 = 0, k1 = 0, off0 = 0, off1 = 0;
+        bool single = false;             // local patch 0164: one device holds the whole row (k1 = 0)
         bool trunc0 = false, trunc1 = false;
         int64_t n_out = 0, cap_rows = 0;
         std::vector<int64_t> phys;       // logical output row -> row in the lists (output_reorder swaps it)
