@@ -627,19 +627,31 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     inp->embd = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, hparams.n_embd_inp(), n_tokens);
     ggml_set_input(inp->embd);
 
-    inp->h = build_inp_embd_state(inp.get(), hparams.n_embd_out());
+    // local patch 0159 (0137 for qwen4exp): a chained draft step reads its token row + hidden state (n_embd_out wide)
+    // from the device tensors
+    const bool lp137c = cparams.lp137_step > 0 && model.lp137_embd && model.lp137_tok && model.lp137_h &&
+                        n_tokens == 1 && n_outputs == 1;
+
+    inp->h = lp137c ? nullptr : build_inp_embd_state(inp.get(), hparams.n_embd_out());
 
     ggml_tensor * tok_embd;
     if (ubatch.token) {
-        tok_embd = ggml_get_rows(ctx0, model.tok_embd, inp->tokens);
+        ggml_tensor * tok_embd_w = model.tok_embd;
+        // draft steps of a chained MTP context take draft-vocab rows from the device copy
+        if (cparams.lp137 && model.lp137_embd && n_tokens == 1 && n_outputs == 1) {
+            tok_embd_w = model.lp137_embd;
+        }
+        tok_embd = lp137c ? ggml_get_rows(ctx0, model.lp137_embd, model.lp137_tok) : ggml_get_rows(ctx0, tok_embd_w, inp->tokens);
     } else {
         tok_embd = inp->embd;
     }
     cb(tok_embd, "mtp_tok_embd", il);
 
-    ggml_tensor * h = inp->h;
+    ggml_tensor * h = lp137c ? model.lp137_h : inp->h;
 
-    res->add_input(std::move(inp));
+    if (!lp137c) {
+        res->add_input(std::move(inp));
+    }
 
     auto * inp_hyb = build_inp_mem_hybrid();
     const auto * mctx_hyb = static_cast<const llama_memory_hybrid_idx_context *>(inp_hyb->mctx);
