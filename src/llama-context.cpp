@@ -1644,7 +1644,7 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
             return bail(__LINE__);
         }
         b[0] = b[1] = be; part[0] = t; nv[0] = t->ne[0]; nv[1] = 0;
-        k[0] = (int) std::min<int64_t>(LP140_K, nv[0]); k[1] = 0;
+        k[0] = (int) std::min<int64_t>(2*LP140_K, nv[0]); k[1] = 0;   // 0164b: the pair's merged candidate count
     } else {
         const ggml_backend_meta_split_state ss = ggml_backend_meta_tensor_split_state(t);
         if (ggml_backend_meta_n_backends(be) != 2 || ss.axis != GGML_BACKEND_SPLIT_AXIS_0 || ss.n_segments != 1 || ss.nr[0] != 1) {
@@ -1747,7 +1747,7 @@ bool llama_context::lp140_big() {
     }
     const int64_t n = lp140.n_out;
     int kb[2];
-    for (int j = 0; j < 2; ++j) { kb[j] = (int) std::min<int64_t>(LP140_KB, lp140.pnv[j]); }
+    for (int j = 0; j < 2; ++j) { kb[j] = (int) std::min<int64_t>((lp140.single ? 2 : 1)*LP140_KB, lp140.pnv[j]); }   // 0164b
     if (lp140.cap_big < n || lp140.kb0 != kb[0] || lp140.kb1 != kb[1]) {
         lp140.cap_big = 0;
         const int64_t cap = std::max<int64_t>(16, n);
@@ -2273,6 +2273,7 @@ const char * llama_devs_reason_str(int32_t r) {
         case LLAMA_DEVS_BAD_OP:          return "bad-op";
         case LLAMA_DEVS_NOT_CHAIN:       return "not-a-chain";
         case LLAMA_DEVS_UNSUPPORTED:     return "unsupported-sampler";
+        case LLAMA_DEVS_BACKEND_SAMPLED: return "gpu-backend-sampler";   // local patch 0164b
         case LLAMA_DEVS_BIAS_DUP:        return "duplicate-logit-bias";
         case LLAMA_DEVS_DYNATEMP:        return "dynamic-temperature";
         case LLAMA_DEVS_TOPK_LARGE:      return "top-k-above-128";

@@ -847,9 +847,11 @@ static void lp140_count(int32_t reason, bool grammar_resample = false) {
             const uint64_t n = by[r].load();
             if (n) { s += string_format(" %s=%llu", llama_devs_reason_str(r), (unsigned long long) n); }
         }
-        LOG_INF("lp140: %llu rows sampled on the devices (%llu grammar resamples), %llu on the host%s\n",
-                (unsigned long long) by[0].load(), (unsigned long long) gram.load(),
-                (unsigned long long) (total.load() - by[0].load()), s.c_str());
+        const uint64_t bk = by[LLAMA_DEVS_BACKEND_SAMPLED].load();   // local patch 0164b: GPU, not host
+        LOG_INF("lp140: %llu rows sampled on the devices (%llu grammar resamples), %llu by the upstream backend sampler, "
+                "%llu on the host%s\n",
+                (unsigned long long) by[0].load(), (unsigned long long) gram.load(), (unsigned long long) bk,
+                (unsigned long long) (total.load() - by[0].load() - bk), s.c_str());
     }
 }
 
@@ -962,6 +964,11 @@ static bool lp140_try(common_sampler * g, llama_context * ctx, int idx, bool gra
     }
     if (g->rbudget && common_reasoning_budget_get_state(g->rbudget) == REASONING_BUDGET_FORCING) {
         lp140_count(LLAMA_DEVS_RBUDGET_FORCING);
+        return false;
+    }
+    // local patch 0164b: the upstream backend sampler picked the token or filtered the candidates on the GPU already
+    if (llama_get_sampled_token_ith(ctx, idx) != LLAMA_TOKEN_NULL || llama_get_sampled_candidates_count_ith(ctx, idx) > 0) {
+        lp140_count(LLAMA_DEVS_BACKEND_SAMPLED);
         return false;
     }
     llama_sampler * ref = lp140_check_on() ? llama_sampler_clone(g->chain) : nullptr;
