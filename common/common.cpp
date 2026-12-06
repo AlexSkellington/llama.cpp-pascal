@@ -1235,6 +1235,22 @@ common_gguf_info common_get_gguf_info(const std::string & fname) {
     return info;
 }
 
+// local patch 0167: a separate draft model loaded by the kv-plan, taken over by common_speculative_init_result
+static struct {
+    llama_model *    model = nullptr;
+    std::string      path;
+    llama_split_mode split_mode = LLAMA_SPLIT_MODE_NONE;
+} g_lp167;
+
+llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode split_mode) {
+    if (g_lp167.model == nullptr || g_lp167.path != path || g_lp167.split_mode != split_mode) {
+        return nullptr;
+    }
+    llama_model * m = g_lp167.model;
+    g_lp167.model = nullptr;
+    return m;
+}
+
 // local patch 0112: measured KV capacity planning (see apply0112.py). Returns true if it chose cparams.n_ctx.
 static bool common_kv_plan_active(const common_params & params, const llama_model_params & mparams, const llama_context_params & cparams) {
     return cparams.n_ctx == 0 && params.fit_params && (mparams.split_mode == LLAMA_SPLIT_MODE_TENSOR || params.fit_params_util > 0.0f);
@@ -1276,8 +1292,38 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     llama_context_params cparams_dft = common_context_params_to_llama(params_dft);
     cparams_dft.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
     cparams_dft.n_rs_seq = 0;
+    // local patch 0167: a separate draft model is loaded here, the way the server loads it (split like the target under
+    // 0160), before the free memory is read, and its context is part of every probe; the server then takes it over
+    static const bool lp167 = [] { const char * e = getenv("LLAMA_LP167"); return !e || atoi(e) != 0; }();
+    llama_model *        model_sep = nullptr;
+    llama_context_params cparams_sep = common_context_params_to_llama(params_dft);
+    if (spec_mtp) {
+        cparams_sep.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+    }
+    cparams_sep.n_rs_seq = 0;
     if (params.speculative.has_dft()) {
-        LOG_WRN("kv-plan: a separate draft model is not part of the probes; keep its memory in --fit-target%s", "\n");
+        const std::string & path_dft = params.speculative.draft.mparams.path;
+        if (!lp167) {
+            LOG_WRN("kv-plan: a separate draft model is not part of the probes; keep its memory in --fit-target%s", "\n");
+        } else if (g_lp167.model != nullptr && g_lp167.path == path_dft && g_lp167.split_mode == params_dft.split_mode) {
+            model_sep = g_lp167.model; // a second plan (0113 slots) reuses the loaded draft
+        } else {
+            if (g_lp167.model != nullptr) {
+                llama_model_free(g_lp167.model);
+                g_lp167.model = nullptr;
+            }
+            llama_model_params mparams_sep = common_model_params_to_llama(params_dft);
+            model_sep = common_model_load(params.speculative.draft.mparams.get_paths(), mparams_sep);
+            if (model_sep != nullptr) {
+                g_lp167.model      = model_sep;
+                g_lp167.path       = path_dft;
+                g_lp167.split_mode = params_dft.split_mode;
+                LOG_INF("kv-plan: separate draft model '%s' loaded for the probes (%s), its weights and context are counted%s",
+                    path_dft.c_str(), params_dft.split_mode == LLAMA_SPLIT_MODE_TENSOR ? "split like the target" : "one device", "\n");
+            } else {
+                LOG_WRN("kv-plan: the separate draft model did not load for the probes; keep its memory in --fit-target%s", "\n");
+            }
+        }
     }
 
     auto read_free = [&](std::vector<int64_t> & fr, std::vector<int64_t> * tot) {
@@ -1305,7 +1351,14 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             return false;
         }
         llama_context * ctx_dft = nullptr;
-        if (spec_mtp) {
+        if (model_sep != nullptr) { // 0167: the separate draft's context, built as common_speculative_init_result builds it
+            llama_context_params cps = cparams_sep;
+            cps.n_ctx     = n_ctx;
+            cps.ctx_other = ctx;
+            cps.samplers   = nullptr;
+            cps.n_samplers = 0;
+            ctx_dft = llama_init_from_model(model_sep, cps);
+        } else if (spec_mtp) {
             llama_context_params cpd = cparams_dft;
             cpd.n_ctx = n_ctx;
             ctx_dft = llama_init_from_model(model, cpd);
@@ -1315,7 +1368,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             llama_free(ctx_dft);
         }
         llama_free(ctx);
-        return !spec_mtp || ctx_dft != nullptr;
+        return (!spec_mtp && model_sep == nullptr) || ctx_dft != nullptr;
     };
 
     std::vector<int64_t> free0, total, freeA, freeB;
@@ -1383,7 +1436,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     params.n_ctx  = int32_t(n_ctx);
 
     LOG_INF("kv-plan: context size from measured probe contexts (n_ctx %u and %u%s, K %s / V %s); projections, not live-workload measurements%s",
-        nA, nB, spec_mtp ? " + MTP context" : "", ggml_type_name(cparams.type_k), ggml_type_name(cparams.type_v), "\n");
+        nA, nB, model_sep ? " + separate draft model and context" : spec_mtp ? " + MTP context" : "", ggml_type_name(cparams.type_k), ggml_type_name(cparams.type_v), "\n");
     for (size_t j = 0; j < nd; ++j) {
         LOG_INF("kv-plan:   %-8s %s: total %6" PRId64 " MiB, free before context %6" PRId64 " MiB, budget %6" PRId64
             " MiB (margin %" PRId64 " MiB%s), context %5" PRId64 " MiB @ %u + %.1f KiB/cell -> %" PRIu64 " cells, verified free %" PRId64 " MiB%s%s",
