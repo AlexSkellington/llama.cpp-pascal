@@ -24,6 +24,204 @@
 #include <array>
 #include <functional>
 #include <float.h>
+#include <mutex>         // local patch 0163
+#include <numeric>
+#include <unordered_map>
+
+// local patch 0163: tensor-split projector
+extern "C" {
+    GGML_API bool ggml_backend_buft_is_meta(ggml_backend_buffer_type_t buft);
+}
+
+namespace {
+struct lp163_state {
+    std::vector<ggml_backend_dev_t> devs;
+    ggml_backend_dev_t meta = nullptr;
+    std::unordered_map<const ggml_tensor *, ggml_backend_meta_split_state> states;
+    std::mutex mtx;
+};
+lp163_state & lp163() {
+    static lp163_state s;
+    return s;
+}
+int lp163_mode() { // 0 off, 1 checked projector types, 2 any type
+    static const int m = [] { const char * e = getenv("LLAMA_MMPROJ_SPLIT"); return e ? atoi(e) : 1; }();
+    return m;
+}
+ggml_backend_meta_split_state lp163_mirrored() {
+    ggml_backend_meta_split_state s;
+    memset(&s, 0, sizeof(s));
+    s.axis       = GGML_BACKEND_SPLIT_AXIS_MIRRORED;
+    s.nr[0]      = 1;
+    s.n_segments = 1;
+    return s;
+}
+// one segment of ne_seg elements on `axis`, repeated nr times, cut into whole multiples of g per device
+ggml_backend_meta_split_state lp163_split(int axis, int64_t ne_seg, uint32_t nr, int64_t g, size_t n) {
+    ggml_backend_meta_split_state s;
+    memset(&s, 0, sizeof(s));
+    s.axis = (ggml_backend_meta_split_axis) axis;
+    int64_t low = 0;
+    for (size_t j = 0; j + 1 < n; j++) {
+        int64_t high = ne_seg * int64_t(j + 1) / int64_t(n);
+        high -= high % g;
+        s.ne[j] = high - low;
+        low = high;
+    }
+    s.ne[n - 1] = ne_seg - low;
+    for (size_t j = 0; j < n; j++) {
+        if (s.ne[j] <= 0) {
+            return lp163_mirrored();
+        }
+    }
+    s.nr[0]      = nr;
+    s.n_segments = 1;
+    return s;
+}
+ggml_backend_meta_split_state lp163_get_split_state(const ggml_tensor * tensor, void * userdata) {
+    lp163_state & st = *(lp163_state *) userdata;
+    std::lock_guard<std::mutex> lock(st.mtx);
+    auto it = st.states.find(tensor);
+    return it != st.states.end() ? it->second : lp163_mirrored();
+}
+int64_t lp163_blck(const ggml_tensor * t) {
+    return t ? ggml_blck_size(t->type) : 1;
+}
+// the split rule of one loaded projector (vision tower + merger); all tensors get an entry so reused addresses are reset
+void lp163_plan(const mtmd_model & model, ggml_context * ctx) {
+    lp163_state & st = lp163();
+    const size_t n = st.devs.size();
+    std::lock_guard<std::mutex> lock(st.mtx);
+    for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+        st.states[t] = lp163_mirrored();
+    }
+    auto get = [&](const std::string & name) { return ggml_get_tensor(ctx, name.c_str()); };
+    auto set = [&](ggml_tensor * t, ggml_backend_meta_split_state s) {
+        if (t) {
+            st.states[t] = s;
+        }
+    };
+    const int64_t n_embd = model.hparams.n_embd;
+    const int64_t n_head = model.hparams.n_head;
+    int n_split = 0;
+    if (n_embd > 0 && n_head > 0 && n_embd % n_head == 0) {
+        const int64_t d_head = n_embd / n_head;
+        for (size_t il = 0; il < model.layers.size(); il++) {
+            const std::string p = "v.blk." + std::to_string(il) + ".";
+            // attention: whole heads per device, cut at the attn_out quant block
+            ggml_tensor * out_w = get(p + "attn_out.weight");
+            ggml_tensor * qkv_w = get(p + "attn_qkv.weight");
+            ggml_tensor * q_w   = get(p + "attn_q.weight");
+            ggml_tensor * k_w   = get(p + "attn_k.weight");
+            ggml_tensor * v_w   = get(p + "attn_v.weight");
+            ggml_tensor * qn    = get(p + "attn_q_norm.weight");
+            ggml_tensor * kn    = get(p + "attn_k_norm.weight");
+            const bool full_width_norm = (qn && qn->ne[0] != d_head) || (kn && kn->ne[0] != d_head);
+            if (out_w && out_w->ne[0] == n_embd && !full_width_norm) {
+                const int64_t g = std::lcm(d_head, lp163_blck(out_w));
+                bool ok = false;
+                if (qkv_w && qkv_w->ne[1] == 3 * n_embd) {
+                    set(qkv_w, lp163_split(1, n_embd, 3, g, n));
+                    set(get(p + "attn_qkv.bias"), lp163_split(0, n_embd, 3, g, n));
+                    ok = true;
+                } else if (!qkv_w && q_w && k_w && v_w && q_w->ne[1] == n_embd && k_w->ne[1] == n_embd && v_w->ne[1] == n_embd) {
+                    for (const char * x : {"q", "k", "v"}) {
+                        set(get(p + "attn_" + x + ".weight"), lp163_split(1, n_embd, 1, g, n));
+                        set(get(p + "attn_" + x + ".bias"),   lp163_split(0, n_embd, 1, g, n));
+                    }
+                    ok = true;
+                }
+                if (ok) {
+                    set(out_w, lp163_split(0, n_embd, 1, g, n)); // attn_out.bias stays mirrored (added after the reduce)
+                    n_split++;
+                }
+            }
+            // FFN: up/gate on the output axis, down on the input axis, cut at the ffn_down quant block
+            ggml_tensor * up_w   = get(p + "ffn_up.weight");
+            ggml_tensor * gate_w = get(p + "ffn_gate.weight");
+            ggml_tensor * down_w = get(p + "ffn_down.weight");
+            if (up_w && down_w && down_w->ne[0] == up_w->ne[1] && (!gate_w || gate_w->ne[1] == up_w->ne[1])) {
+                const int64_t n_ff = up_w->ne[1];
+                const int64_t g = lp163_blck(down_w);
+                set(up_w,   lp163_split(1, n_ff, 1, g, n));
+                set(gate_w, lp163_split(1, n_ff, 1, g, n));
+                set(get(p + "ffn_up.bias"),   lp163_split(0, n_ff, 1, g, n));
+                set(get(p + "ffn_gate.bias"), lp163_split(0, n_ff, 1, g, n));
+                set(down_w, lp163_split(0, n_ff, 1, g, n)); // ffn_down.bias stays mirrored
+            }
+        }
+    }
+    // merger mm.0 -> GELU -> mm.2
+    ggml_tensor * mm0 = get("mm.0.weight");
+    ggml_tensor * mm2 = get("mm.2.weight");
+    if (mm0 && mm2 && !get("mm.1.weight") && mm2->ne[0] == mm0->ne[1]) {
+        const int64_t nh = mm0->ne[1];
+        const int64_t g  = lp163_blck(mm2);
+        set(mm0, lp163_split(1, nh, 1, g, n));
+        set(get("mm.0.bias"), lp163_split(0, nh, 1, g, n));
+        set(mm2, lp163_split(0, nh, 1, g, n));
+    }
+    LOG_INF("%s: local patch 0163: %d of %zu ViT blocks split over %zu devices\n", __func__, n_split, model.layers.size(), n);
+}
+// per-device bytes of the weights under the plan (mirrored = full size on every device)
+void lp163_account(mtmd_model & model, ggml_context * ctx, ggml_backend_dev_t meta) {
+    lp163_state & st = lp163();
+    const size_t n = st.devs.size();
+    model.mem_weights.erase(meta);
+    std::lock_guard<std::mutex> lock(st.mtx);
+    for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+        const ggml_backend_meta_split_state & s = st.states[t];
+        const size_t nb = ggml_nbytes(t);
+        for (size_t j = 0; j < n; j++) {
+            size_t part = nb;
+            if (s.axis >= 0 && s.axis < GGML_MAX_DIMS && t->ne[s.axis] > 0) {
+                int64_t ne_j = 0;
+                for (uint32_t is = 0; is < s.n_segments; is++) {
+                    ne_j += s.ne[is * n + j] * s.nr[is];
+                }
+                part = size_t(double(nb) * double(ne_j) / double(t->ne[s.axis]));
+            }
+            model.mem_weights[st.devs[j]] += part;
+        }
+    }
+}
+} // namespace
+
+bool mtmd_lp163_splittable(const char * fname) {
+    const int mode = lp163_mode();
+    if (mode == 0) {
+        return false;
+    }
+    gguf_init_params gp = { /*.no_alloc =*/ true, /*.ctx =*/ nullptr };
+    gguf_context * g = gguf_init_from_file(fname, gp);
+    if (g == nullptr) {
+        return false;
+    }
+    auto str = [&](const char * key) -> std::string {
+        const int64_t id = gguf_find_key(g, key);
+        return id >= 0 && gguf_get_kv_type(g, id) == GGUF_TYPE_STRING ? gguf_get_val_str(g, id) : "";
+    };
+    std::string pt = str("clip.vision.projector_type");
+    if (pt.empty()) {
+        pt = str("clip.projector_type");
+    }
+    const bool has_audio = !str("clip.audio.projector_type").empty() || gguf_find_key(g, "clip.has_audio_encoder") >= 0;
+    gguf_free(g);
+    if (has_audio && mode < 2) {
+        return false;
+    }
+    return mode >= 2 || pt == "qwen3vl_merger" || pt == "qwen2vl_merger" || pt == "qwen2.5vl_merger";
+}
+
+ggml_backend_dev_t mtmd_lp163_meta_device(const ggml_backend_dev_t * devs, size_t n_devs) {
+    lp163_state & st = lp163();
+    std::vector<ggml_backend_dev_t> v(devs, devs + n_devs);
+    if (st.meta == nullptr || st.devs != v) {
+        st.devs = v;
+        st.meta = ggml_backend_meta_device(st.devs.data(), st.devs.size(), lp163_get_split_state, &st);
+    }
+    return st.meta;
+}
 
 //
 // mtmd_model_loader
@@ -4440,6 +4638,11 @@ struct mtmd_model_loader {
                 total_data_size += ggml_nbytes(t);
             }
 
+            // local patch 0163: split rule of a tensor-split projector, set before the meta buffer creates the tensor parts
+            if (ggml_backend_buft_is_meta(buft)) {
+                lp163_plan(model, model.ctx_data.get());
+                lp163_account(model, model.ctx_data.get(), ggml_backend_buft_get_device(buft));
+            }
             // alloc memory and offload data
             model.buf.reset(ggml_backend_alloc_ctx_tensors_from_buft(model.ctx_data.get(), buft));
             ggml_backend_buffer_set_usage(model.buf.get(), GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
