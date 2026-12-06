@@ -828,7 +828,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
             }();
             const int cc = ggml_cuda_info().devices[device].cc;
             // the indexed bias runs on the upstream tile kernel, which needs the F16 copies (see ggml_cuda_flash_attn_ext_tile_case)
-            const bool reads_quantized_cache = !ggml_flash_attn_ext_has_indexed_bias(dst) && (ggml_cuda_fattn_tile_fused_q8(dst, cc) || lp111_decode_eligible(dst, cc) ||
+            const bool reads_quantized_cache = !ggml_flash_attn_ext_has_indexed_bias(dst) && (ggml_cuda_fattn_tile_fused_q8(dst, cc) || lp111_decode_eligible(dst, cc) || lp31_decode_eligible(dst, cc) || // 0162
                 (reserve_native_prefill && (lp27_prefill_eligible(dst, cc) || lp111_prefill_eligible(dst, cc)))); // 0111
             need_f16_K = !reads_quantized_cache;
             need_f16_V = need_f16_K;
