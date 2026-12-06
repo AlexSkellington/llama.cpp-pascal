@@ -6080,7 +6080,7 @@ bool llama_context::lp137_init() {
         ggml_set_name(model.lp137_embd, "lp137.draft_embd");
         model.lp137_tok = ggml_new_tensor_1d(model.lp137_ctx, GGML_TYPE_I32, 1);
         ggml_set_name(model.lp137_tok, "lp137.draft_tok");
-        model.lp137_h = ggml_new_tensor_2d(model.lp137_ctx, GGML_TYPE_F32, model.hparams.n_embd, 1);
+        model.lp137_h = ggml_new_tensor_2d(model.lp137_ctx, GGML_TYPE_F32, model.hparams.n_embd_out(), 1); // 0159: hc models
         ggml_set_name(model.lp137_h, "lp137.draft_h");
         model.lp137_buf = ggml_backend_alloc_ctx_tensors_from_buft(model.lp137_ctx, buft);
         if (model.lp137_buf == nullptr) {
