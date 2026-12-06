@@ -1061,6 +1061,10 @@ void common_fit_apply(common_params & params, struct llama_model_params & mparam
 
 struct llama_model * common_model_load(const std::vector<std::string> & paths, const struct llama_model_params & mparams);
 
+// local patch 0167: the separate draft model the kv-plan loaded for its probes; the caller owns it, nullptr if none for this
+// path and split mode (or already taken)
+struct llama_model * common_lp167_take_draft(const std::string & path, enum llama_split_mode split_mode);
+
 // clear LoRA adapters from context, then apply new list of adapters
 void common_set_adapter_lora(struct llama_context * ctx, std::vector<common_adapter_lora_info> & lora);
 
