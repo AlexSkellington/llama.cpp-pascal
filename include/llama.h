@@ -1198,6 +1198,7 @@ extern "C" {
         LLAMA_DEVS_GRAMMAR_FIRST    = 40, // set by common/sampling.cpp
         LLAMA_DEVS_RBUDGET_FORCING  = 41,
         LLAMA_DEVS_GRAMMAR_FALLBACK = 42,
+        LLAMA_DEVS_BACKEND_SAMPLED  = 43, // local patch 0164b: the upstream backend sampler already picked it (GPU)
     };
 
 #define LLAMA_DEVS_MAXC 1024
