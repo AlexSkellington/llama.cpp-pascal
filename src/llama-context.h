@@ -414,6 +414,7 @@ private:
         const int32_t * v_draft = nullptr; int32_t v_n = 0, v_qk = 0; const int32_t * v_qid = nullptr;
         const float * v_qp = nullptr; const float * v_u = nullptr; std::vector<int32_t> * v_res = nullptr;
     } lp140;
+    bool lp164_dbg_done = false;   // local patch 0164 debug
     struct lp140_cache {   // rows of one verify, prepared in one launch
         llama_sampler * chain = nullptr;
         uint64_t epoch = 0;
