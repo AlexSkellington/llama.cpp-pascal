@@ -1884,6 +1884,7 @@ static void ggml_backend_meta_buffer_memset_tensor(
 // observable result is unchanged. Events: the pinned staging is reused only after the previous copies completed, and a
 // graph of another meta backend (another context / lane) waits for the last flush before it runs. GGML_META_LP169=0 disables.
 namespace lp169 {
+typedef bool (*scatter_fn_t)(ggml_backend_t, const void *, int);
 struct entry {
     ggml_backend_buffer_t mbuf;
     ggml_backend_buffer_t sbuf;
@@ -1914,7 +1915,6 @@ static int mode() {
 static bool enabled() {
     return mode() != 0;
 }
-typedef bool (*scatter_fn_t)(ggml_backend_t, const void *, int);
 struct seg {
     unsigned long long src;
     unsigned long long dst;
