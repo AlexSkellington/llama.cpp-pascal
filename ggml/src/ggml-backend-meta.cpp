@@ -1922,7 +1922,12 @@ struct seg {
     unsigned int       size;
     unsigned int       pad;
 };
-static constexpr size_t MAX_BYTES = 16u << 20;
+// 0169e: stage only small inputs (decode inputs are <= ~100 KB). Large ones (the KQ mask at long context, prefill ubatches)
+// keep the direct path: staging them costs two host copies (gate 12-06: q36 32k decode +5 %, prefill -1.2 % with 16 MiB).
+static size_t max_bytes() {
+    static const size_t m = [] { const char * v = getenv("GGML_META_LP169_MAX"); return v ? (size_t) atoll(v) : (size_t) (256u << 10); }();
+    return m;
+}
 
 static void fake_tensor(ggml_tensor & t, const entry & e) {
     memset(&t, 0, sizeof(t));
@@ -1954,6 +1959,35 @@ static void flush_sync() {
     flush_sync_locked();
 }
 
+// 0169e: a direct (non-staged) write flushes the staged writes only when its device ranges overlap one of them
+static void flush_sync_if_overlap(const ggml_tensor * tensor, size_t n_bufs) {
+    if (!any.load(std::memory_order_acquire)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lk(mtx);
+    bool hit = false;
+    for (size_t j = 0; j < n_bufs && !hit; j++) {
+        const ggml_tensor * st = ggml_backend_meta_buffer_simple_tensor(tensor, j);
+        if (st == nullptr || st->data == nullptr) {
+            hit = true;
+            break;
+        }
+        const char * a0 = (const char *) st->data;
+        const char * a1 = a0 + ggml_nbytes(st);
+        for (const entry & e : pending) {
+            const char * b0 = (const char *) e.dst;
+            const char * b1 = b0 + e.size;
+            if (a0 < b1 && b0 < a1) {
+                hit = true;
+                break;
+            }
+        }
+    }
+    if (hit) {
+        flush_sync_locked();
+    }
+}
+
 static void drop(ggml_backend_buffer_t mbuf) {
     if (!any.load(std::memory_order_acquire)) {
         return;
@@ -1967,7 +2001,7 @@ static void drop(ggml_backend_buffer_t mbuf) {
 }
 
 static bool defer(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, size_t n_bufs, const void * data, size_t offset, size_t size) {
-    if (!enabled() || size == 0 || size > MAX_BYTES || ggml_backend_buffer_get_usage(buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+    if (!enabled() || size == 0 || size > max_bytes() || ggml_backend_buffer_get_usage(buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
         return false;
     }
     entry es[16];
@@ -2151,7 +2185,7 @@ static void ggml_backend_meta_buffer_set_tensor(ggml_backend_buffer_t buffer, gg
             lp169::defer(buffer, tensor, n_bufs, data, offset, size)) { // local patch 0169
         return;
     }
-    lp169::flush_sync(); // local patch 0169: keep write order
+    lp169::flush_sync_if_overlap(tensor, n_bufs); // local patch 0169/0169e: keep write order where ranges overlap
 
     if (split_state.n_segments != 1 || split_state.nr[0] != 1) {
         GGML_ASSERT(split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS);
