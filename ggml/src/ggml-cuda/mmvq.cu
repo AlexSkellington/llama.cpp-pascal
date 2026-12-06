@@ -1572,6 +1572,9 @@ static void mul_mat_vec_q_moe_launch(
 // random data for every entry, kt-bench + cmp, 2026-12-04). Entries that change the warp count are only listed where all
 // K blocks fit in the warps that keep them (the dropped warps would only add zeros). GGML_CUDA_KT_MMVQ=0 disables.
 struct kt_shape { int nw; int rpb; int g; };
+#ifndef LP166_DEFAULT_RPB
+#define LP166_DEFAULT_RPB(ncols) ((ncols) == 1 ? 4 : 2) // local patch 0166, from the sweep
+#endif
 #ifndef KD_KT_IQ4_ENTRIES
 // local patch kd-kt: IQ4_XS K 256 (hc_*_up / output_hc_up of the all-IQ4_XS Qwen4 GGUF), 1 warp of 4 groups x 8 lanes
 // kd-bench medians, P5000, 8192 rows, 2 rounds: 1 col 11.23 -> 7.28 us, 2 cols 24.10 -> 8.03, 3 cols 32.95 -> 8.70
@@ -1595,6 +1598,12 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q5_K,   3,     8,  3072,  12288, 2, 2, 1 }, // K 2048 attn_qkv_gate  1x2: 47.05 -> 45.04
     // local patch kd-kt (2026-12-05): IQ4_XS K 256 = one block per row, 8 lanes per block -> 4 lane groups of 8 lanes
     KD_KT_IQ4_ENTRIES
+    // local patch 0166: Q8_0 K 256 (hc_*_up / output_hc_up of the all-integer Qwen4 GGUF): 8 K blocks x 4 lanes = one warp,
+    // so 1 warp per block keeps every lane busy (the default 4 warps leave 3 idle: they add exact zeros, bit-identical).
+    // Never matched by the loop in kt_pick (mmin > mmax); lp166_pick selects one, GGML_CUDA_LP166_RPB=1/2/4/8 for sweeps, 0 = off.
+    { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 8, 1 },
+    { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 8, 1 },
+    { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 8, 1 },
 };
 static constexpr __host__ __device__ bool kt_listed(ggml_type type) {
     return type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q6_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_IQ4_XS; // + kd-kt
@@ -1612,6 +1621,16 @@ static bool kt_on() {
     return on;
 }
 static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
+    if (type == GGML_TYPE_Q8_0 && kblocks == 8 && nrows >= 1024 && ncols >= 1 && ncols <= 3) { // local patch 0166
+        static const int env_rpb = [] { const char * e = getenv("GGML_CUDA_LP166_RPB"); return e ? atoi(e) : -1; }();
+        const int rpb = env_rpb >= 0 ? env_rpb : LP166_DEFAULT_RPB(ncols);
+        if (rpb == 1 || rpb == 2 || rpb == 4 || rpb == 8) {
+            return {1, rpb, 1};
+        }
+        if (rpb == 0) {
+            return {0, 0, 1};
+        }
+    }
     if (type == GGML_TYPE_IQ4_XS) { // local patch kd-kt: GGML_CUDA_KD_KT=0 restores the unmodified IQ4_XS dispatch
         static const bool kd_kt = [] { const char * e = getenv("GGML_CUDA_KD_KT"); return !e || atoi(e) != 0; }();
         if (!kd_kt) {
