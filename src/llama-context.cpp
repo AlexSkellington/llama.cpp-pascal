@@ -1264,6 +1264,7 @@ static void lp45_get_logits(ggml_backend_t be, ggml_tensor * t, float * dst, int
 // ---- local patch 0066 ---------------------------------------------------------------------------------------------
 extern "C" {
     bool           ggml_backend_is_meta(ggml_backend_t backend);
+    bool           ggml_backend_buffer_is_meta(ggml_backend_buffer_t buf); // local patch 0161
     size_t         ggml_backend_meta_n_backends(ggml_backend_t meta_backend);
     ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index);
     struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index);
@@ -6143,6 +6144,11 @@ void llama_context::lp137_set_step(int step, float u) {
 
 bool llama_context::lp137_feed(llama_token row, const float * h, int32_t n_embd) {
     if (model.lp137_tok == nullptr || model.lp137_h == nullptr || n_embd != (int32_t) model.lp137_h->ne[0]) {
+        return false;
+    }
+    // local patch 0161: stage B samples on the meta (tensor-split) backend only; refuse before any chained decode, so a
+    // single-device draft drafts step by step (a failed chain leaves its KV behind in a hybrid memory)
+    if (model.lp137_buf == nullptr || !ggml_backend_buffer_is_meta(model.lp137_buf)) {
         return false;
     }
     ggml_backend_tensor_set(model.lp137_tok, &row, 0, sizeof(row));
