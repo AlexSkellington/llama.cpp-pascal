@@ -1604,10 +1604,6 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 8, 1 },
-    // 0166b sweep shapes for hc_*_down_inject (Q8_0, K 8192 = 256 blocks, 260 rows); more than one K pass changes the
-    // per-row summation split, so these are NOT bit-identical to Sam's 4x2 entry: sweep only, GGML_CUDA_LP166_DI=NWxRPB
-    { GGML_TYPE_Q8_0, 1, 256, 1, 0, 8, 1, 1 }, { GGML_TYPE_Q8_0, 1, 256, 1, 0, 8, 2, 1 }, { GGML_TYPE_Q8_0, 1, 256, 1, 0, 4, 1, 1 }, { GGML_TYPE_Q8_0, 1, 256, 1, 0, 2, 2, 1 },
-    { GGML_TYPE_Q8_0, 3, 256, 1, 0, 8, 1, 1 }, { GGML_TYPE_Q8_0, 3, 256, 1, 0, 8, 2, 1 }, { GGML_TYPE_Q8_0, 3, 256, 1, 0, 4, 1, 1 }, { GGML_TYPE_Q8_0, 3, 256, 1, 0, 2, 2, 1 },
 };
 static constexpr __host__ __device__ bool kt_listed(ggml_type type) {
     return type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q6_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_IQ4_XS; // + kd-kt
@@ -1633,19 +1629,6 @@ static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
         }
         if (rpb == 0) {
             return {0, 0, 1};
-        }
-    }
-    if (type == GGML_TYPE_Q8_0 && kblocks == 256 && nrows >= 65 && nrows <= 260 && (ncols == 1 || ncols == 3)) { // 0166b sweep
-        static const kt_shape di = [] {
-            const char * e = getenv("GGML_CUDA_LP166_DI");
-            int nw = 0, rpb = 0;
-            if (e && sscanf(e, "%dx%d", &nw, &rpb) == 2) {
-                return kt_shape{nw, rpb, 1};
-            }
-            return kt_shape{0, 0, 1};
-        }();
-        if (di.nw > 0) {
-            return di;
         }
     }
     if (type == GGML_TYPE_IQ4_XS) { // local patch kd-kt: GGML_CUDA_KD_KT=0 restores the unmodified IQ4_XS dispatch
