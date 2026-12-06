@@ -24,6 +24,7 @@ extern "C" { // local patch 0163 (ggml-backend-impl.h)
     GGML_API bool           ggml_backend_is_meta(ggml_backend_t backend);
     GGML_API size_t         ggml_backend_meta_n_backends(ggml_backend_t meta_backend);
     GGML_API ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index);
+    GGML_API bool           ggml_backend_meta_set_exact_allreduce(ggml_backend_t meta_backend, bool exact); // 0165
 }
 
 // ggml_backend_cpu_set_n_threads(backend_cpu, n_threads);
@@ -90,6 +91,12 @@ mtmd_backends::mtmd_backends(ggml_backend_dev_t device, int n_threads, int max_n
             ggml_backend_free(backend_cpu);
             throw std::runtime_error(mtmd_format("%s: failed to initialize \"%s\" backend\n",
                                                    __func__, ggml_backend_dev_name(device)));
+        }
+        if (ggml_backend_is_meta(backend)) {   // local patch 0165: the split projector reduces in exact FP32
+            const char * e = getenv("MTMD_LP165");
+            if (!(e && atoi(e) == 0) && ggml_backend_meta_set_exact_allreduce(backend, true)) {
+                LOG_INF("%s: tensor-split projector: FP32 all-reduce (0165)\n", __func__);
+            }
         }
     }
 
