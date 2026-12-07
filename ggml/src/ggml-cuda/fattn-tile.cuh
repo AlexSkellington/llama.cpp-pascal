@@ -2907,7 +2907,7 @@ static __global__ void lpdp4a_tile(
     const int  * GGML_CUDA_RESTRICT KV_max   = KV_max_ptr;
     float      * GGML_CUDA_RESTRICT dst      = dst_ptr;
     float2     * GGML_CUDA_RESTRICT dst_meta = dst_meta_ptr;
-    GGML_UNUSED(KV_rows_ptr);
+    // KV_rows_ptr: local patch 0172 live-tile flags (or nullptr), see lp172_live_tiles
 
     // Skip unused kernel variants for faster compilation:
 
@@ -3034,15 +3034,37 @@ static __global__ void lpdp4a_tile(
     __syncthreads();
     // Main loop over KV cache:
     const int k_VKQ_max = KV_max ? KV_max[sequence*gridDim.x + blockIdx.x] : ne11;
+    // local patch 0172: skip the KV tiles whose 32-cell flags are all dead (bit-exact, see lp172_live_tiles)
+    static_assert(nbatch_fa % 32 == 0, "lp172 flags are per 32 cells");
+    const int lp172_n32 = (ne11 + 31) / 32;
+    const uint8_t * lp172 = KV_rows_ptr && !fold_gqa ?
+        (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*lp172_n32 : nullptr;
+    auto lp172_next = [&](int k) -> int {
+        if (lp172 == nullptr) {
+            return k;
+        }
+        for (; k < k_VKQ_max; k += gridDim.y*nbatch_fa) {
+            bool any = false;
+#pragma unroll
+            for (int i = 0; i < nbatch_fa/32; ++i) {
+                const int t = k/32 + i;
+                any |= t < lp172_n32 && lp172[t] != 0;
+            }
+            if (any) {
+                break;
+            }
+        }
+        return k;
+    };
     if (ncols2 == 1) {
         // Branch with out-of-bounds checks.
-        int k_VKQ_0 = blockIdx.y*nbatch_fa;
+        int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa);
         while (k_VKQ_0 <= k_VKQ_max - nbatch_fa) {
             constexpr bool oob_check = false;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
-            k_VKQ_0 += gridDim.y*nbatch_fa;
+            k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa);
         }
         if (k_VKQ_0 < k_VKQ_max) {
             constexpr bool oob_check = true;
@@ -3051,22 +3073,25 @@ static __global__ void lpdp4a_tile(
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
     } else if constexpr (lp123_on<kv_q8, kt, ncols2, nbatch_fa, nwarps, DKQ, dual_staging>()) {
-        // local patch 0123: same loop with the raw K of the next tile in flight
+        // local patch 0123: same loop with the raw K of the next tile in flight (0172: the next live tile)
         constexpr int N = lp123_n<kt, nbatch_fa, DKQ, nwarps*warp_size>();
         uint16_t pf_lo[N], pf_hi[N], pf_d[N];
-        if (int(blockIdx.y)*nbatch_fa < k_VKQ_max) {
-            lp123_issue<kt, nbatch_fa, DKQ, nwarps*warp_size>(K_h2, stride_K2, blockIdx.y*nbatch_fa, pf_lo, pf_hi, pf_d);
+        int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa);
+        if (k_VKQ_0 < k_VKQ_max) {
+            lp123_issue<kt, nbatch_fa, DKQ, nwarps*warp_size>(K_h2, stride_K2, k_VKQ_0, pf_lo, pf_hi, pf_d);
         }
-        for (int k_VKQ_0 = blockIdx.y*nbatch_fa; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nbatch_fa) {
+        while (k_VKQ_0 < k_VKQ_max) {
             constexpr bool oob_check = false;
+            const int k_next = lp172_next(k_VKQ_0 + int(gridDim.y)*nbatch_fa);
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0,
-                pf_lo, pf_hi, pf_d, k_VKQ_0 + int(gridDim.y)*nbatch_fa);
+                pf_lo, pf_hi, pf_d, k_next);
+            k_VKQ_0 = k_next;
         }
     } else {
         // Branch without out-of-bounds checks.
-        for (int k_VKQ_0 = blockIdx.y*nbatch_fa; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nbatch_fa) {
+        for (int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa); k_VKQ_0 < k_VKQ_max; k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa)) {
             constexpr bool oob_check = false;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
