@@ -121,6 +121,8 @@ public:
     llama_memory_status  get_status() const override;
     const llama_ubatch & get_ubatch() const override;
 
+    uint32_t get_n_kv_bound() const override; // local patch 0175
+
     //
     // llama_memory_hybrid_context
     //

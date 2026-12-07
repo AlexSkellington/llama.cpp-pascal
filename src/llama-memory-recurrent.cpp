@@ -1443,6 +1443,10 @@ llama_memory_status llama_memory_recurrent_context::get_status() const {
     return status;
 }
 
+uint32_t llama_memory_recurrent_context::get_n_kv_bound() const {   // local patch 0175: no KV length
+    return 0;
+}
+
 const llama_ubatch & llama_memory_recurrent_context::get_ubatch() const {
     assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
 

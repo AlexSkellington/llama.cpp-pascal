@@ -1312,6 +1312,36 @@ uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
     return result;
 }
 
+// local patch 0175: get_n_kv() of a ubatch is the padded used_max_p1 of its streams after apply_ubatch; the cells a
+// batch can add are the ones in its slot infos, so the padded max of today's used_max_p1 and every planned cell bounds it
+uint32_t llama_kv_cache::get_n_kv_bound(const slot_info_vec_t & sinfos) const {
+    const uint32_t n_pad = 256;
+
+    std::vector<uint32_t> end(v_cells.size(), 0);
+    std::vector<bool>     seen(v_cells.size(), false);
+    for (const auto & sinfo : sinfos) {
+        for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
+            const uint32_t strm = sinfo.strm[s];
+            seen[strm] = true;
+            for (const uint32_t idx : sinfo.idxs[s]) {
+                end[strm] = std::max(end[strm], idx + 1);
+            }
+        }
+    }
+
+    uint32_t result = 0;
+    for (size_t strm = 0; strm < v_cells.size(); ++strm) {
+        if (!seen[strm]) {
+            continue;
+        }
+        const auto & cells = v_cells[strm];
+        const uint32_t e = std::max(end[strm], cells.used_max_p1());
+        result = std::max(std::min(cells.size(), std::max(n_pad, GGML_PAD(e, n_pad))), result);
+    }
+
+    return result;
+}
+
 uint32_t llama_kv_cache::get_n_kv_slices(const llama_ubatch & ubatch) {
     if (ubatch.n_seqs_unq == 1) {
         return 1;
@@ -3094,6 +3124,9 @@ llama_kv_cache_context::llama_kv_cache_context(llama_memory_status status) : sta
 llama_kv_cache_context::llama_kv_cache_context(
         llama_kv_cache * kv) : status(LLAMA_MEMORY_STATUS_SUCCESS), kv(kv) {
     n_kv = kv->get_size();
+    if (const uint32_t cap = llama_memory_reserve_cap_get()) {   // local patch 0175: measure at a KV length
+        n_kv = std::min(n_kv, cap);
+    }
 
     // worst case for graph reservation, only a unified cache splits into per-sequence lists
     n_kv_rows = kv->get_n_stream() == 1 ? n_kv : 0;
@@ -3168,6 +3201,24 @@ const llama_ubatch & llama_kv_cache_context::get_ubatch() const {
 
 uint32_t llama_kv_cache_context::get_n_kv() const {
     return n_kv;
+}
+
+// local patch 0175
+uint32_t llama_kv_cache_context::get_n_kv_bound() const {
+    if (ubatches.empty() || kv == nullptr) {
+        return kv ? kv->get_size() : 0;
+    }
+    return kv->get_n_kv_bound(sinfos);
+}
+
+static thread_local uint32_t llama_memory_reserve_cap = 0;
+
+void llama_memory_reserve_cap_set(uint32_t n_kv_cap) {
+    llama_memory_reserve_cap = n_kv_cap;
+}
+
+uint32_t llama_memory_reserve_cap_get() {
+    return llama_memory_reserve_cap;
 }
 
 uint32_t llama_kv_cache_context::get_n_kv_rows() const {
