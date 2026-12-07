@@ -94,6 +94,16 @@ public:
     const kpool_layout & kpool_layout_update();
     const kpool_layout & kpool_layout_get() const;
 
+    // local patch 0171: kpool_build_state's per-cell mark generations, kept here across the per-batch contexts.
+    // Each decode step builds a new context, so a context-owned vector was allocated and zero-filled for every
+    // cell of the idx cache (MiB at long context) on the host while the GPUs waited. The generation counter
+    // makes the marks of earlier steps stale, so the vector only needs zeroing when the counter wraps or it grows.
+    struct kpool_mark_scratch {
+        std::vector<uint32_t> rep_gen;
+        uint32_t generation = 0;
+    };
+    kpool_mark_scratch & kpool_marks() { return kpool_mark; }
+
     // The pooled keys persist in the idx cache across batches. A sequence edit can regroup the pools
     // from some position on, which stales every pooled key at or after it. POS_CLEAN means none.
     using stale_pos_t = std::array<llama_pos, LLAMA_MAX_SEQ>;
@@ -110,6 +120,7 @@ public:
     void mem_idx_stale_clear() { mem_idx_stale.fill(POS_CLEAN); }
 
 private:
+    kpool_mark_scratch kpool_mark; // local patch 0171
     // forget seq_id (all of it if seq_id < 0) in every cache at once, so a failed restore cannot leave the caches out of step
     // seq_id < 0 drops the whole context, as the caches themselves do on a failed restore
     void state_drop(llama_seq_id seq_id);
