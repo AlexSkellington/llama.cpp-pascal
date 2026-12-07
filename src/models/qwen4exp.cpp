@@ -1169,15 +1169,15 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
 
     // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (default 256, 0 = off) selects and attends per chunk of
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
-    static const int64_t qsa_chunk = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); return e ? (int64_t) atoll(e) : (int64_t) 256; }();
+    static const int64_t qsa_chunk_n = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); return e ? (int64_t) atoll(e) : (int64_t) 256; }();
     std::vector<qsa_chunk> chunks;
-    if (qsa && qsa_chunk > 0 && n_tokens > qsa_chunk && cparams.fused_top_k_mask) {
+    if (qsa && qsa_chunk_n > 0 && n_tokens > qsa_chunk_n && cparams.fused_top_k_mask) {
         const int64_t ns  = mctx_hyb->get_n_stream();
         GGML_ASSERT(ns >= 1 && n_tokens % ns == 0);
         const int64_t n_s = n_tokens / ns;
         for (int64_t s = 0; s < ns; ++s) {
-            for (int64_t t = 0; t < n_s; t += qsa_chunk) {
-                chunks.push_back({ s*n_s + t, std::min(qsa_chunk, n_s - t), s, nullptr });
+            for (int64_t t = 0; t < n_s; t += qsa_chunk_n) {
+                chunks.push_back({ s*n_s + t, std::min(qsa_chunk_n, n_s - t), s, nullptr });
             }
         }
     }
