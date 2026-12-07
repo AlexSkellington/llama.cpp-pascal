@@ -2655,8 +2655,13 @@ static ggml_guid_t ggml_backend_meta_guid() {
 // ~50-110 us) of GPUs 0..j-1 as well. With the pool, GPUs 1.. are launched by their own spinning worker thread while
 // the main thread launches GPU 0; the main thread waits for all launches before the AllReduce of the subgraph.
 // GGML_META_LP170: 0 = off (default), 1 = first subgraph of each graph only (the boundary), 2 = every subgraph,
-// 3 (0170b) = when every AllReduce of the graph is a 2-GPU direct-P2P one (lp0029: decode-sized), each device's thread
-// enqueues its whole sequence (subgraphs + its half of each AllReduce) without a host barrier per subgraph; else as 2.
+// 3 (0170b/c) = when every AllReduce of the graph is a 2-GPU direct-P2P one (lp0029: decode-sized), each device's thread
+// enqueues its whole sequence (subgraphs + its half of each AllReduce); else as 2.
+// 0170c: the two threads meet at a spin barrier after enqueuing their halves of AllReduce i, before subgraph i+1.
+// Without it (0170b) a thread could start subgraph i+1 while the peer's half of AllReduce i was not yet enqueued;
+// a lazy CUDA module load in subgraph i+1 waits for its GPU to drain, the GPU spins in its half of AllReduce i waiting
+// for the peer, and the peer thread waits behind the module load's driver lock: deadlock (seen at warmup, Hub 12-07).
+// With the barrier the peer half is always already enqueued, so every spin ends (the ordering argument of mode 0/2).
 // GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps (default 20000; a futex wake costs ~the gain).
 namespace lp170 {
 static int mode() {
@@ -3719,6 +3724,15 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
                     waits_i[i].erase(std::unique(waits_i[i].begin(), waits_i[i].end()), waits_i[i].end());
                 }
             }
+            std::atomic<int>  bar_cnt{0};      // 0170c: arrivals, 2 per AllReduce
+            std::atomic<bool> bar_abort{false};
+            auto barrier = [&](size_t i) {
+                bar_cnt.fetch_add(1);
+                const int want = 2*(int) (i + 1);
+                while (bar_cnt.load(std::memory_order_acquire) < want && !bar_abort.load(std::memory_order_relaxed)) {
+                    lp170::cpu_relax();
+                }
+            };
             auto seq = [&, n_subgraphs_exec](size_t j) -> ggml_status {
                 auto & bcj = backend_ctx->backend_configs[j];
                 for (size_t i = 0; i < n_subgraphs_exec; i++) {
@@ -3727,13 +3741,15 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
                     }
                     const ggml_status status = ggml_backend_graph_compute_async(bcj.backend, bcj.cgraphs[i].cgraph_main);
                     if (status != GGML_STATUS_SUCCESS) {
-                        return status; // NOTE: the peer's next AllReduce half then waits forever, as with a failed NCCL call
+                        bar_abort.store(true); // NOTE: the peer's AllReduce half then waits forever, as with a failed NCCL call
+                        return status;
                     }
                     if (backend_ctx->lanes) {
                         ggml_backend_event_record(backend_ctx->lane_events[i][j], bcj.backend);
                     }
                     if (i + 1 < n_subgraphs_exec) {
                         rank_fn(backend_ctx->comm_ctx, ar_nodes[i].data(), (int) j, false);
+                        barrier(i); // 0170c
                     }
                 }
                 return GGML_STATUS_SUCCESS;
