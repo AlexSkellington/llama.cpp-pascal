@@ -2654,7 +2654,7 @@ static ggml_guid_t ggml_backend_meta_guid() {
 // ... from one thread; at a graph boundary the GPUs are idle, so GPU j waited for the launches (first cudaGraphLaunch
 // ~50-110 us) of GPUs 0..j-1 as well. With the pool, GPUs 1.. are launched by their own spinning worker thread while
 // the main thread launches GPU 0; the main thread waits for all launches before the AllReduce of the subgraph.
-// GGML_META_LP170: 0 = off (default), 1 = first subgraph of each graph only (the boundary), 2 = every subgraph,
+// GGML_META_LP170: 0 = off, 1 = first subgraph of each graph only (the boundary), 2 = every subgraph (default, 0170d),
 // 3 (0170b/c) = when every AllReduce of the graph is a 2-GPU direct-P2P one (lp0029: decode-sized), each device's thread
 // enqueues its whole sequence (subgraphs + its half of each AllReduce); else as 2.
 // 0170c: the two threads meet at a spin barrier after enqueuing their halves of AllReduce i, before subgraph i+1.
@@ -2665,7 +2665,7 @@ static ggml_guid_t ggml_backend_meta_guid() {
 // GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps (default 20000; a futex wake costs ~the gain).
 namespace lp170 {
 static int mode() {
-    static const int m = [] { const char * v = getenv("GGML_META_LP170"); return v == nullptr ? 0 : atoi(v); }();
+    static const int m = [] { const char * v = getenv("GGML_META_LP170"); return v == nullptr ? 2 : atoi(v); }();
     return m;
 }
 static int64_t spin_us() {
