@@ -1178,17 +1178,27 @@ void llama_context::ub_table_build() {
     const uint32_t kv_max = GGML_PAD(cparams.n_ctx, n_pad);
     const uint32_t step = std::max(n_pad, GGML_PAD(kv_max/64, n_pad));
 
+    // candidates in steps of res/2 (at least 64) up to n_ubatch; the KV limit only shrinks as the ubatch grows, so each
+    // search starts below the smallest length the previous candidate did not fit (0175b)
+    const uint32_t g = std::max(64u, res/2);
+    std::vector<uint32_t> cands;
+    for (uint32_t ub = res + g; ub < cparams.n_ubatch; ub += g) {
+        cands.push_back(ub);
+    }
+    cands.push_back(cparams.n_ubatch);
+
     std::string desc;
-    for (uint32_t ub = 2*res; ; ub = std::min(2*ub, cparams.n_ubatch)) {
-        ub = std::min(ub, cparams.n_ubatch);
+    uint32_t hi_known = UINT32_MAX; // smallest KV length a smaller candidate did not fit
+    for (const uint32_t ub : cands) {
         uint32_t lim;
-        if (fits(ub, kv_max)) {
+        const uint32_t lo0 = std::max(n_pad, GGML_PAD(ub, n_pad));
+        if (hi_known == UINT32_MAX && fits(ub, kv_max)) {
             lim = UINT32_MAX;
-        } else if (!fits(ub, std::max(n_pad, GGML_PAD(ub, n_pad)))) {
+        } else if (hi_known <= lo0 || !fits(ub, lo0)) {
             break;   // not even its own tokens fit, larger ubatches fit less
         } else {
-            uint32_t lo = std::max(n_pad, GGML_PAD(ub, n_pad)); // fits
-            uint32_t hi = kv_max;                                // does not fit
+            uint32_t lo = lo0;                                // fits
+            uint32_t hi = std::min(kv_max, hi_known);         // does not fit
             while (hi - lo > step) {
                 const uint32_t mid = GGML_PAD((lo + hi)/2, n_pad);
                 if (mid >= hi) {
@@ -1201,12 +1211,10 @@ void llama_context::ub_table_build() {
                 }
             }
             lim = lo;
+            hi_known = hi;
         }
         ub_table.emplace_back(ub, lim);
         desc += format(" %u@%s", ub, lim == UINT32_MAX ? "any" : format("%u", lim).c_str());
-        if (ub >= cparams.n_ubatch) {
-            break;
-        }
     }
 
     // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers
@@ -1224,7 +1232,7 @@ void llama_context::ub_table_build() {
         }
     }
 
-    LLAMA_LOG_INFO("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s (%d graphs, %.1f ms)\n",
+    LLAMA_LOG_WARN("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s (%d graphs, %.1f ms)\n",
             __func__, res, cparams.n_ctx, ub_table.empty() ? " none" : desc.c_str(), n_meas, (ggml_time_us() - t0)/1000.0);
 }
 
@@ -3688,13 +3696,25 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     // local patch 0175: the largest measured ubatch whose KV length bound fits its table entry, else n_ubatch_res
     uint32_t n_ubatch_use = cparams.n_ubatch_res < cparams.n_ubatch ? cparams.n_ubatch_res : n_ubatch_kv;
     if (!ub_table.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
-        for (auto it = ub_table.rbegin(); it != ub_table.rend(); ++it) {
-            llama_memory_context_ptr m = memory->init_batch(*balloc, it->first, embd_all);
-            if (m && m->get_status() == LLAMA_MEMORY_STATUS_SUCCESS && (it->second == UINT32_MAX || m->get_n_kv_bound() <= it->second)) {
-                mctx = std::move(m);
-                n_ubatch_use = it->first;
-                break;
+        // the KV length bound of the batch hardly depends on the split: take it from the n_ubatch_res split (kept as the
+        // fallback), use the largest ubatch whose limit covers it, and check that split's own bound again (0175b)
+        mctx = memory->init_batch(*balloc, cparams.n_ubatch_res, embd_all);
+        if (mctx && mctx->get_status() == LLAMA_MEMORY_STATUS_SUCCESS) {
+            const uint32_t b = mctx->get_n_kv_bound();
+            for (auto it = ub_table.rbegin(); it != ub_table.rend(); ++it) {
+                if (it->second != UINT32_MAX && (b == UINT32_MAX || b > it->second)) {
+                    continue;
+                }
+                llama_memory_context_ptr m = memory->init_batch(*balloc, it->first, embd_all);
+                if (m && m->get_status() == LLAMA_MEMORY_STATUS_SUCCESS && (it->second == UINT32_MAX || m->get_n_kv_bound() <= it->second)) {
+                    mctx = std::move(m);
+                    n_ubatch_use = it->first;
+                    break;
+                }
             }
+        }
+        if (n_ubatch_use == cparams.n_ubatch_res) {
+            mctx.reset();   // re-split below: an earlier init_batch of a larger ubatch left the batch allocator elsewhere
         }
         static const bool ub_log = getenv("LLAMA_UB_KV_LOG") != nullptr;
         if (ub_log) {
