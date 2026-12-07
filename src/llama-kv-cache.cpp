@@ -3125,7 +3125,7 @@ llama_kv_cache_context::llama_kv_cache_context(
         llama_kv_cache * kv) : status(LLAMA_MEMORY_STATUS_SUCCESS), kv(kv) {
     n_kv = kv->get_size();
     if (const uint32_t cap = llama_memory_reserve_cap_get()) {   // local patch 0175: measure at a KV length
-        n_kv = std::min(n_kv, cap);
+        n_kv = (int32_t) std::min<uint32_t>((uint32_t) n_kv, cap);
     }
 
     // worst case for graph reservation, only a unified cache splits into per-sequence lists
