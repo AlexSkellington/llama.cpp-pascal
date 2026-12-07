@@ -901,11 +901,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
 
     // scatter the fresh pooled keys into their rep rows, then gather all n_pool of them by cell:
     // the older pools come from the rows earlier ubatches wrote
-    ggml_build_forward_expand(gf, kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep));
+    ggml_tensor * scattered = kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep);
+    ggml_build_forward_expand(gf, scattered);
     // local patch 0173: small batches (decode, draft verify) score the pooled rows in place instead of gathering all
     // n_pool of them first (a full-context get_rows per QSA layer and step); LLAMA_LP173=0 keeps the gather
     static const bool lp173 = [] { const char * e = getenv("LLAMA_LP173"); return !(e && e[0] == '0'); }();
     const bool lp173_rows = lp173 && n_tokens < 8;
+    // 0173 diagnostic: LLAMA_LP173_DEP=1 reads the rows through the scatter node (explicit dependency on the fresh pools)
+    static const bool lp173_dep = [] { const char * e = getenv("LLAMA_LP173_DEP"); return e && e[0] == '1'; }();
     ggml_tensor * pooled = nullptr;
     if (!lp173_rows) {
         pooled = kpool_cache.gather_pooled(inp_kpool->pool_cells);
@@ -923,7 +926,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // which is the lightning indexer with every head weight set to that scale
     ggml_tensor * weights = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_idx_h, n_tokens), 1.0f/sqrtf((float) idx_dim));
     ggml_tensor * score = lp173_rows ?
-        ggml_lightning_indexer_rows(ctx0, q, kpool_cache.pooled_rows(), weights, inp_kpool->pool_mask, inp_kpool->pool_cells) :
+        ggml_lightning_indexer_rows(ctx0, q, lp173_dep ?
+            ggml_view_3d(ctx0, scattered, scattered->ne[0], 1, scattered->ne[1], scattered->nb[1], scattered->nb[1], 0) :
+            kpool_cache.pooled_rows(), weights, inp_kpool->pool_mask, inp_kpool->pool_cells) :
         ggml_lightning_indexer(ctx0, q, pooled, weights, inp_kpool->pool_mask); // [n_pool, n_tokens]
     cb(score, "indexer_score", il);
 
