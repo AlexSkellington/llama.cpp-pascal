@@ -441,6 +441,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         (ud->model->arch == LLM_ARCH_DFLASH && hparams.dsv4_hc_mult > 0);
     const bool is_glm5_next = ud->model->arch == LLM_ARCH_GLM5_NEXT;
     const bool is_inkling2  = ud->model->arch == LLM_ARCH_INKLING2 || ud->model->arch == LLM_ARCH_INKLING2_LOOP;
+    // local patch 0179: split the Qwen4 shared expert like DSv4 / GLM5-next (gate/up by rows, down by columns: a partial
+    // sum that joins the routed experts' partial before the one FFN all-reduce) instead of mirroring it on every device.
+    // LLAMA_QWEN4_SPLIT_SHEXP=0 keeps it mirrored.
+    static const bool lp179 = [] { const char * e = getenv("LLAMA_QWEN4_SPLIT_SHEXP"); return !e || atoi(e) != 0; }();
+    const bool is_qwen4_shexp_split = lp179 && ud->model->arch == LLM_ARCH_QWEN4EXP;
 
     // a per-output-channel scale indexes the weight's ne[1], so it splits on ne[0] to match
     if (tensor_name.size() >= 6 && tensor_name.compare(tensor_name.size() - 6, 6, ".scale") == 0) {
@@ -609,7 +614,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                 return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_0, "attn_output.weight");
             }
         }
-        if (is_dsv4 || is_glm5_next) {
+        if (is_dsv4 || is_glm5_next || is_qwen4_shexp_split) {
             if (std::regex_match(tensor_name, pattern_ffn_up_shexp_weight) ||
                     std::regex_match(tensor_name, pattern_ffn_gate_shexp_weight)) {
                 return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_1, "ffn_down_shexp.weight");
