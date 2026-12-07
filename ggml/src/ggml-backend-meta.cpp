@@ -15,6 +15,9 @@
 #include <cstring>
 #include <map>
 #include <mutex>   // local patch 0169
+#include <chrono>               // local patch 0170
+#include <condition_variable>   // local patch 0170
+#include <thread>               // local patch 0170
 #include <unordered_map>
 #include <memory>
 #include <set>
@@ -2645,6 +2648,114 @@ static ggml_guid_t ggml_backend_meta_guid() {
     return &guid;
 }
 
+// local patch 0170: concurrent per-device graph launch. The meta backend launched each subgraph on GPU 0, then GPU 1,
+// ... from one thread; at a graph boundary the GPUs are idle, so GPU j waited for the launches (first cudaGraphLaunch
+// ~50-110 us) of GPUs 0..j-1 as well. With the pool, GPUs 1.. are launched by their own spinning worker thread while
+// the main thread launches GPU 0; the main thread waits for all launches before the AllReduce of the subgraph.
+// GGML_META_LP170: 0 = off (default), 1 = first subgraph of each graph only (the boundary), 2 = every subgraph.
+// GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps (default 20000; a futex wake costs ~the gain).
+namespace lp170 {
+static int mode() {
+    static const int m = [] { const char * v = getenv("GGML_META_LP170"); return v == nullptr ? 0 : atoi(v); }();
+    return m;
+}
+static int64_t spin_us() {
+    static const int64_t us = [] { const char * v = getenv("GGML_META_LP170_SPIN_US"); return v == nullptr ? (int64_t) 20000 : (int64_t) atoll(v); }();
+    return us;
+}
+static inline void cpu_relax() {
+#if defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+}
+} // namespace lp170
+
+struct lp170_pool {
+    struct worker {
+        std::thread             th;
+        std::atomic<uint64_t>   posted{0};
+        std::atomic<uint64_t>   done{0};
+        std::atomic<bool>       sleeping{false};
+        std::mutex              m;
+        std::condition_variable cv;
+        // the job: written by the main thread before posted is bumped, read by the worker after it sees the bump
+        ggml_backend_t                    backend = nullptr;
+        ggml_cgraph *                     g       = nullptr;
+        std::vector<ggml_backend_event_t> waits;
+        ggml_backend_event_t              rec     = nullptr;
+        ggml_status                       st      = GGML_STATUS_SUCCESS;
+    };
+    std::vector<std::unique_ptr<worker>> w;
+    std::atomic<bool>                    stop{false};
+
+    explicit lp170_pool(size_t n) {
+        for (size_t k = 0; k < n; k++) {
+            w.emplace_back(new worker());
+        }
+        for (size_t k = 0; k < n; k++) {
+            worker * wk = w[k].get();
+            wk->th = std::thread([this, wk] { run(wk); });
+        }
+    }
+    ~lp170_pool() {
+        stop.store(true);
+        for (auto & wk : w) {
+            std::lock_guard<std::mutex> lk(wk->m);
+            wk->cv.notify_one();
+        }
+        for (auto & wk : w) {
+            if (wk->th.joinable()) {
+                wk->th.join();
+            }
+        }
+    }
+    void run(worker * wk) {
+        uint64_t seen = 0;
+        for (;;) {
+            auto     t0 = std::chrono::steady_clock::now();
+            uint32_t it = 0;
+            while (wk->posted.load(std::memory_order_acquire) == seen && !stop.load(std::memory_order_relaxed)) {
+                lp170::cpu_relax();
+                if ((++it & 1023) == 0 && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(lp170::spin_us())) {
+                    std::unique_lock<std::mutex> lk(wk->m);
+                    wk->sleeping.store(true);
+                    wk->cv.wait(lk, [&] { return wk->posted.load() != seen || stop.load(); });
+                    wk->sleeping.store(false);
+                    t0 = std::chrono::steady_clock::now();
+                }
+            }
+            if (stop.load()) {
+                return;
+            }
+            seen = wk->posted.load(std::memory_order_acquire);
+            for (ggml_backend_event_t ev : wk->waits) {
+                ggml_backend_event_wait(wk->backend, ev);
+            }
+            wk->st = ggml_backend_graph_compute_async(wk->backend, wk->g);
+            if (wk->st == GGML_STATUS_SUCCESS && wk->rec != nullptr) {
+                ggml_backend_event_record(wk->rec, wk->backend);
+            }
+            wk->done.store(seen, std::memory_order_release);
+        }
+    }
+    void post(size_t k) {
+        worker * wk = w[k].get();
+        wk->posted.store(wk->posted.load(std::memory_order_relaxed) + 1); // seq_cst: pairs with sleeping (no lost wake)
+        if (wk->sleeping.load()) {
+            std::lock_guard<std::mutex> lk(wk->m);
+            wk->cv.notify_one();
+        }
+    }
+    ggml_status wait(size_t k) {
+        worker * wk = w[k].get();
+        const uint64_t want = wk->posted.load(std::memory_order_relaxed);
+        while (wk->done.load(std::memory_order_acquire) != want) {
+            lp170::cpu_relax();
+        }
+        return wk->st;
+    }
+};
+
 struct ggml_backend_meta_context {
     struct cgraph_config {
         ggml_cgraph * cgraph_main = nullptr;
@@ -2716,6 +2827,8 @@ struct ggml_backend_meta_context {
     std::vector<std::vector<ggml_backend_event_t>> lane_events;     // [subgraph][simple backend], recorded once computed
     std::unordered_map<const ggml_tensor *, size_t> lane_last_touch; // state tensor -> last subgraph index that touched it
 
+    std::unique_ptr<lp170_pool> lp170; // local patch 0170: launch threads for devices 1.., created on first use
+
     ggml_backend_meta_context(ggml_backend_dev_t meta_dev, const char * params) {
         const size_t n_devs = ggml_backend_meta_dev_n_devs(meta_dev);
         n_reduce_steps = std::ceil(std::log2(n_devs));
@@ -2750,6 +2863,7 @@ struct ggml_backend_meta_context {
     }
 
     ~ggml_backend_meta_context() {
+        lp170.reset(); // local patch 0170: join the launch threads before anything they use goes away
         for (auto & events : lane_events) {   // local patch 0090
             for (ggml_backend_event_t event : events) {
                 ggml_backend_event_free(event);
@@ -3578,17 +3692,53 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
             std::sort(lane_waits.begin(), lane_waits.end());
             lane_waits.erase(std::unique(lane_waits.begin(), lane_waits.end()), lane_waits.end());
         }
-        for (size_t j = 0; j < n_backends; j++) {
+        // local patch 0170: devices 1.. are launched by the pool's threads while this thread launches device 0
+        const bool lp170_par = n_backends > 1 && (lp170::mode() == 2 || (lp170::mode() == 1 && i == 0));
+        if (lp170_par) {
+            if (!backend_ctx->lp170) {
+                backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
+            }
+            for (size_t j = 1; j < n_backends; j++) {
+                auto & bcj = backend_ctx->backend_configs[j];
+                lp170_pool::worker * wk = backend_ctx->lp170->w[j - 1].get();
+                wk->backend = bcj.backend;
+                wk->g       = bcj.cgraphs[i].cgraph_main;
+                wk->waits.clear();
+                for (const size_t i_other : lane_waits) {
+                    wk->waits.push_back(lane_other->lane_events[i_other][j]);
+                }
+                wk->rec = backend_ctx->lanes ? backend_ctx->lane_events[i][j] : nullptr;
+                backend_ctx->lp170->post(j - 1);
+            }
+        }
+        for (size_t j = 0; j < (lp170_par ? 1 : n_backends); j++) {
             auto & bcj = backend_ctx->backend_configs[j];
             for (const size_t i_other : lane_waits) {
                 ggml_backend_event_wait(bcj.backend, lane_other->lane_events[i_other][j]);
             }
             const ggml_status status = ggml_backend_graph_compute_async(bcj.backend, bcj.cgraphs[i].cgraph_main);
             if (status != GGML_STATUS_SUCCESS) {
+                if (lp170_par) {
+                    for (size_t k = 1; k < n_backends; k++) {
+                        backend_ctx->lp170->wait(k - 1);
+                    }
+                }
                 return status;
             }
             if (backend_ctx->lanes) {
                 ggml_backend_event_record(backend_ctx->lane_events[i][j], bcj.backend);
+            }
+        }
+        if (lp170_par) {
+            ggml_status st_all = GGML_STATUS_SUCCESS;
+            for (size_t k = 1; k < n_backends; k++) {
+                const ggml_status st = backend_ctx->lp170->wait(k - 1);
+                if (st != GGML_STATUS_SUCCESS) {
+                    st_all = st;
+                }
+            }
+            if (st_all != GGML_STATUS_SUCCESS) {
+                return st_all;
             }
         }
         if (backend_ctx->lanes) {
