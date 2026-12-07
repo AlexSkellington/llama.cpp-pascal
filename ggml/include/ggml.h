@@ -2561,6 +2561,16 @@ extern "C" {
     // broadcast:
     //   ne3 % ne33 == 0
     //
+    // local patch 0173: score the K rows listed in rows (I32 [n_rows]) instead of all of k's dim-2 rows; k is then a
+    // storage view [n_embd, 1, n_cells] and the result has n_rows columns (fuses a get_rows of the keys into the indexer)
+    GGML_API struct ggml_tensor * ggml_lightning_indexer_rows(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * q,
+            struct ggml_tensor  * k,
+            struct ggml_tensor  * weights,
+            struct ggml_tensor  * mask,
+            struct ggml_tensor  * rows);
+
     GGML_API struct ggml_tensor * ggml_lightning_indexer(
             struct ggml_context * ctx,
             struct ggml_tensor  * q,

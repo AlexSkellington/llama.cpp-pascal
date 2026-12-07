@@ -12734,7 +12734,8 @@ void ggml_compute_forward_lightning_indexer(
     const int n_head    = q->ne[1];
     const int n_tokens  = q->ne[2];
     const int n_stream  = q->ne[3];
-    const int n_kv      = k->ne[2];
+    const int32_t * k_rows = dst->src[4] ? (const int32_t *) dst->src[4]->data : nullptr; // local patch 0173
+    const int n_kv      = k_rows ? dst->src[4]->ne[0] : k->ne[2];
 
     ggml_to_float_t const k_to_float = ggml_get_type_traits(k->type)->to_float;
     GGML_ASSERT((k->type == GGML_TYPE_F32 || k_to_float) && "lightning indexer: unsupported K-type");
@@ -12759,7 +12760,7 @@ void ggml_compute_forward_lightning_indexer(
             const ggml_fp16_t *   m_row = (ggml_fp16_t *) ((char *)   m->data + t*nbm1 + (s%nem3)*nbm3);
             float             * dst_row =       (float *) ((char *) dst->data + t*nb1  +        s*nb3 );
             for (int ik = ir0; ik < ir1; ++ik) {
-                char * k_row = (char *) k->data + ik*nbk2 + s*nbk3;
+                char * k_row = (char *) k->data + int64_t(k_rows ? k_rows[ik] : ik)*nbk2 + s*nbk3; // 0173
                 if (k_to_float) {
                     k_to_float(k_row, k_row_f32, n_embd);
                 } else {

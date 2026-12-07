@@ -186,9 +186,24 @@ static __global__ void lightning_indexer_kernel_mma(
 // thanks to that one warp operating on float4 processes whole indexer K/Q vectors
 // 32 * 4 = 128 (N_EMBD)
 
+// local patch 0173: 4 consecutive IQ4_NL values (i0 % 4 == 0) widened like get_rows' dequantize_iq4_nl_pair
+static __device__ __forceinline__ float4 lp173_iq4nl_f4(const void * vx, const int i0) {
+    const block_iq4_nl & b = ((const block_iq4_nl *) vx)[i0 / QK4_NL];
+    const float d = __half2float(b.d);
+    const int   p = i0 % QK4_NL;
+    const int   j = p < QK4_NL/2 ? p : p - QK4_NL/2;
+    const int   sh = p < QK4_NL/2 ? 0 : 4;
+    float4 r;
+    r.x = d*kvalues_iq4nl[(b.qs[j + 0] >> sh) & 15];
+    r.y = d*kvalues_iq4nl[(b.qs[j + 1] >> sh) & 15];
+    r.z = d*kvalues_iq4nl[(b.qs[j + 2] >> sh) & 15];
+    r.w = d*kvalues_iq4nl[(b.qs[j + 3] >> sh) & 15];
+    return r;
+}
+
 template <int WARPS_PER_BLOCK, int K_VECS_PER_BLOCK, int64_t N_EMBD, int64_t N_HEAD, ggml_type TYPE_K>
 static __global__ void lightning_indexer_kernel_vec(
-        const float * Q, const char * K, const float * W, const half * M, float * dst,
+        const float * Q, const char * K, const float * W, const half * M, float * dst, const int32_t * R,
         int64_t n_stream, int64_t n_batch, int64_t n_kv,
         size_t nb1, size_t nb2, size_t nb3,
         size_t nbq1, size_t nbq2, size_t nbq3,
@@ -224,8 +239,20 @@ static __global__ void lightning_indexer_kernel_vec(
         for (int k = 0; k < K_VECS_PER_WARP; ++k) {
             int i_kv = start_kv + k;
             if (i_kv < n_kv) {
-                const float4 * k_base = (const float4 *) ((const char *) K + i_kv*nbk2 + i_stream*nbk3);
+                const float4 * k_base = (const float4 *) ((const char *) K + int64_t(R ? R[i_kv] : i_kv)*nbk2 + i_stream*nbk3);
                 k_reg_f[k] = k_base[i_lane];
+            } else {
+                k_reg_f[k] = make_float4(0, 0, 0, 0);
+            }
+        }
+    } else if constexpr (TYPE_K == GGML_TYPE_IQ4_NL) {
+        // local patch 0173: the k-pool cache rows of the qwen4exp QSA layers
+#pragma unroll
+        for (int k = 0; k < K_VECS_PER_WARP; ++k) {
+            int i_kv = start_kv + k;
+            if (i_kv < n_kv) {
+                const void * k_base = (const void *) ((const char *) K + int64_t(R ? R[i_kv] : i_kv)*nbk2 + i_stream*nbk3);
+                k_reg_f[k] = lp173_iq4nl_f4(k_base, i_lane * 4);
             } else {
                 k_reg_f[k] = make_float4(0, 0, 0, 0);
             }
@@ -237,7 +264,7 @@ static __global__ void lightning_indexer_kernel_vec(
         for (int k = 0; k < K_VECS_PER_WARP; ++k) {
             int i_kv = start_kv + k;
             if (i_kv < n_kv) {
-                const void * k_base = (const void *) ((const char *) K + i_kv*nbk2 + i_stream*nbk3);
+                const void * k_base = (const void *) ((const char *) K + int64_t(R ? R[i_kv] : i_kv)*nbk2 + i_stream*nbk3);
                 dequantize_k(k_base, &k_reg_f[k], i_lane * 4);
             } else {
                 k_reg_f[k] = make_float4(0, 0, 0, 0);
@@ -486,6 +513,22 @@ static __global__ void lightning_indexer_kernel_tile(
     }
 }
 
+// local patch 0173: the vec kernel also takes the row list (nullptr = all rows)
+#define LIGHTNING_INDEXER_VEC_CASE(n_embd, n_head, K, type_K)                                  \
+    if (K->type == (type_K)) {                                                              \
+        lightning_indexer_kernel_vec<WARPS_PER_BLOCK, K_VECS_PER_BLOCK, n_embd, n_head, type_K> \
+            <<<grid, block, 0, ctx.stream()>>>(                                             \
+            q_d, k_d, w_d, m_d, dst_d, r_d,                                                 \
+            n_stream, n_batch, n_kv,                                                        \
+            nb1, nb2, nb3,                                                                  \
+            nbq1, nbq2, nbq3,                                                               \
+            nbk1, nbk2, nbk3,                                                               \
+            nbw1, nbw2, nbw3,                                                               \
+            nbm1, nbm2, nbm3,                                                               \
+            nem3                                                                            \
+        );                                                                                  \
+    } else
+
 #define LIGHTNING_INDEXER_CASE(lightning_indexer_kernel, n_embd, n_head, K, type_K)         \
     if (K->type == (type_K)) {                                                              \
         lightning_indexer_kernel<WARPS_PER_BLOCK, K_VECS_PER_BLOCK, n_embd, n_head, type_K> \
@@ -539,7 +582,11 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
     const int n_head   = q->ne[1];
     const int n_batch  = q->ne[2];
     const int n_stream = q->ne[3];
-    const int n_kv     = k->ne[2];
+    // local patch 0173: rows (src 4) lists the K rows to score; only the small-batch vec kernel reads it
+    const int32_t * r_d = dst->src[4] ? (const int32_t *) dst->src[4]->data : nullptr;
+    const int n_kv     = r_d ? int(dst->src[4]->ne[0]) : int(k->ne[2]);
+    GGML_ASSERT(r_d == nullptr || (n_embd == 128 && n_head == 4 && n_batch < LIGHTNING_INDEXER_TILE_TOKENS));
+    GGML_ASSERT(k->type != GGML_TYPE_IQ4_NL || (n_embd == 128 && n_head == 4 && n_batch < LIGHTNING_INDEXER_TILE_TOKENS));
 
     const float *   q_d = (const float *)   q->data;
     const char  *   k_d = (const char  *)   k->data;
@@ -576,14 +623,14 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
             dim3 grid(num_kv_blocks, n_batch, n_stream);
 
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_F16)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_Q4_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_Q4_1)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_Q5_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_Q5_1)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_Q8_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_BF16)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 64, k, GGML_TYPE_F32)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_F16)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_Q4_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_Q4_1)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_Q5_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_Q5_1)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_Q8_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_BF16)
+            LIGHTNING_INDEXER_VEC_CASE(128, 64, k, GGML_TYPE_F32)
             GGML_ABORT("fatal error");
         }
     } else if (n_embd == 128 && n_head == 32) {
@@ -612,14 +659,14 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
             dim3 grid(num_kv_blocks, n_batch, n_stream);
 
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_F16)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_Q4_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_Q4_1)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_Q5_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_Q5_1)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_Q8_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_BF16)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 32, k, GGML_TYPE_F32)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_F16)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_Q4_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_Q4_1)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_Q5_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_Q5_1)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_Q8_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_BF16)
+            LIGHTNING_INDEXER_VEC_CASE(128, 32, k, GGML_TYPE_F32)
             GGML_ABORT("fatal error");
         }
     } else if (n_embd == 128 && n_head == 16) {
@@ -648,14 +695,14 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
             dim3 grid(num_kv_blocks, n_batch, n_stream);
 
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_F16)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_Q4_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_Q4_1)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_Q5_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_Q5_1)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_Q8_0)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_BF16)
-            LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 16, k, GGML_TYPE_F32)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_F16)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_Q4_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_Q4_1)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_Q5_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_Q5_1)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_Q8_0)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_BF16)
+            LIGHTNING_INDEXER_VEC_CASE(128, 16, k, GGML_TYPE_F32)
             GGML_ABORT("fatal error");
         }
     } else if (n_embd == 128 && n_head == 4 && n_batch >= LIGHTNING_INDEXER_TILE_TOKENS) {
@@ -687,14 +734,15 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
         dim3 grid(num_kv_blocks, n_batch, n_stream);
 
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_F16)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_Q4_0)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_Q4_1)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_Q5_0)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_Q5_1)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_Q8_0)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_BF16)
-        LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_vec, 128, 4, k, GGML_TYPE_F32)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_F16)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q4_0)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q4_1)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q5_0)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q5_1)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q8_0)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_BF16)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_F32)
+        LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_IQ4_NL) // local patch 0173
         GGML_ABORT("fatal error");
     } else {
         GGML_ABORT("fatal error");
@@ -738,6 +786,15 @@ bool ggml_cuda_lightning_indexer_supported(int device, const ggml_tensor * dst) 
                 return false;
             }
         }
+    }
+
+    // local patch 0173: the row list and IQ4_NL keys exist only in the small-batch vec kernel
+    const bool vec_small = neq1 == 4 && neq2 < LIGHTNING_INDEXER_TILE_TOKENS;
+    if (dst->src[4] != nullptr && (!vec_small || dst->src[4]->type != GGML_TYPE_I32)) {
+        return false;
+    }
+    if (k->type == GGML_TYPE_IQ4_NL) {
+        return vec_small;
     }
 
     switch(k->type) {
