@@ -1169,7 +1169,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
 
     // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (default 256, 0 = off) selects and attends per chunk of
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
-    static const int64_t qsa_chunk_n = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); return e ? (int64_t) atoll(e) : (int64_t) 256; }();
+    // 0176d: opt-in (default 0 = off). Chunked prefill gains +3.5..10 % at 16-32k KV but loses 1-2 % on cold prompts and
+    // lowered sampled MTP acceptance by ~0.025 on both boxes (12 legs each); set LLAMA_QSA_CHUNK=256 to use it
+    static const int64_t qsa_chunk_n = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); return e ? (int64_t) atoll(e) : (int64_t) 0; }();
     std::vector<qsa_chunk> chunks;
     // 0176c: chunked graphs need more compute memory than whole ones, so deep graphs stay whole and keep the deep
     // adaptive ubatches (0175c); chunks pay only at short KV (16k prefill +7 %), LLAMA_QSA_CHUNK_KV cells (default 32768)
