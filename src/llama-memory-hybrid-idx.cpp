@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include "llama-memory-hybrid-idx.h"
 
 #include "llama-impl.h"
@@ -351,6 +352,8 @@ struct llama_memory_hybrid_idx::kpool_layout {
 struct llama_memory_hybrid_idx_context::kpool_state {
     std::vector<uint32_t> is_new;
     uint32_t generation = 0; // the generation of mem->kpool_marks() this state's is_new entries carry (0171)
+    std::vector<uint32_t> rep_gen_ctx; // 0171b: LLAMA_LP171=0 keeps the old per-context marks (diagnostic A/B)
+    uint32_t gen_ctx = 0;
 
     uint32_t n_pool_real = 0;
     uint32_t n_pool_ub   = 0; // pools of the ubatch's sequences, the only ones the indexer scores
@@ -648,16 +651,30 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
     st.n_new       = 0;
     // 0171: the per-cell marks live in mem and are shared by every context, a fresh generation per build
     // (a context builds once per ubatch; its is_new entries of earlier builds carry older generations, so stay unmarked)
-    auto & mk = mem->kpool_marks();
-    if (++mk.generation == 0) {
-        std::fill(mk.rep_gen.begin(), mk.rep_gen.end(), 0);
-        std::fill(st.is_new.begin(),  st.is_new.end(),  0);
-        mk.generation = 1;
+    static const bool lp171 = [] { const char * e = getenv("LLAMA_LP171"); return e == nullptr || atoi(e) != 0; }();
+    std::vector<uint32_t> * rgp = nullptr;
+    if (lp171) {
+        auto & mk = mem->kpool_marks();
+        if (++mk.generation == 0) {
+            std::fill(mk.rep_gen.begin(), mk.rep_gen.end(), 0);
+            std::fill(st.is_new.begin(),  st.is_new.end(),  0);
+            mk.generation = 1;
+        }
+        mk.rep_gen.resize((size_t) kv_size*idx->get_n_stream(), 0);
+        st.generation = mk.generation;
+        rgp = &mk.rep_gen;
+    } else {
+        if (++st.gen_ctx == 0) {
+            std::fill(st.is_new.begin(),      st.is_new.end(),      0);
+            std::fill(st.rep_gen_ctx.begin(), st.rep_gen_ctx.end(), 0);
+            st.gen_ctx = 1;
+        }
+        st.rep_gen_ctx.resize((size_t) kv_size*idx->get_n_stream(), 0);
+        st.generation = st.gen_ctx;
+        rgp = &st.rep_gen_ctx;
     }
-    mk.rep_gen.resize((size_t) kv_size*idx->get_n_stream(), 0);
-    st.generation = mk.generation;
     st.is_new.resize(lay.n_pool_real, 0);
-    auto & rep_gen = mk.rep_gen;
+    auto & rep_gen = *rgp;
 
     std::array<uint32_t, LLAMA_MAX_SEQ> pool_start;
 
