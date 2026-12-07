@@ -2668,6 +2668,14 @@ static int mode() {
     static const int m = [] { const char * v = getenv("GGML_META_LP170"); return v == nullptr ? 2 : atoi(v); }();
     return m;
 }
+// 0170e: only decode-sized graphs (launch-bound) use the launch threads: the first AllReduce tensor of the graph must
+// have <= GGML_META_LP170_MAX_NE elements (default 65536: decode and draft verification of two slots). Prefill graphs
+// are GPU-bound; there the spinning worker only took a CPU from the batch threads (TBS production pinning, Qwen3.6
+// prefill -1.2 / -2.2 % at 4k / 16k).
+static int64_t max_ne() {
+    static const int64_t ne = [] { const char * v = getenv("GGML_META_LP170_MAX_NE"); return v == nullptr ? (int64_t) 65536 : (int64_t) atoll(v); }();
+    return ne;
+}
 static int64_t spin_us() {
     static const int64_t us = [] { const char * v = getenv("GGML_META_LP170_SPIN_US"); return v == nullptr ? (int64_t) 20000 : (int64_t) atoll(v); }();
     return us;
@@ -3697,7 +3705,13 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
 
 
     // local patch 0170b: mode 3, one launch thread per device for the whole graph when every AllReduce is lp0029
-    if (lp170::mode() == 3 && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
+    // 0170e: graph size class (the first AllReduce tensor; a graph without one is a single subgraph: no launch threads)
+    bool lp170_small = false;
+    if (n_backends > 1 && n_subgraphs_exec > 1) {
+        ggml_cgraph * cg0 = backend_ctx->backend_configs[0].cgraphs[0].cgraph_main;
+        lp170_small = ggml_nelements(cg0->nodes[cg0->n_nodes - 1]) <= lp170::max_ne();
+    }
+    if (lp170_small && lp170::mode() == 3 && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
         typedef bool (*rank_fn_t)(void *, ggml_tensor **, int, bool);
         static rank_fn_t rank_fn = (rank_fn_t) ggml_backend_reg_get_proc_address(
             ggml_backend_dev_backend_reg(ggml_backend_get_device(backend_ctx->backend_configs[0].backend)), "ggml_backend_comm_lp170_rank");
@@ -3786,7 +3800,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
             lane_waits.erase(std::unique(lane_waits.begin(), lane_waits.end()), lane_waits.end());
         }
         // local patch 0170: devices 1.. are launched by the pool's threads while this thread launches device 0
-        const bool lp170_par = n_backends > 1 && (lp170::mode() >= 2 || (lp170::mode() == 1 && i == 0));
+        const bool lp170_par = lp170_small && (lp170::mode() >= 2 || (lp170::mode() == 1 && i == 0));
         if (lp170_par) {
             if (!backend_ctx->lp170) {
                 backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
