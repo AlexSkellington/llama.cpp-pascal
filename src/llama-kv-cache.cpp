@@ -3131,7 +3131,9 @@ llama_kv_cache_context::llama_kv_cache_context(
     // worst case for graph reservation, only a unified cache splits into per-sequence lists
     n_kv_rows = kv->get_n_stream() == 1 ? n_kv : 0;
 
-    const uint32_t n_stream = kv->get_n_stream();
+    // local patch 0175c: the streams of a ubatch with fewer sequences (measurement only)
+    const uint32_t n_stream_cap = llama_memory_reserve_streams_get();
+    const uint32_t n_stream = n_stream_cap ? std::min(kv->get_n_stream(), n_stream_cap) : kv->get_n_stream();
 
     // create a dummy slot info - the actual data is irrelevant. we just need to build the graph
     sinfos.resize(1);
@@ -3212,6 +3214,15 @@ uint32_t llama_kv_cache_context::get_n_kv_bound() const {
 }
 
 static thread_local uint32_t llama_memory_reserve_cap = 0;
+static thread_local uint32_t llama_memory_reserve_streams = 0;
+
+void llama_memory_reserve_streams_set(uint32_t n_stream_cap) {
+    llama_memory_reserve_streams = n_stream_cap;
+}
+
+uint32_t llama_memory_reserve_streams_get() {
+    return llama_memory_reserve_streams;
+}
 
 void llama_memory_reserve_cap_set(uint32_t n_kv_cap) {
     llama_memory_reserve_cap = n_kv_cap;

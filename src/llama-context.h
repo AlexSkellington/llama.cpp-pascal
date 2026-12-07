@@ -573,6 +573,7 @@ private:
 
     // local patch 0175: (ubatch, largest n_kv bound it fits at; UINT32_MAX = any), ascending; empty = adaptive ubatch off
     std::vector<std::pair<uint32_t, uint32_t>> ub_table;
+    std::vector<std::pair<uint32_t, uint32_t>> ub_table1;    // 0175c: batches of one sequence in a non-unified cache
     std::vector<size_t>                        ub_ref_size;  // the reserved compute buffer of each backend
     uint32_t                                   ub_n_outputs = 0; // outputs per batch the table was measured with
 

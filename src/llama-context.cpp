@@ -1126,6 +1126,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 // decode() asks the memory context for an upper bound of n_kv over the batch's ubatches before using a larger ubatch.
 void llama_context::ub_table_build() {
     ub_table.clear();
+    ub_table1.clear();
     ub_ref_size.clear();
     ub_n_outputs = 0;
 
@@ -1153,16 +1154,19 @@ void llama_context::ub_table_build() {
 
     std::vector<size_t> sz(nb);
     int n_meas = 0;
-    auto fits = [&](uint32_t ub, uint32_t cap) -> bool {
+    // n_seq_meas sequences in the measured ubatch; stream_cap > 0: the full-cache contexts present that many streams
+    auto fits = [&](uint32_t ub, uint32_t cap, uint32_t n_seq_meas, uint32_t stream_cap) -> bool {
         llama_memory_reserve_cap_set(cap);
+        llama_memory_reserve_streams_set(stream_cap);
         llama_memory_context_ptr mctx = memory->init_full();
         llama_memory_reserve_cap_set(0);
+        llama_memory_reserve_streams_set(0);
         if (!mctx) {
             return false;
         }
         std::fill(sz.begin(), sz.end(), 0);
         ++n_meas;
-        if (!graph_reserve(ub, n_seqs, std::max(1u, std::min(ub, ub_n_outputs)), mctx.get(), true, sz.data())) {
+        if (!graph_reserve(ub, n_seq_meas, std::max(1u, std::min(ub, std::min(n_seq_meas, ub_n_outputs))), mctx.get(), true, sz.data())) {
             return false;
         }
         for (size_t i = 0; i < nb; ++i) {
@@ -1187,34 +1191,46 @@ void llama_context::ub_table_build() {
     }
     cands.push_back(cparams.n_ubatch);
 
-    std::string desc;
-    uint32_t hi_known = UINT32_MAX; // smallest KV length a smaller candidate did not fit
-    for (const uint32_t ub : cands) {
-        uint32_t lim;
-        const uint32_t lo0 = std::max(n_pad, GGML_PAD(ub, n_pad));
-        if (hi_known == UINT32_MAX && fits(ub, kv_max)) {
-            lim = UINT32_MAX;
-        } else if (hi_known <= lo0 || !fits(ub, lo0)) {
-            break;   // not even its own tokens fit, larger ubatches fit less
-        } else {
-            uint32_t lo = lo0;                                // fits
-            uint32_t hi = std::min(kv_max, hi_known);         // does not fit
-            while (hi - lo > step) {
-                const uint32_t mid = GGML_PAD((lo + hi)/2, n_pad);
-                if (mid >= hi) {
-                    break;
+    auto build = [&](std::vector<std::pair<uint32_t, uint32_t>> & table, uint32_t n_seq_meas, uint32_t stream_cap) {
+        std::string desc;
+        uint32_t hi_known = UINT32_MAX; // smallest KV length a smaller candidate did not fit
+        for (const uint32_t ub : cands) {
+            uint32_t lim;
+            const uint32_t lo0 = std::max(n_pad, GGML_PAD(ub, n_pad));
+            if (hi_known == UINT32_MAX && fits(ub, kv_max, n_seq_meas, stream_cap)) {
+                lim = UINT32_MAX;
+            } else if (hi_known <= lo0 || !fits(ub, lo0, n_seq_meas, stream_cap)) {
+                break;   // not even its own tokens fit, larger ubatches fit less
+            } else {
+                uint32_t lo = lo0;                                // fits
+                uint32_t hi = std::min(kv_max, hi_known);         // does not fit
+                while (hi - lo > step) {
+                    const uint32_t mid = GGML_PAD((lo + hi)/2, n_pad);
+                    if (mid >= hi) {
+                        break;
+                    }
+                    if (fits(ub, mid, n_seq_meas, stream_cap)) {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
                 }
-                if (fits(ub, mid)) {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
+                lim = lo;
+                hi_known = hi;
             }
-            lim = lo;
-            hi_known = hi;
+            table.emplace_back(ub, lim);
+            desc += format(" %u@%s", ub, lim == UINT32_MAX ? "any" : format("%u", lim).c_str());
         }
-        ub_table.emplace_back(ub, lim);
-        desc += format(" %u@%s", ub, lim == UINT32_MAX ? "any" : format("%u", lim).c_str());
+        return desc;
+    };
+
+    std::string desc = build(ub_table, n_seqs, 0);
+    // 0175c: in a non-unified cache a batch of one sequence touches one stream (half the pools, masks of one stream):
+    // its own table, usually far deeper
+    std::string desc1;
+    const uint32_t n_stream_kv = cparams.kv_unified ? 1 : n_seqs;
+    if (n_stream_kv > 1) {
+        desc1 = build(ub_table1, 1, 1);
     }
 
     // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers
@@ -1223,17 +1239,20 @@ void llama_context::ub_table_build() {
         if (!mctx || !graph_reserve(std::min(cparams.n_ctx, res), n_seqs, std::min(std::min(cparams.n_ctx, res), cparams.n_outputs_max), mctx.get())) {
             LLAMA_LOG_WARN("%s: could not restore the reserved graph, adaptive ubatch off\n", __func__);
             ub_table.clear();
+            ub_table1.clear();
         }
     }
     for (size_t i = 0; i < nb && !ub_table.empty(); ++i) {
         if (ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]) != ub_ref_size[i]) {
             LLAMA_LOG_WARN("%s: the compute buffer changed while measuring, adaptive ubatch off\n", __func__);
             ub_table.clear();
+            ub_table1.clear();
         }
     }
 
-    LLAMA_LOG_WARN("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s (%d graphs, %.1f ms)\n",
-            __func__, res, cparams.n_ctx, ub_table.empty() ? " none" : desc.c_str(), n_meas, (ggml_time_us() - t0)/1000.0);
+    LLAMA_LOG_WARN("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s%s%s (%d graphs, %.1f ms)\n",
+            __func__, res, cparams.n_ctx, ub_table.empty() ? " none" : desc.c_str(),
+            ub_table1.empty() ? "" : "; one sequence:", ub_table1.empty() ? "" : desc1.c_str(), n_meas, (ggml_time_us() - t0)/1000.0);
 }
 
 void llama_context::synchronize() {
@@ -3269,13 +3288,14 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         // local patch 0175: an adaptive ubatch must stay inside the reserved buffers; if a graph ever grew them, the
         // bound was wrong for this memory type: report it and go back to n_ubatch_res for good
-        if (!ub_table.empty() && ubatch.n_tokens > cparams.n_ubatch_res && !slot && ub_ref_size.size() == backend_ptrs.size()) {
+        if ((!ub_table.empty() || !ub_table1.empty()) && ubatch.n_tokens > cparams.n_ubatch_res && !slot && ub_ref_size.size() == backend_ptrs.size()) {
             for (size_t i = 0; i < backend_ptrs.size(); ++i) {
                 const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
                 if (cur > ub_ref_size[i]) {
                     LLAMA_LOG_WARN("%s: 0175: ubatch %u grew the %s compute buffer %.2f -> %.2f MiB, adaptive ubatch off\n", __func__,
                             ubatch.n_tokens, ggml_backend_name(backend_ptrs[i]), ub_ref_size[i]/1048576.0, cur/1048576.0);
                     ub_table.clear();
+                    ub_table1.clear();
                     break;
                 }
             }
@@ -3695,13 +3715,20 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
     // local patch 0175: the largest measured ubatch whose KV length bound fits its table entry, else n_ubatch_res
     uint32_t n_ubatch_use = cparams.n_ubatch_res < cparams.n_ubatch ? cparams.n_ubatch_res : n_ubatch_kv;
-    if (!ub_table.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
+    // 0175c: a batch of one sequence uses the single-stream table (non-unified caches)
+    int n_seq_batch = 0;
+    for (llama_seq_id s = 0; s < (llama_seq_id) cparams.n_seq_max; ++s) {
+        n_seq_batch += balloc->seq_pos_max(s) >= 0 ? 1 : 0;
+    }
+    const bool one_seq = n_seq_batch == 1 && !ub_table1.empty() && n_outputs_all <= 1;   // measured with one output
+    const auto & ub_tab = one_seq ? ub_table1 : ub_table;
+    if (!ub_tab.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
         // the KV length bound of the batch hardly depends on the split: take it from the n_ubatch_res split (kept as the
         // fallback), use the largest ubatch whose limit covers it, and check that split's own bound again (0175b)
         mctx = memory->init_batch(*balloc, cparams.n_ubatch_res, embd_all);
         if (mctx && mctx->get_status() == LLAMA_MEMORY_STATUS_SUCCESS) {
             const uint32_t b = mctx->get_n_kv_bound();
-            for (auto it = ub_table.rbegin(); it != ub_table.rend(); ++it) {
+            for (auto it = ub_tab.rbegin(); it != ub_tab.rend(); ++it) {
                 if (it->second != UINT32_MAX && (b == UINT32_MAX || b > it->second)) {
                     continue;
                 }
