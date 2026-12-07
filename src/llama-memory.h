@@ -107,6 +107,11 @@ struct llama_memory_context_i {
 void     llama_memory_reserve_cap_set(uint32_t n_kv_cap);
 uint32_t llama_memory_reserve_cap_get();
 
+// local patch 0175c: while set (non-zero), full-cache contexts also present at most this many streams (the KV streams a
+// ubatch of that many sequences touches in a non-unified cache), for the single-sequence table; graph reserve only
+void     llama_memory_reserve_streams_set(uint32_t n_stream_cap);
+uint32_t llama_memory_reserve_streams_get();
+
 using llama_memory_context_ptr = std::unique_ptr<llama_memory_context_i>;
 
 // general concept of LLM memory

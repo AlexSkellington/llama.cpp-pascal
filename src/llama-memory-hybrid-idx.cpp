@@ -490,7 +490,8 @@ llama_memory_hybrid_idx_context::llama_memory_hybrid_idx_context(llama_memory_hy
     // graph reservation walks a full context, and qwen4exp builds the sparse attention only when this is set
     // without it the reserved worst case is the dense graph, so ggml-alloc must grow the buffer on the first decode
     ns_ubatch(mem->get_mem_idx() == nullptr ?
-        std::vector<uint32_t>() : std::vector<uint32_t>{ mem->get_mem_idx()->get_n_stream() }),
+        std::vector<uint32_t>() : std::vector<uint32_t>{ llama_memory_reserve_streams_get() ?   // 0175c
+            std::min(mem->get_mem_idx()->get_n_stream(), llama_memory_reserve_streams_get()) : mem->get_mem_idx()->get_n_stream() }),
     ctx_idx(mem->get_mem_idx() == nullptr ? nullptr :
         new llama_kv_cache_context(mem->get_mem_idx())) {
     if (kpool_track()) {
@@ -501,7 +502,12 @@ llama_memory_hybrid_idx_context::llama_memory_hybrid_idx_context(llama_memory_hy
         if (const uint32_t cap = llama_memory_reserve_cap_get()) {   // local patch 0175: measure at a KV length
             n_cells = std::min(n_cells, cap);
         }
-        const uint64_t n_pool_max = uint64_t(n_cells / mem->get_kpool()) * idx->get_n_seq_max();
+        // 0175c: a non-unified cache holds one sequence per stream, so fewer streams hold fewer sequences' pools
+        uint32_t n_seq = idx->get_n_seq_max();
+        if (llama_memory_reserve_streams_get() && idx->get_n_stream() > 1) {
+            n_seq = std::min(n_seq, llama_memory_reserve_streams_get());
+        }
+        const uint64_t n_pool_max = uint64_t(n_cells / mem->get_kpool()) * n_seq;
         GGML_ASSERT(n_pool_max <= UINT32_MAX - 64);
         st.n_pool_real = std::max(st.n_pool_real, uint32_t(n_pool_max));
         st.n_pool_ub   = st.n_pool_real;
