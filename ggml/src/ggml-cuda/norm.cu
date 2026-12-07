@@ -987,7 +987,8 @@ bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add,
 }
 
 // local patch 0023 v3: preserve the original RMS block/reduction/multiply order.
-template<int ncols, int block_size>
+// 0023b: sig = true gates with the sigmoid (Qwen4 GDN output norm) exactly as unary.cu op_sigmoid computes it
+template<int ncols, int block_size, bool sig>
 static __global__ void lp0023_rms_norm_silu_mul_f32(
         const float * x, const float * weight, const float * gate, float * dst, const float eps) {
     ggml_cuda_pdl_lc();
@@ -1009,17 +1010,27 @@ static __global__ void lp0023_rms_norm_silu_mul_f32(
         const float4 m=((const float4 *)weight)[tid];
         r.x*=m.x; r.y*=m.y; r.z*=m.z; r.w*=m.w;
         const float4 g=((const float4 *)gate)[row*n4+tid];
-        r.x=ggml_cuda_op_silu_single(g.x)*r.x;
-        r.y=ggml_cuda_op_silu_single(g.y)*r.y;
-        r.z=ggml_cuda_op_silu_single(g.z)*r.z;
-        r.w=ggml_cuda_op_silu_single(g.w)*r.w;
+        if constexpr (sig) {
+            r.x=(1.0f/(1.0f+expf(-g.x)))*r.x;
+            r.y=(1.0f/(1.0f+expf(-g.y)))*r.y;
+            r.z=(1.0f/(1.0f+expf(-g.z)))*r.z;
+            r.w=(1.0f/(1.0f+expf(-g.w)))*r.w;
+        } else {
+            r.x=ggml_cuda_op_silu_single(g.x)*r.x;
+            r.y=ggml_cuda_op_silu_single(g.y)*r.y;
+            r.z=ggml_cuda_op_silu_single(g.z)*r.z;
+            r.w=ggml_cuda_op_silu_single(g.w)*r.w;
+        }
         ((float4 *)dst)[row*n4+tid]=r;
     }
 }
 
 bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         ggml_tensor * rms, ggml_tensor * weighted, ggml_tensor * silu, ggml_tensor * out) {
-    if (ggml_get_unary_op(silu)!=GGML_UNARY_OP_SILU) return false;
+    // 0023b: the sigmoid-gated norm too (Qwen4); GGML_CUDA_LP0023_SIG=0 keeps it on the unfused path
+    static const bool lp0023_sig=[] {const char *e=getenv("GGML_CUDA_LP0023_SIG");return !e || atoi(e)!=0;}();
+    const bool sig=ggml_get_unary_op(silu)==GGML_UNARY_OP_SIGMOID;
+    if (ggml_get_unary_op(silu)!=GGML_UNARY_OP_SILU && !(sig && lp0023_sig)) return false;
     const ggml_tensor *x=rms->src[0], *gate=silu->src[0];
     const ggml_tensor *weight=weighted->src[0]==rms ? weighted->src[1] :
         (weighted->src[1]==rms ? weighted->src[0] : nullptr);
@@ -1055,7 +1066,7 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         ctx.device,(long long)cols,(long long)x->ne[1],(long long)x->ne[2],(long long)x->ne[3],(long long)rows);
 #define LP0023_LAUNCH(C,B) do { \
     const ggml_cuda_kernel_launch_params p{dim3((unsigned)rows),dim3(B),B>32?32*sizeof(float):0,ctx.stream()}; \
-    ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B>,p,(const float *)x->data, \
+    if (sig) ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,true>,p,(const float *)x->data,(const float *)weight->data,(const float *)gate->data,(float *)out->data,eps); else ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,false>,p,(const float *)x->data, \
         (const float *)weight->data,(const float *)gate->data,(float *)out->data,eps); \
 } while (0)
     switch(cols) {
