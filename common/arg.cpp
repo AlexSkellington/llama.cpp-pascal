@@ -1662,6 +1662,15 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             params.n_ubatch = value;
         }
     ).set_env("LLAMA_ARG_UBATCH"));
+    add_opt(common_arg(   // local patch 0175
+        {"-ubr", "--ubatch-reserve"}, "N",
+        "adaptive ubatch: size the compute buffer for ubatches of N tokens at the full context, and run larger ones "
+        "(up to --ubatch-size) while the KV length leaves room in that buffer, measured at load for any model "
+        "(default: 0 = off)",
+        [](common_params & params, int value) {
+            params.n_ubatch_reserve = value;
+        }
+    ).set_env("LLAMA_ARG_UBATCH_RESERVE"));
     add_opt(common_arg(
         {"--keep"}, "N",
         string_format("number of tokens to keep from the initial prompt (default: %d, -1 = all)", params.n_keep),

@@ -194,6 +194,9 @@ public:
 
     uint32_t get_n_kv(const slot_info & sinfo) const;
 
+    // local patch 0175: an upper bound of get_n_kv() over the ubatches of these slot infos, before any of them is applied
+    uint32_t get_n_kv_bound(const slot_info_vec_t & sinfos) const;
+
     // attention over the cells of each sequence of the ubatch instead of the whole cache (see ggml_flash_attn_ext_rows)
     // the ubatch splits into n_slices groups of tokens with one sequence each
     // if it cannot (f.ex. interleaved or coupled sequences), it is a single slice over the cells of all its sequences
@@ -421,6 +424,8 @@ public:
 
     llama_memory_status  get_status() const override;
     const llama_ubatch & get_ubatch() const override;
+
+    uint32_t get_n_kv_bound() const override; // local patch 0175
 
     //
     // llama_kv_cache_context specific API

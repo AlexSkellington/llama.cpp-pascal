@@ -386,6 +386,17 @@ llama_context::llama_context(
 
     cparams.n_ubatch = std::min(cparams.n_batch, params.n_ubatch == 0 ? params.n_batch : params.n_ubatch);
 
+    // local patch 0175: adaptive ubatch, LLAMA_UB_RESERVE overrides an unset n_ubatch_reserve (A/B tests)
+    {
+        uint32_t res = params.n_ubatch_reserve;
+        if (res == 0) {
+            if (const char * e = getenv("LLAMA_UB_RESERVE")) {
+                res = (uint32_t) strtoul(e, nullptr, 10);
+            }
+        }
+        cparams.n_ubatch_res = res == 0 || !cparams.causal_attn ? cparams.n_ubatch : std::min(res, cparams.n_ubatch);
+    }
+
     cparams.n_outputs_max = params.n_outputs_max == 0 || llama_model_has_encoder(&model) ? cparams.n_batch : params.n_outputs_max;
     cparams.n_outputs_max_per_seq = params.n_outputs_max_per_seq == 0 ?
             cparams.n_outputs_max : std::min(params.n_outputs_max_per_seq, cparams.n_outputs_max);
@@ -480,6 +491,9 @@ llama_context::llama_context(
     LLAMA_LOG_INFO("%s: n_ctx_seq             = %u\n",   __func__, cparams.n_ctx_seq);
     LLAMA_LOG_INFO("%s: n_batch               = %u\n",   __func__, cparams.n_batch);
     LLAMA_LOG_INFO("%s: n_ubatch              = %u\n",   __func__, cparams.n_ubatch);
+    if (cparams.n_ubatch_res < cparams.n_ubatch) {
+        LLAMA_LOG_INFO("%s: n_ubatch_reserve      = %u (adaptive ubatch, 0175)\n", __func__, cparams.n_ubatch_res);
+    }
     LLAMA_LOG_INFO("%s: causal_attn           = %d\n",   __func__, cparams.causal_attn);
     LLAMA_LOG_INFO("%s: flash_attn            = %s\n",   __func__, llama_flash_attn_type_name(params.flash_attn_type));
     LLAMA_LOG_INFO("%s: kv_unified            = %s\n",   __func__, cparams.kv_unified ? "true" : "false");
@@ -945,7 +959,9 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
     const int64_t t_start_us = ggml_time_us();
 
     const uint32_t n_seqs = cparams.n_seq_max;
-    const uint32_t n_tokens = std::min(cparams.n_ctx, llama_ub_for_kv(cparams.n_ubatch, cparams.n_ctx, llama_ub_kv_budget(model, cparams)));
+    // local patch 0175: an adaptive ubatch reserves n_ubatch_res, the larger ubatches must fit in the same buffers
+    const uint32_t n_tokens = cparams.n_ubatch_res < cparams.n_ubatch ? std::min(cparams.n_ctx, cparams.n_ubatch_res) :
+        std::min(cparams.n_ctx, llama_ub_for_kv(cparams.n_ubatch, cparams.n_ctx, llama_ub_kv_budget(model, cparams)));
 
     const size_t max_nodes = this->graph_max_nodes();
 
@@ -1092,10 +1108,124 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
                 val(n_input_tensors_pp, n_input_tensors_tg).c_str());
     }
 
+    if (lane_active == 0) {
+        ub_table_build();   // local patch 0175
+    }
+
     const int64_t t_end_us = ggml_time_us();
 
     LLAMA_LOG_INFO("%s: reserve took %.2f ms, sched copies = %d\n",
             __func__, (t_end_us - t_start_us)/1000.0, ggml_backend_sched_get_n_copies(sched.get()));
+}
+
+// local patch 0175 (adaptive ubatch). The compute buffers are reserved for n_ubatch_res tokens at the full context. A
+// larger ubatch can run in the same buffers as long as the KV length (n_kv) its graph sees is short enough; this measures
+// that length for each candidate ubatch on the real graph (graph_reserve into sizes only, nothing is allocated), with
+// the full-cache memory context capped at a KV length (llama_memory_reserve_cap_set). Any model and memory type works:
+// a memory type that ignores the cap measures its full size, so it only gets ubatches that fit at the full context.
+// decode() asks the memory context for an upper bound of n_kv over the batch's ubatches before using a larger ubatch.
+void llama_context::ub_table_build() {
+    ub_table.clear();
+    ub_ref_size.clear();
+    ub_n_outputs = 0;
+
+    const uint32_t res = cparams.n_ubatch_res;
+    if (res >= cparams.n_ubatch || !memory || model.no_alloc() || cparams.n_ctx <= res || cparams.training) {
+        return;
+    }
+    static const bool off = [] { const char * e = getenv("LLAMA_UB_ADAPT"); return e != nullptr && atoi(e) == 0; }();
+    if (off) {
+        LLAMA_LOG_INFO("%s: adaptive ubatch disabled (LLAMA_UB_ADAPT=0), ubatch %u\n", __func__, res);
+        return;
+    }
+
+    const int64_t t0 = ggml_time_us();
+
+    const size_t nb = backend_ptrs.size();
+    ub_ref_size.resize(nb);
+    for (size_t i = 0; i < nb; ++i) {
+        ub_ref_size[i] = ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]);
+    }
+
+    const uint32_t n_seqs = cparams.n_seq_max;
+    // prompt batches output a token per sequence; batches with more outputs keep n_ubatch_res
+    ub_n_outputs = std::min(n_seqs, cparams.n_outputs_max);
+
+    std::vector<size_t> sz(nb);
+    int n_meas = 0;
+    auto fits = [&](uint32_t ub, uint32_t cap) -> bool {
+        llama_memory_reserve_cap_set(cap);
+        llama_memory_context_ptr mctx = memory->init_full();
+        llama_memory_reserve_cap_set(0);
+        if (!mctx) {
+            return false;
+        }
+        std::fill(sz.begin(), sz.end(), 0);
+        ++n_meas;
+        if (!graph_reserve(ub, n_seqs, std::max(1u, std::min(ub, ub_n_outputs)), mctx.get(), true, sz.data())) {
+            return false;
+        }
+        for (size_t i = 0; i < nb; ++i) {
+            if (sz[i] > ub_ref_size[i]) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    // KV lengths are searched in steps of 256 cells (the n_kv padding), at most ~8 steps per ubatch
+    const uint32_t n_pad = 256;
+    const uint32_t kv_max = GGML_PAD(cparams.n_ctx, n_pad);
+    const uint32_t step = std::max(n_pad, GGML_PAD(kv_max/64, n_pad));
+
+    std::string desc;
+    for (uint32_t ub = 2*res; ; ub = std::min(2*ub, cparams.n_ubatch)) {
+        ub = std::min(ub, cparams.n_ubatch);
+        uint32_t lim;
+        if (fits(ub, kv_max)) {
+            lim = UINT32_MAX;
+        } else if (!fits(ub, std::max(n_pad, GGML_PAD(ub, n_pad)))) {
+            break;   // not even its own tokens fit, larger ubatches fit less
+        } else {
+            uint32_t lo = std::max(n_pad, GGML_PAD(ub, n_pad)); // fits
+            uint32_t hi = kv_max;                                // does not fit
+            while (hi - lo > step) {
+                const uint32_t mid = GGML_PAD((lo + hi)/2, n_pad);
+                if (mid >= hi) {
+                    break;
+                }
+                if (fits(ub, mid)) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            lim = lo;
+        }
+        ub_table.emplace_back(ub, lim);
+        desc += format(" %u@%s", ub, lim == UINT32_MAX ? "any" : format("%u", lim).c_str());
+        if (ub >= cparams.n_ubatch) {
+            break;
+        }
+    }
+
+    // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers
+    {
+        llama_memory_context_ptr mctx = memory->init_full();
+        if (!mctx || !graph_reserve(std::min(cparams.n_ctx, res), n_seqs, std::min(std::min(cparams.n_ctx, res), cparams.n_outputs_max), mctx.get())) {
+            LLAMA_LOG_WARN("%s: could not restore the reserved graph, adaptive ubatch off\n", __func__);
+            ub_table.clear();
+        }
+    }
+    for (size_t i = 0; i < nb && !ub_table.empty(); ++i) {
+        if (ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]) != ub_ref_size[i]) {
+            LLAMA_LOG_WARN("%s: the compute buffer changed while measuring, adaptive ubatch off\n", __func__);
+            ub_table.clear();
+        }
+    }
+
+    LLAMA_LOG_INFO("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s (%d graphs, %.1f ms)\n",
+            __func__, res, cparams.n_ctx, ub_table.empty() ? " none" : desc.c_str(), n_meas, (ggml_time_us() - t0)/1000.0);
 }
 
 void llama_context::synchronize() {
@@ -1228,7 +1358,8 @@ bool llama_context::memory_update(bool optimize) {
         }
 
         const uint32_t n_seqs = cparams.n_seq_max;
-        const uint32_t n_tokens = std::min(cparams.n_ctx, llama_ub_for_kv(cparams.n_ubatch, cparams.n_ctx, llama_ub_kv_budget(model, cparams)));
+        const uint32_t n_tokens = cparams.n_ubatch_res < cparams.n_ubatch ? std::min(cparams.n_ctx, cparams.n_ubatch_res) :   // 0175
+            std::min(cparams.n_ctx, llama_ub_for_kv(cparams.n_ubatch, cparams.n_ctx, llama_ub_kv_budget(model, cparams)));
 
         const uint32_t n_outputs_max = std::min(n_tokens, cparams.n_outputs_max);
 
@@ -3128,6 +3259,20 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             return nullptr;
         }
 
+        // local patch 0175: an adaptive ubatch must stay inside the reserved buffers; if a graph ever grew them, the
+        // bound was wrong for this memory type: report it and go back to n_ubatch_res for good
+        if (!ub_table.empty() && ubatch.n_tokens > cparams.n_ubatch_res && !slot && ub_ref_size.size() == backend_ptrs.size()) {
+            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+                const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
+                if (cur > ub_ref_size[i]) {
+                    LLAMA_LOG_WARN("%s: 0175: ubatch %u grew the %s compute buffer %.2f -> %.2f MiB, adaptive ubatch off\n", __func__,
+                            ubatch.n_tokens, ggml_backend_name(backend_ptrs[i]), ub_ref_size[i]/1048576.0, cur/1048576.0);
+                    ub_table.clear();
+                    break;
+                }
+            }
+        }
+
         if (slot) {   // local patch 0085
             slot->alloced = res;
         } else {
@@ -3540,8 +3685,27 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         }
     }
 
+    // local patch 0175: the largest measured ubatch whose KV length bound fits its table entry, else n_ubatch_res
+    uint32_t n_ubatch_use = cparams.n_ubatch_res < cparams.n_ubatch ? cparams.n_ubatch_res : n_ubatch_kv;
+    if (!ub_table.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
+        for (auto it = ub_table.rbegin(); it != ub_table.rend(); ++it) {
+            llama_memory_context_ptr m = memory->init_batch(*balloc, it->first, embd_all);
+            if (m && m->get_status() == LLAMA_MEMORY_STATUS_SUCCESS && (it->second == UINT32_MAX || m->get_n_kv_bound() <= it->second)) {
+                mctx = std::move(m);
+                n_ubatch_use = it->first;
+                break;
+            }
+        }
+        static const bool ub_log = getenv("LLAMA_UB_KV_LOG") != nullptr;
+        if (ub_log) {
+            LLAMA_LOG_WARN("%s: 0175 ubatch %u for %u tokens, kv end %d\n", __func__, n_ubatch_use, n_tokens_all, (int) p_end);
+        }
+    }
+
     while (true) {
-        mctx = memory->init_batch(*balloc, n_ubatch_kv, embd_all);
+        if (!mctx) {
+            mctx = memory->init_batch(*balloc, n_ubatch_use, embd_all);
+        }
         if (!mctx) {
             return -2;
         }
@@ -3562,6 +3726,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
                         did_optimize = true;
 
                         if (memory_update(true)) {
+                            mctx.reset();   // 0175: re-split after the optimization
                             LLAMA_LOG_DEBUG("%s: retrying batch size %d after cache optimization\n", __func__, balloc->get_n_tokens());
 
                             continue;
@@ -5910,6 +6075,7 @@ llama_context_params llama_context_default_params() {
         /*.n_ctx                       =*/ 512,
         /*.n_batch                     =*/ 2048,
         /*.n_ubatch                    =*/ 512,
+        /*.n_ubatch_reserve            =*/ 0,
         /*.n_seq_max                   =*/ 1,
         /*.n_rs_seq                    =*/ 0,
         /*.n_outputs_max               =*/ 0,

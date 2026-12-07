@@ -318,6 +318,10 @@ private:
     // local patch 0090: reserve the compute buffers of the active scheduler lane
     void sched_reserve_lane();
 
+    // local patch 0175 (adaptive ubatch): measure, for each ubatch above n_ubatch_res, the largest KV length whose graph
+    // fits in the compute buffers reserved for n_ubatch_res at the full context
+    void ub_table_build();
+
     // local patch 0090: make a scheduler lane the active one (sched, sched_params_cur, gf_res_prev, backend_ptrs)
     void lane_switch(int lane);
 
@@ -566,6 +570,11 @@ private:
     std::vector<ggml_backend_t>             backend_ptrs;
     std::vector<ggml_backend_buffer_type_t> backend_buft;
     std::vector<size_t>                     backend_buf_exp_size; // expected buffer sizes
+
+    // local patch 0175: (ubatch, largest n_kv bound it fits at; UINT32_MAX = any), ascending; empty = adaptive ubatch off
+    std::vector<std::pair<uint32_t, uint32_t>> ub_table;
+    std::vector<size_t>                        ub_ref_size;  // the reserved compute buffer of each backend
+    uint32_t                                   ub_n_outputs = 0; // outputs per batch the table was measured with
 
     // Separate arenas give batches with and without outputs distinct CUDA graph cache keys.
     std::array<llm_graph_result_ptr, 2> gf_res_prev;

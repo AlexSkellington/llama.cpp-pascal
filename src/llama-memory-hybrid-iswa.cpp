@@ -278,6 +278,10 @@ const llama_ubatch & llama_memory_hybrid_iswa_context::get_ubatch() const {
     return ubatches[i_next];
 }
 
+uint32_t llama_memory_hybrid_iswa_context::get_n_kv_bound() const {   // local patch 0175
+    return ctx_attn ? ctx_attn->get_n_kv_bound() : UINT32_MAX;
+}
+
 const llama_kv_cache_iswa_context * llama_memory_hybrid_iswa_context::get_attn() const {
     return static_cast<const llama_kv_cache_iswa_context *>(ctx_attn.get());
 }

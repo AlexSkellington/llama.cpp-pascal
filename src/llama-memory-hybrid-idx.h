@@ -193,6 +193,8 @@ public:
     bool next()  override;
     bool apply() override;
 
+    uint32_t get_n_kv_bound() const override; // local patch 0175
+
     //
     // llama_memory_hybrid_idx_context specific API
     //

@@ -95,7 +95,17 @@ struct llama_memory_context_i {
 
     // get the status of the memory context - used for error handling and checking if any updates would be applied
     virtual llama_memory_status get_status() const = 0;
+
+    // local patch 0175 (adaptive ubatch): an upper bound of the KV length (n_kv) any graph of this context's ubatches can
+    // see, for every cache inside it, known before apply(); 0 = no KV length (recurrent state only);
+    // UINT32_MAX = unknown, the caller must then assume the full cache
+    virtual uint32_t get_n_kv_bound() const { return UINT32_MAX; }
 };
+
+// local patch 0175: while set (non-zero), full-cache contexts (init_full) present at most this many KV cells per stream,
+// so llama_context can measure the compute buffer a graph needs at a given KV length; graph reserve only
+void     llama_memory_reserve_cap_set(uint32_t n_kv_cap);
+uint32_t llama_memory_reserve_cap_get();
 
 using llama_memory_context_ptr = std::unique_ptr<llama_memory_context_i>;
 

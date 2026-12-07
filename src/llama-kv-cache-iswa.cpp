@@ -342,6 +342,10 @@ const llama_ubatch & llama_kv_cache_iswa_context::get_ubatch() const {
     return ubatches[i_next];
 }
 
+uint32_t llama_kv_cache_iswa_context::get_n_kv_bound() const {   // local patch 0175
+    return std::max(ctx_base->get_n_kv_bound(), ctx_swa->get_n_kv_bound());
+}
+
 const llama_kv_cache_context * llama_kv_cache_iswa_context::get_base() const {
     assert(status == LLAMA_MEMORY_STATUS_SUCCESS);
 

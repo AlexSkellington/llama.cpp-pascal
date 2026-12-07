@@ -497,7 +497,11 @@ llama_memory_hybrid_idx_context::llama_memory_hybrid_idx_context(llama_memory_hy
         mem->kpool_layout_update();
         auto st = kpool_build_sizes();
         const auto * idx = mem->get_mem_idx();
-        const uint64_t n_pool_max = uint64_t(idx->get_size() / mem->get_kpool()) * idx->get_n_seq_max();
+        uint32_t n_cells = idx->get_size();
+        if (const uint32_t cap = llama_memory_reserve_cap_get()) {   // local patch 0175: measure at a KV length
+            n_cells = std::min(n_cells, cap);
+        }
+        const uint64_t n_pool_max = uint64_t(n_cells / mem->get_kpool()) * idx->get_n_seq_max();
         GGML_ASSERT(n_pool_max <= UINT32_MAX - 64);
         st.n_pool_real = std::max(st.n_pool_real, uint32_t(n_pool_max));
         st.n_pool_ub   = st.n_pool_real;
@@ -574,6 +578,13 @@ bool llama_memory_hybrid_idx_context::apply() {
 bool llama_memory_hybrid_idx_context::kpool_track() const {
     // Derived from mem instead of being cached.
     return mem != nullptr && mem->get_mem_idx() != nullptr && mem->get_kpool() > 0 && !ns_ubatch.empty();
+}
+
+// local patch 0175: the indexer cache and the k-pools follow the KV length too. A full context capped at n_kv cells holds
+// n_kv/kpool*n_seq_max pools, at least the pools of the ubatch's sequences in any batch whose caches stay within n_kv
+uint32_t llama_memory_hybrid_idx_context::get_n_kv_bound() const {
+    const uint32_t b = llama_memory_hybrid_context::get_n_kv_bound();
+    return ctx_idx ? std::max(b, ctx_idx->get_n_kv_bound()) : b;
 }
 
 const llama_kv_cache_context * llama_memory_hybrid_idx_context::get_idx() const {
