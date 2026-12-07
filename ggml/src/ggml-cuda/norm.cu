@@ -990,9 +990,13 @@ bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add,
 // 0023b: sig = true gates with the sigmoid (Qwen4 GDN output norm) exactly as unary.cu op_sigmoid computes it
 template<int ncols, int block_size, bool sig>
 static __global__ void lp0023_rms_norm_silu_mul_f32(
-        const float * x, const float * weight, const float * gate, float * dst, const float eps) {
+        const float * x, const float * weight, const float * gate, float * dst, const float eps,
+        const int64_t g_ne1, const int64_t g_ne2, const int64_t g_s1, const int64_t g_s2, const int64_t g_s3) {
     ggml_cuda_pdl_lc();
     const int64_t row=blockIdx.x;
+    // 0023c: gate row offset in float4 units (strides g_s* are float4 counts)
+    const int64_t g_i1=row%g_ne1, g_i2=(row/g_ne1)%g_ne2, g_i3=row/(g_ne1*g_ne2);
+    const int64_t g_row=g_i1*g_s1+g_i2*g_s2+g_i3*g_s3;
     const int tid=threadIdx.x;
     extern __shared__ float s_sum[];
     ggml_cuda_pdl_sync();
@@ -1009,7 +1013,7 @@ static __global__ void lp0023_rms_norm_silu_mul_f32(
         float4 r=make_float4(scale*xs.x,scale*xs.y,scale*xs.z,scale*xs.w);
         const float4 m=((const float4 *)weight)[tid];
         r.x*=m.x; r.y*=m.y; r.z*=m.z; r.w*=m.w;
-        const float4 g=((const float4 *)gate)[row*n4+tid];
+        const float4 g=((const float4 *)gate)[g_row+tid];
         if constexpr (sig) {
             r.x=(1.0f/(1.0f+expf(-g.x)))*r.x;
             r.y=(1.0f/(1.0f+expf(-g.y)))*r.y;
@@ -1036,10 +1040,13 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         (weighted->src[1]==rms ? weighted->src[0] : nullptr);
     if (!x || !gate || !weight ||
         !((out->src[0]==weighted && out->src[1]==silu)||(out->src[1]==weighted && out->src[0]==silu))) return false;
-    for (const ggml_tensor *t : {x,gate,weight,(const ggml_tensor *)rms,(const ggml_tensor *)weighted,
+    for (const ggml_tensor *t : {x,weight,(const ggml_tensor *)rms,(const ggml_tensor *)weighted,
                                 (const ggml_tensor *)silu,(const ggml_tensor *)out}) {
         if (t->type!=GGML_TYPE_F32 || !ggml_is_contiguous(t)) return false;
     }
+    // 0023c: the gate may be a row-strided view (Qwen4 decode); elements inside a row stay contiguous
+    if (gate->type!=GGML_TYPE_F32 || gate->nb[0]!=sizeof(float) ||
+        gate->nb[1]%16!=0 || gate->nb[2]%16!=0 || gate->nb[3]%16!=0) return false;
     const int64_t cols=x->ne[0], rows=ggml_nrows(x);
     if ((cols!=64 && cols!=96 && cols!=128 && cols!=256 && cols!=512) || rows<1 || rows>256 ||
         weight->ne[0]!=cols || ggml_nrows(weight)!=1) return false;
@@ -1057,7 +1064,10 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
     auto exact_or_disjoint=[&](const ggml_tensor *a,const ggml_tensor *b) {
         return disjoint(a,b)||(a->data==b->data && ggml_nbytes(a)==ggml_nbytes(b));
     };
-    if (!disjoint(out,weight)||!exact_or_disjoint(out,x)||!exact_or_disjoint(out,gate)) return false;
+    if (!disjoint(out,weight)||!exact_or_disjoint(out,x)||
+        !(ggml_is_contiguous(gate) ? exact_or_disjoint(out,gate) : disjoint(out,gate))) return false;
+    const int64_t g_ne1=gate->ne[1], g_ne2=gate->ne[2];
+    const int64_t g_s1=gate->nb[1]/16, g_s2=gate->nb[2]/16, g_s3=gate->nb[3]/16;
     float eps; memcpy(&eps,rms->op_params,sizeof(eps));
     if (!(eps>=0.0f)) return false;
     static const bool trace=[] {const char *e=getenv("GGML_CUDA_LP0023_TRACE");return e && atoi(e)==1;}();
@@ -1066,8 +1076,8 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         ctx.device,(long long)cols,(long long)x->ne[1],(long long)x->ne[2],(long long)x->ne[3],(long long)rows);
 #define LP0023_LAUNCH(C,B) do { \
     const ggml_cuda_kernel_launch_params p{dim3((unsigned)rows),dim3(B),B>32?32*sizeof(float):0,ctx.stream()}; \
-    if (sig) ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,true>,p,(const float *)x->data,(const float *)weight->data,(const float *)gate->data,(float *)out->data,eps); else ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,false>,p,(const float *)x->data, \
-        (const float *)weight->data,(const float *)gate->data,(float *)out->data,eps); \
+    if (sig) ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,true>,p,(const float *)x->data,(const float *)weight->data,(const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3); else ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,false>,p,(const float *)x->data, \
+        (const float *)weight->data,(const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3); \
 } while (0)
     switch(cols) {
         case 64: LP0023_LAUNCH(64,32); break;
