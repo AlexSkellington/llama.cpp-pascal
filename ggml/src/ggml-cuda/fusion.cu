@@ -3138,9 +3138,28 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
             const int idx[]={i,i+1,j,j+1};
             const ggml_op ops[]={GGML_OP_RMS_NORM,GGML_OP_MUL,GGML_OP_UNARY,GGML_OP_MUL};
             const int outs[]={j+1};
-            if (ggml_can_fuse_subgraph_ext(cgraph,idx,4,ops,outs,1) &&
-                lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],cgraph->nodes[j+1])) {
-                return j+1-i;
+            if (ggml_can_fuse_subgraph_ext(cgraph,idx,4,ops,outs,1)) {
+                // local patch 0023d (sm_61, GGML_CUDA_LP0023_Q8=0 disables): when the next compute node is the MMVQ
+                // that reads the gated-norm output (Qwen4 ssm_out), the norm kernel also writes its Q8_1 activation
+                static const bool lp0023_q8=kd_env_on("GGML_CUDA_LP0023_Q8");
+                ggml_tensor *gout=cgraph->nodes[j+1];
+                const int cc=ggml_cuda_info().devices[cuda_ctx->device].cc;
+                const int k=(lp0023_q8 && cc==GGML_CUDA_CC_DP4A && gout->ne[0]==128) ? kd_next_compute(cgraph,j+2,j+8) : -1;
+                ggml_tensor *mm=k>=0 ? cgraph->nodes[k] : nullptr;
+                const ggml_tensor *mx=mm ? mm->src[1] : nullptr;
+                if (mm && mm->op==GGML_OP_MUL_MAT && mx && mx->data==gout->data && ggml_nelements(mx)==ggml_nelements(gout) &&
+                        ggml_is_contiguous(gout) && mx->ne[0]%MATRIX_ROW_PADDING==0 && kd_prequant_ok(mm,mx,cc) &&
+                        !lp0018_overlap(mm,gout) && !lp0018_overlap(mm,node->src[0]) &&
+                        !lp0018_overlap(mm,cgraph->nodes[j]->src[0]) && !lp0018_overlap(mm,cgraph->nodes[i+1])) {
+                    ggml_cuda_pool_alloc<char> q(cuda_ctx->pool(),kd_q8_1_bytes(mx,mx->ne[0]));
+                    if (lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],gout,q.get())) {
+                        kd_mul_mat_vec_q_prequant(*cuda_ctx,mm,q.get());
+                        return k-i;
+                    }
+                }
+                if (lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],gout)) {
+                    return j+1-i;
+                }
             }
         }
     }
