@@ -6,6 +6,7 @@
 #include "ggml-cpp.h"
 
 #include <algorithm>
+#include <array>                // local patch 0170b
 #include <unordered_map>   // local patch 0090
 #include <atomic>
 #include <cassert>
@@ -18,6 +19,7 @@
 #include <chrono>               // local patch 0170
 #include <condition_variable>   // local patch 0170
 #include <thread>               // local patch 0170
+#include <functional>           // local patch 0170b
 #include <unordered_map>
 #include <memory>
 #include <set>
@@ -2652,7 +2654,9 @@ static ggml_guid_t ggml_backend_meta_guid() {
 // ... from one thread; at a graph boundary the GPUs are idle, so GPU j waited for the launches (first cudaGraphLaunch
 // ~50-110 us) of GPUs 0..j-1 as well. With the pool, GPUs 1.. are launched by their own spinning worker thread while
 // the main thread launches GPU 0; the main thread waits for all launches before the AllReduce of the subgraph.
-// GGML_META_LP170: 0 = off (default), 1 = first subgraph of each graph only (the boundary), 2 = every subgraph.
+// GGML_META_LP170: 0 = off (default), 1 = first subgraph of each graph only (the boundary), 2 = every subgraph,
+// 3 (0170b) = when every AllReduce of the graph is a 2-GPU direct-P2P one (lp0029: decode-sized), each device's thread
+// enqueues its whole sequence (subgraphs + its half of each AllReduce) without a host barrier per subgraph; else as 2.
 // GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps (default 20000; a futex wake costs ~the gain).
 namespace lp170 {
 static int mode() {
@@ -2683,6 +2687,7 @@ struct lp170_pool {
         ggml_cgraph *                     g       = nullptr;
         std::vector<ggml_backend_event_t> waits;
         ggml_backend_event_t              rec     = nullptr;
+        std::function<ggml_status()>      fn;      // 0170b: if set, run instead of the single-graph job
         ggml_status                       st      = GGML_STATUS_SUCCESS;
     };
     std::vector<std::unique_ptr<worker>> w;
@@ -2728,6 +2733,12 @@ struct lp170_pool {
                 return;
             }
             seen = wk->posted.load(std::memory_order_acquire);
+            if (wk->fn) {
+                wk->st = wk->fn();
+                wk->fn = nullptr;
+                wk->done.store(seen, std::memory_order_release);
+                continue;
+            }
             for (ggml_backend_event_t ev : wk->waits) {
                 ggml_backend_event_wait(wk->backend, ev);
             }
@@ -3680,6 +3691,72 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
     };
 
 
+    // local patch 0170b: mode 3, one launch thread per device for the whole graph when every AllReduce is lp0029
+    if (lp170::mode() == 3 && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
+        typedef bool (*rank_fn_t)(void *, ggml_tensor **, int, bool);
+        static rank_fn_t rank_fn = (rank_fn_t) ggml_backend_reg_get_proc_address(
+            ggml_backend_dev_backend_reg(ggml_backend_get_device(backend_ctx->backend_configs[0].backend)), "ggml_backend_comm_lp170_rank");
+        bool ok = rank_fn != nullptr;
+        std::vector<std::array<ggml_tensor *, 2>> ar_nodes(n_subgraphs_exec);
+        for (size_t i = 0; ok && i + 1 < n_subgraphs_exec; i++) {
+            for (size_t j = 0; j < 2; j++) {
+                ggml_cgraph * cg = backend_ctx->backend_configs[j].cgraphs[i].cgraph_main;
+                ar_nodes[i][j] = cg->nodes[cg->n_nodes - 1];
+            }
+            ok = rank_fn(backend_ctx->comm_ctx, ar_nodes[i].data(), 0, true);
+        }
+        if (ok) {
+            std::vector<std::vector<size_t>> waits_i(n_subgraphs_exec);
+            if (lane_other != nullptr) {
+                for (size_t i = 0; i < n_subgraphs_exec; i++) {
+                    for (const ggml_tensor * t : plan->lane_touch[i]) {
+                        auto it = lane_other->lane_last_touch.find(t);
+                        if (it != lane_other->lane_last_touch.end()) {
+                            waits_i[i].push_back(it->second);
+                        }
+                    }
+                    std::sort(waits_i[i].begin(), waits_i[i].end());
+                    waits_i[i].erase(std::unique(waits_i[i].begin(), waits_i[i].end()), waits_i[i].end());
+                }
+            }
+            auto seq = [&, n_subgraphs_exec](size_t j) -> ggml_status {
+                auto & bcj = backend_ctx->backend_configs[j];
+                for (size_t i = 0; i < n_subgraphs_exec; i++) {
+                    for (const size_t i_other : waits_i[i]) {
+                        ggml_backend_event_wait(bcj.backend, lane_other->lane_events[i_other][j]);
+                    }
+                    const ggml_status status = ggml_backend_graph_compute_async(bcj.backend, bcj.cgraphs[i].cgraph_main);
+                    if (status != GGML_STATUS_SUCCESS) {
+                        return status; // NOTE: the peer's next AllReduce half then waits forever, as with a failed NCCL call
+                    }
+                    if (backend_ctx->lanes) {
+                        ggml_backend_event_record(backend_ctx->lane_events[i][j], bcj.backend);
+                    }
+                    if (i + 1 < n_subgraphs_exec) {
+                        rank_fn(backend_ctx->comm_ctx, ar_nodes[i].data(), (int) j, false);
+                    }
+                }
+                return GGML_STATUS_SUCCESS;
+            };
+            if (!backend_ctx->lp170) {
+                backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
+            }
+            lp170_pool::worker * wk = backend_ctx->lp170->w[0].get();
+            wk->fn = [&seq] { return seq(1); };
+            backend_ctx->lp170->post(0);
+            const ggml_status st0 = seq(0);
+            const ggml_status st1 = backend_ctx->lp170->wait(0);
+            if (backend_ctx->lanes) {
+                for (size_t i = 0; i < n_subgraphs_exec; i++) {
+                    for (const ggml_tensor * t : plan->lane_touch[i]) {
+                        backend_ctx->lane_last_touch[t] = i;
+                    }
+                }
+            }
+            return st0 != GGML_STATUS_SUCCESS ? st0 : st1;
+        }
+    }
+
     for (size_t i = 0; i < n_subgraphs_exec; i++) {
         lane_waits.clear();   // local patch 0090
         if (lane_other != nullptr) {
@@ -3693,7 +3770,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
             lane_waits.erase(std::unique(lane_waits.begin(), lane_waits.end()), lane_waits.end());
         }
         // local patch 0170: devices 1.. are launched by the pool's threads while this thread launches device 0
-        const bool lp170_par = n_backends > 1 && (lp170::mode() == 2 || (lp170::mode() == 1 && i == 0));
+        const bool lp170_par = n_backends > 1 && (lp170::mode() >= 2 || (lp170::mode() == 1 && i == 0));
         if (lp170_par) {
             if (!backend_ctx->lp170) {
                 backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));

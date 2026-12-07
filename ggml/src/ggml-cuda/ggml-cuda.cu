@@ -2287,6 +2287,50 @@ static void * ggml_backend_cuda_comm_init_rank(ggml_backend_t backend, int rank,
 
 // Top-level dispatch -- calls the function pointer chosen by comm_init.
 // Returns false to let the meta-backend's butterfly run.
+// local patch 0170b: one rank's half of the direct-P2P all-reduce (lp0029), so that each device's launch thread can
+// enqueue its own half (the two kernels meet through device flags; no host ordering between the ranks is needed).
+// dry = true only tells whether this tensor pair takes exactly the lp0029 path of ggml_backend_cuda_comm_allreduce_nccl.
+static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_tensor ** tensors, int rank, bool dry) {
+#ifdef GGML_USE_NCCL
+    if (comm_ctx_v == nullptr) {
+        return false;
+    }
+    auto * c = static_cast<ggml_backend_cuda_comm_context *>(comm_ctx_v);
+    if (c->try_allreduce != ggml_backend_cuda_comm_try_allreduce_nccl || c->backends.size() != 2 || !c->lp0029_ready) {
+        return false;
+    }
+    const int64_t ne = ggml_nelements(tensors[0]);
+    if (ne == 0) {
+        return true; // nothing to reduce (same as the full call)
+    }
+    if (ggml_nelements(tensors[1]) != ne || !(c->lp165_exact || ne < 32768) || ne > c->lp0029_max ||
+            tensors[0]->type != GGML_TYPE_F32 || tensors[1]->type != GGML_TYPE_F32 ||
+            !ggml_is_contiguously_allocated(tensors[0]) || !ggml_is_contiguously_allocated(tensors[1])) {
+        return false;
+    }
+    if (dry) {
+        return true;
+    }
+    static const bool lp81 = [] { const char * e = getenv("GGML_CUDA_LP0081"); return !(e && atoi(e) == 0); }();
+    const bool vec4 = lp81 && ne % 4 == 0 && c->lp0029_max % 4 == 0 &&
+        ((uintptr_t) tensors[0]->data & 15) == 0 && ((uintptr_t) tensors[1]->data & 15) == 0;
+    const int r = rank;
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
+    ggml_cuda_set_device(cuda_ctx->device);
+    if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+        CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
+    }
+    lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
+        (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
+        c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
+#else
+    GGML_UNUSED(comm_ctx_v); GGML_UNUSED(tensors); GGML_UNUSED(rank); GGML_UNUSED(dry);
+    return false;
+#endif // GGML_USE_NCCL
+}
+
 static bool ggml_backend_cuda_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tensor ** tensors) {
     if (comm_ctx_v == nullptr) {
         return false;
@@ -6020,6 +6064,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_comm_free") == 0) {
         return (void *)ggml_backend_cuda_comm_free;
+    }
+    if (strcmp(name, "ggml_backend_comm_lp170_rank") == 0) {   // local patch 0170b
+        return (void *)ggml_backend_cuda_comm_lp170_rank;
     }
     if (strcmp(name, "ggml_backend_comm_allreduce_tensor") == 0) {
         return (void *)ggml_backend_cuda_comm_allreduce_tensor;
