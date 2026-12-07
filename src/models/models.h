@@ -3137,12 +3137,34 @@ struct llama_model_qwen4exp : public llama_model_base {
         // the QSA layers share one set of k-pool inputs, see llama_memory_hybrid_idx
         llm_graph_input_kpool * build_inp_kpool(const llama_memory_hybrid_idx_context * mctx_hyb);
 
+        // local patch 0176: one token chunk of a QSA layer: tokens [t0, t0 + n) of the ubatch, all in stream s
+        struct qsa_chunk {
+            int64_t       t0;
+            int64_t       n;
+            int64_t       s;
+            ggml_tensor * sel; // [n_kv, n]
+        };
+
         // QSA: the additive mask [n_kv, n_tokens] of the top blocks and the tail
+        // local patch 0176: with chunks != nullptr, the mask of each chunk instead (returns nullptr)
         ggml_tensor * build_qsa_sel(
   const llama_memory_hybrid_idx_context * mctx_hyb,
           llm_graph_input_kpool * inp_kpool,
                     ggml_tensor * cur,
                     ggml_tensor * inp_pos,
+                            int   il,
+         std::vector<qsa_chunk> * chunks = nullptr);
+
+        // local patch 0176: build_attn_qsa one token chunk at a time, so the per-layer [n_kv, n] masks and indexer
+        // scores of a large ubatch never exist at once (the compute buffer of a chunk, not of the ubatch)
+        ggml_tensor * build_attn_qsa_chunks(
+        llm_graph_input_attn_kv * inp,
+                    ggml_tensor * q_cur,
+                    ggml_tensor * k_cur,
+                    ggml_tensor * v_cur,
+   const std::vector<qsa_chunk> & chunks,
+                        int64_t   n_sel,
+                          float   kq_scale,
                             int   il);
 
         ggml_tensor * build_layer_attn_linear(
