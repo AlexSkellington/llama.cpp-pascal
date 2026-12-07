@@ -250,21 +250,22 @@ static __device__ __forceinline__ void lp174_partial(const uint32_t * wp, const 
     }
 }
 
+template <bool row8> // 0174c: rows 8-byte aligned -> 9 x uint2 loads, else 36 x uint16
 static __global__ void lp174_indexer_rows_iq4nl(
         const float * __restrict__ Q, const char * __restrict__ K, const float * __restrict__ W, const half * __restrict__ M,
         float * __restrict__ dst, const int32_t * __restrict__ R, const int n_batch, const int n_kv,
         const size_t nb1, const size_t nbq1, const size_t nbq2, const size_t nbk2, const size_t nbw1, const size_t nbm1) {
-    // 0174b: one token per block (blockIdx.y) so short contexts still fill the GPU
-    __shared__ float4 q_s[LP174_NHEAD*(LP174_D/4)];
-    __shared__ float  w_s[LP174_NHEAD];
-    const int t = blockIdx.y;
-    for (int i = threadIdx.x; i < LP174_NHEAD*(LP174_D/4); i += blockDim.x) {
-        const int h = i / (LP174_D/4);
+    extern __shared__ float lp174_smem[];
+    float4 * q_s = (float4 *) lp174_smem;                          // [n_batch][head][D/4]
+    float  * w_s = lp174_smem + n_batch*LP174_NHEAD*LP174_D;       // [n_batch][head]
+    for (int i = threadIdx.x; i < n_batch*LP174_NHEAD*(LP174_D/4); i += blockDim.x) {
+        const int t = i / (LP174_NHEAD*(LP174_D/4));
+        const int h = (i / (LP174_D/4)) % LP174_NHEAD;
         const int e = i % (LP174_D/4);
         q_s[i] = *(const float4 *) ((const char *) Q + t*nbq2 + h*nbq1 + e*sizeof(float4));
     }
-    if (threadIdx.x < LP174_NHEAD) {
-        w_s[threadIdx.x] = *(const float *) ((const char *) W + t*nbw1 + threadIdx.x*sizeof(float));
+    for (int i = threadIdx.x; i < n_batch*LP174_NHEAD; i += blockDim.x) {
+        w_s[i] = *(const float *) ((const char *) W + (i/LP174_NHEAD)*nbw1 + (i%LP174_NHEAD)*sizeof(float));
     }
     __syncthreads();
 
@@ -273,15 +274,25 @@ static __global__ void lp174_indexer_rows_iq4nl(
         return;
     }
 
-    const uint16_t * row = (const uint16_t *) (K + int64_t(R ? R[i_kv] : i_kv)*nbk2);
+    const char * rowp = K + int64_t(R ? R[i_kv] : i_kv)*nbk2;
     uint32_t wp[18];
+    if constexpr (row8) {
 #pragma unroll
-    for (int i = 0; i < 18; ++i) {
-        wp[i] = uint32_t(row[2*i]) | (uint32_t(row[2*i + 1]) << 16);
+        for (int i = 0; i < 9; ++i) {
+            const uint2 v = ((const uint2 *) rowp)[i];
+            wp[2*i + 0] = v.x;
+            wp[2*i + 1] = v.y;
+        }
+    } else {
+        const uint16_t * row = (const uint16_t *) rowp;
+#pragma unroll
+        for (int i = 0; i < 18; ++i) {
+            wp[i] = uint32_t(row[2*i]) | (uint32_t(row[2*i + 1]) << 16);
+        }
     }
 
-    {
-        const float4 * qt = q_s;
+    for (int t = 0; t < n_batch; ++t) {
+        const float4 * qt = q_s + t*LP174_NHEAD*(LP174_D/4);
         // butterfly of lane 0: D_i = p_i + p_i+16, s8_i = D_i + D_i+8, s4_i = s8_i + s8_i+4, s2_i = s4_i + s4_i+2, r = s2_0 + s2_1
         float s2[2][LP174_NHEAD];
 #pragma unroll
@@ -324,7 +335,7 @@ static __global__ void lp174_indexer_rows_iq4nl(
         for (int h = 0; h < LP174_NHEAD; ++h) {
             float sum = s2[0][h] + s2[1][h];
             sum = (sum > 0.0f) ? sum : 0.0f;
-            score += sum * w_s[h];
+            score += sum * w_s[t*LP174_NHEAD + h];
         }
         const half * m_base = (const half *) ((const char *) M + t*nbm1);
         float * dst_base = (float *) ((char *) dst + t*nb1);
@@ -857,12 +868,18 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         GGML_ABORT("fatal error");
     } else if (n_embd == 128 && n_head == 4) {
         // local patch 0174: IQ4_NL rows (decode / draft verify over the qwen4exp k-pool), one key per thread, bit-exact
-        if (lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && nbk2 % 2 == 0 &&
+        // 0174c: from 1024 pools (4k tokens) up; below that the vec kernel's warp per key fills the GPU better
+        if (lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
                 nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0) {
-            const int nth = n_kv >= 32768 ? 256 : n_kv >= 8192 ? 128 : 64;
-            const dim3 grid((n_kv + nth - 1)/nth, n_batch, 1);
-            lp174_indexer_rows_iq4nl<<<grid, nth, 0, ctx.stream()>>>(
-                q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+            const int nth = 128;
+            const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
+            if (nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0) {
+                lp174_indexer_rows_iq4nl<true><<<(n_kv + nth - 1)/nth, nth, smem, ctx.stream()>>>(
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+            } else {
+                lp174_indexer_rows_iq4nl<false><<<(n_kv + nth - 1)/nth, nth, smem, ctx.stream()>>>(
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+            }
             CUDA_CHECK(cudaGetLastError());
             return;
         }
