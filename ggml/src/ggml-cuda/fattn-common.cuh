@@ -1395,6 +1395,7 @@ void launch_fattn(
         ggml_cuda_flash_attn_ext_get_f16_extra_data(KQV, need_f16_K, need_f16_V);
 
     ggml_cuda_pool_alloc<int>    KV_max(pool);
+    ggml_cuda_pool_alloc<uint8_t> lp172_live(pool); // local patch 0172 (declared here: the VMM pool frees LIFO)
     ggml_cuda_pool_alloc<float>  dst_tmp(pool);
     ggml_cuda_pool_alloc<float2> dst_tmp_meta(pool);
 
@@ -1527,7 +1528,6 @@ void launch_fattn(
     }
 
     // local patch 0172: live-tile flags for the lab kernels, passed in the KV_rows slot they never read otherwise
-    ggml_cuda_pool_alloc<uint8_t> lp172_live(pool);
     const int * KV_rows_arg = kv_rows ? (const int *) kv_rows->data : nullptr;
     if constexpr (std::is_same<T_K_stride, char>::value && !fold_gqa) {
         if (lp172_enabled() && !kv_rows && !stream_k && !use_sparse && !scan_mask && mask && mask->ne[2] == 1 &&
