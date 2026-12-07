@@ -906,7 +906,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // local patch 0173: small batches (decode, draft verify) score the pooled rows in place instead of gathering all
     // n_pool of them first (a full-context get_rows per QSA layer and step); LLAMA_LP173=0 keeps the gather
     static const bool lp173 = [] { const char * e = getenv("LLAMA_LP173"); return !(e && e[0] == '0'); }();
-    const bool lp173_rows = lp173 && n_tokens < 8;
+    // 0173 diagnostic: LLAMA_LP173_MTP=0 keeps the gather in the MTP draft block (il == n_layer()) only
+    static const bool lp173_mtp = [] { const char * e = getenv("LLAMA_LP173_MTP"); return !(e && e[0] == '0'); }();
+    const bool lp173_rows = lp173 && n_tokens < 8 && (lp173_mtp || il != (int) hparams.n_layer());
     // 0173 diagnostic: LLAMA_LP173_DEP=1 reads the rows through the scatter node (explicit dependency on the fresh pools)
     static const bool lp173_dep = [] { const char * e = getenv("LLAMA_LP173_DEP"); return e && e[0] == '1'; }();
     ggml_tensor * pooled = nullptr;
