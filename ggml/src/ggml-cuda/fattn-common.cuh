@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits> // local patch 0172
+
 #include "common.cuh"
 #include "convert.cuh"
 #include "cp-async.cuh"
@@ -1311,6 +1313,40 @@ static bool lp0022_enabled() {
     return on;
 }
 
+// local patch 0172: tile skipping for sparse masks (QSA / top-k selections). The FA op carries n_kv_max > 0 when its mask
+// keeps at most n_kv_max cells per query (llm_graph_context::build_attn_mha); for those a flag pass marks every 32-cell KV tile
+// that has any cell other than -inf for the query rows of each kernel tile, and the lab kernels (char strides) skip the dead
+// tiles. A dead tile adds exp(-inf) = 0 to every sum and leaves the running max alone, so skipping it is bit-exact.
+// GGML_CUDA_LP172=0 disables.
+static bool lp172_enabled() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP172"); return !(e && e[0] == '0'); }();
+    return on;
+}
+
+template <int ncols1>
+static __global__ void lp172_live_tiles(const half * __restrict__ mask, uint8_t * __restrict__ live, const int n32,
+        const int ne01, const int s31, const int64_t s33, const int ne33) {
+    const int t = blockIdx.x*blockDim.x + threadIdx.x; // 32-cell tile
+    if (t >= n32) {
+        return;
+    }
+    const int x   = blockIdx.y; // kernel query tile
+    const int seq = blockIdx.z;
+    const half * m = mask + s33*(seq % ne33);
+    const int j0 = x*ncols1;
+    const int j1 = min(j0 + ncols1, ne01);
+    bool any = false;
+    for (int j = j0; j < j1 && !any; ++j) {
+        const uint4 * row = (const uint4 *) (m + int64_t(j)*s31 + int64_t(t)*32);
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const uint4 v = __ldg(row + i);
+            any |= v.x != 0xFC00FC00u || v.y != 0xFC00FC00u || v.z != 0xFC00FC00u || v.w != 0xFC00FC00u; // f16 -inf pairs
+        }
+    }
+    live[(int64_t(seq)*gridDim.y + x)*n32 + t] = any;
+}
+
 template <int DV, int ncols1, int ncols2, typename T_K_stride, typename T_V_stride, bool fold_gqa = false>
 void launch_fattn(
     ggml_backend_cuda_context & ctx, ggml_tensor * dst, fattn_kernel_t fattn_kernel,
@@ -1490,6 +1526,23 @@ void launch_fattn(
         CUDA_CHECK(cudaGetLastError());
     }
 
+    // local patch 0172: live-tile flags for the lab kernels, passed in the KV_rows slot they never read otherwise
+    ggml_cuda_pool_alloc<uint8_t> lp172_live(pool);
+    const int * KV_rows_arg = kv_rows ? (const int *) kv_rows->data : nullptr;
+    if constexpr (std::is_same<T_K_stride, char>::value && !fold_gqa) {
+        if (lp172_enabled() && !kv_rows && !stream_k && !use_sparse && !scan_mask && mask && mask->ne[2] == 1 &&
+                ggml_get_op_params_i32(KQV, 4) > 0 && n_kv_cols % 32 == 0 && mask->nb[1] % 16 == 0 &&
+                (uintptr_t) mask->data % 16 == 0 && mask->ne[1] >= Q->ne[1] && ntiles_x <= 65535 && Q->ne[3] <= 65535) {
+            const int n32 = int(n_kv_cols / 32);
+            lp172_live.alloc(size_t(n32) * ntiles_x * Q->ne[3]);
+            const dim3 grid_live((n32 + 127)/128, ntiles_x, Q->ne[3]);
+            lp172_live_tiles<ncols1><<<grid_live, 128, 0, main_stream>>>((const half *) mask->data, lp172_live.ptr, n32,
+                int(Q->ne[1]), int(mask->nb[1]/sizeof(half)), int64_t(mask->nb[3]/sizeof(half)), int(mask->ne[3]));
+            CUDA_CHECK(cudaGetLastError());
+            KV_rows_arg = (const int *) lp172_live.ptr;
+        }
+    }
+
     // K/V are shared by all slices when read through kv_rows
     if (kv_rows) {
         nb13 = 0;
@@ -1643,7 +1696,7 @@ void launch_fattn(
         mask ? ((const half *) mask->data) : nullptr,
         sinks ? ((const float *) sinks->data) : nullptr,
         KV_max.ptr,
-        kv_rows ? (const int *) kv_rows->data : nullptr,
+        KV_rows_arg, // local patch 0172 (kv_rows, or the live-tile flags)
         !stream_k && parallel_blocks > 1 ? dst_tmp.ptr : (float *) KQV->data, dst_tmp_meta.ptr,
         scale, max_bias, m0, m1, n_head_log2, logit_softcap,
         Q->ne[0], ne01, Q->ne[2], Q->ne[3],
