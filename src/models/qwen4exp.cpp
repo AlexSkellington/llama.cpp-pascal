@@ -1171,8 +1171,12 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
     static const int64_t qsa_chunk_n = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); return e ? (int64_t) atoll(e) : (int64_t) 256; }();
     std::vector<qsa_chunk> chunks;
+    // 0176c: chunked graphs need more compute memory than whole ones, so deep graphs stay whole and keep the deep
+    // adaptive ubatches (0175c); chunks pay only at short KV (16k prefill +7 %), LLAMA_QSA_CHUNK_KV cells (default 32768)
+    static const int64_t qsa_chunk_kv = [] { const char * e = getenv("LLAMA_QSA_CHUNK_KV"); return e ? (int64_t) atoll(e) : (int64_t) 32768; }();
     // 0176b: single-stream ubatches only; per-stream K/V views of a multi-stream ubatch cost more than they save
-    if (qsa && qsa_chunk_n > 0 && n_tokens > qsa_chunk_n && cparams.fused_top_k_mask && mctx_hyb->get_n_stream() == 1) {
+    if (qsa && qsa_chunk_n > 0 && n_tokens > qsa_chunk_n && cparams.fused_top_k_mask && mctx_hyb->get_n_stream() == 1 &&
+            inp_kpool->n_kv <= qsa_chunk_kv) {
         const int64_t ns  = mctx_hyb->get_n_stream();
         GGML_ASSERT(ns >= 1 && n_tokens % ns == 0);
         const int64_t n_s = n_tokens / ns;
