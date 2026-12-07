@@ -988,10 +988,14 @@ bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add,
 
 // local patch 0023 v3: preserve the original RMS block/reduction/multiply order.
 // 0023b: sig = true gates with the sigmoid (Qwen4 GDN output norm) exactly as unary.cu op_sigmoid computes it
-template<int ncols, int block_size, bool sig>
+// 0023d: q8 = true also writes the Q8_1 activation of dst (flat [ncols*rows] layout, as quantize_q8_1 via
+// kd_q8_1_quad) for the next MMVQ, which then skips its own quantize_q8_1 launch
+template<int ncols, int block_size, bool sig, bool q8>
 static __global__ void lp0023_rms_norm_silu_mul_f32(
         const float * x, const float * weight, const float * gate, float * dst, const float eps,
-        const int64_t g_ne1, const int64_t g_ne2, const int64_t g_s1, const int64_t g_s2, const int64_t g_s3) {
+        const int64_t g_ne1, const int64_t g_ne2, const int64_t g_s1, const int64_t g_s2, const int64_t g_s3,
+        block_q8_1 * __restrict__ q) {
+    static_assert(!q8 || ncols/4 == block_size, "0023d: every thread holds one float4 of the row");
     ggml_cuda_pdl_lc();
     const int64_t row=blockIdx.x;
     // 0023c: gate row offset in float4 units (strides g_s* are float4 counts)
@@ -1026,11 +1030,15 @@ static __global__ void lp0023_rms_norm_silu_mul_f32(
             r.w=ggml_cuda_op_silu_single(g.w)*r.w;
         }
         ((float4 *)dst)[row*n4+tid]=r;
+        if constexpr (q8) {
+            r.x=kd_opaque(r.x); r.y=kd_opaque(r.y); r.z=kd_opaque(r.z); r.w=kd_opaque(r.w);
+            kd_q8_1_quad(r, q, row*ncols + 4*tid);
+        }
     }
 }
 
 bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
-        ggml_tensor * rms, ggml_tensor * weighted, ggml_tensor * silu, ggml_tensor * out) {
+        ggml_tensor * rms, ggml_tensor * weighted, ggml_tensor * silu, ggml_tensor * out, void * q) {
     // 0023b: the sigmoid-gated norm too (Qwen4); GGML_CUDA_LP0023_SIG=0 keeps it on the unfused path
     static const bool lp0023_sig=[] {const char *e=getenv("GGML_CUDA_LP0023_SIG");return !e || atoi(e)!=0;}();
     const bool sig=ggml_get_unary_op(silu)==GGML_UNARY_OP_SIGMOID;
@@ -1048,6 +1056,7 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
     if (gate->type!=GGML_TYPE_F32 || gate->nb[0]!=sizeof(float) ||
         gate->nb[1]%16!=0 || gate->nb[2]%16!=0 || gate->nb[3]%16!=0) return false;
     const int64_t cols=x->ne[0], rows=ggml_nrows(x);
+    if (q && cols!=128) return false; // 0023d: the Q8_1 output exists for the 128-column (32-thread) kernel only
     if ((cols!=64 && cols!=96 && cols!=128 && cols!=256 && cols!=512) || rows<1 || rows>256 ||
         weight->ne[0]!=cols || ggml_nrows(weight)!=1) return false;
     for (const ggml_tensor *t : {gate,(const ggml_tensor *)rms,(const ggml_tensor *)weighted,
@@ -1076,9 +1085,17 @@ bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         ctx.device,(long long)cols,(long long)x->ne[1],(long long)x->ne[2],(long long)x->ne[3],(long long)rows);
 #define LP0023_LAUNCH(C,B) do { \
     const ggml_cuda_kernel_launch_params p{dim3((unsigned)rows),dim3(B),B>32?32*sizeof(float):0,ctx.stream()}; \
-    if (sig) ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,true>,p,(const float *)x->data,(const float *)weight->data,(const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3); else ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,false>,p,(const float *)x->data, \
-        (const float *)weight->data,(const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3); \
+    if (sig) ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,true,false>,p,(const float *)x->data,(const float *)weight->data,(const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3,nullptr); else ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<C,B,false,false>,p,(const float *)x->data, \
+        (const float *)weight->data,(const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3,nullptr); \
 } while (0)
+    if (q) {
+        const ggml_cuda_kernel_launch_params p{dim3((unsigned)rows),dim3(32),0,ctx.stream()};
+        if (sig) ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<128,32,true,true>,p,(const float *)x->data,(const float *)weight->data,
+            (const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3,(block_q8_1 *)q);
+        else ggml_cuda_kernel_launch(lp0023_rms_norm_silu_mul_f32<128,32,false,true>,p,(const float *)x->data,(const float *)weight->data,
+            (const float *)gate->data,(float *)out->data,eps,g_ne1,g_ne2,g_s1,g_s2,g_s3,(block_q8_1 *)q);
+        return true;
+    }
     switch(cols) {
         case 64: LP0023_LAUNCH(64,32); break;
         case 96: LP0023_LAUNCH(96,32); break;
