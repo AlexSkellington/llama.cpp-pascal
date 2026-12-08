@@ -26,6 +26,7 @@
 #include "ggml-cpp.h"
 
 #include <algorithm>
+#include <map>
 #include <cassert>
 #include <cfloat>
 #include <cstdint>
@@ -433,6 +434,46 @@ llama_model * llama_model_create(llama_model_loader & ml, const llama_model_para
     return llama_model_create(arch, params);
 }
 
+// local patch 0180: parsed once from LLAMA_SPLIT_FORCE
+static const std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> & lp180_split_force() {
+    static const std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> rules = [] {
+        std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> r;
+        const char * e = getenv("LLAMA_SPLIT_FORCE");
+        if (!e || !*e) {
+            return r;
+        }
+        std::string s(e);
+        size_t pos = 0;
+        while (pos <= s.size()) {
+            size_t end = s.find(';', pos);
+            if (end == std::string::npos) {
+                end = s.size();
+            }
+            const std::string item = s.substr(pos, end - pos);
+            pos = end + 1;
+            const size_t eq = item.rfind('=');
+            if (item.empty() || eq == std::string::npos || eq == 0 || eq + 1 >= item.size()) {
+                continue;
+            }
+            const std::string ax = item.substr(eq + 1);
+            ggml_backend_meta_split_axis axis;
+            if (ax == "m" || ax == "M") {
+                axis = GGML_BACKEND_SPLIT_AXIS_MIRRORED;
+            } else if (ax.size() == 1 && ax[0] >= '0' && ax[0] <= '3') {
+                axis = (ggml_backend_meta_split_axis) (ax[0] - '0');
+            } else {
+                LLAMA_LOG_WARN("%s: LLAMA_SPLIT_FORCE entry '%s': unknown axis '%s' (use 0..3 or m)\n", __func__, item.c_str(), ax.c_str());
+                continue;
+            }
+            r.emplace_back(std::regex(item.substr(0, eq)), axis);
+            LLAMA_LOG_WARN("%s: LLAMA_SPLIT_FORCE: tensors matching '%s' -> %s\n", __func__, item.substr(0, eq).c_str(),
+                ggml_backend_meta_split_axis_name(axis));
+        }
+        return r;
+    }();
+    return rules;
+}
+
 struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const struct ggml_tensor * tensor, void * userdata) {
     const llama_meta_device_get_split_state_userdata * ud = (const llama_meta_device_get_split_state_userdata *) userdata;
     const llama_hparams & hparams = ud->model->hparams;
@@ -573,6 +614,13 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     };
 
     auto get_tensor_config = [&]() -> tensor_config {
+        // local patch 0180: LLAMA_SPLIT_FORCE="regex=axis;regex=axis" overrides the rules below for any model
+        // (axis 0..3 = split along that dimension, m = mirrored); the first matching entry wins
+        for (const auto & f : lp180_split_force()) {
+            if (std::regex_match(tensor_name, f.first)) {
+                return get_tensor_config_impl(f.second);
+            }
+        }
         if (ud->model->arch == LLM_ARCH_HRM_TEXT || ud->model->arch == LLM_ARCH_METIS16) {
             // aliased cache slots cannot satisfy the meta-split invariants, so replicate all tensors
             return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0};
@@ -1155,6 +1203,66 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     }
     return split_state;
     GGML_UNUSED(userdata);
+}
+
+// local patch 0180: after the weights are placed, report what is split and what every device holds in full, so a
+// mirrored weight never goes unnoticed. LLAMA_SPLIT_REPORT=0 off, 1 (default) totals + the largest mirrored groups,
+// 2 every group.
+void llama_meta_split_report(const llama_model & model) {
+    const char * e = getenv("LLAMA_SPLIT_REPORT");
+    const int level = e ? atoi(e) : 1;
+    if (level <= 0 || model.split_mode() != LLAMA_SPLIT_MODE_TENSOR) {
+        return;
+    }
+    const llama_meta_device_get_split_state_userdata & ud = model.get_split_state_ud;
+    if (ud.n_devices < 2 || ud.model != &model) {
+        return;
+    }
+    struct group { size_t n = 0; size_t bytes = 0; std::string state; };
+    std::map<std::string, group> groups;
+    size_t b_split = 0, b_mirr = 0, b_host = 0, b_other = 0, n_split = 0, n_mirr = 0;
+    static const std::regex blk_re("blk\\.\\d+\\.");
+    for (const auto & it : model.tensors_by_name) {
+        const ggml_tensor * t = it.second;
+        if (t == nullptr) {
+            continue;
+        }
+        const size_t nb = ggml_nbytes(t);
+        std::string state;
+        if (t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
+            b_host += nb;
+            state = "host";
+        } else {
+            const ggml_backend_meta_split_state st = llama_meta_device_get_split_state(t, (void *) &ud);
+            if (st.axis >= 0 && st.axis < GGML_MAX_DIMS) {
+                b_split += nb; n_split++;
+            } else if (st.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+                b_mirr += nb; n_mirr++;
+            } else {
+                b_other += nb;
+            }
+            state = ggml_backend_meta_split_axis_name(st.axis);
+        }
+        group & g = groups[std::regex_replace(it.first, blk_re, "blk.N.") + " [" + state + "]"];
+        g.n++;
+        g.bytes += nb;
+        g.state = state;
+    }
+    const double MiB = 1024.0*1024.0;
+    LLAMA_LOG_INFO("%s: split report (0180): split %.1f MiB in %zu tensors (%.1f MiB per device), MIRRORED %.1f MiB in %zu tensors "
+        "(%.1f MiB on EVERY device), other %.1f MiB, host %.1f MiB\n", __func__, b_split/MiB, n_split, b_split/MiB/ud.n_devices,
+        b_mirr/MiB, n_mirr, b_mirr/MiB, b_other/MiB, b_host/MiB);
+    std::vector<std::pair<std::string, group>> v(groups.begin(), groups.end());
+    std::sort(v.begin(), v.end(), [](const auto & a, const auto & b) { return a.second.bytes > b.second.bytes; });
+    int shown = 0;
+    for (const auto & g : v) {
+        const bool mirr = g.second.state == ggml_backend_meta_split_axis_name(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        if (level < 2 && (!mirr || shown >= 8 || g.second.bytes < 1024*1024)) {
+            continue;
+        }
+        shown++;
+        LLAMA_LOG_INFO("%s:   %-48s x%-4zu %9.1f MiB\n", __func__, g.first.c_str(), g.second.n, g.second.bytes/MiB);
+    }
 }
 
 const char * llm_type_name(llm_type type) {
