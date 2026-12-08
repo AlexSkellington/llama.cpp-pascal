@@ -700,6 +700,7 @@ struct llama_meta_device_get_split_state_userdata {
 };
 
 struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const struct ggml_tensor * tensor, void * userdata);
+void llama_meta_split_report(const struct llama_model & model); // local patch 0180
 
 struct llama_prec_policy {
     // the key is the weight tensor `res->src[0]`, stores the recommended accumulation type of the op
