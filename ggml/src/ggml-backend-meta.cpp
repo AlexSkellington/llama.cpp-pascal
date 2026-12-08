@@ -3126,8 +3126,24 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
     if (plan == nullptr && plan_by_graph && cgraph->uid != 0) {
         for (auto & p : backend_ctx->plans) {
             if (p.uid != 0 && p.gptr == cgraph) {
-                for (ggml_backend_buffer_t buf : p.buffers) {
-                    ((ggml_backend_meta_buffer_context *) buf->context)->relabel_graph_stc(p.uid, cgraph->uid);
+                // 0185b: p.buffers can hold buffers freed since (a rebuild reallocates compute buffers): only touch the
+                // buffers this graph uses now, matched by pointer, never dereference the plan's stale entries
+                std::vector<ggml_backend_buffer_t> cur;
+                auto add_cur = [&](ggml_backend_buffer_t buf) {
+                    if (buf != nullptr && ggml_backend_buffer_is_meta(buf) && std::find(cur.begin(), cur.end(), buf) == cur.end()) {
+                        cur.push_back(buf);
+                    }
+                };
+                for (int i = 0; i < cgraph->n_leafs; i++) {
+                    add_cur(cgraph->leafs[i]->buffer);
+                }
+                for (int i = 0; i < cgraph->n_nodes; i++) {
+                    add_cur(cgraph->nodes[i]->buffer);
+                }
+                for (ggml_backend_buffer_t buf : cur) {
+                    if (std::find(p.buffers.begin(), p.buffers.end(), buf) != p.buffers.end()) {
+                        ((ggml_backend_meta_buffer_context *) buf->context)->relabel_graph_stc(p.uid, cgraph->uid);
+                    }
                 }
                 p.uid = 0;
                 plan_reuse = &p;
