@@ -913,6 +913,9 @@ void llama_context::sched_new(const sched_params & params) {
     if (sched && params.can_reuse(sched_params_cur)) {
         LLAMA_LOG_DEBUG("%s: reusing scheduler: max_nodes = %zu (current max_nodes = %zu)\n",
                 __func__, params.max_nodes, sched_params_cur.max_nodes);
+        // local patch 0185c: the reserve that follows builds on sched_cur(); a 0085 slot left active by the last ubatch
+        // (other shape, possibly the other lane) must not be it
+        sched_active = nullptr;
         return;
     }
 
@@ -954,6 +957,7 @@ void llama_context::lane_switch(int lane) {   // local patch 0090
     std::swap(gf_res_prev_active, lane_other.gf_res_prev_active);
     std::swap(backend_ptrs,       lane_other.backend_ptrs);
     lane_active = lane;
+    sched_active = nullptr; // local patch 0185c: a 0085 slot belongs to the lane that built it
     // The meta buffers that both lanes use (weights, KV cache) map the views of a graph to the simple tensors of
     // each device; after the other lane has computed, rebuild and allocate this lane's graph instead of reusing it
     // (as in the PR; our meta plan cache revalidates the containers on reuse anyway).
@@ -3223,7 +3227,8 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                                (ubatch.n_tokens >= 2 && ubatch.n_tokens <= 4 && (uint32_t) n_outputs == ubatch.n_tokens));
     if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || lp85_main_shape)) {
         for (auto & s : lp85_pool) {
-            if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key) {
+            if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key &&
+                    s.lane == lane_active) {   // 0185c: slots are per lane (their schedulers hold that lane's backends)
                 slot = &s;
                 break;
             }
@@ -3246,11 +3251,18 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                 }
                 slot->gf_res->reset();
                 slot->alloced = nullptr;
+                if (slot->lane != lane_active) {   // 0185c: a victim built for the other lane needs this lane's scheduler
+                    slot->sched.reset(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
+                            sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
+                    ggml_backend_sched_set_copy_callback(slot->sched.get(), sched_copy_experts, this);
+                    ggml_backend_sched_set_realloc_callback(slot->sched.get(), sched_graph_realloc, this);
+                }
             }
             slot->n_tokens  = ubatch.n_tokens;
             slot->n_outputs = (uint32_t) n_outputs;
             slot->lp137     = lp137_key;
             slot->gtype     = (int) gtype;
+            slot->lane      = lane_active; // 0185c
         }
         slot->last_used = ++lp85_tick;
     }
