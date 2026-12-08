@@ -4204,6 +4204,13 @@ static bool ggml_cuda_graph_update_required(ggml_backend_cuda_context * cuda_ctx
     const void * graph_key = ggml_cuda_graph_get_key(cgraph);
     ggml_cuda_graph * graph = cuda_ctx->cuda_graph(graph_key);
 
+    // local patch 0181: name every brand-new CUDA graph (a new key = a fresh warmup + capture + instantiate)
+    if (ggml_cuda_graph_debug_enabled() && graph->node_props.empty() && graph->uid == 0) {
+        GGML_LOG_DEBUG("CUDA graph NEW key=%p dev=%d n_nodes=%d node0=%s op0=%s nodeN=%s uid=%llu graphs=%zu\n", graph_key,
+            cuda_ctx->device, cgraph->n_nodes, cgraph->nodes[0]->name, ggml_op_desc(cgraph->nodes[0]),
+            cgraph->nodes[cgraph->n_nodes - 1]->name, (unsigned long long) cgraph->uid, cuda_ctx->cuda_graphs.size());
+    }
+
     if (cgraph->uid != 0 &&
         cgraph->uid == graph->uid) {
         if (ggml_cuda_graph_debug_enabled()) {
