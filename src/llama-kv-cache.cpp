@@ -1309,16 +1309,27 @@ uint32_t llama_kv_pad_decode() {
     return n;
 }
 
+// 0184b: the decode pad grows with the length (1/8 of it, a power of two, 256 .. LLAMA_KV_PAD_DECODE): at most ~12.5 %
+// masked tail at any depth, and the graph rebuilds only every n/8 tokens (logarithmically many over a long decode)
+uint32_t llama_kv_pad_for(uint32_t n_used, uint32_t pad_min, uint32_t pad_max) {
+    uint32_t p = pad_min;
+    while (p * 2 <= pad_max && (uint64_t) p * 2 * 8 <= n_used) {
+        p *= 2;
+    }
+    return p;
+}
+
 uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
     uint32_t result = 0;
 
     // pad the n_kv value so that the graph remains constant across batches and can be reused
     // note: this also helps some backends with performance (f.ex https://github.com/ggml-org/llama.cpp/pull/16812#issuecomment-3455112220)
-    const uint32_t n_pad = (llama_kv_pad_decode() > 0 && sinfo.size() <= 8) ? llama_kv_pad_decode() : 256;
+    const bool decode_pad = llama_kv_pad_decode() > 0 && sinfo.size() <= 8;
 
     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
         const auto & cells = v_cells[sinfo.strm[s]];
 
+        const uint32_t n_pad = decode_pad ? llama_kv_pad_for(cells.used_max_p1(), 256, llama_kv_pad_decode()) : 256;
         result = std::max(std::min(cells.size(), std::max(n_pad, GGML_PAD(cells.used_max_p1(), n_pad))), result);
     }
 

@@ -752,7 +752,8 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
     st.pool_pad = 64;
     st.pool_cap = 0;
     if (llama_kv_pad_decode() > 0 && ubatch.n_tokens <= 8) {
-        st.pool_pad = std::max<uint32_t>(64u, GGML_PAD(llama_kv_pad_decode() / kpool, 64u));
+        // 0184b: pools grow with the length like n_kv (1/8 of the pool count, a power of two, 64 .. pad / kpool)
+        st.pool_pad = llama_kv_pad_for(st.n_pool_ub, 64u, std::max<uint32_t>(64u, llama_kv_pad_decode() / kpool));
         st.pool_cap = kpool_pad(uint32_t(kv_size / kpool) * idx->get_n_seq_max());
     }
 

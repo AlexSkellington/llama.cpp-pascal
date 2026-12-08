@@ -18,6 +18,7 @@ struct llama_context;
 //
 
 uint32_t llama_kv_pad_decode(); // local patch 0184
+uint32_t llama_kv_pad_for(uint32_t n_used, uint32_t pad_min, uint32_t pad_max); // 0184b
 
 class llama_kv_cache : public llama_memory_i {
 public:
