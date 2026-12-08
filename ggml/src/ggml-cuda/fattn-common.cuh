@@ -1508,7 +1508,18 @@ void launch_fattn(
     // Only worth the overhead if there is at lease one FATTN_KQ_STRIDE x FATTN_KQ_STRIDE square to be skipped or
     //     multiple sequences of possibly different lengths, or kv_rows lists that end with padding.
     // The scan reads ncols1 mask rows per tile, including the last tile.
-    const bool scan_mask = !fold_gqa && !has_bias && !use_sparse && mask && mask->ne[2] == 1 && mask->ne[1]/ncols1 >= ntiles_x &&
+    // local patch 0186: a sparse (QSA, op param 4 > 0) mask is better served by the 0172 live tiles, which skip every fully
+    // masked KV tile (not just the tail); the dense KV_max scan below used to win for prompt ubatches of >= 1024 rows and
+    // switched the live tiles off, so a big prefill ubatch attended densely (Qwen4 at 100k: FA tile 1.3 s -> 4.9 s).
+    // GGML_CUDA_LP0186=0 restores the old precedence.
+    bool lp172_want = false;
+    if constexpr (std::is_same<T_K_stride, char>::value && !fold_gqa) {
+        static const bool lp186 = [] { const char * e = getenv("GGML_CUDA_LP0186"); return e == nullptr || atoi(e) != 0; }();
+        lp172_want = lp186 && lp172_enabled() && !kv_rows && !stream_k && !use_sparse && mask && mask->ne[2] == 1 &&
+            ggml_get_op_params_i32(KQV, 4) > 0 && n_kv_cols % 32 == 0 && mask->nb[1] % 16 == 0 &&
+            (uintptr_t) mask->data % 16 == 0 && mask->ne[1] >= Q->ne[1] && ntiles_x <= 65535 && Q->ne[3] <= 65535;
+    }
+    const bool scan_mask = !lp172_want && !fold_gqa && !has_bias && !use_sparse && mask && mask->ne[2] == 1 && mask->ne[1]/ncols1 >= ntiles_x &&
         n_kv_cols % FATTN_KQ_STRIDE == 0 && (Q->ne[1] >= 1024 || Q->ne[3] > 1 || kv_rows);
     if (scan_mask) {
         const int64_t s31 = mask->nb[1] / sizeof(half2);
