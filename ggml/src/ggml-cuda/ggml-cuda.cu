@@ -470,6 +470,23 @@ static ggml_cuda_device_info ggml_cuda_init() {
             CUDA_CHECK(cudaSetDeviceFlags(cudaDeviceScheduleSpin));
         }
 
+        // local patch 0182: GGML_CUDA_SCHED=spin|yield|block chooses how host threads wait in CUDA synchronizations
+        // (default: the driver's auto choice, which spins a whole core when the machine has many cores)
+        {
+            static const char * sched = getenv("GGML_CUDA_SCHED");
+            if (sched != nullptr && *sched) {
+                const unsigned int fl = strcmp(sched, "yield") == 0 ? cudaDeviceScheduleYield :
+                                        strcmp(sched, "block") == 0 ? cudaDeviceScheduleBlockingSync :
+                                        strcmp(sched, "spin")  == 0 ? cudaDeviceScheduleSpin : cudaDeviceScheduleAuto;
+                CUDA_CHECK(cudaSetDevice(physical_id));
+                const cudaError_t e = cudaSetDeviceFlags(fl);
+                if (e != cudaSuccess) {
+                    (void) cudaGetLastError();
+                    GGML_LOG_WARN("%s: GGML_CUDA_SCHED=%s on device %d not applied: %s\n", __func__, sched, id, cudaGetErrorString(e));
+                }
+            }
+        }
+
 #endif  // defined(GGML_USE_HIP)
     }
 
