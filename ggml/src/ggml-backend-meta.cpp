@@ -2685,6 +2685,23 @@ static inline void cpu_relax() {
     __builtin_ia32_pause();
 #endif
 }
+// local patch 0182: after GGML_META_LP170_PURE_US (default 50) of pure spinning, waiting threads also sched_yield, so a
+// busy machine gets the core back while an idle one keeps the same wake latency. GGML_META_LP170_YIELD=0 disables.
+static bool yield_on() {
+    static const bool on = [] { const char * v = getenv("GGML_META_LP170_YIELD"); return v == nullptr || atoi(v) != 0; }();
+    return on;
+}
+static int64_t pure_spin_us() {
+    static const int64_t us = [] { const char * v = getenv("GGML_META_LP170_PURE_US"); return v == nullptr ? (int64_t) 50 : (int64_t) atoll(v); }();
+    return us;
+}
+// call in a spin loop with the loop's start time and iteration count
+static inline void spin_step(std::chrono::steady_clock::time_point t0, uint32_t it) {
+    cpu_relax();
+    if (yield_on() && (it & 63) == 0 && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(pure_spin_us())) {
+        std::this_thread::yield();
+    }
+}
 } // namespace lp170
 
 struct lp170_pool {
@@ -2733,7 +2750,7 @@ struct lp170_pool {
             auto     t0 = std::chrono::steady_clock::now();
             uint32_t it = 0;
             while (wk->posted.load(std::memory_order_acquire) == seen && !stop.load(std::memory_order_relaxed)) {
-                lp170::cpu_relax();
+                lp170::spin_step(t0, it);
                 if ((++it & 1023) == 0 && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(lp170::spin_us())) {
                     std::unique_lock<std::mutex> lk(wk->m);
                     wk->sleeping.store(true);
@@ -2773,8 +2790,10 @@ struct lp170_pool {
     ggml_status wait(size_t k) {
         worker * wk = w[k].get();
         const uint64_t want = wk->posted.load(std::memory_order_relaxed);
+        const auto t0 = std::chrono::steady_clock::now();
+        uint32_t it = 0;
         while (wk->done.load(std::memory_order_acquire) != want) {
-            lp170::cpu_relax();
+            lp170::spin_step(t0, it++);
         }
         return wk->st;
     }
