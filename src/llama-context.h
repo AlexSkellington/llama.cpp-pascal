@@ -607,6 +607,7 @@ private:
         uint32_t n_outputs = 0;
         int      lp137     = 0; // local patch 0137: 0 = plain, 1/2 = odd/even step of a chained draft round
         int      gtype     = -1; // graph type of the slot (MTP draft or, with LLAMA_LP0085_MAIN, short main-decoder batches)
+        int      lane      = 0;  // local patch 0185c: the 0090 lane whose backends the slot's scheduler holds
         uint64_t last_used = 0;
         ggml_backend_sched_ptr            sched;
         std::unique_ptr<llm_graph_result> gf_res;
