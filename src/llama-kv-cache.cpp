@@ -1296,12 +1296,25 @@ uint32_t llama_kv_cache::get_stream(llama_seq_id seq_id) const {
     return seq_to_stream[seq_id];
 }
 
+// local patch 0184: LLAMA_KV_PAD_DECODE=N pads n_kv of decode-sized batches (<= 8 tokens: decode, draft, verify) to N
+// instead of 256. Every crossing of a pad boundary rebuilds the graph of every batch shape (and, under tensor split, every
+// CUDA graph of the decomposition); attention kernels skip the masked tail. 0 = off. Prompt batches keep 256 (the 0175
+// adaptive-ubatch bounds assume it).
+uint32_t llama_kv_pad_decode() {
+    static const uint32_t n = [] {
+        const char * e = getenv("LLAMA_KV_PAD_DECODE");
+        const long v = e ? atol(e) : 0;
+        return v > 256 ? (uint32_t) GGML_PAD(v, 256) : 0u;
+    }();
+    return n;
+}
+
 uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
     uint32_t result = 0;
 
     // pad the n_kv value so that the graph remains constant across batches and can be reused
     // note: this also helps some backends with performance (f.ex https://github.com/ggml-org/llama.cpp/pull/16812#issuecomment-3455112220)
-    const uint32_t n_pad = 256;
+    const uint32_t n_pad = (llama_kv_pad_decode() > 0 && sinfo.size() <= 8) ? llama_kv_pad_decode() : 256;
 
     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
         const auto & cells = v_cells[sinfo.strm[s]];
