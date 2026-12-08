@@ -17,6 +17,8 @@ struct llama_context;
 // llama_kv_cache
 //
 
+uint32_t llama_kv_pad_decode(); // local patch 0184
+
 class llama_kv_cache : public llama_memory_i {
 public:
     struct stream_copy_info {
