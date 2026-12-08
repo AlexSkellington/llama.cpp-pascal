@@ -885,8 +885,11 @@ static int lp85_slots() {   // local patch 0085: 0 = off
             return 0;
         }
         const char * sl = getenv("LLAMA_LP0085_SLOTS");
-        const int v = sl ? atoi(sl) : 8; // local patch 0137: 4 -> 8 (chained draft steps use two more shapes)
-        return v < 0 ? 0 : (v > 8 ? 8 : v);
+        // local patch 0137: 4 -> 8 (chained draft steps use two more shapes); 0185: 16 with LLAMA_LP0085_MAIN=2
+        const char * mn = getenv("LLAMA_LP0085_MAIN");
+        const int def = (mn && atoi(mn) >= 2) ? 16 : 8;
+        const int v = sl ? atoi(sl) : def;
+        return v < 0 ? 0 : (v > 16 ? 16 : v);
     }();
     return n;
 }
@@ -896,6 +899,12 @@ static int lp85_slots() {   // local patch 0085: 0 = off
 // LLAMA_LP0085_MAIN=1 enables it.
 static bool lp85_main() {
     static const bool on = [] { const char * e = getenv("LLAMA_LP0085_MAIN"); return e && atoi(e) != 0; }();
+    return on;
+}
+// local patch 0185: LLAMA_LP0085_MAIN=2 gives every decode-sized main batch (1..8 tokens, any output count) its own slot,
+// so a request's prompt batches no longer evict the decode / verify graphs of the main scheduler
+static bool lp85_main_all() {
+    static const bool on = [] { const char * e = getenv("LLAMA_LP0085_MAIN"); return e && atoi(e) >= 2; }();
     return on;
 }
 
@@ -3209,8 +3218,9 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     lp85_slot * slot = nullptr;
     static const int lp137_keymod = [] { const char * e = getenv("LLAMA_LP137_KEYMOD"); const int v = e ? atoi(e) : 2; return v < 1 ? 1 : v; }();
     const int lp137_key = cparams.lp137_step > 0 ? 1 + (cparams.lp137_step - 1) % lp137_keymod : 0; // local patch 0137
-    const bool lp85_main_shape = lp85_main() && (gtype == LLM_GRAPH_TYPE_DEFAULT || gtype == LLM_GRAPH_TYPE_DECODER) && ubatch.n_tokens >= 2 && ubatch.n_tokens <= 4 &&
-            (uint32_t) n_outputs == ubatch.n_tokens;
+    const bool lp85_main_shape = lp85_main() && (gtype == LLM_GRAPH_TYPE_DEFAULT || gtype == LLM_GRAPH_TYPE_DECODER) &&
+            (lp85_main_all() ? (ubatch.n_tokens >= 1 && ubatch.n_tokens <= 8) :
+                               (ubatch.n_tokens >= 2 && ubatch.n_tokens <= 4 && (uint32_t) n_outputs == ubatch.n_tokens));
     if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || lp85_main_shape)) {
         for (auto & s : lp85_pool) {
             if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key) {

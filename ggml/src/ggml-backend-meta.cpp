@@ -504,6 +504,21 @@ struct ggml_backend_meta_buffer_context {
         return nullptr;
     }
 
+    // local patch 0185: hand a graph's shadow container to the graph's next generation (new uid, same caller graph
+    // object), so the rebuild refills the same arena in the same order and the shadows keep their addresses
+    bool relabel_graph_stc(uint64_t uid_old, uint64_t uid_new) {
+        if (uid_old == uid_new || find_graph_stc(uid_new) != nullptr) {
+            return false;
+        }
+        for (auto & e : stc_graphs) {
+            if (e.first == uid_old) {
+                e.first = uid_new;
+                return true;
+            }
+        }
+        return false;
+    }
+
     ggml_backend_meta_simple_tensor_container * create_graph_stc(uint64_t uid) {
         ggml_backend_meta_simple_tensor_container * stc = find_graph_stc(uid);
         if (stc != nullptr) {
@@ -2822,6 +2837,7 @@ struct ggml_backend_meta_context {
     // per uid avoids re-deriving the decomposition on every alternation.
     struct graph_plan {
         uint64_t uid         = 0;
+        const ggml_cgraph * gptr = nullptr; // local patch 0185: the caller's graph object (stable per scheduler slot)
         uint64_t alloc_epoch = 0; // g_meta_alloc_epoch at build/validation time
         uint64_t last_used   = 0;
         size_t   n_subgraphs = 0;
@@ -3101,10 +3117,29 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
         const char * env = getenv("GGML_META_DEBUG");
         return env != nullptr ? atoi(env) : 0;
     }();
+    // local patch 0185: a uid miss from the same caller graph object (a scheduler slot rebuilt its graph) rebuilds
+    // into that graph's previous plan and shadow containers: stable shadow addresses keep the simple backends' graph
+    // caches (CUDA graph keys) warm, so only the subgraphs whose shapes changed get updated. GGML_META_PLAN_BY_GRAPH=0
+    // restores LRU eviction.
+    static const bool plan_by_graph = [] { const char * e = getenv("GGML_META_PLAN_BY_GRAPH"); return e == nullptr || atoi(e) != 0; }();
+    ggml_backend_meta_context::graph_plan * plan_reuse = nullptr;
+    if (plan == nullptr && plan_by_graph && cgraph->uid != 0) {
+        for (auto & p : backend_ctx->plans) {
+            if (p.uid != 0 && p.gptr == cgraph) {
+                for (ggml_backend_buffer_t buf : p.buffers) {
+                    ((ggml_backend_meta_buffer_context *) buf->context)->relabel_graph_stc(p.uid, cgraph->uid);
+                }
+                p.uid = 0;
+                plan_reuse = &p;
+                break;
+            }
+        }
+    }
+
     if (meta_dbg > 0) {
         GGML_LOG_DEBUG("meta: compute uid=%llu n_nodes=%d plan=%s\n",
                 (unsigned long long) cgraph->uid, cgraph->n_nodes,
-                plan == nullptr ? "MISS" : "hit");
+                plan == nullptr ? (plan_reuse ? "MISS-same-graph" : "MISS") : "hit");
     }
 
     if (plan != nullptr) {
@@ -3441,6 +3476,9 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
 
         // evict the least recently used plan and build into it; the subgraph cgraphs are
         // owned by the plan so cached plans survive later rebuilds
+        if (plan == nullptr && plan_reuse != nullptr) {
+            plan = plan_reuse; // 0185
+        }
         if (plan == nullptr) {
             plan = &backend_ctx->plans[0];
             for (auto & p : backend_ctx->plans) {
@@ -3454,6 +3492,7 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
             }
         }
         plan->uid         = cgraph->uid;
+        plan->gptr        = cgraph; // 0185
         plan->alloc_epoch = g_meta_alloc_epoch.load(std::memory_order_relaxed);
         plan->n_subgraphs = n_subgraphs;
         plan->buffers     = used_buffers;
