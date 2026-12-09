@@ -928,6 +928,8 @@ void llama_context::sched_new(const sched_params & params) {
     sched_params_cur = params;
 
     lp85_pool.clear();   // local patch 0085: slots were built for the previous scheduler parameters
+    lp87_on = false;     // local patch 0187: sched_reserve() reserves them again
+    lp87_n  = 0;
     sched_active = nullptr;
 }
 
@@ -945,6 +947,132 @@ void llama_context::sched_reserve() {
         sched_reserve_lane();
         lane_switch(0);
     }
+
+    lp87_reserve();   // local patch 0187
+}
+
+// local patch 0187 (issue #45). A 0085 slot of a short main-decoder batch (LLAMA_LP0085_MAIN) used to get its scheduler,
+// and the scheduler its compute buffers, on the first decode of that batch shape, and the buffers grew with the KV
+// length. Neither was part of the load-time reservation or of the memory breakdown, so a long session ran a device out
+// of memory. All slots are now created here and reserved for the largest decode batch at the full context; decoding only
+// hands out these slots. If a slot does not fit, the ones that did are used; with none, the shapes run on the main
+// scheduler as without LLAMA_LP0085_MAIN. LLAMA_LP0187=0 restores the lazy slots.
+static void ubatch_prepare_reserve(llama_ubatch & ubatch, uint32_t n_outputs,
+        const std::map<llama_seq_id, llama_sampler *> & samplers, uint32_t n_outputs_max_per_seq);   // defined with graph_reserve()
+
+ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes) {
+    ggml_backend_sched_reset(s);
+
+    const auto save_n_outputs = this->n_outputs;
+    const auto save_active    = sched_active;
+
+    this->n_outputs = n_tokens;
+    sched_active    = s;   // graph_params() gives sched_cur() to the graph builder
+
+    llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
+    llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens, 1);
+
+    ubatch_prepare_reserve(ubatch, n_tokens, sampling.samplers, cparams.n_outputs_max_per_seq);
+
+    auto * res = gf_res_reserve.get();
+
+    const auto gparams = graph_params(res, ubatch, mctx, ctx_type_to_graph_type(cparams.ctx_type));
+
+    res->reset();
+
+    auto * gf = model.build_graph(gparams);
+
+    this->n_outputs = save_n_outputs;
+    sched_active    = save_active;
+
+    if (!gf) {
+        return nullptr;
+    }
+    if (sizes) {
+        ggml_backend_sched_reserve_size(s, gf, sizes);
+        return gf;
+    }
+    return ggml_backend_sched_reserve(s, gf) ? gf : nullptr;
+}
+
+void llama_context::lp87_reserve() {
+    static const bool off = [] { const char * e = getenv("LLAMA_LP0187"); return e && atoi(e) == 0; }();
+    const auto gt = ctx_type_to_graph_type(cparams.ctx_type);
+
+    lp87_on = false;
+    lp87_n  = 0;
+    lp87_slot_size.assign(backend_ptrs.size(), 0);
+    lp87_exp_size.assign(backend_ptrs.size(), 0);
+
+    if (off || lane_active != 0 || lp85_slots() <= 0 || !lp85_main() || !memory || cparams.training ||
+            (gt != LLM_GRAPH_TYPE_DEFAULT && gt != LLM_GRAPH_TYPE_DECODER)) {
+        return;
+    }
+
+    // the largest batch a slot can serve (process_ubatch), all of it output rows
+    const uint32_t n_tok = std::min(std::min(lp85_main_all() ? 8u : 4u, cparams.n_ctx),
+                                    std::min(cparams.n_outputs_max, cparams.n_outputs_max_per_seq));
+    if (n_tok == 0) {
+        return;
+    }
+
+    llama_memory_context_ptr mctx = memory->init_full();
+    if (!mctx) {
+        return;
+    }
+
+    const int want = lp85_slots();
+
+    if (model.no_alloc()) {
+        // sizing only: the breakdown reports what the slots will take
+        std::vector<size_t> sizes(backend_ptrs.size(), 0);
+        if (lp87_graph(sched.get(), n_tok, mctx.get(), sizes.data())) {
+            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+                lp87_exp_size[i] = sizes[i] * (size_t) want;
+            }
+        }
+        return;
+    }
+
+    const int64_t t_start_us = ggml_time_us();
+
+    lp85_pool.clear();
+    sched_active = nullptr;
+    lp87_on      = true;
+
+    for (int k = 0; k < want; ++k) {
+        lp85_slot slot;
+        slot.sched.reset(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
+                sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
+        ggml_backend_sched_set_copy_callback(slot.sched.get(), sched_copy_experts, this);
+        ggml_backend_sched_set_realloc_callback(slot.sched.get(), sched_graph_realloc, this);
+        slot.gf_res.reset(new llm_graph_result(sched_params_cur.max_nodes));
+
+        if (!lp87_graph(slot.sched.get(), n_tok, mctx.get(), nullptr)) {
+            LLAMA_LOG_WARN("%s: 0187: decode slot %d of %d does not fit, %d reserved%s\n", __func__, k + 1, want, k,
+                    k == 0 ? ": short main-decoder batches use the main scheduler" : "");
+            break;
+        }
+        if (k == 0) {
+            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+                lp87_slot_size[i] = ggml_backend_sched_get_buffer_size(slot.sched.get(), backend_ptrs[i]);
+            }
+        }
+        ggml_backend_sched_reset(slot.sched.get());
+        lp85_pool.push_back(std::move(slot));
+        lp87_n++;
+    }
+
+    gf_res_reserve->reset();
+
+    for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+        if (lp87_slot_size[i] > 1) {
+            LLAMA_LOG_INFO("%s: 0187: %10s decode slots = %d x %.2f MiB = %8.2f MiB (ubatch <= %u tokens at the full context)\n", __func__,
+                    ggml_backend_buft_name(backend_buft[i]), lp87_n, lp87_slot_size[i] / 1024.0 / 1024.0,
+                    lp87_n * (lp87_slot_size[i] / 1024.0 / 1024.0), n_tok);
+        }
+    }
+    LLAMA_LOG_INFO("%s: 0187: %d of %d decode slots reserved in %.2f ms\n", __func__, lp87_n, want, (ggml_time_us() - t_start_us) / 1000.0);
 }
 
 void llama_context::lane_switch(int lane) {   // local patch 0090
@@ -3233,7 +3361,32 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                 break;
             }
         }
-        if (slot == nullptr) {
+        // local patch 0187: a main-decoder shape takes a slot reserved at load (a free one, else the least recently used of
+        // this lane); no scheduler is created or re-created here, and with no slot the main scheduler runs the batch
+        const bool lp87_take = slot == nullptr && lp87_on && lp85_main_shape;
+        if (lp87_take) {
+            for (auto & s : lp85_pool) {
+                if (s.lane != lane_active) {
+                    continue;
+                }
+                if (s.gtype < 0) {
+                    slot = &s;
+                    break;
+                }
+                if (slot == nullptr || s.last_used < slot->last_used) {
+                    slot = &s;
+                }
+            }
+            if (slot) {
+                slot->gf_res->reset();
+                slot->alloced   = nullptr;
+                slot->n_tokens  = ubatch.n_tokens;
+                slot->n_outputs = (uint32_t) n_outputs;
+                slot->lp137     = lp137_key;
+                slot->gtype     = (int) gtype;
+            }
+        }
+        if (slot == nullptr && !lp87_take) {
             if ((int) lp85_pool.size() < lp85_slots()) {
                 lp85_pool.emplace_back();
                 slot = &lp85_pool.back();
@@ -3264,7 +3417,9 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             slot->gtype     = (int) gtype;
             slot->lane      = lane_active; // 0185c
         }
-        slot->last_used = ++lp85_tick;
+        if (slot) {
+            slot->last_used = ++lp85_tick;
+        }
     }
     sched_active = slot ? slot->sched.get() : nullptr;
 
@@ -3328,6 +3483,19 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                     ub_table.clear();
                     ub_table1.clear();
                     break;
+                }
+            }
+        }
+
+        // local patch 0187: a reserved slot must hold every decode graph; report it if one ever grew a buffer
+        if (slot && lp87_on && slot->gtype != (int) LLM_GRAPH_TYPE_DECODER_MTP && lp87_slot_size.size() == backend_ptrs.size()) {
+            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+                const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
+                if (cur > lp87_slot_size[i]) {
+                    LLAMA_LOG_WARN("%s: 0187: decode slot %d (n_tokens=%u n_outputs=%d) grew the %s compute buffer %.2f -> %.2f MiB\n", __func__,
+                            (int) (slot - lp85_pool.data()), ubatch.n_tokens, (int) n_outputs, ggml_backend_name(backend_ptrs[i]),
+                            lp87_slot_size[i] / 1048576.0, cur / 1048576.0);
+                    lp87_slot_size[i] = cur;
                 }
             }
         }
@@ -5889,6 +6057,9 @@ llama_memory_breakdown llama_context::memory_breakdown() const {
             ggml_backend_t             backend = backends[i].get();
             ggml_backend_buffer_type_t buft    = ggml_backend_sched_get_buffer_type(sched.get(), backend);
             ret[buft].compute += backend_buf_exp_size[i] * (lanes ? 2 : 1);   // local patch 0090: lane 1 reserves the same
+            if (i < lp87_exp_size.size()) {
+                ret[buft].compute += lp87_exp_size[i];   // local patch 0187: the decode slots
+            }
         }
     } else {
         for (const auto & backend_ptr : backends) {
@@ -5900,6 +6071,16 @@ llama_memory_breakdown llama_context::memory_breakdown() const {
             for (ggml_backend_t backend : lane_other.backend_ptrs) {
                 ggml_backend_buffer_type_t buft = ggml_backend_sched_get_buffer_type(lane_other.sched.get(), backend);
                 ret[buft].compute += ggml_backend_sched_get_buffer_size(lane_other.sched.get(), backend);
+            }
+        }
+        for (const auto & s : lp85_pool) {   // local patch 0187: 0085 slots hold their own compute buffers
+            if (!s.sched) {
+                continue;
+            }
+            const auto & bp = (s.lane == lane_active || !lane_other.sched) ? backend_ptrs : lane_other.backend_ptrs;
+            for (ggml_backend_t backend : bp) {
+                ggml_backend_buffer_type_t buft = ggml_backend_sched_get_buffer_type(s.sched.get(), backend);
+                ret[buft].compute += ggml_backend_sched_get_buffer_size(s.sched.get(), backend);
             }
         }
     }

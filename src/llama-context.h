@@ -619,6 +619,15 @@ private:
     ggml_backend_sched_t   sched_cur() const { return sched_active ? sched_active : sched.get(); }
     void                   lp85_invalidate();
 
+    // local patch 0187: the 0085 slots of short main-decoder batches (LLAMA_LP0085_MAIN) are created and reserved at load,
+    // each for the largest decode batch at the full context, so decoding never allocates a scheduler or grows one
+    bool                   lp87_on = false;  // slots were reserved at load: no lazy slot for main-decoder shapes
+    int                    lp87_n  = 0;      // number of reserved slots (0 with lp87_on = the shapes run on the main scheduler)
+    std::vector<size_t>    lp87_slot_size;   // per backend: compute buffer of one reserved slot
+    std::vector<size_t>    lp87_exp_size;    // per backend: expected total of all slots (model.no_alloc() sizing)
+    void                   lp87_reserve();
+    ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes);
+
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;
 
