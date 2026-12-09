@@ -213,6 +213,10 @@ struct common_speculative_impl {
 
     virtual void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) = 0;
 
+    // (optional) the last draft of this implementation for seq_id was verified, n_accepted of its tokens accepted;
+    // called once per draft, before a checkpoint restore replays it
+    virtual void verified(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/) {}
+
     // (optional) serialize/restore per-seq internal state (e.g. eagle3's deferred boundary).
     virtual bool get_state(llama_seq_id /*seq_id*/, std::vector<uint8_t> & /*data*/) const { return false; }
     virtual void set_state(llama_seq_id /*seq_id*/, const std::vector<uint8_t> & /*data*/) {}
@@ -2030,6 +2034,14 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int32_t n_max_long_ctx = 32768;
     std::vector<int32_t> n_max_seq; // [n_seq] draft length of the current draft() call
 
+    // --spec-draft-n-adapt: draft length per sequence, set on the host from the verified rounds before; the chained
+    // draft (0137) is launched for that length, so no device sync is added. An extra draft token costs about the same
+    // time accepted or not, so the length only grows while every drafted token is accepted (copied text).
+    int32_t n_adapt_min = 0; // 0 = off
+    std::vector<int32_t> n_adapt;       // [n_seq] length of the next draft
+    std::vector<int32_t> n_adapt_run;   // [n_seq] full-accept rounds in a row
+    std::vector<int32_t> n_adapt_last;  // [n_seq] tokens of the last draft, 0 = none to learn from
+
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
         , params(params.draft)
@@ -2109,6 +2121,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     __func__, this->params.n_max, n_max_long, n_max_long_ctx);
         }
 
+        if (this->params.n_adapt && this->params.n_max > 0) {
+            n_adapt_min = std::min(this->params.n_max, std::max({ 1, this->params.n_adapt_min, this->params.n_min }));
+            n_adapt.assign(n_seq, n_adapt_min);
+            n_adapt_run.assign(n_seq, 0);
+            n_adapt_last.assign(n_seq, 0);
+            LOG_INF("%s: draft-mtp adaptive draft length %d..%d, up after %d full-accept rounds\n",
+                    __func__, n_adapt_min, this->params.n_max, std::max(1, this->params.n_adapt_streak));
+        }
+
         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
 
         i_last.assign(n_seq, -1);
@@ -2153,6 +2174,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
         // reset here rather than per round, or two identical requests differ
         common_sampler_reset(smpls[seq_id].get());
+
+        if (n_adapt_min > 0) {
+            n_adapt[seq_id]      = n_adapt_min;
+            n_adapt_run[seq_id]  = 0;
+            n_adapt_last[seq_id] = 0;
+        }
 
         const int32_t N = (int32_t) prompt.size();
         if (N <= 0) {
@@ -2340,6 +2367,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             drafting[seq_id] = true;
             n_max_seq[seq_id] = (n_max_long > 0 && dp.pos0 >= n_max_long_ctx) ? std::min(params.n_max, n_max_long)
                                                                                : params.n_max;
+            if (n_adapt_min > 0) {
+                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], n_adapt[seq_id]);
+                n_adapt_last[seq_id] = 0;
+            }
             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
             if (!params.probabilistic) {
                 dp.result_q = nullptr;
@@ -2378,6 +2409,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 auto & dp = dparams[sq];
                 const int n_steps = std::min(dp.n_max > 0 ? std::min((int) n_max_seq[sq], (int) dp.n_max) : (int) n_max_seq[sq], 8); // 0138 cap
                 if (n_steps >= 1 && lp137_chain(sq, dp, n_steps)) {
+                    adapt_note(sq, dp);
                     return;
                 }
             }
@@ -2503,6 +2535,44 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (dp.result->size() < (size_t) params.n_min) {
                 dp.result->clear();
             }
+            adapt_note(seq_id, dp);
+        }
+    }
+
+    // the draft length that the verify of this round judges (the caller cuts a draft to dp.n_max)
+    void adapt_note(llama_seq_id seq_id, const common_speculative_draft_params & dp) {
+        if (n_adapt_min <= 0) {
+            return;
+        }
+        int32_t n = (int32_t) dp.result->size();
+        if (dp.n_max > 0) {
+            n = std::min(n, dp.n_max);
+        }
+        n_adapt_last[seq_id] = n;
+    }
+
+    // all drafted tokens accepted: count the run, go up by one after n_adapt_streak such rounds. A rejected token: go to
+    // one more than the accepted tokens, at least the floor and at most one less than before. Text that stops matching
+    // after a few tokens (prose) goes to the floor at once; copied text with one late miss only loses one step.
+    void verified(llama_seq_id seq_id, uint16_t n_accepted) override {
+        if (n_adapt_min <= 0 || seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
+            return;
+        }
+        const int32_t n_draft = n_adapt_last[seq_id];
+        n_adapt_last[seq_id] = 0;
+        if (n_draft <= 0) {
+            return;
+        }
+        int32_t & n = n_adapt[seq_id];
+        if ((int32_t) n_accepted >= n_draft) {
+            // a draft cut short (end of context, n_max of the request) says nothing about a longer one
+            if (n_draft >= n && ++n_adapt_run[seq_id] >= std::max(1, params.n_adapt_streak)) {
+                n = std::min(n + 1, params.n_max);
+                n_adapt_run[seq_id] = 0;
+            }
+        } else {
+            n = std::max(n_adapt_min, std::min(n - 1, (int32_t) n_accepted + 1));
+            n_adapt_run[seq_id] = 0;
         }
     }
 
@@ -4314,8 +4384,14 @@ static void common_speculative_select_step(common_speculative * spec, llama_seq_
 }
 
 void common_speculative_verified(common_speculative * spec, llama_seq_id seq_id, uint16_t n_accepted, int32_t n_batch, bool clean) {
-    if (spec != nullptr && spec->select) {
+    if (spec == nullptr) {
+        return;
+    }
+    if (spec->select) {
         common_speculative_select_step(spec, seq_id, n_accepted, n_batch, clean);
+    }
+    if (seq_id >= 0 && seq_id < (llama_seq_id) spec->impl_last.size() && spec->impl_last[seq_id] != nullptr) {
+        spec->impl_last[seq_id]->verified(seq_id, n_accepted);
     }
 }
 

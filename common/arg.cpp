@@ -4297,6 +4297,36 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_MIN"));
     add_opt(common_arg(
+        {"--spec-draft-n-adapt"},
+        "draft-mtp: choose the draft length of each round from the past rounds of the sequence, between "
+        "--spec-draft-n-adapt-min and --spec-draft-n-max: up by one after --spec-draft-n-adapt-streak rounds in a row "
+        "with every draft token accepted, down after a round with a rejected token (to one more than the accepted "
+        "tokens, at most one less than before). Needs no extra device sync (default: off, fixed --spec-draft-n-max)",
+        [](common_params & params) {
+            params.speculative.draft.n_adapt = true;
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_ADAPT"));
+    add_opt(common_arg(
+        {"--spec-draft-n-adapt-min"}, "N",
+        string_format("floor and start value of the adaptive draft length, see --spec-draft-n-adapt (default: %d)", params.speculative.draft.n_adapt_min),
+        [](common_params & params, int value) {
+            if (value < 1) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.speculative.draft.n_adapt_min = value;
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_ADAPT_MIN"));
+    add_opt(common_arg(
+        {"--spec-draft-n-adapt-streak"}, "N",
+        string_format("rounds in a row with every draft token accepted before the adaptive draft length goes up by one, see --spec-draft-n-adapt (default: %d)", params.speculative.draft.n_adapt_streak),
+        [](common_params & params, int value) {
+            if (value < 1) {
+                throw std::invalid_argument("invalid value");
+            }
+            params.speculative.draft.n_adapt_streak = value;
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_ADAPT_STREAK"));
+    add_opt(common_arg(
         {"--spec-draft-n-ubatch"}, "N",
         string_format("physical maximum batch size of the draft context, use a smaller value to spare VRAM (default: %d - same as --n-ubatch)", params.speculative.draft.n_ubatch),
         [](common_params & params, int value) {
