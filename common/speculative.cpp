@@ -2041,6 +2041,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     std::vector<int32_t> n_adapt;       // [n_seq] length of the next draft
     std::vector<int32_t> n_adapt_run;   // [n_seq] full-accept rounds in a row
     std::vector<int32_t> n_adapt_last;  // [n_seq] tokens of the last draft, 0 = none to learn from
+    std::vector<float>   n_adapt_rate;  // [n_seq] running rate of fully accepted rounds (n_adapt_streak == 0)
 
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
@@ -2126,8 +2127,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n_adapt.assign(n_seq, n_adapt_min);
             n_adapt_run.assign(n_seq, 0);
             n_adapt_last.assign(n_seq, 0);
-            LOG_INF("%s: draft-mtp adaptive draft length %d..%d, up after %d full-accept rounds\n",
-                    __func__, n_adapt_min, this->params.n_max, std::max(1, this->params.n_adapt_streak));
+            n_adapt_rate.assign(n_seq, 0.0f);
+            LOG_INF("%s: draft-mtp adaptive draft length %d..%d, %s\n", __func__, n_adapt_min, this->params.n_max,
+                    this->params.n_adapt_streak > 0 ? "streak rule" : "accept-rate rule");
         }
 
         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
@@ -2179,6 +2181,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n_adapt[seq_id]      = n_adapt_min;
             n_adapt_run[seq_id]  = 0;
             n_adapt_last[seq_id] = 0;
+            n_adapt_rate[seq_id] = 0.0f;
         }
 
         const int32_t N = (int32_t) prompt.size();
@@ -2551,9 +2554,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         n_adapt_last[seq_id] = n;
     }
 
-    // all drafted tokens accepted: count the run, go up by one after n_adapt_streak such rounds. A rejected token: go to
-    // one more than the accepted tokens, at least the floor and at most one less than before. Text that stops matching
-    // after a few tokens (prose) goes to the floor at once; copied text with one late miss only loses one step.
+    // n_adapt_streak > 0: all drafted tokens accepted counts the run, the length goes up by one after n_adapt_streak such
+    // rounds; a rejected token sets it to one more than the accepted tokens (at least the floor, at most one less).
+    // n_adapt_streak == 0 (default): the length follows a running rate of fully accepted rounds (weight 0.15 per
+    // round) with separate thresholds for going up and for going down, so that one missed token in copied text does
+    // not shorten the draft, and ordinary prose (about half of its 2-token rounds fully accepted) stays at the floor.
+    //   up:   floor -> +1 at rate >= 0.80, +1 -> +2 at >= 0.90, each further step at >= 0.93
+    //   down: one step when the rate falls below 0.55 (from +1) or 0.70 (from +2 and above)
     void verified(llama_seq_id seq_id, uint16_t n_accepted) override {
         if (n_adapt_min <= 0 || seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
             return;
@@ -2564,9 +2571,26 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             return;
         }
         int32_t & n = n_adapt[seq_id];
-        if ((int32_t) n_accepted >= n_draft) {
+        const bool full = (int32_t) n_accepted >= n_draft;
+        if (params.n_adapt_streak <= 0) {
             // a draft cut short (end of context, n_max of the request) says nothing about a longer one
-            if (n_draft >= n && ++n_adapt_run[seq_id] >= std::max(1, params.n_adapt_streak)) {
+            if (full && n_draft < n) {
+                return;
+            }
+            float & rate = n_adapt_rate[seq_id];
+            rate = 0.85f * rate + (full ? 0.15f : 0.0f);
+            const int32_t lvl = n - n_adapt_min;
+            const float up   = lvl == 0 ? 0.80f : lvl == 1 ? 0.90f : 0.93f;
+            const float down = lvl <= 1 ? 0.55f : 0.70f;
+            if (rate >= up && n < params.n_max) {
+                n++;
+            } else if (rate < down && n > n_adapt_min) {
+                n--;
+            }
+            return;
+        }
+        if (full) {
+            if (n_draft >= n && ++n_adapt_run[seq_id] >= params.n_adapt_streak) {
                 n = std::min(n + 1, params.n_max);
                 n_adapt_run[seq_id] = 0;
             }
