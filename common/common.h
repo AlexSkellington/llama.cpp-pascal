@@ -353,7 +353,7 @@ struct common_params_speculative_draft {
     // draft-mtp: adaptive draft length between n_adapt_min and n_max, chosen per sequence from the past rounds
     bool    n_adapt        = false;
     int32_t n_adapt_min    = 2; // floor of the adaptive draft length
-    int32_t n_adapt_streak = 2; // full-accept rounds in a row before the length goes up by one
+    int32_t n_adapt_streak = 0; // 0 = follow the running rate of fully accepted rounds; N > 0 = go up after N full-accept rounds in a row
 
     float p_split = 0.1f; // speculative decoding split probability
     float p_min   = 0.0f; // minimum speculative decoding probability (greedy)

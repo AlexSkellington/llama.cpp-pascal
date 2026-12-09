@@ -4318,9 +4318,9 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_N_ADAPT_MIN"));
     add_opt(common_arg(
         {"--spec-draft-n-adapt-streak"}, "N",
-        string_format("rounds in a row with every draft token accepted before the adaptive draft length goes up by one, see --spec-draft-n-adapt (default: %d)", params.speculative.draft.n_adapt_streak),
+        string_format("adaptive draft length rule, see --spec-draft-n-adapt: 0 = follow the running rate of fully accepted rounds, N = go up by one after N rounds in a row with every draft token accepted (default: %d)", params.speculative.draft.n_adapt_streak),
         [](common_params & params, int value) {
-            if (value < 1) {
+            if (value < 0) {
                 throw std::invalid_argument("invalid value");
             }
             params.speculative.draft.n_adapt_streak = value;
