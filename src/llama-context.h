@@ -608,6 +608,8 @@ private:
         int      lp137     = 0; // local patch 0137: 0 = plain, 1/2 = odd/even step of a chained draft round
         int      gtype     = -1; // graph type of the slot (MTP draft or, with LLAMA_LP0085_MAIN, short main-decoder batches)
         int      lane      = 0;  // local patch 0185c: the 0090 lane whose backends the slot's scheduler holds
+        uint32_t cap       = 0;  // local patch 0187: batch size the slot was reserved for at load (0 = lazy slot)
+        std::vector<size_t> rsize;   // local patch 0187: per backend, the reserved compute buffer size
         uint64_t last_used = 0;
         ggml_backend_sched_ptr            sched;
         std::unique_ptr<llm_graph_result> gf_res;
@@ -620,11 +622,10 @@ private:
     void                   lp85_invalidate();
 
     // local patch 0187: the 0085 slots of short main-decoder batches (LLAMA_LP0085_MAIN) are created and reserved at load,
-    // each for the largest decode batch at the full context, so decoding never allocates a scheduler or grows one
+    // each for one batch size at the full context and inside a fixed budget, so decoding never allocates or grows one
     bool                   lp87_on = false;  // slots were reserved at load: no lazy slot for main-decoder shapes
     int                    lp87_n  = 0;      // number of reserved slots (0 with lp87_on = the shapes run on the main scheduler)
-    std::vector<size_t>    lp87_slot_size;   // per backend: compute buffer of one reserved slot
-    std::vector<size_t>    lp87_exp_size;    // per backend: expected total of all slots (model.no_alloc() sizing)
+    std::vector<size_t>    lp87_exp_size;    // per backend: total of the reserved slots (also the model.no_alloc() sizing)
     void                   lp87_reserve();
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes);
 
