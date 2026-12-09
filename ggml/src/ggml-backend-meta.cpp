@@ -302,6 +302,27 @@ static ggml_backend_buffer_type_t ggml_backend_meta_buft_simple_buft(ggml_backen
     return meta_buft_ctx->simple_bufts[index];
 }
 
+// local patch 0187e: a meta buffer of n bytes takes n bytes on every simple device, so what fits is bounded by the
+// smallest free memory of them
+size_t ggml_backend_meta_buft_min_free(ggml_backend_buffer_type_t buft) {
+    if (buft == nullptr || !ggml_backend_buft_is_meta(buft)) {
+        return SIZE_MAX;
+    }
+    size_t min_free = SIZE_MAX;
+    for (size_t i = 0; i < ggml_backend_meta_buft_n_bufts(buft); i++) {
+        ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_meta_buft_simple_buft(buft, i));
+        if (dev == nullptr) {
+            continue;
+        }
+        size_t free = 0, total = 0;
+        ggml_backend_dev_memory(dev, &free, &total);
+        if (total > 0) {
+            min_free = std::min(min_free, free);
+        }
+    }
+    return min_free;
+}
+
 static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size);
 
 static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer_n(ggml_backend_buffer_type_t buft, ggml_tensor ** tensors, int n_tensors);
@@ -2666,7 +2687,16 @@ static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer(ggml_bac
     bufs.reserve(n_simple_bufts);
     for (size_t i = 0; i < n_simple_bufts; i++) {
         bufs.push_back(ggml_backend_buft_alloc_buffer(ggml_backend_meta_buft_simple_buft(buft, i), size));
-        GGML_ASSERT(bufs.back() != nullptr);
+        if (bufs.back() == nullptr) {
+            // local patch 0187e: fail like a simple buffer type (callers such as ggml-alloc handle NULL), not abort
+            GGML_LOG_ERROR("%s: allocating %.2f MiB on device %zu of %s failed\n", __func__, size / 1024.0 / 1024.0, i,
+                ggml_backend_buft_name(buft));
+            bufs.pop_back();
+            for (ggml_backend_buffer_t b : bufs) {
+                ggml_backend_buffer_free(b);
+            }
+            return nullptr;
+        }
         max_size = std::max(max_size, ggml_backend_buffer_get_size(bufs.back()));
     }
     ggml_backend_meta_buffer_context * buf_ctx = new ggml_backend_meta_buffer_context(stc_static, params, (int) n_simple_bufts, bufs);

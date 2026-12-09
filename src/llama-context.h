@@ -633,6 +633,8 @@ private:
     void                   lp87_reserve();
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
                                       ggml_gallocr_t arena = nullptr);
+    // local patch 0187e: false if the compute buffers of gf would not fit on the GPUs of a tensor split (measured, not tried)
+    static bool            lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

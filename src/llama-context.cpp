@@ -4996,13 +4996,66 @@ ggml_cgraph * llama_context::graph_reserve(
         } else {
             ggml_backend_sched_split_graph(sched.get(), gf);
         }
-    } else if (!ggml_backend_sched_reserve(sched.get(), gf)) {
+    } else if (!lp87e_screen(sched.get(), gf, cparams.n_ctx) || !ggml_backend_sched_reserve(sched.get(), gf)) {
         GGML_ASSERT(!sizes);
         LLAMA_LOG_ERROR("%s: failed to allocate compute buffers\n", __func__);
         return nullptr;
     }
 
     return gf;
+}
+
+// local patch 0187e: under tensor split a compute buffer is a meta buffer, which takes its size on every GPU of the split.
+// Measure the plan first (the 0187b discipline) and refuse a buffer that the GPUs cannot hold, so that context creation
+// fails cleanly instead of trying it (the kv-plan probes of --fit on create contexts at extrapolated sizes and shrink
+// when one fails). Without a meta buffer type nothing is measured. LLAMA_LP0187E_LOG=1 logs every check.
+bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
+    static const bool log_all = [] { const char * e = getenv("LLAMA_LP0187E_LOG"); return e && atoi(e) != 0; }();
+
+    const int n_be = ggml_backend_sched_get_n_backends(s);
+    bool any_meta = false;
+    for (int i = 0; i < n_be && !any_meta; ++i) {
+        any_meta = ggml_backend_meta_buft_min_free(ggml_backend_sched_get_buffer_type(s, ggml_backend_sched_get_backend(s, i))) != SIZE_MAX;
+    }
+    if (!any_meta) {
+        return true;
+    }
+
+    // the plan of this graph; a buffer that has to grow is released here (ggml_backend_sched_reserve would release it
+    // before allocating the larger one too), one that holds the plan already stays and allocates nothing
+    std::vector<size_t> sizes(n_be, 0);
+    ggml_backend_sched_reserve_size(s, gf, sizes.data());
+
+    size_t need     = 0;
+    size_t min_free = SIZE_MAX;
+    std::vector<ggml_backend_buffer_type_t> seen;
+    for (int i = 0; i < n_be; ++i) {
+        ggml_backend_t             backend = ggml_backend_sched_get_backend(s, i);
+        ggml_backend_buffer_type_t buft    = ggml_backend_sched_get_buffer_type(s, backend);
+        const size_t f = ggml_backend_meta_buft_min_free(buft);
+        if (f == SIZE_MAX || std::find(seen.begin(), seen.end(), buft) != seen.end()) {
+            continue;   // not a meta buffer, or the same buffer as an earlier backend
+        }
+        seen.push_back(buft);
+        if (ggml_backend_sched_get_buffer_size(s, backend) > 0) {
+            continue;   // kept: holds the plan already
+        }
+        need    += sizes[i];
+        min_free = std::min(min_free, f);
+    }
+    if (log_all && min_free != SIZE_MAX) {
+        LLAMA_LOG_WARN("%s: 0187e: n_ctx %u: compute buffers to allocate %.2f MiB per GPU, smallest GPU free %.2f MiB\n", __func__,
+                n_ctx, need / 1048576.0, min_free / 1048576.0);
+    }
+    if (min_free != SIZE_MAX && need > min_free) {
+        LLAMA_LOG_WARN("%s: 0187e: n_ctx %u: the compute buffers need %.2f MiB on every GPU of the split, the smallest has %.2f MiB free; "
+                "not allocating (a failed allocation would abort under tensor split)\n", __func__,
+                n_ctx, need / 1048576.0, min_free / 1048576.0);
+        ggml_backend_sched_reset(s);
+        return false;
+    }
+    ggml_backend_sched_reset(s);   // ggml_backend_sched_reserve assigns and splits the graph again from scratch
+    return true;
 }
 
 llm_graph_params llama_context::graph_params(
