@@ -1004,14 +1004,35 @@ void llama_context::lp87_reserve() {
     static const size_t keep   = [] { const char * e = getenv("LLAMA_LP0187_KEEP_MIB"); return (size_t) (e ? std::max(0, atoi(e)) : 768) * 1024 * 1024; }();
     const auto gt = ctx_type_to_graph_type(cparams.ctx_type);
 
+    const bool active = !(off || lane_active != 0 || lp85_slots() <= 0 || !lp85_main() || !memory || cparams.training ||
+            (gt != LLM_GRAPH_TYPE_DEFAULT && gt != LLM_GRAPH_TYPE_DECODER));
+
+    // a later reserve on the same scheduler (sampler, adapter or thread change: sched_new() kept the pool) keeps the
+    // slots: they do not depend on what changed, and reserving them again would compete with what was allocated since
+    if (active && lp87_on && lp87_n > 0 && (int) lp85_pool.size() == lp87_n && !model.no_alloc()) {
+        for (auto & s : lp85_pool) {
+            s.gf_res->reset();
+            s.alloced   = nullptr;
+            s.gtype     = -1;
+            s.n_tokens  = 0;
+            s.n_outputs = 0;
+            ggml_backend_sched_reset(s.sched.get());
+        }
+        sched_active = nullptr;
+        return;
+    }
+
     lp87_on = false;
     lp87_n  = 0;
     lp87_exp_size.assign(backend_ptrs.size(), 0);
 
-    if (off || lane_active != 0 || lp85_slots() <= 0 || !lp85_main() || !memory || cparams.training ||
-            (gt != LLM_GRAPH_TYPE_DEFAULT && gt != LLM_GRAPH_TYPE_DECODER)) {
+    if (!active) {
         return;
     }
+
+    // slots of an earlier reserve are released before the free device memory is read
+    lp85_pool.clear();
+    sched_active = nullptr;
 
     // the batch sizes a slot can serve (process_ubatch), all rows as outputs: small sizes first, then a second slot of
     // each (a verify batch and a prompt tail of the same size differ in their output count), then the large ones
@@ -1098,9 +1119,7 @@ void llama_context::lp87_reserve() {
 
     const int64_t t_start_us = ggml_time_us();
 
-    lp85_pool.clear();
-    sched_active = nullptr;
-    lp87_on      = true;
+    lp87_on = true;
 
     std::string caps;
     for (uint32_t n : take) {
@@ -1131,12 +1150,13 @@ void llama_context::lp87_reserve() {
 
     for (size_t i = 0; i < backend_ptrs.size(); ++i) {
         if (lp87_exp_size[i] > 1) {
-            LLAMA_LOG_INFO("%s: 0187: %10s decode slots = %8.2f MiB (%.2f MiB per batch token at the full context)\n", __func__,
+            LLAMA_LOG_WARN("%s: 0187: %10s decode slots = %8.2f MiB (%.2f MiB per batch token at the full context)\n", __func__,
                     ggml_backend_buft_name(backend_buft[i]), lp87_exp_size[i] / 1024.0 / 1024.0,
                     need[ladder[0]][i] / 1024.0 / 1024.0 / ladder[0]);
         }
     }
-    LLAMA_LOG_INFO("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+    // a warning so that it shows at the default server verbosity, like the 0175 table
+    LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
             __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
             gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
 }
