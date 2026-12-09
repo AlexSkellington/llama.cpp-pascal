@@ -516,6 +516,9 @@ struct server_slot {
     // not in server_slot_stats to avoid copying to every task result
     std::vector<uint64_t> n_accepted_per_pos;
 
+    // --spec-draft-n-adapt: drafts per draft length
+    std::vector<uint64_t> n_draft_len_hist;
+
     std::function<void(int /* id_slot */)>   callback_on_release;
     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
 
@@ -558,6 +561,7 @@ struct server_slot {
         // note: callback_on_reset() must have run before this, see release()
         stats = {};
         n_accepted_per_pos.clear();
+        n_draft_len_hist.clear();
 
         n_predict_max = -1;
 
@@ -915,6 +919,16 @@ struct server_slot {
                     draft_ratio, n_draft_accepted, n_draft_total, mean_acc_len);
             SLT_TRC(*this,
                     "     acc per pos = (%s)\n", acceptance_rates_per_pos.c_str());
+
+            if (!n_draft_len_hist.empty()) {
+                std::string hist;
+                for (size_t n = 1; n < n_draft_len_hist.size(); ++n) {
+                    if (n_draft_len_hist[n] > 0) {
+                        hist += string_format("%s%zu=%llu", hist.empty() ? "" : " ", n, (unsigned long long) n_draft_len_hist[n]);
+                    }
+                }
+                SLT_INF(*this, "draft n: %s\n", hist.c_str());
+            }
         }
 
         common_speculative_print_stats(spec);
@@ -4710,6 +4724,12 @@ private:
             auto & ckpt  = slot.spec_ckpt;
 
             slot.stats.n_draft_tokens += draft.size();
+            if (params_base.speculative.draft.n_adapt && !draft.empty()) {
+                if (slot.n_draft_len_hist.size() <= draft.size()) {
+                    slot.n_draft_len_hist.resize(draft.size() + 1, 0);
+                }
+                slot.n_draft_len_hist[draft.size()]++;
+            }
 
             // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]
             const bool use_ckpt_dft = ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
