@@ -2577,11 +2577,19 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (full && n_draft < n) {
                 return;
             }
+            // LLAMA_SPEC_N_ADAPT="w,up0,up1,up2,down1,down2" overrides the weight and the thresholds (tuning aid)
+            static const std::array<float, 6> k = [] {
+                std::array<float, 6> v = { 0.15f, 0.80f, 0.90f, 0.93f, 0.55f, 0.70f };
+                if (const char * e = getenv("LLAMA_SPEC_N_ADAPT")) {
+                    sscanf(e, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+                }
+                return v;
+            }();
             float & rate = n_adapt_rate[seq_id];
-            rate = 0.85f * rate + (full ? 0.15f : 0.0f);
+            rate = (1.0f - k[0]) * rate + (full ? k[0] : 0.0f);
             const int32_t lvl = n - n_adapt_min;
-            const float up   = lvl == 0 ? 0.80f : lvl == 1 ? 0.90f : 0.93f;
-            const float down = lvl <= 1 ? 0.55f : 0.70f;
+            const float up   = lvl == 0 ? k[1] : lvl == 1 ? k[2] : k[3];
+            const float down = lvl <= 1 ? k[4] : k[5];
             if (rate >= up && n < params.n_max) {
                 n++;
             } else if (rate < down && n > n_adapt_min) {
