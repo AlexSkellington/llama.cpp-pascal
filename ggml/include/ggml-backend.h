@@ -473,6 +473,10 @@ extern "C" {
     GGML_API ggml_backend_dev_t ggml_backend_meta_device(
         ggml_backend_dev_t * devs, size_t n_devs, ggml_backend_meta_get_split_state_t get_split_state, void * get_split_state_ud);
 
+    // local patch 0187e: the smallest free memory of the devices of a meta buffer type (a meta buffer takes its size on
+    // each of them); SIZE_MAX if buft is not a meta buffer type
+    GGML_API size_t ggml_backend_meta_buft_min_free(ggml_backend_buffer_type_t buft);
+
     //
     // Utils
     //
