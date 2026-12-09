@@ -953,10 +953,13 @@ void llama_context::sched_reserve() {
 
 // local patch 0187 (issue #45). A 0085 slot of a short main-decoder batch (LLAMA_LP0085_MAIN) used to get its scheduler,
 // and the scheduler its compute buffers, on the first decode of that batch shape, and the buffers grew with the KV
-// length. Neither was part of the load-time reservation or of the memory breakdown, so a long session ran a device out
-// of memory. All slots are now created here and reserved for the largest decode batch at the full context; decoding only
-// hands out these slots. If a slot does not fit, the ones that did are used; with none, the shapes run on the main
-// scheduler as without LLAMA_LP0085_MAIN. LLAMA_LP0187=0 restores the lazy slots.
+// length (about 21 MiB per batch token and device for Qwen4 at 262k). Neither was part of the load-time reservation
+// or of the memory breakdown, so a long session ran a device out of memory.
+// The slots are now created here. Each is reserved for one batch size (its capacity) at the full context, small sizes
+// first; the size of a slot is measured before anything is allocated (a failed device allocation aborts under tensor
+// split), and slots are added while they stay inside LLAMA_LP0187_MIB per device buffer type (default 384) and leave
+// LLAMA_LP0187_KEEP_MIB free on every GPU (default 768). Decoding only hands out these slots: a shape takes a slot
+// whose capacity holds it, else the batch runs on the main scheduler. LLAMA_LP0187=0 restores the lazy slots.
 static void ubatch_prepare_reserve(llama_ubatch & ubatch, uint32_t n_outputs,
         const std::map<llama_seq_id, llama_sampler *> & samplers, uint32_t n_outputs_max_per_seq);   // defined with graph_reserve()
 
@@ -997,11 +1000,12 @@ ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_token
 
 void llama_context::lp87_reserve() {
     static const bool off = [] { const char * e = getenv("LLAMA_LP0187"); return e && atoi(e) == 0; }();
+    static const size_t budget = [] { const char * e = getenv("LLAMA_LP0187_MIB");      return (size_t) (e ? std::max(0, atoi(e)) : 384) * 1024 * 1024; }();
+    static const size_t keep   = [] { const char * e = getenv("LLAMA_LP0187_KEEP_MIB"); return (size_t) (e ? std::max(0, atoi(e)) : 768) * 1024 * 1024; }();
     const auto gt = ctx_type_to_graph_type(cparams.ctx_type);
 
     lp87_on = false;
     lp87_n  = 0;
-    lp87_slot_size.assign(backend_ptrs.size(), 0);
     lp87_exp_size.assign(backend_ptrs.size(), 0);
 
     if (off || lane_active != 0 || lp85_slots() <= 0 || !lp85_main() || !memory || cparams.training ||
@@ -1009,10 +1013,22 @@ void llama_context::lp87_reserve() {
         return;
     }
 
-    // the largest batch a slot can serve (process_ubatch), all of it output rows
-    const uint32_t n_tok = std::min(std::min(lp85_main_all() ? 8u : 4u, cparams.n_ctx),
+    // the batch sizes a slot can serve (process_ubatch), all rows as outputs: small sizes first, then a second slot of
+    // each (a verify batch and a prompt tail of the same size differ in their output count), then the large ones
+    const uint32_t n_lim = std::min(std::min(lp85_main_all() ? 8u : 4u, cparams.n_ctx),
                                     std::min(cparams.n_outputs_max, cparams.n_outputs_max_per_seq));
-    if (n_tok == 0) {
+    const uint32_t n_min = lp85_main_all() ? 1u : 2u;
+    std::vector<uint32_t> ladder;
+    for (int rep = 0; rep < 2; ++rep) {
+        for (uint32_t n = n_min; n <= std::min(n_lim, 4u); ++n) { ladder.push_back(n); }
+    }
+    for (int rep = 0; rep < 2; ++rep) {
+        for (uint32_t n = n_lim; n > 4; --n) { ladder.push_back(n); }
+    }
+    if ((int) ladder.size() > lp85_slots()) {
+        ladder.resize(lp85_slots());
+    }
+    if (ladder.empty()) {
         return;
     }
 
@@ -1021,16 +1037,62 @@ void llama_context::lp87_reserve() {
         return;
     }
 
-    const int want = lp85_slots();
+    // what one slot of each capacity takes, per backend, without allocating
+    std::map<uint32_t, std::vector<size_t>> need;
+    {
+        ggml_backend_sched_ptr probe(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
+                sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
+        for (uint32_t n : ladder) {
+            if (need.count(n)) {
+                continue;
+            }
+            std::vector<size_t> sizes(backend_ptrs.size(), 0);
+            if (!lp87_graph(probe.get(), n, mctx.get(), sizes.data())) {
+                gf_res_reserve->reset();
+                return;
+            }
+            need[n] = sizes;
+        }
+        gf_res_reserve->reset();
+    }
 
-    if (model.no_alloc()) {
-        // sizing only: the breakdown reports what the slots will take
-        std::vector<size_t> sizes(backend_ptrs.size(), 0);
-        if (lp87_graph(sched.get(), n_tok, mctx.get(), sizes.data())) {
-            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
-                lp87_exp_size[i] = sizes[i] * (size_t) want;
+    // the smallest free memory of the GPUs: a device buffer of a tensor-split model takes its size on every one of them
+    size_t gpu_free = SIZE_MAX;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU) {
+            size_t free = 0, total = 0;
+            ggml_backend_dev_memory(dev, &free, &total);
+            if (total > 0) {
+                gpu_free = std::min(gpu_free, free);
             }
         }
+    }
+
+    std::vector<uint32_t> take;
+    std::vector<size_t>   used(backend_ptrs.size(), 0);
+    for (uint32_t n : ladder) {
+        bool fits = true;
+        for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+            if (ggml_backend_buft_is_host(backend_buft[i]) || need[n][i] <= 1) {
+                continue;
+            }
+            const size_t tot = used[i] + need[n][i];
+            if (tot > budget || (!model.no_alloc() && gpu_free != SIZE_MAX && tot + keep > gpu_free)) {
+                fits = false;
+            }
+        }
+        if (!fits) {
+            continue;
+        }
+        for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+            used[i] += need[n][i];
+        }
+        take.push_back(n);
+    }
+
+    if (model.no_alloc()) {
+        lp87_exp_size = used;   // sizing only: the breakdown reports what the slots will take
         return;
     }
 
@@ -1040,7 +1102,8 @@ void llama_context::lp87_reserve() {
     sched_active = nullptr;
     lp87_on      = true;
 
-    for (int k = 0; k < want; ++k) {
+    std::string caps;
+    for (uint32_t n : take) {
         lp85_slot slot;
         slot.sched.reset(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
                 sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
@@ -1048,31 +1111,34 @@ void llama_context::lp87_reserve() {
         ggml_backend_sched_set_realloc_callback(slot.sched.get(), sched_graph_realloc, this);
         slot.gf_res.reset(new llm_graph_result(sched_params_cur.max_nodes));
 
-        if (!lp87_graph(slot.sched.get(), n_tok, mctx.get(), nullptr)) {
-            LLAMA_LOG_WARN("%s: 0187: decode slot %d of %d does not fit, %d reserved%s\n", __func__, k + 1, want, k,
-                    k == 0 ? ": short main-decoder batches use the main scheduler" : "");
+        if (!lp87_graph(slot.sched.get(), n, mctx.get(), nullptr)) {
+            LLAMA_LOG_WARN("%s: 0187: reserving a decode slot for %u tokens failed, %d reserved\n", __func__, n, lp87_n);
             break;
         }
-        if (k == 0) {
-            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
-                lp87_slot_size[i] = ggml_backend_sched_get_buffer_size(slot.sched.get(), backend_ptrs[i]);
-            }
+        slot.cap = n;
+        slot.rsize.resize(backend_ptrs.size());
+        for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+            slot.rsize[i] = ggml_backend_sched_get_buffer_size(slot.sched.get(), backend_ptrs[i]);
+            lp87_exp_size[i] += slot.rsize[i];
         }
         ggml_backend_sched_reset(slot.sched.get());
         lp85_pool.push_back(std::move(slot));
         lp87_n++;
+        caps += (caps.empty() ? "" : ",") + std::to_string(n);
     }
 
     gf_res_reserve->reset();
 
     for (size_t i = 0; i < backend_ptrs.size(); ++i) {
-        if (lp87_slot_size[i] > 1) {
-            LLAMA_LOG_INFO("%s: 0187: %10s decode slots = %d x %.2f MiB = %8.2f MiB (ubatch <= %u tokens at the full context)\n", __func__,
-                    ggml_backend_buft_name(backend_buft[i]), lp87_n, lp87_slot_size[i] / 1024.0 / 1024.0,
-                    lp87_n * (lp87_slot_size[i] / 1024.0 / 1024.0), n_tok);
+        if (lp87_exp_size[i] > 1) {
+            LLAMA_LOG_INFO("%s: 0187: %10s decode slots = %8.2f MiB (%.2f MiB per batch token at the full context)\n", __func__,
+                    ggml_backend_buft_name(backend_buft[i]), lp87_exp_size[i] / 1024.0 / 1024.0,
+                    need[ladder[0]][i] / 1024.0 / 1024.0 / ladder[0]);
         }
     }
-    LLAMA_LOG_INFO("%s: 0187: %d of %d decode slots reserved in %.2f ms\n", __func__, lp87_n, want, (ggml_time_us() - t_start_us) / 1000.0);
+    LLAMA_LOG_INFO("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+            __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+            gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
 }
 
 void llama_context::lane_switch(int lane) {   // local patch 0090
@@ -3361,22 +3427,26 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                 break;
             }
         }
-        // local patch 0187: a main-decoder shape takes a slot reserved at load (a free one, else the least recently used of
-        // this lane); no scheduler is created or re-created here, and with no slot the main scheduler runs the batch
+        // local patch 0187: a main-decoder shape takes a slot reserved at load whose capacity holds the batch: a free one of
+        // the smallest capacity, else the least recently used of that capacity. No scheduler is created or re-created
+        // here; with no such slot in this lane the main scheduler runs the batch
         const bool lp87_take = slot == nullptr && lp87_on && lp85_main_shape;
         if (lp87_take) {
+            lp85_slot * free_slot = nullptr;
+            lp85_slot * used_slot = nullptr;
             for (auto & s : lp85_pool) {
-                if (s.lane != lane_active) {
+                if (s.lane != lane_active || s.cap < ubatch.n_tokens) {
                     continue;
                 }
                 if (s.gtype < 0) {
-                    slot = &s;
-                    break;
-                }
-                if (slot == nullptr || s.last_used < slot->last_used) {
-                    slot = &s;
+                    if (free_slot == nullptr || s.cap < free_slot->cap) {
+                        free_slot = &s;
+                    }
+                } else if (used_slot == nullptr || s.cap < used_slot->cap || (s.cap == used_slot->cap && s.last_used < used_slot->last_used)) {
+                    used_slot = &s;
                 }
             }
+            slot = (free_slot && (used_slot == nullptr || free_slot->cap <= used_slot->cap)) ? free_slot : used_slot;
             if (slot) {
                 slot->gf_res->reset();
                 slot->alloced   = nullptr;
@@ -3487,15 +3557,15 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             }
         }
 
-        // local patch 0187: a reserved slot must hold every decode graph; report it if one ever grew a buffer
-        if (slot && lp87_on && slot->gtype != (int) LLM_GRAPH_TYPE_DECODER_MTP && lp87_slot_size.size() == backend_ptrs.size()) {
+        // local patch 0187: a reserved slot must hold every graph of its capacity; report it if one ever grew a buffer
+        if (slot && slot->cap > 0 && slot->rsize.size() == backend_ptrs.size()) {
             for (size_t i = 0; i < backend_ptrs.size(); ++i) {
                 const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
-                if (cur > lp87_slot_size[i]) {
-                    LLAMA_LOG_WARN("%s: 0187: decode slot %d (n_tokens=%u n_outputs=%d) grew the %s compute buffer %.2f -> %.2f MiB\n", __func__,
-                            (int) (slot - lp85_pool.data()), ubatch.n_tokens, (int) n_outputs, ggml_backend_name(backend_ptrs[i]),
-                            lp87_slot_size[i] / 1048576.0, cur / 1048576.0);
-                    lp87_slot_size[i] = cur;
+                if (cur > slot->rsize[i]) {
+                    LLAMA_LOG_WARN("%s: 0187: decode slot %d (capacity %u, n_tokens=%u n_outputs=%d) grew the %s compute buffer %.2f -> %.2f MiB\n", __func__,
+                            (int) (slot - lp85_pool.data()), slot->cap, ubatch.n_tokens, (int) n_outputs, ggml_backend_name(backend_ptrs[i]),
+                            slot->rsize[i] / 1048576.0, cur / 1048576.0);
+                    slot->rsize[i] = cur;
                 }
             }
         }
