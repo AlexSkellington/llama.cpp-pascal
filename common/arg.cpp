@@ -2965,6 +2965,30 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             }
         }
     ).set_env("LLAMA_ARG_FIT_TARGET"));
+    add_opt(common_arg(   // local patch 0188
+        { "-fitd", "--fit-deep" }, "MODE",
+        string_format("with -c 0 and --fit on, after the static KV fit, verify the context on a live decode with every slot filled to its "
+            "full depth (a real chunked prefill fills the slots, no sampling) and shrink it until that state keeps "
+            "--fit-target plus --fit-deep-reserve "
+            "free on every GPU; MODE: 0 = off, 1 = auto (>= 2 slots or >= 64k per slot), 2 = on (default: %d)", params.fit_deep),
+        [](common_params & params, int value) {
+            if (value < 0 || value > 2) {
+                throw std::runtime_error(string_format("error: invalid --fit-deep: %d (0..2)\n", value));
+            }
+            params.fit_deep = value;
+        }
+    ).set_env("LLAMA_ARG_FIT_DEEP"));
+    add_opt(common_arg(   // local patch 0188
+        { "-fitdr", "--fit-deep-reserve" }, "MiB",
+        string_format("extra free memory (in MiB) every GPU must keep in the live all-slots-full-depth decode state, on top of --fit-target "
+            "(default: %d)", (int) (params.fit_deep_reserve / (1024*1024))),
+        [](common_params & params, int value) {
+            if (value < 0) {
+                throw std::runtime_error(string_format("error: invalid --fit-deep-reserve: %d\n", value));
+            }
+            params.fit_deep_reserve = int64_t(value) * 1024*1024;
+        }
+    ).set_env("LLAMA_ARG_FIT_DEEP_RESERVE"));
     add_opt(common_arg(
         { "-fitu", "--fit-util" }, "F",
         "local patch 0112: with -c 0 and --fit on, size the context so this process uses at most F (0..1] of each GPU's total "

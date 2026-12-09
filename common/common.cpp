@@ -1378,6 +1378,17 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         LOG_WRN("kv-plan: probe context creation failed, keeping the default context size%s", "\n");
         return;
     }
+    // local patch 0188: a third, larger probe. The per-cell cost grows toward its asymptote as the CUDA
+    // graph pools, 0175 ubatch tables and per-shape decode slots (LP0085) step up, so the 4k/16k slope
+    // alone underestimates the true cost and the extrapolation overshoots the size the GPUs can actually
+    // create - and creating a context that cannot be created aborts the process (a meta-backend allocation
+    // failure is a hard assert, not a nullable return). Extrapolate from the worst measured segment instead.
+    const uint32_t nC = std::max<uint32_t>(nB + align, std::min<uint32_t>(4 * nB, n_cap > 0xFFFFFFFFULL ? 4 * nB : uint32_t(n_cap)));
+    std::vector<int64_t> freeC;
+    if (!probe(nC, freeC)) {
+        LOG_WRN("kv-plan: probe context creation failed, keeping the default context size%s", "\n");
+        return;
+    }
     std::vector<int64_t> avail(nd), fixedA(nd);
     std::vector<double>  slope(nd);
     uint64_t n_best = UINT64_MAX;
@@ -1389,8 +1400,12 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             avail[j] = std::min<int64_t>(avail[j], int64_t(double(total[j])*params.fit_params_util) - (total[j] - free0[j]));
         }
         fixedA[j] = free0[j] - freeA[j];
-        slope[j]  = std::max(1.0, double(freeA[j] - freeB[j]) / double(nB - nA));
-        const double n_j = double(nA) + double(avail[j] - fixedA[j]) / slope[j];
+        // local patch 0188: worst of the measured segments (the per-cell cost grows toward its asymptote),
+        // and anchor the extrapolation at the largest probe so the projection stays in the measured regime
+        slope[j]  = std::max({ 1.0,
+                               double(freeA[j] - freeB[j]) / double(nB - nA),
+                               double(freeB[j] - freeC[j]) / double(nC - nB) });
+        const double n_j = double(nC) + double(avail[j] - (free0[j] - freeC[j])) / slope[j];
         const uint64_t n = n_j <= 0.0 ? 0 : uint64_t(n_j);
         if (n < n_best) {
             n_best = n;
@@ -1406,27 +1421,70 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         LOG_WRN("kv-plan: not even %u cells fit the budget, keeping the default context size%s", align, "\n");
         return;
     }
-    // verify on the devices and shrink until every GPU keeps its margin
-    std::vector<int64_t> freeV;
-    bool verified = false;
-    for (int it = 0; it < 4 && n_ctx >= align; ++it) {
-        if (!probe(uint32_t(n_ctx), freeV)) {
-            n_ctx = (n_ctx/2) - (n_ctx/2) % align;
-            continue;
-        }
-        int64_t deficit = 0;
+    // verify on the devices, local patch 0188: the probe context must never be one the GPUs cannot create
+    // (a creation failure aborts the process here). Walk the rung ladder up from the largest measured probe
+    // (nC, already created and measured) toward the extrapolated size, doubling the step, and create the
+    // next rung only if the worst-segment slope predicts it keeps the margin plus a small safety headroom
+    // (no headroom is predicted for the extrapolated endpoint itself - by construction that is where the
+    // free memory meets the margin); then shrink from the last created rung until every GPU keeps its margin
+    // (all those sizes are creatable: they are <= a context this process just created).
+    std::vector<int64_t> freeV = freeC;
+    uint64_t n_cur  = nC;
+    uint64_t n_prev = nB;
+    auto deficit_at = [&](const std::vector<int64_t> & fr) -> uint64_t {
+        uint64_t deficit = 0;
         for (size_t j = 0; j < nd; ++j) {
-            const int64_t left = freeV[j] - (free0[j] - avail[j]);   // free memory above the margin / util cap
+            const int64_t left = fr[j] - (free0[j] - avail[j]);   // free memory above the margin / util cap
             if (left < 0) {
-                deficit = std::max<int64_t>(deficit, int64_t(double(-left) / slope[j]) + 1);
+                deficit = std::max<uint64_t>(deficit, uint64_t(double(-left) / slope[j]) + 1);
             }
         }
-        if (deficit == 0) {
-            verified = true;
+        return deficit;
+    };
+    constexpr int64_t rung_safety = 128 * 1024 * 1024;   // extra headroom the rung prediction must keep free
+    for (int it = 0; it < 12 && n_cur < n_ctx; ++it) {
+        uint64_t n_next = std::min<uint64_t>(n_ctx, n_cur + std::max<uint64_t>(n_cur - n_prev, nC - nB) * 2);
+        n_next -= n_next % align;
+        if (n_next <= n_cur) {
             break;
         }
-        n_ctx = n_ctx > uint64_t(deficit) + align ? n_ctx - deficit - align : 0;
-        n_ctx -= n_ctx % align;
+        const bool endpoint = n_next >= n_ctx;
+        bool predicted_ok = true;
+        for (size_t j = 0; j < nd; ++j) {
+            const int64_t pred = freeV[j] - int64_t(slope[j] * double(n_next - n_cur))
+                              - (endpoint ? int64_t(0) : rung_safety);
+            if (pred < int64_t(params.fit_params_target[dev_idx[j]])) {
+                predicted_ok = false;
+                break;
+            }
+        }
+        if (!predicted_ok) {
+            LOG_WRN("kv-plan: creating a %" PRIu64 "-cell context would not keep the margin free (predicted), keeping %" PRIu64 " cells%s",
+                    n_next, n_cur, "\n");
+            break;
+        }
+        n_prev = n_cur;
+        n_cur  = n_next;
+        if (!probe(n_cur, freeV)) {
+            break;   // even the predicted-safe rung would not create; keep the previous rung
+        }
+    }
+    n_ctx = n_cur;
+    bool verified = deficit_at(freeV) == 0;
+    if (!verified) {
+        for (int it = 0; it < 4 && n_ctx >= align; ++it) {
+            if (!probe(uint32_t(n_ctx), freeV)) {
+                n_ctx = (n_ctx/2) - (n_ctx/2) % align;
+                continue;
+            }
+            const uint64_t deficit = deficit_at(freeV);
+            if (deficit == 0) {
+                verified = true;
+                break;
+            }
+            n_ctx = n_ctx > deficit + align ? n_ctx - deficit - align : 0;
+            n_ctx -= n_ctx % align;
+        }
     }
     if (!verified) {
         LOG_WRN("kv-plan: could not verify a context size, keeping the default context size%s", "\n");
@@ -1435,15 +1493,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     cparams.n_ctx = uint32_t(n_ctx);
     params.n_ctx  = int32_t(n_ctx);
 
-    LOG_INF("kv-plan: context size from measured probe contexts (n_ctx %u and %u%s, K %s / V %s); projections, not live-workload measurements%s",
-        nA, nB, model_sep ? " + separate draft model and context" : spec_mtp ? " + MTP context" : "", ggml_type_name(cparams.type_k), ggml_type_name(cparams.type_v), "\n");
+    LOG_INF("kv-plan: context size from measured probe contexts (n_ctx %u, %u and %u%s, K %s / V %s); projections, not live-workload measurements%s",
+        nA, nB, nC, model_sep ? " + separate draft model and context" : spec_mtp ? " + MTP context" : "", ggml_type_name(cparams.type_k), ggml_type_name(cparams.type_v), "\n");
     for (size_t j = 0; j < nd; ++j) {
         LOG_INF("kv-plan:   %-8s %s: total %6" PRId64 " MiB, free before context %6" PRId64 " MiB, budget %6" PRId64
             " MiB (margin %" PRId64 " MiB%s), context %5" PRId64 " MiB @ %u + %.1f KiB/cell -> %" PRIu64 " cells, verified free %" PRId64 " MiB%s%s",
             ggml_backend_dev_name(devs[j]), ggml_backend_dev_description(devs[j]), total[j]/MiB, free0[j]/MiB, avail[j]/MiB,
             int64_t(params.fit_params_target[dev_idx[j]])/MiB, params.fit_params_util > 0.0f ? ", util cap" : "",
-            fixedA[j]/MiB, nA, slope[j]/1024.0,
-            uint64_t(std::max(0.0, double(nA) + double(avail[j] - fixedA[j]) / slope[j])), freeV[j]/MiB,
+            (free0[j] - freeC[j])/MiB, nC, slope[j]/1024.0,
+            uint64_t(std::max(0.0, double(nC) + double(avail[j] - (free0[j] - freeC[j])) / slope[j])), freeV[j]/MiB,
             j == j_lim ? "  <- limits" : "", "\n");
     }
     LOG_INF("kv-plan: physical KV capacity %" PRIu64 " cells; model trained context %u x %u stream(s) = %" PRIu64 "; chosen n_ctx %" PRIu64
@@ -1492,6 +1550,408 @@ static void common_kv_plan_slots(common_params & params, llama_model * model, ll
         LOG_INF("kv-plan: slots: %u slots would get %u cells each (< %.0f %% of %u), not taken%s", s_try,
             c.n_ctx ? c.n_ctx / s_try : 0u, 100.0*min_frac, n_train, "\n");
     }
+}
+
+
+// local patch 0188: the static fit above verifies the free memory at context *creation*; the server still allocates the
+// decode-side structures of a live session (the CUDA graph pools at the padded decode length, 0175 ubatch buffers,
+// meta/compute buffers, MTP draft state) which the creation-time probe never sees. Two concurrent full-depth slots
+// can therefore OOM at the first decode-graph launch even though the fit verified its margin (Qwen4-35B-A3B on a
+// dual P5000: 1573 MiB verified free at creation, ~36 MiB free two slots ~214k deep, cudaMalloc fail at graph
+// launch). This verifies the final context on a live decode with every slot filled to its full depth; the
+// fill is a real chunked prefill (repeated token, no sampling) and the per-token cost is measured live across
+// it, so the probe sees exactly the memory of a full-depth session (state synthesis was not an option: the
+// seq state serialization in this tree is memory-backend specific). If a GPU would drop below --fit-target +
+// --fit-deep-reserve, the per-slot context is
+// shrunk and re-probed. With per-shape decode slots (LP0085) the static fit's creation-time extrapolation can
+// pick a size whose context creation itself OOMs (a meta-backend allocation failure is a hard process abort),
+// so the full-depth probes are first capped by a pre-screen that fits the creation-need and decode-peak curves
+// on two small live probes.
+static void common_kv_plan_deep_verify(common_params & params, llama_model * model, llama_context_params & cparams) {
+    constexpr int64_t MiB = 1024*1024;
+    if (cparams.n_ctx == 0 || params.fit_deep == 0) {
+        return;
+    }
+    const uint32_t n_streams = cparams.kv_unified ? 1 : std::max<uint32_t>(1, cparams.n_seq_max);
+    const uint32_t per_slot  = cparams.n_ctx / n_streams;
+    if (params.fit_deep == 1 && !(n_streams >= 2 || per_slot >= 65536)) {
+        return; // auto: only multi-slot or deep single-slot configurations need the live verification
+    }
+
+    // the GPUs that hold the model: the same selection as common_kv_plan
+    std::vector<ggml_backend_dev_t> devs;
+    std::vector<size_t>             dev_idx;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t d = ggml_backend_dev_get(i);
+        if (ggml_backend_dev_type(d) != GGML_BACKEND_DEVICE_TYPE_GPU) {
+            continue;
+        }
+        bool use = params.devices.empty();
+        for (ggml_backend_dev_t pd : params.devices) {
+            use = use || pd == d;
+        }
+        if (use) {
+            devs.push_back(d);
+            dev_idx.push_back(i);
+        }
+    }
+    if (devs.empty()) {
+        return;
+    }
+    const size_t nd = devs.size();
+    const uint32_t align  = 256 * n_streams;
+
+    auto read_free = [&](std::vector<int64_t> & fr) {
+        fr.assign(nd, 0);
+        for (size_t j = 0; j < nd; ++j) {
+            size_t f = 0, t = 0;
+            ggml_backend_dev_memory(devs[j], &f, &t);
+            fr[j] = int64_t(f);
+        }
+    };
+
+    // the MTP / separate-draft context follows the target context, the way common_kv_plan probes them
+    const bool spec_mtp = std::find(params.speculative.types.begin(), params.speculative.types.end(),
+        COMMON_SPECULATIVE_TYPE_DRAFT_MTP) != params.speculative.types.end();
+    common_params        params_dft  = common_base_params_to_speculative(params);
+    llama_context_params cparams_dft = common_context_params_to_llama(params_dft);
+    cparams_dft.ctx_type = LLAMA_CONTEXT_TYPE_MTP;
+    cparams_dft.n_rs_seq = 0;
+    llama_model * model_sep = nullptr;
+    if (params.speculative.has_dft() && g_lp167.model != nullptr && g_lp167.path == params.speculative.draft.mparams.path) {
+        model_sep = g_lp167.model; // already loaded by the static fit
+    }
+
+    // one decode step with every slot at position pos; every slot requests its output logits like a live one
+    auto one_step = [&](llama_context * cx, llama_pos pos) -> bool {
+        llama_batch_ext * b = llama_batch_ext_init(cx);
+        if (b == nullptr) {
+            return false;
+        }
+        for (uint32_t s = 0; s < n_streams; ++s) {
+            const int32_t i = llama_batch_ext_add_token(b, int32_t(s), 1);
+            if (i < 0) {
+                llama_batch_ext_free(b);
+                return false;
+            }
+            if (!llama_batch_ext_set_pos(b, i, &pos)) {
+                llama_batch_ext_free(b);
+                return false;
+            }
+            llama_batch_ext_set_output_logits(b, i, true);
+        }
+        const bool ok = llama_process(cx, LLAMA_PROCESS_TYPE_DECODE, b) == 0;
+        llama_batch_ext_free(b);
+        return ok;
+    };
+
+    bool dft_deep = false; // the last successful probe deep-verified the draft state too
+    // run the live probe at per-slot depth P; on success: fr = free bytes per device after the full-depth decode,
+    // per_tok_dev = live per-token cost per device in bytes (the free-memory delta across the prefill fill, for
+    // the shrink estimate); fr_c (if given) = free bytes right after the probe context(s) were created (the
+    // pre-screen uses it to fit the memory curves). false aborts.
+    auto deep_probe = [&](uint32_t P, std::vector<int64_t> & fr, int64_t & per_tok_dev, std::vector<int64_t> * fr_c = nullptr) -> bool {
+        llama_context_params cp = cparams;
+        cp.n_ctx      = P * n_streams;
+        cp.samplers   = nullptr;
+        cp.n_samplers = 0;
+        llama_context * ctx = llama_init_from_model(model, cp);
+        if (ctx == nullptr) {
+            return false;
+        }
+        llama_context * ctx_dft = nullptr;
+        if (model_sep != nullptr) {
+            llama_context_params cps = cparams_dft;
+            cps.n_ctx     = P * n_streams;
+            cps.ctx_other = ctx;
+            cps.samplers   = nullptr;
+            cps.n_samplers = 0;
+            ctx_dft = llama_init_from_model(model_sep, cps);
+            if (ctx_dft == nullptr) {
+                llama_free(ctx);
+                return false;
+            }
+        } else if (spec_mtp) {
+            llama_context_params cpd = cparams_dft;
+            cpd.n_ctx = P * n_streams;
+            ctx_dft = llama_init_from_model(model, cpd);
+            if (ctx_dft == nullptr) {
+                llama_free(ctx);
+                return false;
+            }
+        }
+        if (fr_c != nullptr) {
+            read_free(*fr_c);
+        }
+        auto cleanup = [&]() {
+            if (ctx_dft != nullptr) {
+                llama_free(ctx_dft);
+            }
+            llama_free(ctx);
+        };
+
+        // 1) fill every slot to depth P with a real chunked prefill (repeated token, no sampling): the probe
+        //    measures the memory of a full-depth session - exactly the shape that OOMs in production. State
+        //    synthesis is not an option here: the seq state serialization in this tree is memory-backend
+        //    specific (hybrid full/SLA/recurrent/indexer sections), so a synthesized full-depth state cannot
+        //    be trusted to restore. Chunks are sized from the context's n_batch (capped at 2048 per slot)
+        //    and run through the DECODE process type - in this tree ENCODE is the encoder-decoder path and
+        //    reads a batch in one pass.
+        auto prefill_to = [&](llama_context * cx, uint32_t P) -> bool {
+            // the batch_ext capacity is the context's n_batch (llama-batch.cpp: n_tokens_max = llama_n_batch):
+            // size the chunks from it so a deployment with a small --batch-size (e.g. 1024) still fills
+            const uint32_t cap = uint32_t(llama_n_batch(cx));
+            if (cap < n_streams) {
+                LOG_WRN("kv-plan: deep verify: n_batch %u < %u stream(s), the fill cannot run%s", cap, n_streams, "\n");
+                return false;
+            }
+            const uint32_t n_chunk = std::max<uint32_t>(1, std::min<uint32_t>(2048, cap / n_streams));
+            for (uint32_t pos = 0; pos < P; pos += n_chunk) {
+                const uint32_t n = std::min<uint32_t>(n_chunk, P - pos);
+                llama_batch_ext * b = llama_batch_ext_init(cx);
+                if (b == nullptr) {
+                    return false;
+                }
+                for (uint32_t s = 0; s < n_streams; ++s) {
+                    for (uint32_t t = 0; t < n; ++t) {
+                        const int32_t i = llama_batch_ext_add_token(b, int32_t(s), 1);
+                        if (i < 0) {
+                            LOG_WRN("kv-plan: deep verify: the fill batch build failed at pos %u (n_batch %u, rc %d)%s", pos, cap, i, "\n");
+                            llama_batch_ext_free(b);
+                            return false;
+                        }
+                        const llama_pos p = llama_pos(pos + t);
+                        if (!llama_batch_ext_set_pos(b, i, &p)) {
+                            LOG_WRN("kv-plan: deep verify: the fill position set failed at pos %u%s", pos + t, "\n");
+                            llama_batch_ext_free(b);
+                            return false;
+                        }
+                        if (t + 1 == n) {
+                            llama_batch_ext_set_output_logits(b, i, true);   // the chunk's last token, like a live session
+                        }
+                    }
+                }
+                const int32_t rc = llama_process(cx, LLAMA_PROCESS_TYPE_DECODE, b);
+                llama_batch_ext_free(b);
+                if (rc != 0) {
+                    LOG_WRN("kv-plan: deep verify: the fill process call failed rc %d at pos %u (n_batch %u)%s", rc, pos, cap, "\n");
+                    return false;
+                }
+            }
+            return true;
+        };
+        std::vector<int64_t> fr_pre;
+        read_free(fr_pre);
+        if (!prefill_to(ctx, P - 1)) {
+            LOG_WRN("kv-plan: deep verify: the prefill fill failed at %u per slot%s", P, "\n");
+            cleanup();
+            return false;
+        }
+        std::vector<int64_t> fr_fill;
+        read_free(fr_fill);
+        per_tok_dev = 0;
+        for (size_t j = 0; j < nd; ++j) {   // the live per-token cost per device, measured across the fill
+            per_tok_dev = std::max<int64_t>(per_tok_dev, int64_t(double(std::max<int64_t>(0, fr_pre[j] - fr_fill[j])) / double(P)));
+        }
+        dft_deep = false;
+        if (ctx_dft != nullptr) {
+            if (model_sep == nullptr) {
+                // a standalone MTP context cannot decode on its own (it needs the target's hidden input); its pool
+                // sizes are already in the static fit, so only the target is deep-verified
+                LOG_WRN("kv-plan: deep verify: the MTP draft context cannot decode standalone, the draft is not deep-verified%s", "\n");
+            } else if (prefill_to(ctx_dft, P - 1)) {
+                dft_deep = true;
+            } else {
+                LOG_WRN("kv-plan: deep verify: the draft could not be warmed up, the draft is not deep-verified%s", "\n");
+            }
+        }
+        // 2) the live full-depth decode: the slots were filled to P-1, this step reaches the full depth P - the
+        //    shape whose graph launch OOMed in production
+        if (!one_step(ctx, llama_pos(P - 1))) {
+            LOG_WRN("kv-plan: deep verify: the full-depth decode step failed at %u per slot%s", P, "\n");
+            cleanup();
+            return false;
+        }
+        if (ctx_dft != nullptr && dft_deep) {
+            if (!one_step(ctx_dft, llama_pos(P - 1))) {
+                LOG_WRN("kv-plan: deep verify: the draft full-depth decode step failed at %u per slot%s", P, "\n");
+            }
+        }
+        read_free(fr);
+        cleanup();
+        return true;
+    };
+
+    std::vector<int64_t> need(nd);
+    for (size_t j = 0; j < nd; ++j) {
+        need[j] = int64_t(params.fit_params_target[dev_idx[j]]) + params.fit_deep_reserve;
+    }
+    const uint32_t P_min  = per_slot >= align ? align : per_slot;
+    uint32_t P_last   = 0; // the smallest per-slot depth a probe actually ran at
+    bool     ok       = false;
+
+    // pre-screen: two small full live probes (4k and 16k per slot; the static fit already proved a 32k context
+    // is creatable, and a small full-depth decode is what production does on every request) fit the per-device
+    // creation-need and decode-peak curves. The full-depth probes then run only from the largest depth P where
+    // creation + decode provably keep the reserve free - a probe context at a size it cannot create would hard-
+    // abort the process (meta-backend allocation failure is a GGML_ASSERT, not a nullable return).
+    // v10 (auto-max): the pre-screen curves stay in scope so the probe loop can walk UP from the static fit
+    // size while the measured floor leaves room above the need, and the deficit shrink steps with the measured
+    // creation+decode slope - not the fill delta, which underestimates the depth->free slope several-fold
+    // because the KV pool is pre-allocated at context creation (the old step overshot the edge by ~100k
+    // tokens on Qwen4). The settle is the deepest live-verified depth at the configured reserve: the actual
+    // ceiling the GPUs hold, with the smallest edge the measurements support.
+    std::vector<double> slope_c(nd, 0), slope_d(nd, 0), base_c(nd, 0), base_d(nd, 0);
+    bool curves_ok = false;
+    double pmax_pred = 0;   // predicted deepest per-slot depth that keeps the need free (may exceed per_slot)
+    uint32_t P_start = per_slot;
+    {
+        const uint32_t P_slo = std::min<uint32_t>(4096, per_slot);
+        const uint32_t P_ste = std::min<uint32_t>(16384, per_slot);
+        if (P_ste > P_slo) {
+            std::vector<int64_t> fr0(nd, 0);
+            read_free(fr0);
+            std::vector<int64_t> fr_c_a(nd, 0), fr_a(nd, 0), fr_c_b(nd, 0), fr_b(nd, 0);
+            int64_t per_tok_dev_dummy = 0;
+            if (deep_probe(P_slo, fr_a, per_tok_dev_dummy, &fr_c_a) &&
+                deep_probe(P_ste, fr_b, per_tok_dev_dummy, &fr_c_b)) {
+                const double dP = double(P_ste) - double(P_slo);
+                bool sane = true;
+                for (size_t j = 0; j < nd; ++j) {
+                    const double ca = double(fr0[j] - fr_c_a[j]); // bytes the context creation holds at P_slo
+                    const double cb = double(fr0[j] - fr_c_b[j]);
+                    const double da = double(fr_c_a[j] - fr_a[j]); // the full-depth decode transient at P_slo
+                    const double db = double(fr_c_b[j] - fr_b[j]);
+                    slope_c[j] = (cb - ca) / dP;
+                    slope_d[j] = (db - da) / dP;
+                    base_c[j]  = ca - slope_c[j] * double(P_slo);
+                    base_d[j]  = da - slope_d[j] * double(P_slo);
+                    sane = sane && (slope_c[j] > 0) && (base_c[j] >= 0);
+                }
+                if (sane) {
+                    curves_ok = true;
+                    double pv_min = 1e30;
+                    for (size_t j = 0; j < nd; ++j) {
+                        const double budget = double(fr0[j]) - double(need[j]);
+                        const double den    = slope_c[j] + slope_d[j];
+                        const double pv     = den > 0 ? (budget - base_c[j] - base_d[j]) / den : 0.0;
+                        pv_min = std::min(pv_min, pv);
+                    }
+                    pmax_pred = (pv_min > 0.0 && pv_min < 1e29) ? pv_min : 0.0;
+                    if (pmax_pred < double(per_slot)) {
+                        P_start = uint32_t(pmax_pred);
+                        P_start -= P_start % align;
+                        if (P_start < P_min) {
+                            P_start = P_min;
+                        }
+                        LOG_WRN("kv-plan: deep verify: pre-screen: the static fit size (%u per slot) would not keep the reserve free once the full-depth decode runs; capping the live probes at %u per slot%s",
+                                per_slot, P_start, "\n");
+                    }
+                } else {
+                    LOG_WRN("kv-plan: deep verify: pre-screen: the small-probe memory curves are not sane, probing from the static fit size%s", "\n");
+                }
+            } else {
+                LOG_WRN("kv-plan: deep verify: pre-screen: a small live probe failed, probing from the static fit size%s", "\n");
+            }
+        }
+    }
+
+    uint32_t P = P_start;
+    uint32_t P_settle = 0;   // the deepest per-slot depth a live probe verified at the need
+    for (int it = 0; it < 6 && P >= P_min; ++it) {
+        std::vector<int64_t> fr;
+        int64_t per_tok_dev  = 0;
+        if (!deep_probe(P, fr, per_tok_dev)) {
+            break; // the probe itself failed: keep the last verified depth, already warned
+        }
+        P_last = P;
+        int64_t deficit = 0;
+        size_t  j_lim   = 0;
+        for (size_t j = 0; j < nd; ++j) {
+            if (fr[j] < need[j] && int64_t(need[j] - fr[j]) > deficit) {
+                deficit = int64_t(need[j] - fr[j]);
+                j_lim   = j;
+            }
+        }
+        if (deficit == 0) {
+            ok = true;
+            P_settle = P;
+            std::string frees;
+            for (size_t j = 0; j < nd; ++j) {
+                frees += (j ? " / " : "") + string_format("%s %d MiB free (need %d)", ggml_backend_dev_name(devs[j]), (int) (fr[j]/MiB), (int) (need[j]/MiB));
+            }
+            LOG_INF("kv-plan: deep verify: a live full-depth decode of %u slot(s) x %u per slot%s kept %s (every GPU keeps --fit-target + --fit-deep-reserve free)%s",
+                    n_streams, P,
+                    spec_mtp ? " + MTP draft (static fit only)" : (model_sep != nullptr ? (dft_deep ? " + draft deep-verified" : " + draft (static fit only)") : ""),
+                    frees.c_str(), "\n");
+            // auto-max: walk up while the measured floor leaves room above the need; the step is 80 % of the
+            // predicted headroom at the pre-screen slopes, anchored at this measured point and capped by the
+            // predicted ceiling, so each probe lands just above the edge and any curve error is corrected by
+            // the deficit shrink below
+            double head = 1e30;
+            bool   up_ok = curves_ok && it < 4;
+            for (size_t j = 0; j < nd && up_ok; ++j) {
+                const double den = slope_c[j] + slope_d[j];
+                if (den <= 0) {
+                    up_ok = false;
+                    break;
+                }
+                head = std::min(head, (double(fr[j]) - double(need[j])) / den);
+            }
+            if (!up_ok || head < double(align) || pmax_pred <= 0.0) {
+                break;
+            }
+            uint64_t P_al = uint64_t(P) + uint64_t(head * 0.8);
+            P_al -= P_al % align;
+            // v11: the climb never leaves the model's trained context - the static fit's own policy (its rung
+            // walk caps at n_cap = n_train x n_streams). Memory headroom above the trained context is logged,
+            // not taken: settling beyond it would run the model out-of-training. This function is separate
+            // from the fit, so re-read the trained cap from the model it is given.
+            const uint32_t n_train_slot = llama_model_n_ctx_train(model);
+            uint64_t cap = uint64_t(pmax_pred);
+            if (uint64_t(n_train_slot) < cap) {
+                cap = uint64_t(n_train_slot);
+            }
+            if (P_al > cap) {
+                P_al = cap - cap % align;
+            }
+            if (P_al <= uint64_t(P)) {
+                if (cap < uint64_t(pmax_pred)) {
+                    LOG_INF("kv-plan: deep verify: the memory ceiling would reach %llu per slot, above the model's trained context %u per slot; the settle stays at the trained cap%s",
+                            (unsigned long long) uint64_t(pmax_pred), n_train_slot, "\n");
+                }
+                break;
+            }
+            LOG_INF("kv-plan: deep verify: %u per slot passed with measured headroom above the need; auto-max probing %llu per slot%s",
+                    P, (unsigned long long) P_al, "\n");
+            P = uint32_t(P_al);
+            continue;
+        }
+        // deficit: step with the limiting GPU's measured creation+decode slope (bytes of free per depth token);
+        // the fill delta (per_tok_dev) underestimates it because the KV pool is pre-allocated at creation
+        const double dep_slope = curves_ok ? slope_c[j_lim] + slope_d[j_lim] : 0.0;
+        uint32_t step    = dep_slope > 0 ? uint32_t(double(deficit) / dep_slope)
+                          : (per_tok_dev > 0 ? uint32_t(double(deficit) / double(per_tok_dev)) : 0);
+        uint32_t P_new   = P > step + align ? P - step : P/2;
+        P_new           -= P_new % align;
+        if (P_new >= P) {
+            P_new = P/2;
+            P_new -= P_new % align;
+        }
+        LOG_WRN("kv-plan: deep verify: %u per slot would leave < %d MiB free in the full-depth decode (deficit %d MiB on the limiting GPU) -> trying %u per slot%s",
+                P, (int) ((params.fit_params_target[0] + params.fit_deep_reserve)/MiB), (int) (deficit/MiB), P_new, "\n");
+        P = P_new;
+    }
+    if (ok) {
+        cparams.n_ctx = P_settle * n_streams;
+        params.n_ctx  = int32_t(cparams.n_ctx);
+    } else if (P_last > 0 && P_last < per_slot) {
+        cparams.n_ctx = P_last * n_streams;
+        params.n_ctx  = int32_t(cparams.n_ctx);
+        LOG_WRN("kv-plan: deep verify: %u per slot still does not reach the full reserve; applying it anyway (the static fit chose %u)%s",
+                P_last, per_slot, "\n");
+    }
+    return;
 }
 
 void common_fit_apply(common_params & params, llama_model_params & mparams, llama_context_params & cparams) {
@@ -1641,6 +2101,7 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
         uint64_t capacity = 0;
         common_kv_plan(params, model, cparams, &capacity);          // local patch 0112
         common_kv_plan_slots(params, model, cparams, capacity);     // local patch 0113 (may add slots)
+        common_kv_plan_deep_verify(params, model, cparams);         // local patch 0188 (live full-depth decode verification)
     }
 
     // init the backend samplers as part of the context creation
