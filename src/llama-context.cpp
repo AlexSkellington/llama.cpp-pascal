@@ -971,13 +971,18 @@ ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_token
     const auto save_n_outputs = this->n_outputs;
     const auto save_active    = sched_active;
 
-    this->n_outputs = n_tokens;
+    // as in graph_reserve(): the full memory context holds every sequence, so the batch is a whole number of tokens per
+    // sequence (a slot of capacity n is reserved for n tokens rounded up to the number of sequences)
+    const uint32_t n_seqs  = std::max<uint32_t>(1, cparams.n_seq_max);
+    const uint32_t n_batch = ((n_tokens + n_seqs - 1) / n_seqs) * n_seqs;
+
+    this->n_outputs = n_batch;
     sched_active    = s;   // graph_params() gives sched_cur() to the graph builder
 
     llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
-    llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens, 1);
+    llama_ubatch ubatch = balloc.ubatch_reserve(n_batch / n_seqs, n_seqs);
 
-    ubatch_prepare_reserve(ubatch, n_tokens, sampling.samplers, cparams.n_outputs_max_per_seq);
+    ubatch_prepare_reserve(ubatch, n_batch, sampling.samplers, cparams.n_outputs_max_per_seq);
 
     auto * res = gf_res_reserve.get();
 
