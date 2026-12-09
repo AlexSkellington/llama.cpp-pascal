@@ -610,11 +610,15 @@ private:
         int      lane      = 0;  // local patch 0185c: the 0090 lane whose backends the slot's scheduler holds
         uint32_t cap       = 0;  // local patch 0187: batch size the slot was reserved for at load (0 = lazy slot)
         std::vector<size_t> rsize;   // local patch 0187: per backend, the reserved compute buffer size
+        bool     shared    = false;  // local patch 0188: reserved in the shared arena (lp88_arena)
         uint64_t last_used = 0;
         ggml_backend_sched_ptr            sched;
         std::unique_ptr<llm_graph_result> gf_res;
         llm_graph_result *                alloced = nullptr; // graph result whose allocation is live in this slot's scheduler
     };
+    // local patch 0188: the compute buffers that all reserved decode slots (0187) share; declared before lp85_pool so that
+    // it is destroyed after the slot schedulers that borrow its buffers
+    ggml_gallocr_ptr       lp88_arena;
     std::vector<lp85_slot> lp85_pool;
     uint64_t               lp85_tick = 0;
     ggml_backend_sched_t   sched_active = nullptr; // scheduler of the most recent ubatch (nullptr = main)
@@ -627,7 +631,8 @@ private:
     int                    lp87_n  = 0;      // number of reserved slots (0 with lp87_on = the shapes run on the main scheduler)
     std::vector<size_t>    lp87_exp_size;    // per backend: total of the reserved slots (also the model.no_alloc() sizing)
     void                   lp87_reserve();
-    ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes);
+    ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
+                                      ggml_gallocr_t arena = nullptr);
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

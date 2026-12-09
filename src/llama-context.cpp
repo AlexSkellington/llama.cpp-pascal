@@ -928,6 +928,7 @@ void llama_context::sched_new(const sched_params & params) {
     sched_params_cur = params;
 
     lp85_pool.clear();   // local patch 0085: slots were built for the previous scheduler parameters
+    lp88_arena.reset();  // local patch 0188: after the slots that borrow its buffers
     lp87_on = false;     // local patch 0187: sched_reserve() reserves them again
     lp87_n  = 0;
     sched_active = nullptr;
@@ -963,7 +964,8 @@ void llama_context::sched_reserve() {
 static void ubatch_prepare_reserve(llama_ubatch & ubatch, uint32_t n_outputs,
         const std::map<llama_seq_id, llama_sampler *> & samplers, uint32_t n_outputs_max_per_seq);   // defined with graph_reserve()
 
-ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes) {
+ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
+        ggml_gallocr_t arena) {
     ggml_backend_sched_reset(s);
 
     const auto save_n_outputs = this->n_outputs;
@@ -994,6 +996,9 @@ ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_token
     if (sizes) {
         ggml_backend_sched_reserve_size(s, gf, sizes);
         return gf;
+    }
+    if (arena) {   // local patch 0188: inside the shared arena, never a buffer of its own
+        return ggml_backend_sched_reserve_arena(s, gf, arena) ? gf : nullptr;
     }
     return ggml_backend_sched_reserve(s, gf) ? gf : nullptr;
 }
@@ -1032,6 +1037,7 @@ void llama_context::lp87_reserve() {
 
     // slots of an earlier reserve are released before the free device memory is read
     lp85_pool.clear();
+    lp88_arena.reset();   // local patch 0188: after the slots that borrow its buffers
     sched_active = nullptr;
 
     // the batch sizes a slot can serve (process_ubatch), all rows as outputs: small sizes first, then a second slot of
@@ -1058,24 +1064,33 @@ void llama_context::lp87_reserve() {
         return;
     }
 
-    // what one slot of each capacity takes, per backend, without allocating
+    // local patch 0188: the slots never compute at the same time (one ubatch at a time, all on lane 0), so they share one
+    // set of compute buffers sized for the largest of them. Not with pipeline parallelism: its input copies are guarded
+    // by per-scheduler events. LLAMA_LP0188=0 gives every slot its own buffers (0187).
+    static const bool lp88_on = [] { const char * e = getenv("LLAMA_LP0188"); return !(e && atoi(e) == 0); }();
+    const bool share = lp88_on && !sched_params_cur.parallel;
+    const size_t n_be = backend_ptrs.size();
+    ggml_gallocr_ptr arena(share ? ggml_gallocr_new_n(backend_buft.data(), (int) n_be) : nullptr);
+
+    // what one slot of each capacity takes, per backend, without allocating (0188: and the arena plan that holds them all)
     std::map<uint32_t, std::vector<size_t>> need;
-    {
-        ggml_backend_sched_ptr probe(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
-                sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
-        for (uint32_t n : ladder) {
-            if (need.count(n)) {
-                continue;
-            }
-            std::vector<size_t> sizes(backend_ptrs.size(), 0);
-            if (!lp87_graph(probe.get(), n, mctx.get(), sizes.data())) {
-                gf_res_reserve->reset();
-                return;
-            }
-            need[n] = sizes;
+    ggml_backend_sched_ptr probe(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), n_be,
+            sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
+    for (uint32_t n : ladder) {
+        if (need.count(n)) {
+            continue;
         }
-        gf_res_reserve->reset();
+        std::vector<size_t> sizes(n_be, 0);
+        if (!lp87_graph(probe.get(), n, mctx.get(), sizes.data())) {
+            gf_res_reserve->reset();
+            return;
+        }
+        need[n] = sizes;
+        if (arena) {
+            ggml_backend_sched_arena_fit(probe.get(), arena.get());
+        }
     }
+    gf_res_reserve->reset();
 
     // the smallest free memory of the GPUs: a device buffer of a tensor-split model takes its size on every one of them
     size_t gpu_free = SIZE_MAX;
@@ -1090,27 +1105,76 @@ void llama_context::lp87_reserve() {
         }
     }
 
-    std::vector<uint32_t> take;
-    std::vector<size_t>   used(backend_ptrs.size(), 0);
-    for (uint32_t n : ladder) {
-        bool fits = true;
-        for (size_t i = 0; i < backend_ptrs.size(); ++i) {
-            if (ggml_backend_buft_is_host(backend_buft[i]) || need[n][i] <= 1) {
+    auto fits = [&](const std::vector<size_t> & sz) {
+        for (size_t i = 0; i < n_be; ++i) {
+            if (ggml_backend_buft_is_host(backend_buft[i]) || sz[i] <= 1) {
                 continue;
             }
-            const size_t tot = used[i] + need[n][i];
-            if (tot > budget || (!model.no_alloc() && gpu_free != SIZE_MAX && tot + keep > gpu_free)) {
-                fits = false;
+            if (sz[i] > budget || (!model.no_alloc() && gpu_free != SIZE_MAX && sz[i] + keep > gpu_free)) {
+                return false;
             }
         }
-        if (!fits) {
-            continue;
+        return true;
+    };
+
+    std::vector<uint32_t> take;
+    std::vector<size_t>   used(n_be, 0);
+    std::vector<size_t>   own(n_be, 0);   // 0188: what the taken slots would need with buffers of their own
+    if (arena) {
+        // one arena for all capacities; if it does not fit, one for the capacities that fit alone
+        std::vector<size_t> asize(n_be, 0);
+        ggml_gallocr_arena_size(arena.get(), asize.data());
+        std::vector<uint32_t> caps_ok;
+        for (const auto & it : need) {
+            caps_ok.push_back(it.first);
         }
-        for (size_t i = 0; i < backend_ptrs.size(); ++i) {
-            used[i] += need[n][i];
+        if (!fits(asize)) {
+            arena.reset(ggml_gallocr_new_n(backend_buft.data(), (int) n_be));
+            std::vector<uint32_t> caps_fit;
+            for (uint32_t n : caps_ok) {
+                if (!fits(need[n])) {
+                    continue;
+                }
+                std::vector<size_t> sizes(n_be, 0);
+                if (!lp87_graph(probe.get(), n, mctx.get(), sizes.data())) {
+                    caps_fit.clear();
+                    break;
+                }
+                ggml_backend_sched_arena_fit(probe.get(), arena.get());
+                caps_fit.push_back(n);
+            }
+            gf_res_reserve->reset();
+            ggml_gallocr_arena_size(arena.get(), asize.data());
+            if (!fits(asize)) {
+                caps_fit.clear();
+            }
+            caps_ok = caps_fit;
         }
-        take.push_back(n);
+        for (uint32_t n : ladder) {
+            if (std::find(caps_ok.begin(), caps_ok.end(), n) != caps_ok.end()) {
+                take.push_back(n);
+                for (size_t i = 0; i < n_be; ++i) {
+                    own[i] += need[n][i];
+                }
+            }
+        }
+        if (!take.empty()) {
+            used = asize;
+        }
+    } else {
+        for (uint32_t n : ladder) {
+            std::vector<size_t> tot(n_be, 0);
+            for (size_t i = 0; i < n_be; ++i) {
+                tot[i] = used[i] + need[n][i];
+            }
+            if (!fits(tot)) {
+                continue;
+            }
+            used = tot;
+            take.push_back(n);
+        }
     }
+    probe.reset();
 
     if (model.no_alloc()) {
         lp87_exp_size = used;   // sizing only: the breakdown reports what the slots will take
@@ -1121,24 +1185,35 @@ void llama_context::lp87_reserve() {
 
     lp87_on = true;
 
+    if (arena && !take.empty()) {
+        if (!ggml_gallocr_arena_alloc(arena.get())) {
+            LLAMA_LOG_WARN("%s: 0188: allocating the shared decode slot arena failed, no decode slots\n", __func__);
+            return;
+        }
+        lp88_arena = std::move(arena);
+    }
+
     std::string caps;
     for (uint32_t n : take) {
         lp85_slot slot;
-        slot.sched.reset(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
+        slot.sched.reset(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), n_be,
                 sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
         ggml_backend_sched_set_copy_callback(slot.sched.get(), sched_copy_experts, this);
         ggml_backend_sched_set_realloc_callback(slot.sched.get(), sched_graph_realloc, this);
         slot.gf_res.reset(new llm_graph_result(sched_params_cur.max_nodes));
 
-        if (!lp87_graph(slot.sched.get(), n, mctx.get(), nullptr)) {
+        if (!lp87_graph(slot.sched.get(), n, mctx.get(), nullptr, lp88_arena.get())) {
             LLAMA_LOG_WARN("%s: 0187: reserving a decode slot for %u tokens failed, %d reserved\n", __func__, n, lp87_n);
             break;
         }
-        slot.cap = n;
-        slot.rsize.resize(backend_ptrs.size());
-        for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+        slot.cap    = n;
+        slot.shared = lp88_arena != nullptr;
+        slot.rsize.resize(n_be);
+        for (size_t i = 0; i < n_be; ++i) {
             slot.rsize[i] = ggml_backend_sched_get_buffer_size(slot.sched.get(), backend_ptrs[i]);
-            lp87_exp_size[i] += slot.rsize[i];
+            if (!slot.shared) {
+                lp87_exp_size[i] += slot.rsize[i];
+            }
         }
         ggml_backend_sched_reset(slot.sched.get());
         lp85_pool.push_back(std::move(slot));
@@ -1148,17 +1223,38 @@ void llama_context::lp87_reserve() {
 
     gf_res_reserve->reset();
 
-    for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+    size_t arena_dev = 0;   // 0188: the largest device part of the arena
+    if (lp88_arena) {
+        ggml_gallocr_arena_size(lp88_arena.get(), lp87_exp_size.data());   // counted once, whatever the slot count
+        for (size_t i = 0; i < n_be; ++i) {
+            if (!ggml_backend_buft_is_host(backend_buft[i])) {
+                arena_dev = std::max(arena_dev, lp87_exp_size[i]);
+            }
+        }
+    }
+
+    for (size_t i = 0; i < n_be; ++i) {
         if (lp87_exp_size[i] > 1) {
-            LLAMA_LOG_WARN("%s: 0187: %10s decode slots = %8.2f MiB (%.2f MiB per batch token at the full context)\n", __func__,
-                    ggml_backend_buft_name(backend_buft[i]), lp87_exp_size[i] / 1024.0 / 1024.0,
-                    need[ladder[0]][i] / 1024.0 / 1024.0 / ladder[0]);
+            if (lp88_arena) {
+                LLAMA_LOG_WARN("%s: 0188: %10s shared decode slot arena = %8.2f MiB for %d slots (own buffers would take %.2f MiB)\n", __func__,
+                        ggml_backend_buft_name(backend_buft[i]), lp87_exp_size[i] / 1024.0 / 1024.0, lp87_n, own[i] / 1024.0 / 1024.0);
+            } else {
+                LLAMA_LOG_WARN("%s: 0187: %10s decode slots = %8.2f MiB (%.2f MiB per batch token at the full context)\n", __func__,
+                        ggml_backend_buft_name(backend_buft[i]), lp87_exp_size[i] / 1024.0 / 1024.0,
+                        need[ladder[0]][i] / 1024.0 / 1024.0 / ladder[0]);
+            }
         }
     }
     // a warning so that it shows at the default server verbosity, like the 0175 table
-    LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
-            __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
-            gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
+    if (lp88_arena) {
+        LLAMA_LOG_WARN("%s: 0188: %d of %zu decode slots reserved in one shared arena of %zu MiB per device (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+                __func__, lp87_n, ladder.size(), arena_dev >> 20, caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+                gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
+    } else {
+        LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+                __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+                gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
+    }
 }
 
 void llama_context::lane_switch(int lane) {   // local patch 0090
@@ -3581,6 +3677,15 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         if (slot && slot->cap > 0 && slot->rsize.size() == backend_ptrs.size()) {
             for (size_t i = 0; i < backend_ptrs.size(); ++i) {
                 const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
+                // local patch 0188: a graph that does not fit into the shared arena gets a buffer of its own
+                if (slot->shared && slot->lane == lane_active && !ggml_backend_sched_buffer_borrowed(sched_cur(), backend_ptrs[i])) {
+                    LLAMA_LOG_WARN("%s: 0188: decode slot %d (capacity %u, n_tokens=%u n_outputs=%d) left the shared arena: own %s compute buffer of %.2f MiB\n", __func__,
+                            (int) (slot - lp85_pool.data()), slot->cap, ubatch.n_tokens, (int) n_outputs, ggml_backend_name(backend_ptrs[i]),
+                            cur / 1048576.0);
+                    slot->shared   = false;
+                    slot->rsize[i] = cur;
+                    continue;
+                }
                 if (cur > slot->rsize[i]) {
                     LLAMA_LOG_WARN("%s: 0187: decode slot %d (capacity %u, n_tokens=%u n_outputs=%d) grew the %s compute buffer %.2f -> %.2f MiB\n", __func__,
                             (int) (slot - lp85_pool.data()), slot->cap, ubatch.n_tokens, (int) n_outputs, ggml_backend_name(backend_ptrs[i]),
@@ -6169,8 +6274,18 @@ llama_memory_breakdown llama_context::memory_breakdown() const {
             }
             const auto & bp = (s.lane == lane_active || !lane_other.sched) ? backend_ptrs : lane_other.backend_ptrs;
             for (ggml_backend_t backend : bp) {
+                if (ggml_backend_sched_buffer_borrowed(s.sched.get(), backend)) {
+                    continue;   // local patch 0188: the shared arena, counted once below
+                }
                 ggml_backend_buffer_type_t buft = ggml_backend_sched_get_buffer_type(s.sched.get(), backend);
                 ret[buft].compute += ggml_backend_sched_get_buffer_size(s.sched.get(), backend);
+            }
+        }
+        if (lp88_arena) {   // local patch 0188
+            std::vector<size_t> asize(backend_buft.size(), 0);
+            ggml_gallocr_arena_size(lp88_arena.get(), asize.data());
+            for (size_t i = 0; i < backend_buft.size(); ++i) {
+                ret[backend_buft[i]].compute += asize[i];
             }
         }
     }
