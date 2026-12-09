@@ -2556,11 +2556,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
     // n_adapt_streak > 0: all drafted tokens accepted counts the run, the length goes up by one after n_adapt_streak such
     // rounds; a rejected token sets it to one more than the accepted tokens (at least the floor, at most one less).
-    // n_adapt_streak == 0 (default): the length follows a running rate of fully accepted rounds (weight 0.15 per
+    // n_adapt_streak == 0 (default): the length follows a running rate of fully accepted rounds (weight 0.10 per
     // round) with separate thresholds for going up and for going down, so that one missed token in copied text does
     // not shorten the draft, and ordinary prose (about half of its 2-token rounds fully accepted) stays at the floor.
-    //   up:   floor -> +1 at rate >= 0.80, +1 -> +2 at >= 0.90, each further step at >= 0.93
-    //   down: one step when the rate falls below 0.55 (from +1) or 0.70 (from +2 and above)
+    //   up:   floor -> +1 at rate >= 0.88, +1 -> +2 at >= 0.92, each further step at >= 0.94
+    //   down: one step when the rate falls below 0.60 (from +1) or 0.72 (from +2 and above)
+    // Measured on 2x P5000 (Qwen4, tok/s prose / code / edit): fixed 2 = 96.2 / 113.3 / 128.0, this rule with n-max 4 =
+    // 96.6 / 112.2 / 143.6; lower thresholds or a larger weight cost code, higher ones cost the edit gain.
     void verified(llama_seq_id seq_id, uint16_t n_accepted) override {
         if (n_adapt_min <= 0 || seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
             return;
@@ -2579,7 +2581,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
             // LLAMA_SPEC_N_ADAPT="w,up0,up1,up2,down1,down2" overrides the weight and the thresholds (tuning aid)
             static const std::array<float, 6> k = [] {
-                std::array<float, 6> v = { 0.15f, 0.80f, 0.90f, 0.93f, 0.55f, 0.70f };
+                std::array<float, 6> v = { 0.10f, 0.88f, 0.92f, 0.94f, 0.60f, 0.72f };
                 if (const char * e = getenv("LLAMA_SPEC_N_ADAPT")) {
                     sscanf(e, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
                 }
