@@ -467,7 +467,34 @@ public:
         std::vector<struct ggml_tensor *>  rv, ri, orow, oids, op;
         std::vector<struct ggml_context *> pending; // per-step graph contexts, freed after the round's sync
         bool failed = false;
+        // LLAMA_MTP_OPT_SAMPLE_CACHE=1: the per-device top-K graphs are built once per logits buffer and kept
+        struct tk_entry {
+            size_t                j    = 0;
+            const void *          data = nullptr;
+            int64_t               nv   = 0;
+            struct ggml_context * gc   = nullptr;
+            struct ggml_cgraph  * gf   = nullptr;
+            struct ggml_tensor  * a    = nullptr;
+            struct ggml_tensor  * tv   = nullptr;
+            struct ggml_tensor  * ti   = nullptr;
+            ggml_gallocr_t        ga   = nullptr;
+        };
+        std::vector<tk_entry> tk;
     } lp137b;
+
+    // LLAMA_MTP_STEP_TIMING=1: per-phase wall time of the decodes of an MTP context, with a device sync at each phase
+    // boundary (only when on). Bucket 0 = chained draft steps (lp137_step > 0), bucket 1 = other decodes (catch-up)
+    enum { MTP_TM_PREP, MTP_TM_BUILD, MTP_TM_INPUTS, MTP_TM_LAUNCH, MTP_TM_GPU, MTP_TM_PICK, MTP_TM_POST, MTP_TM_N };
+    struct {
+        int64_t us[2][MTP_TM_N] = {};
+        int64_t n_dec[2]     = {};
+        int64_t n_tok[2]     = {};
+        int64_t n_rebuild[2] = {};
+        int64_t last = 0;
+        int     b    = -1; // bucket of the decode in flight, -1 = not timing
+    } mtp_tm;
+    void mtp_tm_mark(int phase, bool sync);
+    int32_t mtp_tm_get(int64_t * out, int32_t n, bool reset);
 private:
 
     // embeddings output (2-dimensional array: [n_outputs][n_embd])
