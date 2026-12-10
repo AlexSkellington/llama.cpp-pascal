@@ -2478,6 +2478,36 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
     }
 
+    // LLAMA_MTP_DRAFT_CTX_FIT: the draft memory had no room for the batch in process(). Level 0 keeps the last half
+    // window of every sequence, level 1 keeps only the last position of the sequences in the batch (the cell the next
+    // rows continue; the recurrent part refuses a removal of its last position).
+    void kv_fit_trim(int lvl) {
+        auto * mem_dft = llama_get_memory(this->params.ctx_dft);
+        int n_cut = 0;
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+            const llama_pos pmax = llama_memory_seq_pos_max(mem_dft, seq_id);
+            if (pmax < 0) {
+                continue;
+            }
+            llama_pos cut = pmax + 1 - kv_win/2;
+            if (lvl > 0) {
+                if (i_batch_end[seq_id] < 0) {
+                    continue;
+                }
+                cut = pmax;
+            }
+            if (cut <= 0 || cut <= kv_win_lo[seq_id]) {
+                continue;
+            }
+            if (llama_memory_seq_rm(mem_dft, seq_id, -1, cut)) {
+                kv_win_lo[seq_id] = cut;
+                n_cut++;
+            }
+        }
+        SPC_WRN("draft KV window: draft memory full (%u cells), trimmed %d sequences at level %d\n",
+                llama_n_ctx(this->params.ctx_dft), n_cut, lvl);
+    }
+
     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
         // reset here rather than per round, or two identical requests differ
         common_sampler_reset(smpls[seq_id].get());
@@ -2654,7 +2684,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     llama_set_nextn_layer_offset(ctx_dft, head);
                 }
 
-                const int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+                int32_t rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+                // LLAMA_MTP_DRAFT_CTX_FIT: a draft memory fitted to the window is full (M-RoPE images: more cells than
+                // positions; a restored state): drop older positions and try again, drafts only lose context
+                for (int lvl = 0; rc == 1 && kv_win > 0 && lvl < 2; ++lvl) {
+                    kv_fit_trim(lvl);
+                    rc = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get());
+                }
                 if (rc != 0) {
                     SPC_ERR("llama_process(ctx_dft) head=%d failed rc=%d (pos=%d)\n",
                             head, (int) rc, (int) batch_in.tokens[0].pos[0]);
@@ -4127,10 +4163,56 @@ common_speculative_init_result::common_speculative_init_result(
     // the draft context holds as many tokens per sequence as the target context
     cparams.n_ctx = llama_n_ctx(ctx_tgt);
 
+    // LLAMA_MTP_DRAFT_CTX_FIT (default on when LLAMA_MTP_DRAFT_KV_WINDOW > 0, =0 disables): with a draft KV window the
+    // draft memory of a sequence never spans more than the window plus its trim headroom plus one target batch (it is
+    // trimmed after every catch-up), so its cells (KV + indexer keys) and the compute buffers reserved at full memory
+    // are sized for that instead of the target context. Cells and positions are independent in the KV cache (a cell
+    // stores its position, nothing indexes by position), so the draft keeps the absolute positions of the target.
+    // M-RoPE images can put more cells than positions in the window: process() trims harder and retries if the draft
+    // memory is ever full (see kv_fit_retry). Not for chained heads or shared memory (no window there).
+    const uint32_t n_ctx_full = cparams.n_ctx;
+    if (spec_mtp) {
+        const char * e_win = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW");
+        const char * e_fit = std::getenv("LLAMA_MTP_DRAFT_CTX_FIT");
+        const int32_t w = e_win ? atoi(e_win) : 0;
+        const bool fit = w > 0 && !(e_fit && atoi(e_fit) == 0);
+        // a separate draft model is checked once its context is made (draft_ctx_fit_check)
+        if (fit && (has_draft || llama_model_n_layer_nextn(model_tgt) <= 1)) {
+            const uint32_t win     = (uint32_t) std::max<int32_t>(w, 256);   // as in common_speculative_impl_draft_mtp
+            const uint32_t n_seq   = std::max<uint32_t>(1, llama_n_seq_max(ctx_tgt));
+            const uint32_t n_batch = llama_n_batch(ctx_tgt);
+            // window + trim headroom (win/4) + one target batch + draft steps, folded rows and spare
+            const uint64_t per_seq = (uint64_t) win + win/4 + n_batch + 1024;
+            const uint64_t n_fit   = GGML_PAD(per_seq * n_seq, 256);
+            if (n_fit < cparams.n_ctx) {
+                cparams.n_ctx = (uint32_t) n_fit;
+                LOG_INF("%s: draft-mtp context fit to the KV window: n_ctx %u instead of %u (window %u, trim at %u, "
+                        "target batch %u, %u seq) (LLAMA_MTP_DRAFT_CTX_FIT=0 disables)\n", __func__, cparams.n_ctx,
+                        n_ctx_full, win, win + win/4, n_batch, n_seq);
+            }
+        }
+    }
+
     // note: for small models maybe we can set this to the maximum possible draft from all speculative types
     //       the extra memory for small models is likely negligible?
     cparams.n_rs_seq  = 0;
     cparams.ctx_other = ctx_tgt;
+
+    // LLAMA_MTP_DRAFT_CTX_FIT: the window (and so the fit) is off with chained heads or a memory shared with the target;
+    // a context made smaller for it is made again at the target size then
+    auto draft_ctx_fit_check = [&](llama_context * ctx, const llama_model * model) -> llama_context * {
+        if (cparams.n_ctx == n_ctx_full) {
+            return ctx;
+        }
+        if (llama_model_n_layer_nextn(model) <= 1 && llama_get_ctx_other(ctx) != ctx_tgt) {
+            return ctx;
+        }
+        LOG_INF("%s: draft-mtp context fit undone (chained heads or shared memory: no KV window), n_ctx %u\n",
+                __func__, n_ctx_full);
+        llama_free(ctx);
+        cparams.n_ctx = n_ctx_full;
+        return llama_init_from_model(const_cast<llama_model *>(model), cparams);
+    };
 
     std::string model_path;
     if (has_draft) {
@@ -4156,6 +4238,11 @@ common_speculative_init_result::common_speculative_init_result(
             LOG_ERR("%s: failed to create MTP context\n", __func__);
             return;
         }
+        ctx_dft = draft_ctx_fit_check(ctx_dft, model_dft);
+        if (ctx_dft == nullptr) {
+            LOG_ERR("%s: failed to create MTP context\n", __func__);
+            return;
+        }
 
         pimpl->context.reset(ctx_dft);
     } else if (spec_mtp) {
@@ -4164,6 +4251,11 @@ common_speculative_init_result::common_speculative_init_result(
         LOG_INF("%s: creating MTP draft context against the target model '%s'\n", __func__, model_path.c_str());
 
         llama_context * ctx_dft = llama_init_from_model(model_tgt, cparams);
+        if (ctx_dft == nullptr) {
+            LOG_ERR("%s: failed to create MTP context\n", __func__);
+            return;
+        }
+        ctx_dft = draft_ctx_fit_check(ctx_dft, model_tgt);
         if (ctx_dft == nullptr) {
             LOG_ERR("%s: failed to create MTP context\n", __func__);
             return;
