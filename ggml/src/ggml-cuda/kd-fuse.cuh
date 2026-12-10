@@ -69,6 +69,12 @@ bool kd_swiglu_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * glu, void * q
 // of the MUL output (flat layout, the consumer's ne10 must be a multiple of MATRIX_ROW_PADDING).
 bool kd_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
 
+// norm.cu, local patch 0190: the gated hyper-connection combine (DSV4_HC_POST fused with its SIGMOID -> SCALE gate, as
+// kd_hc_post_f32) computed inside kd_rms_norm_mul_q8_1_k for the RMS_NORM that reads it; writes the HC_POST output,
+// the MUL output and the Q8_1 activation. Returns false (and launches nothing) when a precondition does not hold.
+bool lp0190_hc_post_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * hc, const ggml_tensor * post,
+        float gate_in, float gate_out, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
+
 // mmvf.cu: MUL_MAT (F32 [2048,1] weight, 1..4 columns, as kd_mmvf_k2048 with one row) -> sigmoid -> MUL (broadcast)
 // -> ADD in one kernel; writes all four outputs.
 bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add);

@@ -187,6 +187,59 @@ static bool ggml_cuda_p2p_enabled() {
     return enabled;
 }
 
+// local patch 0190: GGML_CUDA_LAUNCH_COUNT=1 counts the kernels each graph compute enqueues, without a profiler. The
+// kernel nodes of every captured CUDA graph chunk are counted once at capture (cudaGraphGetNodes), each later launch
+// of the chunk adds that count. Computes that run without CUDA graphs (warmup, property changes) are counted as
+// "direct" and contribute no kernels. Logged every GGML_CUDA_LAUNCH_COUNT_EVERY computes per device (default 1000);
+// the meta backend (-sm tensor) also logs the kernels per meta graph compute (= per token at decode).
+// Off by default: no work at all unless set.
+static bool lp0190_lc_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT"); return e != nullptr && atoi(e) != 0; }();
+    return on;
+}
+static int64_t lp0190_lc_every() {
+    static const int64_t n = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT_EVERY"); const long long v = e ? atoll(e) : 0; return (int64_t) (v > 0 ? v : 1000); }();
+    return n;
+}
+enum { LP0190_LC_KERNELS = 0, LP0190_LC_OTHER, LP0190_LC_GRAPH_LAUNCHES, LP0190_LC_COMPUTES, LP0190_LC_DIRECT, LP0190_LC_N };
+static std::atomic<uint64_t> lp0190_lc[GGML_CUDA_MAX_DEVICES][LP0190_LC_N];
+
+static void lp0190_lc_add(int device, int what, uint64_t n) {
+    lp0190_lc[device][what].fetch_add(n, std::memory_order_relaxed);
+}
+
+// exported through the registry proc address "ggml_backend_cuda_lp_launch_count": the running total of `what` on `device`
+static uint64_t ggml_backend_cuda_lp_launch_count(int device, int what) {
+    if (device < 0 || device >= GGML_CUDA_MAX_DEVICES || what < 0 || what >= LP0190_LC_N) {
+        return 0;
+    }
+    return lp0190_lc[device][what].load(std::memory_order_relaxed);
+}
+
+static void lp0190_lc_compute_done(int device, bool direct) {
+    lp0190_lc_add(device, LP0190_LC_COMPUTES, 1);
+    if (direct) {
+        lp0190_lc_add(device, LP0190_LC_DIRECT, 1);
+    }
+    static thread_local uint64_t last[GGML_CUDA_MAX_DEVICES][LP0190_LC_N] = {};
+    const uint64_t c = lp0190_lc[device][LP0190_LC_COMPUTES].load(std::memory_order_relaxed);
+    if (c - last[device][LP0190_LC_COMPUTES] < (uint64_t) lp0190_lc_every()) {
+        return;
+    }
+    uint64_t d[LP0190_LC_N];
+    for (int w = 0; w < LP0190_LC_N; ++w) {
+        const uint64_t v = lp0190_lc[device][w].load(std::memory_order_relaxed);
+        d[w] = v - last[device][w];
+        last[device][w] = v;
+    }
+    GGML_LOG_INFO("lp0190 launch count: CUDA%d last %llu computes: %llu kernels in CUDA graphs (%.2f per compute), "
+            "%llu other graph nodes, %llu graph launches, %llu direct computes (not counted)\n", device,
+            (unsigned long long) d[LP0190_LC_COMPUTES], (unsigned long long) d[LP0190_LC_KERNELS],
+            d[LP0190_LC_COMPUTES] ? (double) d[LP0190_LC_KERNELS] / (double) d[LP0190_LC_COMPUTES] : 0.0,
+            (unsigned long long) d[LP0190_LC_OTHER], (unsigned long long) d[LP0190_LC_GRAPH_LAUNCHES],
+            (unsigned long long) d[LP0190_LC_DIRECT]);
+}
+
 bool ggml_cuda_pool_debug_enabled() {
     static const bool enabled = ggml_cuda_env_flag("GGML_CUDA_POOL_DEBUG");
     return enabled;
@@ -4363,9 +4416,30 @@ static void ggml_cuda_graph_launch_chunk(ggml_backend_cuda_context * cuda_ctx, g
         graph->instances[idx].clusters = ggml_cuda_graph_get_clusters(cuda_graph, cuda_ctx->device);
 #endif // USE_CUDA_GRAPH_CLUSTER_CHECK
     }
+    if (lp0190_lc_on()) { // local patch 0190: count this chunk's kernel nodes once per capture
+        size_t n_nodes = 0;
+        CUDA_CHECK(cudaGraphGetNodes(cuda_graph, nullptr, &n_nodes));
+        std::vector<cudaGraphNode_t> nodes(n_nodes);
+        if (n_nodes > 0) {
+            CUDA_CHECK(cudaGraphGetNodes(cuda_graph, nodes.data(), &n_nodes));
+        }
+        uint32_t n_kernels = 0;
+        for (size_t i = 0; i < n_nodes; ++i) {
+            cudaGraphNodeType type;
+            CUDA_CHECK(cudaGraphNodeGetType(nodes[i], &type));
+            n_kernels += type == cudaGraphNodeTypeKernel;
+        }
+        graph->instances[idx].lp_n_kernels = n_kernels;
+        graph->instances[idx].lp_n_other   = (uint32_t) n_nodes - n_kernels;
+    }
     CUDA_CHECK(cudaGraphDestroy(cuda_graph));
 
     CUDA_CHECK(cudaGraphLaunch(graph->instances[idx], cuda_ctx->stream()));
+    if (lp0190_lc_on()) {
+        lp0190_lc_add(cuda_ctx->device, LP0190_LC_KERNELS, graph->instances[idx].lp_n_kernels);
+        lp0190_lc_add(cuda_ctx->device, LP0190_LC_OTHER, graph->instances[idx].lp_n_other);
+        lp0190_lc_add(cuda_ctx->device, LP0190_LC_GRAPH_LAUNCHES, 1);
+    }
 }
 #endif // USE_CUDA_GRAPH
 
@@ -4691,8 +4765,13 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
     if (use_cuda_graph && !cuda_graph_update_required) {
         // the chunks were launched during capture, otherwise launch them here
-        for (cudaGraphExec_t instance : graph->instances) {
+        for (const ggml_cuda_graph_instance & instance : graph->instances) {
             CUDA_CHECK(cudaGraphLaunch(instance, cuda_ctx->stream()));
+            if (lp0190_lc_on()) {
+                lp0190_lc_add(cuda_ctx->device, LP0190_LC_KERNELS, instance.lp_n_kernels);
+                lp0190_lc_add(cuda_ctx->device, LP0190_LC_OTHER, instance.lp_n_other);
+                lp0190_lc_add(cuda_ctx->device, LP0190_LC_GRAPH_LAUNCHES, 1);
+            }
         }
 #else
         GGML_UNUSED(graph_key);
@@ -4781,6 +4860,10 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     }
 
     ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
+
+    if (lp0190_lc_on()) { // local patch 0190
+        lp0190_lc_compute_done(cuda_ctx->device, !use_cuda_graph);
+    }
 
     return GGML_STATUS_SUCCESS;
 }
@@ -6088,6 +6171,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_comm_free") == 0) {
         return (void *)ggml_backend_cuda_comm_free;
+    }
+    if (strcmp(name, "ggml_backend_cuda_lp_launch_count") == 0) {   // local patch 0190
+        return (void *)ggml_backend_cuda_lp_launch_count;
     }
     if (strcmp(name, "ggml_backend_comm_lp170_rank") == 0) {   // local patch 0170b
         return (void *)ggml_backend_cuda_comm_lp170_rank;

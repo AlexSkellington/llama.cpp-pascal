@@ -2487,6 +2487,81 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
     return 0;
 }
 
+// local patch 0190 (sm_61, decode; GGML_CUDA_LP0190=1 enables, default off = the old path):
+// UNARY sigmoid -> SCALE -> DSV4_HC_POST (the qwen4exp hyper-connection combine, fused today as one kd_hc_post kernel)
+// followed directly by the next mixer's RMS_NORM -> MUL -> (views) -> MUL_MAT (fused today by kd_fuse_norm_q8 into a
+// norm+Q8_1 kernel plus the MMVQ). 0190 computes the HC_POST values inside the norm kernel: 3 launches -> 2, once after
+// every attention and every FFN block (2 per layer). Each value goes through the same float expressions in the same
+// order (see lp0190_hc_post_rms_norm_mul_q8_1_k); the HC_POST output is still written for its later readers.
+static int lp0190_fuse_hc_post_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return e != nullptr && atoi(e) != 0; }();
+    if (!on || i + 5 >= g->n_nodes || g->nodes[i]->op != GGML_OP_UNARY || !ctx->stream_context().concurrent_events.empty()) {
+        return 0;
+    }
+    const int cc = ggml_cuda_info().devices[ctx->device].cc;
+    if (cc != GGML_CUDA_CC_DP4A ||
+            !ggml_cuda_can_fuse(g, i, { GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST }, { GGML_UNARY_OP_SIGMOID })) {
+        return 0;
+    }
+    ggml_tensor * sig = g->nodes[i];
+    ggml_tensor * sc  = g->nodes[i + 1];
+    ggml_tensor * hc  = g->nodes[i + 2];
+    if (sc->src[0] != sig || hc->src[2] != sc || hc->src[3] != nullptr || ggml_get_op_params_f32(sc, 1) != 0.0f) {
+        return 0;
+    }
+    // exactly the operands the existing fused call ggml_cuda_op_dsv4_hc_post(ctx, hc, nullptr, sc) uses
+    const ggml_tensor * post     = sig->src[0];
+    const float         gate_in  = 1.0f;
+    const float         gate_out = ggml_get_op_params_f32(sc, 0);
+    const ggml_tensor * bo  = hc->src[0];
+    const ggml_tensor * res = hc->src[1];
+    for (int k = 0; k < 3; ++k) {
+        if (!(g->nodes[i + k]->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+            return 0;
+        }
+    }
+
+    // the norm part: the checks of kd_fuse_norm_q8 at i + 3
+    const int ir = i + 3;
+    ggml_tensor * rms = g->nodes[ir];
+    if (rms->op != GGML_OP_RMS_NORM || rms->src[0] != hc || ir + 2 >= g->n_nodes ||
+            !ggml_cuda_can_fuse(g, ir, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
+        return 0;
+    }
+    ggml_tensor * mul = g->nodes[ir + 1];
+    const int j = kd_next_compute(g, ir + 2, ir + 10);
+    if (j < 0) {
+        return 0;
+    }
+    ggml_tensor * mm = g->nodes[j];
+    if (mm->op != GGML_OP_MUL_MAT) {
+        return 0;
+    }
+    const ggml_tensor * x  = mm->src[1];
+    const ggml_tensor * m  = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+    if (!x || x->data != mul->data || ggml_nelements(x) != ggml_nelements(mul) || x->ne[0] % MATRIX_ROW_PADDING != 0 ||
+            !kd_prequant_ok(mm, x, cc)) {
+        return 0;
+    }
+    if (!kd_same_or_disjoint(mul, hc) || lp0018_overlap(mul, m) || lp0018_overlap(mm, mul) || lp0018_overlap(mm, hc) ||
+            lp0018_overlap(mm, m)) {
+        return 0;
+    }
+    // the HC_POST part: a block reads the block output row of its token (shared by the hc blocks of that token) and the
+    // post weights, so nothing written may touch them; the residual and the outputs may only coincide element for element
+    if (lp0018_overlap(hc, bo) || lp0018_overlap(hc, post) || !kd_same_or_disjoint(hc, res) || lp0018_overlap(hc, m) ||
+            lp0018_overlap(mul, bo) || lp0018_overlap(mul, post) || !kd_same_or_disjoint(mul, res) ||
+            lp0018_overlap(mm, bo) || lp0018_overlap(mm, res) || lp0018_overlap(mm, post)) {
+        return 0;
+    }
+    ggml_cuda_pool_alloc<char> q(ctx->pool(), kd_q8_1_bytes(x, x->ne[0]));
+    if (!lp0190_hc_post_rms_norm_mul_q8_1(*ctx, hc, post, gate_in, gate_out, rms, mul, q.get())) {
+        return 0;
+    }
+    kd_mul_mat_vec_q_prequant(*ctx, mm, q.get());
+    return j - i;
+}
+
 // local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_FUSE_NORM=0 disables): prefill form of kd_fuse_norm_q8.
 // RMS_NORM -> MUL (weight) -> (views) -> MUL_MAT on the MMQ path at >= 128 columns: the norm kernel also writes the MMQ
 // Q8_1 activation of the MUL output, the MUL_MAT then skips its own quantization. Values and order as unfused.
@@ -2594,6 +2669,11 @@ static int ktp_fuse_hc_pre(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
+        return n;
+    }
+
+    // local patch 0190 (sm_61, GGML_CUDA_LP0190=1): hc combine + next mixer norm + Q8_1 + MMVQ
+    if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
         return n;
     }
 
