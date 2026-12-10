@@ -2385,21 +2385,31 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         verify_row0.assign(n_seq, -1);
 
         // shared memory and chained heads keep the host rows
+        bool dev_alloc = false;
+        bool dev_src   = false;
         if (!is_mem_shared && !chain_heads) {
-            dev_rows = llama_set_embeddings_nextn_dev(ctx_tgt, true) && llama_set_ctx_state_src(ctx_dft, ctx_tgt);
+            dev_alloc = llama_set_embeddings_nextn_dev(ctx_tgt, true);
+            dev_src   = dev_alloc && llama_set_ctx_state_src(ctx_dft, ctx_tgt);
+            dev_rows  = dev_alloc && dev_src;
             if (!dev_rows) {
                 llama_set_ctx_state_src(ctx_dft, nullptr);
                 llama_set_embeddings_nextn_dev(ctx_tgt, false);
             }
         }
         SPC_TRC("- target h rows on the device: %s\n", dev_rows ? "yes" : "no");
+        LOG_INF("%s: draft-mtp target h rows %s (device buffer %s, draft context reads it %s), chained draft steps %s\n",
+                __func__, dev_rows ? "on the device" : "through the host", dev_alloc ? "yes" : "no", dev_src ? "yes" : "no",
+                (!chain_heads && !is_mem_shared) ? "possible" : "off");
 
+        // the fold keeps host copies of the rows, so it works with device or host h rows
         fold.assign(n_seq, {});
-        if (fold_on && (!dev_rows || chain_heads || is_mem_shared)) {
-            LOG_WRN("%s: LLAMA_MTP_OPT_FOLD_CATCHUP ignored (needs single-head MTP with device h rows)\n", __func__);
+        if (fold_on && (chain_heads || is_mem_shared)) {
+            LOG_WRN("%s: LLAMA_MTP_OPT_FOLD_CATCHUP ignored (chain_heads %d, shared memory %d: needs one MTP head with its own KV)\n",
+                    __func__, (int) chain_heads, (int) is_mem_shared);
             fold_on = false;
         } else if (fold_on) {
-            LOG_INF("%s: draft-mtp catch-up folded into the first draft step, target batches up to %d rows\n", __func__, fold_max);
+            LOG_INF("%s: draft-mtp catch-up folded into the first draft step, target batches up to %d rows, h rows %s\n",
+                    __func__, fold_max, dev_rows ? "from the device" : "from the host");
         }
     }
 
@@ -2532,7 +2542,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 }
             }
             // defer a decode-sized batch of one sequence (all ids, nothing skipped by the window) to the next draft()
-            bool defer = n_seqs_in == 1 && n_tokens <= fold_max && dev_rows && !chain_heads && !is_mem_shared;
+            bool defer = n_seqs_in == 1 && n_tokens <= fold_max && !chain_heads && !is_mem_shared;
             for (int k = 0; k < n_tokens && defer; ++k) {
                 const auto & t = batch_in.tokens[k];
                 defer = t.id != LLAMA_TOKEN_NULL && !(kv_win > 0 && t.pos[0] < kv_win_skip[t.seq_id]) &&
@@ -2712,6 +2722,16 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
             std::memcpy(pending_h[seq_id].data(),
                     verify_h[seq_id].data() + (size_t) (h_rows - 1) * n_embd, row_bytes);
+
+            if (seq_id == fold_seq) {
+                // deferred catch-up with host rows (no device buffer, e.g. -sm tensor): token k pairs with row k - 1
+                auto & r = fold[seq_id];
+                r.tgt = verify_h[seq_id];
+                if (h_rows > 1) {
+                    std::memcpy(r.h.data() + n_embd, r.tgt.data(), (size_t) (h_rows - 1) * row_bytes);
+                }
+                r.valid = true;
+            }
         }
 
         if (tm_hf) {
