@@ -2562,6 +2562,98 @@ static int lp0190_fuse_hc_post_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgr
     return j - i;
 }
 
+// local patch 0191 (sm_61, decode; GGML_CUDA_LP0191=1 enables, default off = the old path): the gated DSV4_HC_PRE
+// (mixer output of qwen4exp, consumed by the attention / FFN matmuls) also writes the Q8_1 activation that its MMVQ
+// consumers would each compute with a separate quantize_q8_1 launch; the consumers (lp0018 groups, the fused gate/up
+// and shared-expert MMVQs, plain MMVQs) take it instead. One quantize launch less per mixer, 2 per layer.
+// The activation stays valid until a node writes memory overlapping the HC_PRE output (checked node by node by the
+// executor through lp0191_check) or the evaluation ends; only one activation is held at a time, so the pool sees
+// strictly nested (LIFO) allocations.
+struct lp0191_cache_t {
+    std::unique_ptr<ggml_cuda_pool_alloc<char>> buf;
+    const ggml_tensor * prod    = nullptr;
+    const void *        data    = nullptr;
+    int64_t             ne0     = 0;
+    int64_t             n       = 0;
+    int                 device  = -1;
+    int                 i_prod  = -1;
+    int                 checked = -1;
+};
+static thread_local lp0191_cache_t lp0191_cache;
+
+void lp0191_reset() {
+    lp0191_cache.buf.reset();
+    lp0191_cache.prod = nullptr;
+    lp0191_cache.data = nullptr;
+}
+
+const void * lp0191_cached_q8(const ggml_tensor * src1) {
+    const lp0191_cache_t & c = lp0191_cache;
+    // the tensor itself or a view of it (a reshape): a later tensor that merely reuses the memory never matches
+    if (c.data == nullptr || src1 == nullptr || (src1 != c.prod && src1->view_src != c.prod) ||
+            src1->data != c.data || src1->type != GGML_TYPE_F32 ||
+            !ggml_is_contiguous(src1) || src1->ne[0] != c.ne0 || ggml_nelements(src1) != c.n ||
+            c.device != ggml_cuda_get_device()) {
+        return nullptr;
+    }
+    return c.buf->get();
+}
+
+void lp0191_check(const ggml_cgraph * g, int i) {
+    lp0191_cache_t & c = lp0191_cache;
+    if (c.data == nullptr) {
+        return;
+    }
+    for (int k = std::max(c.checked + 1, 0); k <= i && k < g->n_nodes; ++k) {
+        const ggml_tensor * t = g->nodes[k];
+        if (k != c.i_prod && !ggml_cuda_is_view_or_noop(t) && lp0018_overlap(t, c.prod)) {
+            lp0191_reset();
+            return;
+        }
+    }
+    c.checked = i;
+}
+
+static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return e != nullptr && atoi(e) != 0; }();
+    ggml_tensor * hp = g->nodes[i];
+    if (!on || hp->op != GGML_OP_DSV4_HC_PRE || !ctx->stream_context().concurrent_events.empty() ||
+            ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A || ggml_get_op_params_i32(hp, 1) == 0 ||
+            !(hp->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+        return false;
+    }
+    // only worth it when a matmul reads the output; the inputs must not alias the output (the kernel reads them while
+    // other threads write)
+    if (lp0018_overlap(hp, hp->src[0]) || lp0018_overlap(hp, hp->src[1])) {
+        return false;
+    }
+    bool consumer = false;
+    for (int j = i + 1; j < std::min(g->n_nodes, i + 160) && !consumer; ++j) {
+        const ggml_tensor * y = g->nodes[j];
+        consumer = (y->op == GGML_OP_MUL_MAT || y->op == GGML_OP_MUL_MAT_ID) && y->src[1] && y->src[1]->data == hp->data;
+    }
+    if (!consumer) {
+        return false;
+    }
+    lp0191_reset(); // the previous activation (if any) is freed before the new one is taken: LIFO for the pool
+    const int64_t n = ggml_nelements(hp);
+    auto buf = std::make_unique<ggml_cuda_pool_alloc<char>>(ctx->pool(), (size_t) n * sizeof(block_q8_1) / QK8_1);
+    if (!lp0191_hc_pre_q8(*ctx, hp, buf->get())) {
+        return false;
+    }
+    lp0191_cache_t & c = lp0191_cache;
+    c.buf     = std::move(buf);
+    c.prod    = hp;
+    c.data    = hp->data;
+    c.ne0     = hp->ne[0];
+    c.n       = n;
+    c.device  = ctx->device;
+    c.i_prod  = i;
+    c.checked = i;
+    nodes_fused[i] = true; // computed here; the executor skips it
+    return true;
+}
+
 // local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_FUSE_NORM=0 disables): prefill form of kd_fuse_norm_q8.
 // RMS_NORM -> MUL (weight) -> (views) -> MUL_MAT on the MMQ path at >= 128 columns: the norm kernel also writes the MMQ
 // Q8_1 activation of the MUL output, the MUL_MAT then skips its own quantization. Values and order as unfused.
@@ -2675,6 +2767,10 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     // local patch 0190 (sm_61, GGML_CUDA_LP0190=1): hc combine + next mixer norm + Q8_1 + MMVQ
     if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
         return n;
+    }
+    // local patch 0191 (sm_61, GGML_CUDA_LP0191=1): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
+    if (lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
+        return 0;
     }
 
     // local patch kd-fuse (sm_61): returns the nodes to skip, or marks nodes_fused[i] (consumer computed early)

@@ -72,6 +72,17 @@ bool kd_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * rms_nor
 // norm.cu, local patch 0190: the gated hyper-connection combine (DSV4_HC_POST fused with its SIGMOID -> SCALE gate, as
 // kd_hc_post_f32) computed inside kd_rms_norm_mul_q8_1_k for the RMS_NORM that reads it; writes the HC_POST output,
 // the MUL output and the Q8_1 activation. Returns false (and launches nothing) when a precondition does not hold.
+// dsv4-hc.cu, local patch 0191: gated DSV4_HC_PRE (as kd_hc_pre_f32) plus the flat Q8_1 activation of its output.
+bool lp0191_hc_pre_q8(ggml_backend_cuda_context & ctx, ggml_tensor * dst, void * q);
+
+// fusion.cu, local patch 0191: the Q8_1 activation written by lp0191_hc_pre_q8, kept for the MMVQ consumers of the
+// HC_PRE output in this graph evaluation. lp0191_cached_q8 returns it for a src1 that is exactly that output (same
+// data, contiguous, same element count and row length), else nullptr. lp0191_check(g, i) drops it as soon as a node
+// up to i writes memory overlapping the output; lp0191_reset drops it (start and end of every evaluation).
+const void * lp0191_cached_q8(const ggml_tensor * src1);
+void lp0191_check(const ggml_cgraph * g, int i);
+void lp0191_reset();
+
 bool lp0190_hc_post_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * hc, const ggml_tensor * post,
         float gate_in, float gate_out, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
 
