@@ -15,6 +15,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <limits>
@@ -2130,16 +2131,22 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         kv_win_skip.assign(n_seq, std::numeric_limits<llama_pos>::min());
         kv_win_lo.assign(n_seq, 0);
-        if (const char * e = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW")) {
-            const int32_t w = atoi(e);
-            if (w > 0 && !is_mem_shared && !chain_heads) {
-                // a window shorter than a few target batches of drafts would be trimmed on every step
-                kv_win = std::max<int32_t>(w, 256);
-                LOG_INF("%s: draft-mtp draft KV window %d positions per sequence, trimmed at %d\n",
-                        __func__, kv_win, kv_win + kv_win/4);
-            } else if (w > 0) {
-                LOG_WRN("%s: LLAMA_MTP_DRAFT_KV_WINDOW ignored (shared memory or chained heads)\n", __func__);
+        int32_t window = this->params.kv_window;
+        if (window < 0) {
+            if (const char * e = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW")) {
+                char * end = nullptr;
+                const long value = std::strtol(e, &end, 10);
+                if (end != e && *end == '\0' && value > 0 && value <= INT32_MAX / 2) {
+                    window = std::max<int32_t>(int32_t(value), 256);
+                }
             }
+        }
+        if (window > 0 && !is_mem_shared && !chain_heads) {
+            kv_win = window;
+            LOG_INF("%s: draft-mtp draft KV window %d positions per sequence, trimmed at %d\n",
+                    __func__, kv_win, kv_win + kv_win/4);
+        } else if (window > 0) {
+            LOG_WRN("%s: MTP draft KV window ignored (shared memory or chained heads)\n", __func__);
         }
 
         i_last.assign(n_seq, -1);
