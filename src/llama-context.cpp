@@ -3584,7 +3584,11 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             }
         }
         if (slot == nullptr && !lp87_take) {
-            if ((int) lp85_pool.size() < lp85_slots()) {
+            // LLAMA_LP0085_MTP_SLOTS=N: at most N lazy slots in an MTP draft context (each holds compute buffers of its
+            // own, created on the first decode of its shape); default lp85_slots() as before (16 with LLAMA_LP0085_MAIN=2)
+            static const int mtp_slots = [] { const char * e = getenv("LLAMA_LP0085_MTP_SLOTS"); return e ? std::max(1, atoi(e)) : 0; }();
+            const int n_slots_max = (mtp_slots > 0 && cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP) ? std::min(mtp_slots, lp85_slots()) : lp85_slots();
+            if ((int) lp85_pool.size() < n_slots_max) {
                 lp85_pool.emplace_back();
                 slot = &lp85_pool.back();
                 slot->sched.reset(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), backend_ptrs.size(),
@@ -3705,6 +3709,26 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                             (int) (slot - lp85_pool.data()), slot->cap, ubatch.n_tokens, (int) n_outputs, ggml_backend_name(backend_ptrs[i]),
                             slot->rsize[i] / 1048576.0, cur / 1048576.0);
                     slot->rsize[i] = cur;
+                }
+            }
+        }
+
+        // LLAMA_BUF_GROW_LOG=1: one line whenever a compute buffer of this context grows after load (main scheduler, a
+        // reserved decode slot or a lazily created slot, e.g. the MTP draft shapes), to find the growth in a long fill
+        static const bool buf_log = [] { const char * e = getenv("LLAMA_BUF_GROW_LOG"); return e && atoi(e) != 0; }();
+        if (buf_log) {
+            static std::map<const void *, std::vector<size_t>> buf_seen;
+            auto & seen = buf_seen[(const void *) sched_cur()];
+            seen.resize(backend_ptrs.size(), 0);
+            for (size_t i = 0; i < backend_ptrs.size(); ++i) {
+                const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
+                if (cur > seen[i]) {
+                    LLAMA_LOG_WARN("%s: buf-grow ctx=%s sched=%s%d pool=%zu %s %.2f -> %.2f MiB (gtype=%d n_tokens=%u n_outputs=%d pos0=%d)\n",
+                            __func__, cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP ? "mtp" : "main",
+                            slot ? "slot" : "main", slot ? (int) (slot - lp85_pool.data()) : -1, lp85_pool.size(),
+                            ggml_backend_name(backend_ptrs[i]), seen[i] / 1048576.0, cur / 1048576.0,
+                            (int) gtype, ubatch.n_tokens, (int) n_outputs, ubatch.pos ? (int) ubatch.pos[0] : -1);
+                    seen[i] = cur;
                 }
             }
         }
