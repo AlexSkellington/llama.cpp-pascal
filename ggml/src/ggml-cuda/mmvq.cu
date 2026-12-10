@@ -911,7 +911,7 @@ static __device__ __forceinline__ float lp84_dot(const lp84_w & w, const block_q
     return d * sumi;
 }
 
-template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false, int kt_nw = 0, int kt_rpb = 0, int kt_g = 1>
+template <ggml_type type, int ncols_dst, bool has_fusion, bool small_k = false, bool halve_iters = false, int kt_nw = 0, int kt_rpb = 0, int kt_g = 1, int lp_multi = 0>
 __launch_bounds__((kt_nw > 0 ? kt_nw : calc_nwarps(type, ncols_dst, get_device_table_id(), small_k, halve_iters))*ggml_cuda_get_physical_warp_size(), 1)
 static __global__ void mul_mat_vec_q(
         const void * vx_ptr, const void * vy_ptr, const int32_t * ids_ptr, const ggml_cuda_mm_fusion_args_device fusion, float * dst_ptr,
@@ -944,11 +944,25 @@ static __global__ void mul_mat_vec_q(
     constexpr int blocks_per_iter = vdr * nwarps*kt_w / qi;
 
     const bool shared_expert = has_fusion && fusion.shared_up && blockIdx.y == gridDim.y - 1;
-    const uint32_t channel_dst = shared_expert ? 0 : blockIdx.y;
+    const uint32_t channel_dst = (lp_multi != 0 || shared_expert) ? 0 : blockIdx.y;
     if (shared_expert) {
         vx = fusion.shared_up;
         dst = fusion.shared_dst;
         stride_col_dst = fusion.shared_stride_col_dst;
+    }
+    if constexpr (lp_multi != 0) {
+        // local patch 0192: two dense matmuls of the same instantiation and input in one launch. blockIdx.y selects the
+        // matrix (1 = the second one, passed in the otherwise unused fusion fields); a block past that matrix's rows
+        // (stride_col_dst == rows, checked on the host) leaves, every other block runs exactly as in its own launch.
+        static_assert(!has_fusion, "0192: plain launches only");
+        if (blockIdx.y == 1) {
+            vx = fusion.shared_up;
+            dst = fusion.shared_dst;
+            stride_col_dst = fusion.shared_stride_col_dst;
+        }
+        if ((uint32_t) blockIdx.x*(uint32_t) (rows_per_cuda_block*kt_g) >= stride_col_dst) {
+            return;
+        }
     }
 
     uint32_t channel_x;
@@ -1379,6 +1393,50 @@ static std::pair<dim3, dim3> calc_launch_params(
     return {block_nums, block_dims};
 }
 
+// local patch 0192 (GGML_CUDA_LP0192=1): record-then-merge for the members of an lp0018 group (dense MUL_MATs on one
+// Q8_1 activation). While lp0192_rec is set, the plain (no fusion, no ids) launch below is recorded instead of issued,
+// with two launchers of exactly that kernel instantiation: `single` issues the recorded launch unchanged, `pair` issues
+// it together with a second recorded launch of the same instantiation in one grid (mul_mat_vec_q<..., lp_multi = 1>).
+struct lp0192_launch {
+    void (*single)(const lp0192_launch &) = nullptr;
+    void (*pair)(const lp0192_launch &, const lp0192_launch &) = nullptr;
+    const void * vx = nullptr; const void * vy = nullptr; float * dst = nullptr;
+    uint32_t ncols_x = 0; uint3 nchannels_y = {}; uint32_t stride_row_x = 0, stride_col_y = 0, stride_col_dst = 0;
+    uint3 channel_ratio = {}; uint32_t stride_channel_x = 0, stride_channel_y = 0, stride_channel_dst = 0;
+    uint3 sample_ratio = {}; uint32_t stride_sample_x = 0, stride_sample_y = 0, stride_sample_dst = 0;
+    dim3 block_nums, block_dims; int nbytes_shared = 0; uint32_t ids_stride = 0; cudaStream_t stream = nullptr;
+};
+static thread_local std::vector<lp0192_launch> * lp0192_rec = nullptr;
+static thread_local bool lp0192_rec_bypassed = false; // a launch while recording that could not be recorded (issued at once)
+
+static constexpr bool lp0192_type_ok(ggml_type t) {
+    return t == GGML_TYPE_IQ4_XS || t == GGML_TYPE_IQ4_NL || t == GGML_TYPE_Q4_K || t == GGML_TYPE_Q5_K ||
+           t == GGML_TYPE_Q6_K || t == GGML_TYPE_Q8_0 || t == GGML_TYPE_Q4_0;
+}
+
+template<ggml_type type, int C, bool small_k, bool halve_iters, int kt_nw, int kt_rpb, int kt_g>
+static void lp0192_single(const lp0192_launch & r) {
+    const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params(r.block_nums, r.block_dims, r.nbytes_shared, r.stream);
+    ggml_cuda_kernel_launch(mul_mat_vec_q<type, C, false, small_k, halve_iters, kt_nw, kt_rpb, kt_g>, lp,
+        r.vx, r.vy, (const int32_t *) nullptr, ggml_cuda_mm_fusion_args_device{}, r.dst, r.ncols_x, r.nchannels_y,
+        r.stride_row_x, r.stride_col_y, r.stride_col_dst, r.channel_ratio, r.stride_channel_x, r.stride_channel_y,
+        r.stride_channel_dst, r.sample_ratio, r.stride_sample_x, r.stride_sample_y, r.stride_sample_dst, r.ids_stride);
+}
+
+template<ggml_type type, int C, bool small_k, bool halve_iters, int kt_nw, int kt_rpb, int kt_g>
+static void lp0192_pair(const lp0192_launch & a, const lp0192_launch & b) {
+    ggml_cuda_mm_fusion_args_device f{};
+    f.shared_up             = b.vx;
+    f.shared_dst            = b.dst;
+    f.shared_stride_col_dst = b.stride_col_dst;
+    const dim3 bn(std::max(a.block_nums.x, b.block_nums.x), 2, 1);
+    const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params(bn, a.block_dims, a.nbytes_shared, a.stream);
+    ggml_cuda_kernel_launch(mul_mat_vec_q<type, C, false, small_k, halve_iters, kt_nw, kt_rpb, kt_g, 1>, lp,
+        a.vx, a.vy, (const int32_t *) nullptr, f, a.dst, a.ncols_x, a.nchannels_y,
+        a.stride_row_x, a.stride_col_y, a.stride_col_dst, a.channel_ratio, a.stride_channel_x, a.stride_channel_y,
+        a.stride_channel_dst, a.sample_ratio, a.stride_sample_x, a.stride_sample_y, a.stride_sample_dst, a.ids_stride);
+}
+
 template<ggml_type type, int c_ncols_dst, bool small_k = false, bool halve_iters = false, int kt_nw = 0, int kt_rpb = 0, int kt_g = 1>
 static void mul_mat_vec_q_switch_fusion(
         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
@@ -1403,6 +1461,27 @@ static void mul_mat_vec_q_switch_fusion(
     }
 
     GGML_ASSERT(!has_fusion && "fusion only supported for ncols_dst=1");
+
+    if (lp0192_rec != nullptr) { // local patch 0192: record instead of launching
+        if (ids != nullptr || block_nums.y != 1 || block_nums.z != 1) {
+            lp0192_rec_bypassed = true;
+        } else {
+            lp0192_launch r;
+            r.single = lp0192_single<type, c_ncols_dst, small_k, halve_iters, kt_nw, kt_rpb, kt_g>;
+            if constexpr (lp0192_type_ok(type) && c_ncols_dst <= 4) {
+                r.pair = lp0192_pair<type, c_ncols_dst, small_k, halve_iters, kt_nw, kt_rpb, kt_g>;
+            }
+            r.vx = vx; r.vy = vy; r.dst = dst;
+            r.ncols_x = ncols_x; r.nchannels_y = nchannels_y; r.stride_row_x = stride_row_x; r.stride_col_y = stride_col_y;
+            r.stride_col_dst = stride_col_dst; r.channel_ratio = channel_ratio; r.stride_channel_x = stride_channel_x;
+            r.stride_channel_y = stride_channel_y; r.stride_channel_dst = stride_channel_dst; r.sample_ratio = sample_ratio;
+            r.stride_sample_x = stride_sample_x; r.stride_sample_y = stride_sample_y; r.stride_sample_dst = stride_sample_dst;
+            r.block_nums = block_nums; r.block_dims = block_dims; r.nbytes_shared = nbytes_shared; r.ids_stride = ids_stride;
+            r.stream = stream;
+            lp0192_rec->push_back(r);
+            return;
+        }
+    }
 
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
     ggml_cuda_kernel_launch(mul_mat_vec_q<type, c_ncols_dst, false, small_k, halve_iters, kt_nw, kt_rpb, kt_g>, launch_params,
@@ -2303,6 +2382,61 @@ void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * c
         quantize_row_q8_1_cuda(x->data, x->type, q.get(),
                 x->ne[0], x->nb[1]/ts, x->nb[2]/ts, x->nb[3]/ts, padded, x->ne[1], x->ne[2], x->ne[3], ctx.stream());
         q_pre = q.get();
+    }
+    // local patch 0192 (sm_61, GGML_CUDA_LP0192=1, default off): dense members whose launches turn out to be the same
+    // kernel instantiation with the same shared arguments run two per launch; everything else is issued unchanged
+    static const bool lp0192 = [] { const char * e = getenv("GGML_CUDA_LP0192"); return e != nullptr && atoi(e) != 0; }();
+    bool rec_ok = lp0192 && n >= 2 && ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
+    for (int k = 0; k < n && rec_ok; k++) {
+        const ggml_tensor * d = nodes[k];
+        rec_ok = d->op == GGML_OP_MUL_MAT && d->src[2] == nullptr && ggml_is_contiguous(d) && d->ne[2] == 1 && d->ne[3] == 1 &&
+                 d->src[0]->ne[2] == 1 && d->src[0]->ne[3] == 1 &&
+                 ggml_backend_buffer_get_usage(d->src[0]->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE;
+    }
+    if (rec_ok) {
+        std::vector<lp0192_launch> rec;
+        rec.reserve(n);
+        lp0192_rec          = &rec;
+        lp0192_rec_bypassed = false;
+        for (int k = 0; k < n; k++) {
+            GGML_ASSERT(nodes[k]->src[1] == x);
+            lp0018_mul_mat_vec_q_impl(ctx, nodes[k]->src[0], x, nodes[k]->src[2], nodes[k], nullptr, q_pre);
+        }
+        lp0192_rec = nullptr;
+        const auto same3 = [](const uint3 & a, const uint3 & b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
+        const auto mergeable = [&](const lp0192_launch & a, const lp0192_launch & b) {
+            return a.pair != nullptr && a.pair == b.pair && a.vy == b.vy && a.ncols_x == b.ncols_x &&
+                same3(a.nchannels_y, b.nchannels_y) && a.stride_row_x == b.stride_row_x && a.stride_col_y == b.stride_col_y &&
+                same3(a.channel_ratio, b.channel_ratio) && a.stride_channel_y == b.stride_channel_y &&
+                same3(a.sample_ratio, b.sample_ratio) && a.stride_sample_y == b.stride_sample_y && a.ids_stride == b.ids_stride &&
+                a.block_dims.x == b.block_dims.x && a.block_dims.y == b.block_dims.y && a.block_dims.z == b.block_dims.z &&
+                a.nbytes_shared == b.nbytes_shared && a.stream == b.stream &&
+                a.block_nums.y == 1 && a.block_nums.z == 1 && b.block_nums.y == 1 && b.block_nums.z == 1;
+        };
+        // every member's dst must be [rows, cols] with stride_col_dst == rows (the in-kernel bound of the merged grid)
+        bool rows_ok = (int) rec.size() == n && !lp0192_rec_bypassed;
+        for (int k = 0; k < n && rows_ok; k++) {
+            rows_ok = rec[k].dst == nodes[k]->data && rec[k].stride_col_dst == (uint32_t) nodes[k]->ne[0] &&
+                      nodes[k]->nb[1] == nodes[k]->ne[0]*sizeof(float);
+        }
+        static const bool lp0192_log = [] { const char * e = getenv("GGML_CUDA_LP0192_LOG"); return e != nullptr && atoi(e) != 0; }();
+        static int lp0192_logged = 0;
+        for (size_t k = 0; k < rec.size(); ) {
+            if (rows_ok && k + 1 < rec.size() && mergeable(rec[k], rec[k + 1])) {
+                rec[k].pair(rec[k], rec[k + 1]);
+                k += 2;
+            } else {
+                if (lp0192_log && lp0192_logged < 64 && (int) k < n) {
+                    lp0192_logged++;
+                    GGML_LOG_INFO("lp0192: %s (%s, %lld rows) launched alone (next member %s)\n", nodes[k]->name,
+                        ggml_type_name(nodes[k]->src[0]->type), (long long) nodes[k]->ne[0],
+                        k + 1 < rec.size() ? "has another kernel or arguments" : "none");
+                }
+                rec[k].single(rec[k]);
+                k += 1;
+            }
+        }
+        return;
     }
     for (int k = 0; k < n; k++) {
         GGML_ASSERT(nodes[k]->src[1] == x);

@@ -91,6 +91,11 @@ static __device__ __forceinline__ float op_expm1(float x) {
     return expm1f(x);
 }
 
+// local patch 0193: binbcast.cu op_add
+static __device__ __forceinline__ float op_add_0193(const float a, const float b) {
+    return a + b;
+}
+
 static __device__ __forceinline__ float op_softplus(float x) {
     return (x > 20.0f) ? x : log1pf(expf(x));
 }
@@ -873,6 +878,34 @@ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary
         default:
             GGML_ABORT("Unsupported unary op for fused unary+mul");
     }
+}
+
+// local patch 0193 (sm_61, GGML_CUDA_LP0193=1 enables): the qwen4exp linear-attention gate chain in one kernel.
+// ADD(alpha, ssm_dt) -> UNARY softplus -> MUL(ssm_a) [-> views -> UNARY sigmoid(beta)]: per element the same float
+// expressions as kd_bin_small<op_add> (a + b), unary_gated_op_kernel<op_softplus> / unary_op_kernel (op_softplus,
+// then * a) and unary_op_kernel<op_sigmoid>; the ADD and softplus results are intermediates (no other reader), as in
+// the existing ADD + {UNARY, MUL} pair. Element (h, t): h < H (heads), t < T (tokens*seqs).
+static __global__ void lp0193_gdn_gate_k(const float * alpha, const float * dt, const float * a, float * g_out,
+        const float * beta, float * b_out, const int H, const int n, const int sa1, const int sb1) {
+    const int i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i >= n) {
+        return;
+    }
+    const int h = i % H;
+    const int t = i / H;
+    float x = alpha[t*sa1 + h];
+    x = op_add_0193(x, dt[h]);
+    g_out[i] = op_softplus(kd_opaque(x)) * a[h];
+    if (b_out != nullptr) {
+        b_out[i] = op_sigmoid(beta[t*sb1 + h]);
+    }
+}
+
+void lp0193_gdn_gate(ggml_backend_cuda_context & ctx, const float * alpha, const float * dt, const float * a, float * g_out,
+        const float * beta, float * b_out, int H, int n, int sa1, int sb1) {
+    const int nb = (n + 255) / 256;
+    lp0193_gdn_gate_k<<<nb, 256, 0, ctx.stream()>>>(alpha, dt, a, g_out, beta, b_out, H, n, sa1, sb1);
+    CUDA_CHECK(cudaGetLastError());
 }
 
 /* fused relu + sqr */
