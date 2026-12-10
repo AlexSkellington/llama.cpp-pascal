@@ -4353,7 +4353,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         }
 
         // local patch 0137 stage B: a chained draft step samples on the devices and feeds the next step there
-        const bool lp137_now = cparams.lp137_step > 0 && t_logits && n_outputs == 1 && ubatch.n_tokens == 1;
+        // a folded first step (LLAMA_MTP_OPT_FOLD_CATCHUP) has several rows and one output; chained steps have one row
+        const bool lp137_now = cparams.lp137_step > 0 && t_logits && n_outputs == 1 && n_outputs_all == 1;
         if (lp137_now) {
             if (!lp137_sample(t_logits, t_h_nextn)) {
                 lp137b.failed = true;

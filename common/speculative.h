@@ -91,6 +91,10 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
 // LLAMA_MTP_DRAFT_KV_WINDOW, then skips the prompt positions older than the window); common_speculative_begin ends it
 void common_speculative_set_prompt_end(common_speculative * spec, llama_seq_id seq_id, llama_pos pos_end);
 
+// write any deferred draft-context work of seq_id now (LLAMA_MTP_OPT_FOLD_CATCHUP); call before reading or saving
+// the draft context state of seq_id
+void common_speculative_flush(common_speculative * spec, llama_seq_id seq_id);
+
 // process the batch and update the internal state of the speculative context
 bool common_speculative_process(common_speculative * spec, const common_batch & batch);
 
