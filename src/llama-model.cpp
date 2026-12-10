@@ -1214,7 +1214,7 @@ void llama_meta_split_report(const llama_model & model) {
     if (level <= 0 || model.split_mode() != LLAMA_SPLIT_MODE_TENSOR) {
         return;
     }
-    const llama_meta_device_get_split_state_userdata & ud = model.get_split_state_ud;
+    auto ud = model.get_split_state_ud;
     if (ud.n_devices < 2 || ud.model != &model) {
         return;
     }
@@ -1233,7 +1233,7 @@ void llama_meta_split_report(const llama_model & model) {
             b_host += nb;
             state = "host";
         } else {
-            const ggml_backend_meta_split_state st = llama_meta_device_get_split_state(t, (void *) &ud);
+            const ggml_backend_meta_split_state st = llama_meta_device_get_split_state(t, &ud);
             if (st.axis >= 0 && st.axis < GGML_MAX_DIMS) {
                 b_split += nb; n_split++;
             } else if (st.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
