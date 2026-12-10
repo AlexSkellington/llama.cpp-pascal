@@ -2113,7 +2113,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
         }
         // a folded step 1 does not read the fed row, but the feed also refuses a backend the chain cannot sample on
-        if (!llama_mtp_chain_feed(ctx_dft, row0, pending_h[sq].data(), (int32_t) n_embd)) {
+        if (!llama_mtp_chain_feed(ctx_dft, row0, n_fold > 0 ? nullptr : pending_h[sq].data(), (int32_t) n_embd)) {
             if (n_fold > 0) {
                 fold_flush(sq, dp.pos0);
             }
@@ -2172,7 +2172,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         llama_mtp_chain_step(ctx_dft, 0, 0.0f);
         std::vector<int32_t> rows(n_steps), ids((size_t) n_steps*10);
         std::vector<float>   p((size_t) n_steps*10);
-        ok = ok && llama_mtp_chain_results(ctx_dft, n_steps, rows.data(), ids.data(), p.data(), 10);
+        // LLAMA_MTP_OPT_RESULTS_ASYNC=1: a greedy round reads the drafted rows only
+        static const bool opt_res = [] { const char * e = getenv("LLAMA_MTP_OPT_RESULTS_ASYNC"); return e && atoi(e) != 0; }();
+        const bool rows_only = opt_res && !dp.result_q;
+        ok = ok && llama_mtp_chain_results(ctx_dft, n_steps, rows.data(), rows_only ? nullptr : ids.data(), rows_only ? nullptr : p.data(), 10);
         if (tm_on) {
             tm_results += ggml_time_us() - t0;
             if (ok) {

@@ -6990,6 +6990,9 @@ bool llama_context::lp137_feed(llama_token row, const float * h, int32_t n_embd)
     if (model.lp137_buf == nullptr || !ggml_backend_buffer_is_meta(model.lp137_buf)) {
         return false;
     }
+    if (h == nullptr) {
+        return true; // check only: a folded first step reads its row and h from the batch (LLAMA_MTP_OPT_FOLD_CATCHUP)
+    }
     ggml_backend_tensor_set(model.lp137_tok, &row, 0, sizeof(row));
     ggml_backend_tensor_set(model.lp137_h, h, 0, (size_t) n_embd*sizeof(float));
     return true;
@@ -7034,6 +7037,9 @@ bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
             lp137b.op[j]   = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, LP137_MAXSTEP*K);
             lp137b.buf[j]  = ggml_backend_alloc_ctx_tensors(lp137b.ctx[j], b);
             lp137b.galloc[j] = ggml_gallocr_new(ggml_backend_get_default_buffer_type(b));
+            if (j == 0) {
+                lp137b.b0 = b;
+            }
             if (lp137b.buf[j] == nullptr) {
                 return false;
             }
@@ -7138,6 +7144,21 @@ bool llama_context::lp137_results(int32_t n, int32_t * rows, int32_t * ids, floa
     }
     lp137b.pending.clear();
     if (lp137b.failed || lp137b.orow.empty() || n < 1 || n > LP137_MAXSTEP || k != LP137_K) {
+        return false;
+    }
+    // LLAMA_MTP_OPT_RESULTS_ASYNC=1: the reads are queued on device 0 and waited for once (3 stream syncs -> 1), and a
+    // greedy round (ids == nullptr) reads the rows only. Same bytes
+    static const bool opt_async = [] { const char * e = getenv("LLAMA_MTP_OPT_RESULTS_ASYNC"); return e && atoi(e) != 0; }();
+    if (opt_async && lp137b.b0 != nullptr) {
+        ggml_backend_tensor_get_async(lp137b.b0, lp137b.orow[0], rows, 0, (size_t) n*sizeof(int32_t));
+        if (ids != nullptr && p != nullptr) {
+            ggml_backend_tensor_get_async(lp137b.b0, lp137b.oids[0], ids, 0, (size_t) n*k*sizeof(int32_t));
+            ggml_backend_tensor_get_async(lp137b.b0, lp137b.op[0],   p,   0, (size_t) n*k*sizeof(float));
+        }
+        ggml_backend_synchronize(lp137b.b0);
+        return true;
+    }
+    if (ids == nullptr || p == nullptr) {
         return false;
     }
     ggml_backend_tensor_get(lp137b.orow[0], rows, 0, (size_t) n*sizeof(int32_t));
