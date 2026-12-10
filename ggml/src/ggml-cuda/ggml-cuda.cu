@@ -709,6 +709,14 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
         CUDA_CHECK(err);
         *actual_size = look_ahead_size;
         pool_size += look_ahead_size;
+        {
+            // GGML_CUDA_POOL_LOG=1: see ggml_cuda_pool_vmm::alloc
+            static const bool pool_log = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+            if (pool_log) {
+                GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (leg): new buffer of %.2f MiB for a request of %.2f MiB, %.2f MiB held\n",
+                              device, look_ahead_size/1048576.0, size/1048576.0, pool_size/1048576.0);
+            }
+        }
 #ifdef DEBUG_CUDA_MALLOC
         GGML_LOG_INFO("%s[%d]: %d buffers, max_size = %u MB, pool_size = %u MB, requested %u MB\n", __func__, device, nnz,
                            (uint32_t)(max_size / 1024 / 1024), (uint32_t)(pool_size / 1024 / 1024), (uint32_t)(size / 1024 / 1024));
@@ -862,6 +870,13 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
 
             // add to the pool
             pool_size += reserve_size;
+
+            // GGML_CUDA_POOL_LOG=1: one line per growth of the pool (it never shrinks), to find what raises the high-water mark
+            static const bool pool_log = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+            if (pool_log) {
+                GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (vmm): grew by %.2f MiB to %.2f MiB for a request of %.2f MiB (%.2f MiB in use)\n",
+                              device, reserve_size/1048576.0, pool_size/1048576.0, size/1048576.0, pool_used/1048576.0);
+            }
 
             //printf("cuda pool[%d]: size increased to %llu MB (reserved %llu MB)\n",
             //       device, (unsigned long long) (pool_size/1024/1024),
