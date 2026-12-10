@@ -2019,9 +2019,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     // the accepted rows (positions < pos0) together with the new token as one ubatch with one output, so a round of N
     // draft tokens runs N MTP graphs instead of N + 1. Rejected rows are never written (today they are written and then
     // removed by the server's seq_rm from pos0). Anything that cannot fold decodes the kept rows on its own first (flush).
-    // LLAMA_MTP_FOLD_MAX = largest target batch that is deferred (default 5 = n-max 4 + 1)
+    // LLAMA_MTP_FOLD_MAX = largest target batch that is deferred (default 3 = drafts of up to 2 tokens). A separate
+    // catch-up runs on the devices while the host samples and accepts the target rows, so it is partly hidden; folded,
+    // its rows are on the critical path of the chain, and each extra row adds MoE expert reads. Long drafts (edits: 4
+    // drafted, nearly all accepted) keep the separate catch-up; short ones save the whole graph
     bool    fold_on  = [] { const char * e = getenv("LLAMA_MTP_OPT_FOLD_CATCHUP"); return e && atoi(e) != 0; }();
-    int32_t fold_max = [] { const char * e = getenv("LLAMA_MTP_FOLD_MAX"); return e ? std::max(1, atoi(e)) : 5; }();
+    int32_t fold_max = [] { const char * e = getenv("LLAMA_MTP_FOLD_MAX"); return e ? std::max(1, atoi(e)) : 3; }();
     struct fold_rec {
         bool                     valid  = false;
         std::vector<llama_token> tok;
