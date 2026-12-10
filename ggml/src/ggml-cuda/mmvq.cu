@@ -30,6 +30,8 @@
 #include "vecdotq.cuh"
 
 #include <cstdint>
+
+const void * lp0191_cached_q8(const ggml_tensor * src1); // local patch 0191 (fusion.cu)
 #include <type_traits>
 
 // only enabled on DGX Spark, where it is a gain on every type below. On the higher-bandwidth parts the kernel
@@ -2234,6 +2236,9 @@ static void lp0018_mul_mat_vec_q_impl(
 
     const int64_t ne10_padded = GGML_PAD(ne10, MATRIX_ROW_PADDING);
     ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool());
+    if (!quantized_src1 && ne10_padded == ne10) {
+        quantized_src1 = lp0191_cached_q8(src1); // local patch 0191: written by the producing HC_PRE, else nullptr
+    }
     if (!quantized_src1) {
         src1_q8_1.alloc(ne13*ne12 * ne11*ne10_padded * sizeof(block_q8_1)/QK8_1);
         const int64_t s11 = src1->nb[1] / ts_src1;
@@ -2289,13 +2294,19 @@ void kd_mul_mat_vec_q_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * no
 void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * const * nodes, int n) {
     const ggml_tensor * x = nodes[0]->src[1];
     const int64_t padded = GGML_PAD(x->ne[0], MATRIX_ROW_PADDING);
-    ggml_cuda_pool_alloc<char> q(ctx.pool(), x->ne[3]*x->ne[2]*x->ne[1]*padded*sizeof(block_q8_1)/QK8_1);
-    const size_t ts = ggml_type_size(x->type);
-    quantize_row_q8_1_cuda(x->data, x->type, q.get(),
-            x->ne[0], x->nb[1]/ts, x->nb[2]/ts, x->nb[3]/ts, padded, x->ne[1], x->ne[2], x->ne[3], ctx.stream());
+    // local patch 0191: the activation written by the producing HC_PRE, if any (then no quantize launch here)
+    const void * q_pre = padded == x->ne[0] ? lp0191_cached_q8(x) : nullptr;
+    ggml_cuda_pool_alloc<char> q(ctx.pool());
+    if (!q_pre) {
+        q.alloc(x->ne[3]*x->ne[2]*x->ne[1]*padded*sizeof(block_q8_1)/QK8_1);
+        const size_t ts = ggml_type_size(x->type);
+        quantize_row_q8_1_cuda(x->data, x->type, q.get(),
+                x->ne[0], x->nb[1]/ts, x->nb[2]/ts, x->nb[3]/ts, padded, x->ne[1], x->ne[2], x->ne[3], ctx.stream());
+        q_pre = q.get();
+    }
     for (int k = 0; k < n; k++) {
         GGML_ASSERT(nodes[k]->src[1] == x);
-        lp0018_mul_mat_vec_q_impl(ctx, nodes[k]->src[0], x, nodes[k]->src[2], nodes[k], nullptr, q.get());
+        lp0018_mul_mat_vec_q_impl(ctx, nodes[k]->src[0], x, nodes[k]->src[2], nodes[k], nullptr, q_pre);
     }
 }
 

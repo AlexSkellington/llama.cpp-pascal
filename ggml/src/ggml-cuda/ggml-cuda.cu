@@ -3424,6 +3424,8 @@ static bool ktp_same_view(const ggml_tensor * a, const ggml_tensor * b) {
 }
 
 bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b);
+void lp0191_check(const ggml_cgraph * g, int i); // local patch 0191 (fusion.cu)
+void lp0191_reset();
 
 static bool ktp_moe_pair_ok(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b) {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_KTP_MOE_PAIR"); return !(e && e[0] == '0'); }();
@@ -4553,9 +4555,11 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                 return value ? atoi(value) : 0;
             }();
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
+            lp0191_reset();      // local patch 0191: no HC_PRE activation held yet in this evaluation
             std::vector<bool> nodes_fused(cgraph->n_nodes, false);
             for (int i = 0; i < cgraph->n_nodes; i++) {
                 ggml_tensor * node = cgraph->nodes[i];
+                lp0191_check(cgraph, i); // local patch 0191: drop the held activation once its source is overwritten
                 if (nodes_fused[i]) {
                     continue;
                 }
@@ -4741,6 +4745,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     try_launch_concurrent_event(node);
                }
             }
+            lp0191_reset(); // local patch 0191: release the held activation before the evaluation ends
         }
 
 #ifdef USE_CUDA_GRAPH
