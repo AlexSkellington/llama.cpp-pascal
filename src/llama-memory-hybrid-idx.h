@@ -4,6 +4,7 @@
 
 #include <array>
 #include <limits>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -119,8 +120,23 @@ public:
     const stale_pos_t & mem_idx_stale_get() const { return mem_idx_stale; }
     void mem_idx_stale_clear() { mem_idx_stale.fill(POS_CLEAN); }
 
+    // LLAMA_IDX_POOLED_COMPACT=1 (qwen4exp only, default off): the indexer cache rows hold the raw key only, and the
+    // pooled keys live in a separate store with one row per pool. Pool k of sequence s owns row s*rows_per_seq + k,
+    // a sequence never has more than kv_size/kpool pools. The rows past n_seq_max*rows_per_seq are spare rows for
+    // the padded re-pool entries. Every regrouping already stales and re-pools the touched pools from the raw keys,
+    // so the store is never saved in the state: a restore re-pools what it restores, as without the switch.
+    bool          get_pooled_compact() const { return pc_on; }
+    uint32_t      get_pooled_rows()    const { return pc_rows; }
+    uint32_t      get_pooled_row(llama_seq_id seq_id, size_t k) const;
+    ggml_tensor * get_pooled_storage(int32_t il) const;
+
 private:
     kpool_mark_scratch kpool_mark; // local patch 0171
+
+    // LLAMA_IDX_POOLED_COMPACT, decided before mem_idx is built (it sets the cache row width), so declared before it
+    bool     pc_on       = false;
+    uint32_t pc_per_seq  = 0; // pool rows of each sequence, kv_size / kpool
+    uint32_t pc_rows     = 0; // n_seq_max*pc_per_seq + spare rows
     // forget seq_id (all of it if seq_id < 0) in every cache at once, so a failed restore cannot leave the caches out of step
     // seq_id < 0 drops the whole context, as the caches themselves do on a failed restore
     void state_drop(llama_seq_id seq_id);
@@ -130,6 +146,13 @@ private:
     llama_hparams hparams_idx;
 
     const std::unique_ptr<llama_kv_cache> mem_idx;
+
+    static bool idx_pooled_compact_check(const llama_hparams & hp, ggml_type type_k, uint32_t kv_size, uint32_t n_seq_max, bool unified);
+    void idx_pooled_compact_alloc();
+
+    // LLAMA_IDX_POOLED_COMPACT: the pooled key store of each indexer layer, [indexer_head_size, pc_rows]
+    std::map<int32_t, ggml_tensor *> pc_k;
+    llama_memory_bufs pc_bufs;
 
     // unique_ptr because kpool_layout is incomplete here
     std::unique_ptr<kpool_layout> kpool_lay;
@@ -156,7 +179,8 @@ public:
     private:
         friend class llama_memory_hybrid_idx_context;
 
-        kpool_access(ggml_context * ctx, ggml_tensor * k, int64_t n_embd);
+        // pooled_store != nullptr: LLAMA_IDX_POOLED_COMPACT, k holds the raw keys only
+        kpool_access(ggml_context * ctx, ggml_tensor * k, ggml_tensor * pooled_store, int64_t n_embd);
 
         ggml_context * ctx;
         ggml_tensor  * key_gate;
@@ -209,6 +233,8 @@ public:
     uint32_t get_n_kpool    () const; // Padded pool count, where the last pool is always unused.
     uint32_t get_n_kpool_new() const; // Pools to re-pool this ubatch, padded to a stable bound, never below 1.
     kpool_access get_kpool_access(ggml_context * ctx, int32_t il, int64_t n_embd) const;
+    // LLAMA_IDX_POOLED_COMPACT: the cache rows hold the raw key only, the graph must not append the pooled half
+    bool get_pooled_compact() const { return mem != nullptr && mem->get_pooled_compact(); }
     // sel_mask (F32 [n_sel, 1, 1, n_tokens], can be null): 0 for the live selection slots, -inf for the dead ones
     // new_pool_pos (I32 [4*n_new]): M-RoPE position of each new pool's first member, for pooled keys rotated at pooling time
     void set_input_kpool(ggml_tensor * pool_cells, ggml_tensor * pool_idxs, ggml_tensor * pool_mask, ggml_tensor * tail_idxs,
