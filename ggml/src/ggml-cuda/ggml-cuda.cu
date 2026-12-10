@@ -6203,6 +6203,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     if (strcmp(name, "ggml_backend_cuda_lp137_sample") == 0) {   // local patch 0137
         return (void *)ggml_backend_cuda_lp137_sample;
     }
+    if (strcmp(name, "ggml_backend_cuda_lp137_topk") == 0) {     // LLAMA_MTP_OPT_PICK_FUSED
+        return (void *)ggml_backend_cuda_lp137_topk;
+    }
     if (strcmp(name, "ggml_backend_cuda_lp140_sample") == 0) {   // local patch 0140
         return (void *)ggml_backend_cuda_lp140_sample;
     }

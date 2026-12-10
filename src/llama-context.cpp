@@ -7026,10 +7026,13 @@ bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
         lp137b.galloc.assign(n_dev, nullptr); lp137b.ctx.assign(n_dev, nullptr); lp137b.buf.assign(n_dev, nullptr);
         lp137b.rv.assign(n_dev, nullptr); lp137b.ri.assign(n_dev, nullptr); lp137b.orow.assign(n_dev, nullptr);
         lp137b.oids.assign(n_dev, nullptr); lp137b.op.assign(n_dev, nullptr);
+        lp137b.pk.assign(n_dev, nullptr); lp137b.rpk.assign(n_dev, nullptr);
         for (size_t j = 0; j < n_dev; j++) {
             ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
             ggml_init_params ip = { 8*ggml_tensor_overhead(), nullptr, true };
             lp137b.ctx[j]  = ggml_init(ip);
+            lp137b.pk[j]   = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, 2*K);
+            lp137b.rpk[j]  = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, 2*K);
             lp137b.rv[j]   = ggml_new_tensor_3d(lp137b.ctx[j], GGML_TYPE_F32, 1, K, 1);
             lp137b.ri[j]   = ggml_new_tensor_2d(lp137b.ctx[j], GGML_TYPE_I32, K, 1);
             lp137b.orow[j] = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_I32, LP137_MAXSTEP);
@@ -7045,6 +7048,54 @@ bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
             }
         }
     }
+    // LLAMA_MTP_OPT_PICK_FUSED=1: one top-K kernel per device writes [K values | K ids] packed, one peer copy per
+    // direction, then the same merge-and-draw kernel. Same candidate set (value desc, ties by smaller index)
+    {
+        static const bool opt_fused = [] { const char * e = getenv("LLAMA_MTP_OPT_PICK_FUSED"); return e && atoi(e) != 0; }();
+        using tk_t = bool (*)(ggml_backend_t, const float *, int, int, float *);
+        static const tk_t ftk = [] {
+            ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
+            return reg ? (tk_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp137_topk") : (tk_t) nullptr;
+        }();
+        if (opt_fused && ftk != nullptr && lp137b.pk.size() == n_dev && lp137b.pk[0] != nullptr) {
+            const float * part_d[2] = {};
+            int64_t foff[2] = {}; int64_t fo = 0; int64_t fnv[2] = {};
+            for (size_t j = 0; j < n_dev; j++) {
+                ggml_tensor * part = ggml_backend_meta_tensor_part(t_logits, j);
+                fnv[j] = ss.ne[j];
+                foff[j] = fo; fo += fnv[j];
+                if (part == nullptr || part->ne[0] != fnv[j] || part->data == nullptr || part->nb[1] != (size_t) fnv[j]*sizeof(float) ||
+                        fnv[j] < K || fnv[j] > INT32_MAX) {
+                    return false;
+                }
+                part_d[j] = (const float *) part->data;
+            }
+            for (size_t j = 0; j < n_dev; j++) {
+                if (!ftk(ggml_backend_meta_simple_backend(be, j), part_d[j], (int) fnv[j], K, (float *) lp137b.pk[j]->data)) {
+                    return false;
+                }
+            }
+            for (size_t j = 0; j < n_dev; j++) {
+                const size_t q = 1 - j;
+                ggml_backend_tensor_copy_async(ggml_backend_meta_simple_backend(be, q), ggml_backend_meta_simple_backend(be, j), lp137b.pk[q], lp137b.rpk[j]);
+            }
+            for (size_t j = 0; j < n_dev; j++) {
+                const size_t q = 1 - j;
+                ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
+                const float * own = (const float *) lp137b.pk[j]->data;
+                const float * oth = (const float *) lp137b.rpk[j]->data;
+                int32_t * tok = (int32_t *) ggml_backend_meta_tensor_part(model.lp137_tok, j)->data;
+                if (!fs(b, own, (const int32_t *) (own + K), K, (int) foff[j], oth, (const int32_t *) (oth + K), K, (int) foff[q],
+                        K, cparams.lp137_u, tok, (int32_t *) lp137b.orow[j]->data + (step - 1),
+                        (int32_t *) lp137b.oids[j]->data + (step - 1)*K, (float *) lp137b.op[j]->data + (step - 1)*K)) {
+                    return false;
+                }
+                ggml_backend_tensor_copy_async(b, b, ggml_backend_meta_tensor_part(t_h, j), ggml_backend_meta_tensor_part(model.lp137_h, j));
+            }
+            return true;
+        }
+    }
+
     // 1) local top-K of each device's vocabulary part (no host copy)
     ggml_tensor * tv[2] = {}; ggml_tensor * ti[2] = {}; int64_t off[2] = {}; int64_t o = 0;
     for (size_t j = 0; j < n_dev; j++) {
