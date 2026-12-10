@@ -1750,7 +1750,7 @@ static bool lp140_alloc(ggml_context ** ctx, ggml_backend_buffer_t * buf, ggml_b
 }
 
 // top-k lists of rows [row_off, row_off + n_out) of part j (logits rows of nv floats at pdata) into lv/li at row_off
-bool llama_context::lp140_topk_into(int j, ggml_backend_t b, const void * pdata, ggml_backend_buffer_t pbuf, int64_t nv,
+bool llama_context::lp140_topk_into(int j, ggml_backend_t b, void * pdata, ggml_backend_buffer_t pbuf, int64_t nv,
                                     int64_t n_out, int k, ggml_tensor * lv, ggml_tensor * li, int64_t row_off) {
     if (!lp140.galloc[j]) {
         lp140.galloc[j] = ggml_gallocr_new(ggml_backend_get_default_buffer_type(b));
@@ -1760,7 +1760,7 @@ bool llama_context::lp140_topk_into(int j, ggml_backend_t b, const void * pdata,
     lp140.pending.push_back(gc);
     // a leaf on the part's memory: the part is a node of the model graph, and building from it would walk the whole graph
     ggml_tensor * a = ggml_new_tensor_2d(gc, GGML_TYPE_F32, nv, n_out);
-    a->data = (void *) pdata; a->buffer = pbuf;
+    a->data = pdata; a->buffer = pbuf;
     ggml_tensor * ti = ggml_top_k(gc, a, k);
     ggml_tensor * tv = ggml_get_rows(gc, ggml_reshape_3d(gc, a, 1, nv, n_out), ti);
     // the results land directly in lp140's buffers (the allocator leaves tensors with data alone)
