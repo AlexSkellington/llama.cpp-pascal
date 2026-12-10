@@ -1090,11 +1090,37 @@ void llama_context::lp87_reserve() {
             continue;
         }
         std::vector<size_t> sizes(n_be, 0);
-        if (!lp87_graph(probe.get(), n, mctx.get(), sizes.data())) {
+        ggml_cgraph * gf_probe = lp87_graph(probe.get(), n, mctx.get(), sizes.data());
+        if (!gf_probe) {
             gf_res_reserve->reset();
             return;
         }
         need[n] = sizes;
+        // LLAMA_LP0187_LOG=<MiB>: per capacity, the slot size per backend and every graph tensor of at least that many MiB
+        // (allocation size on its backend's buffer type, so extra space such as the F16 K/V copies of flash attention
+        // counts), to see which tensors of a decode graph grow with the KV length
+        static const int log_mib = [] { const char * e = getenv("LLAMA_LP0187_LOG"); return e ? std::max(1, atoi(e)) : 0; }();
+        if (log_mib > 0) {
+            for (size_t i = 0; i < n_be; ++i) {
+                LLAMA_LOG_WARN("%s: lp87-log cap %u: %s needs %.2f MiB\n", __func__, n, ggml_backend_buft_name(backend_buft[i]), sizes[i] / 1048576.0);
+            }
+            for (int j = 0; j < ggml_graph_n_nodes(gf_probe); ++j) {
+                ggml_tensor * t = ggml_graph_node(gf_probe, j);
+                if (t->view_src != nullptr || t->data != nullptr) {
+                    continue;
+                }
+                ggml_backend_t be = ggml_backend_sched_get_tensor_backend(probe.get(), t);
+                if (be == nullptr) {
+                    continue;
+                }
+                const size_t sz = ggml_backend_buft_get_alloc_size(ggml_backend_get_default_buffer_type(be), t);
+                if (sz >= (size_t) log_mib * 1048576) {
+                    LLAMA_LOG_WARN("%s: lp87-log cap %u: %-24s %-12s %s [%lld, %lld, %lld, %lld] %.2f MiB on %s\n", __func__, n,
+                            t->name, ggml_op_desc(t), ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1],
+                            (long long) t->ne[2], (long long) t->ne[3], sz / 1048576.0, ggml_backend_name(be));
+                }
+            }
+        }
         if (arena) {
             ggml_backend_sched_arena_fit(probe.get(), arena.get());
         }
