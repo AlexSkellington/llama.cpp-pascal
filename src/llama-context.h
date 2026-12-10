@@ -480,6 +480,7 @@ public:
             ggml_gallocr_t        ga   = nullptr;
         };
         std::vector<tk_entry> tk;
+        ggml_backend_t b0 = nullptr; // simple backend of device 0 (LLAMA_MTP_OPT_RESULTS_ASYNC)
     } lp137b;
 
     // LLAMA_MTP_STEP_TIMING=1: per-phase wall time of the decodes of an MTP context, with a device sync at each phase
