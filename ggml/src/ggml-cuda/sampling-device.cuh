@@ -16,6 +16,9 @@ bool ggml_backend_cuda_lp140_gather(ggml_backend_t backend, const float * x, int
 bool ggml_backend_cuda_lp137_sample(ggml_backend_t backend, const float * v0, const int32_t * i0, int n0, int off0,
         const float * v1, const int32_t * i1, int n1, int off1, int k, float u, int32_t * out_row, int32_t * out_row2,
         int32_t * out_ids, float * out_p);
+// LLAMA_MTP_OPT_PICK_FUSED: top-k (k <= 16) of one row of nv logits in one launch; out = [k values][k local indices as
+// int32], value descending, ties by smaller index; NaN never selected
+bool ggml_backend_cuda_lp137_topk(ggml_backend_t backend, const float * x, int nv, int k, float * out);
 
 // local patch 0169b: scatter staged graph inputs from pinned host memory (lp169.cu); segs = {u64 src, u64 dst, u32 size, u32 pad}[n]
 bool ggml_backend_cuda_lp169_scatter(ggml_backend_t backend, const void * segs, int n);

@@ -70,6 +70,119 @@ static __global__ void lp137_sample_kernel(
     }
 }
 
+// LLAMA_MTP_OPT_PICK_FUSED: top-K of one row in a single block. Each thread keeps a sorted local list of its strided
+// elements, each warp merges its 32 lists in K rounds, then warp 0 merges the warp results in K rounds.
+// Order: value descending, equal values -> smaller index (the same order lp137_sample_kernel merges with).
+#define LP137_TOPK_THREADS 1024
+#define LP137_TOPK_WARPS   (LP137_TOPK_THREADS / 32)
+
+static __device__ __forceinline__ bool lp137_better(const float va, const int ia, const float vb, const int ib) {
+    return va > vb || (va == vb && ia < ib);
+}
+
+// K rounds of warp argmax over the heads of the lanes' sorted lists (lv/li hold K entries per lane, p = head)
+template <int K>
+static __device__ __forceinline__ void lp137_warp_merge(const float * lv, const int * li, float * ov, int * oi) {
+    const int lane = threadIdx.x % 32;
+    int p = 0;
+    for (int r = 0; r < K; ++r) {
+        float bv = p < K ? lv[p] : -INFINITY;
+        int   bi = p < K ? li[p] : 0x7fffffff;
+        int   bl = lane;
+        for (int o = 16; o > 0; o >>= 1) {
+            const float v2 = __shfl_xor_sync(0xffffffff, bv, o);
+            const int   i2 = __shfl_xor_sync(0xffffffff, bi, o);
+            const int   l2 = __shfl_xor_sync(0xffffffff, bl, o);
+            if (lp137_better(v2, i2, bv, bi) || (v2 == bv && i2 == bi && l2 < bl)) {
+                bv = v2; bi = i2; bl = l2;
+            }
+        }
+        if (lane == bl) {
+            p++;
+        }
+        if (lane == 0) {
+            ov[r] = bv;
+            oi[r] = bi;
+        }
+    }
+}
+
+template <int K>
+static __global__ void lp137_topk_kernel(const float * __restrict__ x, const int nv, float * __restrict__ out) {
+    __shared__ float wv[LP137_TOPK_WARPS * K];
+    __shared__ int   wi[LP137_TOPK_WARPS * K];
+
+    float lv[K];
+    int   li[K];
+#pragma unroll
+    for (int r = 0; r < K; ++r) {
+        lv[r] = -INFINITY;
+        li[r] = 0x7fffffff;
+    }
+    // ascending indices per thread: an equal value never displaces an earlier one
+    for (int t = threadIdx.x; t < nv; t += blockDim.x) {
+        const float v = x[t];
+        if (!lp137_better(v, t, lv[K - 1], li[K - 1])) {
+            continue; // also drops NaN
+        }
+        int p = K - 1;
+#pragma unroll
+        for (int q = K - 1; q > 0; --q) {
+            if (q == p && lp137_better(v, t, lv[q - 1], li[q - 1])) {
+                lv[q] = lv[q - 1];
+                li[q] = li[q - 1];
+                p = q - 1;
+            }
+        }
+        lv[p] = v;
+        li[p] = t;
+    }
+
+    const int warp = threadIdx.x / 32;
+    const int lane = threadIdx.x % 32;
+    float mv[K];
+    int   mi[K];
+    lp137_warp_merge<K>(lv, li, mv, mi);
+    if (lane == 0) {
+#pragma unroll
+        for (int r = 0; r < K; ++r) {
+            wv[warp*K + r] = mv[r];
+            wi[warp*K + r] = mi[r];
+        }
+    }
+    __syncthreads();
+
+    if (warp == 0) {
+        // lane l merges the sorted result of warp l (LP137_TOPK_WARPS == 32)
+#pragma unroll
+        for (int r = 0; r < K; ++r) {
+            lv[r] = wv[lane*K + r];
+            li[r] = wi[lane*K + r];
+        }
+        lp137_warp_merge<K>(lv, li, mv, mi);
+        if (lane == 0) {
+            int32_t * oi = (int32_t *) (out + K);
+#pragma unroll
+            for (int r = 0; r < K; ++r) {
+                out[r] = mv[r];
+                oi[r]  = mi[r];
+            }
+        }
+    }
+}
+
+bool ggml_backend_cuda_lp137_topk(ggml_backend_t backend, const float * x, int nv, int k, float * out) {
+    static_assert(LP137_TOPK_WARPS == 32, "the final merge takes one warp result per lane");
+    if (nv < k || k != 10) {
+        return false;
+    }
+    ggml_backend_cuda_context * ctx = (ggml_backend_cuda_context *) backend->context;
+    ggml_cuda_set_device(ctx->device);
+    lp137_topk_kernel<10><<<1, LP137_TOPK_THREADS, 0, ctx->stream()>>>(x, nv, out);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
+}
+
 // returns false when the arguments are out of range (the caller falls back to the host path)
 bool ggml_backend_cuda_lp137_sample(ggml_backend_t backend,
         const float * v0, const int32_t * i0, int n0, int off0,
