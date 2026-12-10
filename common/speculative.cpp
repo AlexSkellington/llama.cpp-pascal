@@ -2053,7 +2053,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             return true;
         }
         auto * ctx_dft = this->params.ctx_dft;
-        if (llama_memory_seq_pos_max(llama_get_memory(ctx_dft), s) != r.pos[0] - 1) {
+        if (!fold_continues(s, r.pos[0])) {
             // the draft memory moved on (restore, new prompt): the rows no longer continue it
             SPC_WRN("draft-mtp fold: %d deferred rows of seq %d at pos %d dropped (draft memory ends at %d)\n", n, (int) s,
                     (int) r.pos[0], (int) llama_memory_seq_pos_max(llama_get_memory(ctx_dft), s));
@@ -2086,6 +2086,14 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         return true;
     }
 
+    // the kept rows can go in after the draft memory of seq: right after its last position, or (M-RoPE, where an image
+    // advances the positions past the cells it adds) anywhere after it, the same rule llama_decode checks
+    bool fold_gap_ok = false;
+    bool fold_continues(llama_seq_id s, llama_pos p0) const {
+        const llama_pos pmax = llama_memory_seq_pos_max(llama_get_memory(this->params.ctx_dft), s);
+        return pmax == p0 - 1 || (fold_gap_ok && pmax < p0);
+    }
+
     void flush(llama_seq_id seq_id) override {
         if (fold_on && seq_id >= 0 && seq_id < (llama_seq_id) n_seq && fold[seq_id].valid) {
             // rows the target memory no longer holds (rejected, truncated) are not written
@@ -2106,8 +2114,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             while (n_fold < (int) r.pos.size() && r.pos[n_fold] < dp.pos0 && (r.n_keep < 0 || n_fold < r.n_keep)) {
                 n_fold++;
             }
-            const bool ok_fold = n_fold > 0 && r.pos[n_fold - 1] == dp.pos0 - 1 &&
-                                 llama_memory_seq_pos_max(llama_get_memory(ctx_dft), sq) == r.pos[0] - 1;
+            const bool ok_fold = n_fold > 0 && r.pos[n_fold - 1] == dp.pos0 - 1 && fold_continues(sq, r.pos[0]);
             if (!ok_fold) {
                 n_fold = 0;
                 if (!fold_flush(sq, dp.pos0)) {
@@ -2406,6 +2413,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         // the fold keeps host copies of the rows, so it works with device or host h rows
         fold.assign(n_seq, {});
+        {
+            const auto rt = llama_model_rope_type(llama_get_model(ctx_dft));
+            fold_gap_ok = rt == LLAMA_ROPE_TYPE_MROPE || rt == LLAMA_ROPE_TYPE_IMROPE || rt == LLAMA_ROPE_TYPE_VISION;
+        }
         if (fold_on && (chain_heads || is_mem_shared)) {
             LOG_WRN("%s: LLAMA_MTP_OPT_FOLD_CATCHUP ignored (chain_heads %d, shared memory %d: needs one MTP head with its own KV)\n",
                     __func__, (int) chain_heads, (int) is_mem_shared);
