@@ -512,8 +512,9 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
         inp_kpool = build_inp_kpool(mctx_hyb);
     }
 
+    const bool cache_only = n_outputs == 0 && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked);
     ggml_tensor * inp_pos     = build_inp_pos();
-    ggml_tensor * inp_out_ids = build_inp_out_ids();
+    ggml_tensor * inp_out_ids = cache_only ? nullptr : build_inp_out_ids();
 
     // the wide residual starts as hc identical copies of the embedding
     ggml_tensor * res_hc = ggml_repeat_4d(ctx0,
@@ -549,6 +550,13 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
             cur = build_layer_attn_linear(inp->get_recr(), cur, il);
         } else {
             cur = build_layer_attn(inp->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
+        }
+
+        // A cache-only ubatch needs the last layer's attention and state updates, but no residual or output rows.
+        // Avoid replacing the allocator plan for a logits-producing graph with an equal-size graph of empty outputs.
+        if (il == n_layer - 1 && cache_only) {
+            ggml_build_forward_expand(gf, cur);
+            return;
         }
 
         if (il == n_layer - 1 && crop_before_nextn(inp_out_ids)) {
