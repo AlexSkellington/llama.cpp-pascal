@@ -2654,6 +2654,108 @@ static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph *
     return true;
 }
 
+// local patch 0193 (sm_61; GGML_CUDA_LP0193=1 enables, default off): qwen4exp linear-attention gate chain
+//   ADD(alpha view, ssm_dt [H]) -> UNARY softplus -> MUL(ssm_a [H])   (today kd_bin_small + unary_gated, or 3 launches)
+//   then, if the next compute node (only views between) is UNARY sigmoid of the beta view, that one as well
+// in one launch. Returns the nodes to skip.
+static bool lp0193_flat2(const ggml_tensor * t, int64_t H, int64_t T, int64_t & s1) {
+    // t holds H contiguous floats per "row", T rows with one row stride (dims above 0 collapse)
+    if (t->type != GGML_TYPE_F32 || t->nb[0] != sizeof(float)) {
+        return false;
+    }
+    int64_t ne[4] = { t->ne[0], t->ne[1], t->ne[2], t->ne[3] };
+    size_t  nb[4] = { t->nb[0], t->nb[1], t->nb[2], t->nb[3] };
+    int d = 0;
+    if (ne[0] == 1 && ne[1] == H && nb[1] == sizeof(float)) {
+        d = 1; // [1, H, ...] (the beta view)
+    } else if (ne[0] != H) {
+        return false;
+    }
+    int64_t rows = 1;
+    size_t  rs   = 0;
+    for (int k = d + 1; k < 4; ++k) {
+        if (ne[k] == 1) {
+            continue;
+        }
+        if (rows == 1) {
+            rs = nb[k];
+        } else if (nb[k] != rs*rows) {
+            return false;
+        }
+        rows *= ne[k];
+    }
+    if (rows != T || rs % sizeof(float) != 0 || rs/sizeof(float) > INT32_MAX) {
+        return false;
+    }
+    s1 = rows == 1 ? H : (int64_t) (rs / sizeof(float));
+    return true;
+}
+
+static int lp0193_fuse_gdn_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0193"); return e != nullptr && atoi(e) != 0; }();
+    ggml_tensor * add = g->nodes[i];
+    if (!on || add->op != GGML_OP_ADD || i + 2 >= g->n_nodes || !ctx->stream_context().concurrent_events.empty() ||
+            ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A) {
+        return 0;
+    }
+    ggml_tensor * sp  = g->nodes[i + 1];
+    ggml_tensor * mul = g->nodes[i + 2];
+    if (sp->op != GGML_OP_UNARY || ggml_get_unary_op(sp) != GGML_UNARY_OP_SOFTPLUS || sp->src[0] != add ||
+            mul->op != GGML_OP_MUL || mul->src[0] != sp ||
+            !ggml_can_fuse_subgraph(g, i, { GGML_OP_ADD, GGML_OP_UNARY, GGML_OP_MUL }, { i + 2 })) {
+        return 0;
+    }
+    const ggml_tensor * alpha = add->src[0];
+    const ggml_tensor * dt    = add->src[1];
+    const ggml_tensor * a     = mul->src[1];
+    const int64_t H = add->ne[0];
+    const int64_t T = ggml_nelements(add) / std::max<int64_t>(H, 1);
+    int64_t sa1 = 0, sg1 = 0, tmp = 0;
+    if (H <= 0 || H > 4096 || ggml_nelements(add) > (1 << 20) || add->type != GGML_TYPE_F32 || sp->type != GGML_TYPE_F32 ||
+            mul->type != GGML_TYPE_F32 || !lp0193_flat2(alpha, H, T, sa1) ||
+            dt->type != GGML_TYPE_F32 || ggml_nelements(dt) != H || !ggml_is_contiguous(dt) || dt->ne[0] != H ||
+            a->type != GGML_TYPE_F32 || ggml_nelements(a) != H || !ggml_is_contiguous(a) || a->ne[0] != H ||
+            !ggml_are_same_shape(mul, add) || !ggml_is_contiguous(mul) || !lp0193_flat2(mul, H, T, sg1) ||
+            !ggml_are_same_shape(add, alpha)) {
+        return 0;
+    }
+    (void) sg1;
+    for (int k = 0; k < 3; ++k) {
+        if (!(g->nodes[i + k]->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+            return 0;
+        }
+    }
+    // outputs may not touch any input (the inputs are read by other threads while outputs are written)
+    if (lp0018_overlap(mul, alpha) || lp0018_overlap(mul, dt) || lp0018_overlap(mul, a)) {
+        return 0;
+    }
+    // optional: the sigmoid of the beta view right after (only views / no-ops in between)
+    int j = kd_next_compute(g, i + 3, i + 8);
+    ggml_tensor * sig  = nullptr;
+    const ggml_tensor * beta = nullptr;
+    int64_t sb1 = 0;
+    if (j >= 0) {
+        ggml_tensor * c = g->nodes[j];
+        if (c->op == GGML_OP_UNARY && ggml_get_unary_op(c) == GGML_UNARY_OP_SIGMOID && c->type == GGML_TYPE_F32 &&
+                (c->flags & GGML_TENSOR_FLAG_COMPUTE) && ggml_is_contiguous(c) && ggml_nelements(c) == H*T &&
+                lp0193_flat2(c->src[0], H, T, sb1) && lp0193_flat2(c, H, T, tmp) && c->src[0] != mul && c->src[0] != add &&
+                !lp0018_overlap(c, c->src[0]) && !lp0018_overlap(c, alpha) && !lp0018_overlap(c, dt) && !lp0018_overlap(c, a) &&
+                !lp0018_overlap(c, mul) && !lp0018_overlap(mul, c->src[0])) {
+            bool views_only = true;
+            for (int k = i + 3; k < j && views_only; ++k) {
+                views_only = ggml_cuda_is_view_or_noop(g->nodes[k]);
+            }
+            if (views_only) {
+                sig  = c;
+                beta = c->src[0];
+            }
+        }
+    }
+    lp0193_gdn_gate(*ctx, (const float *) alpha->data, (const float *) dt->data, (const float *) a->data, (float *) mul->data,
+        beta ? (const float *) beta->data : nullptr, sig ? (float *) sig->data : nullptr, (int) H, (int) (H*T), (int) sa1, (int) sb1);
+    return sig ? j - i : 2;
+}
+
 // local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_FUSE_NORM=0 disables): prefill form of kd_fuse_norm_q8.
 // RMS_NORM -> MUL (weight) -> (views) -> MUL_MAT on the MMQ path at >= 128 columns: the norm kernel also writes the MMQ
 // Q8_1 activation of the MUL output, the MUL_MAT then skips its own quantization. Values and order as unfused.
@@ -2771,6 +2873,10 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     // local patch 0191 (sm_61, GGML_CUDA_LP0191=1): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
     if (lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
         return 0;
+    }
+    // local patch 0193 (sm_61, GGML_CUDA_LP0193=1): linear-attention gate chain in one launch
+    if (const int n = lp0193_fuse_gdn_gate(cuda_ctx, cgraph, i)) {
+        return n;
     }
 
     // local patch kd-fuse (sm_61): returns the nodes to skip, or marks nodes_fused[i] (consumer computed early)

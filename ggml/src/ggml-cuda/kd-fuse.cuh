@@ -72,6 +72,10 @@ bool kd_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * rms_nor
 // norm.cu, local patch 0190: the gated hyper-connection combine (DSV4_HC_POST fused with its SIGMOID -> SCALE gate, as
 // kd_hc_post_f32) computed inside kd_rms_norm_mul_q8_1_k for the RMS_NORM that reads it; writes the HC_POST output,
 // the MUL output and the Q8_1 activation. Returns false (and launches nothing) when a precondition does not hold.
+// unary.cu, local patch 0193: the linear-attention gate chain (alpha + dt -> softplus -> * a, optional sigmoid(beta)).
+void lp0193_gdn_gate(ggml_backend_cuda_context & ctx, const float * alpha, const float * dt, const float * a, float * g_out,
+        const float * beta, float * b_out, int H, int n, int sa1, int sb1);
+
 // dsv4-hc.cu, local patch 0191: gated DSV4_HC_PRE (as kd_hc_pre_f32) plus the flat Q8_1 activation of its output.
 bool lp0191_hc_pre_q8(ggml_backend_cuda_context & ctx, ggml_tensor * dst, void * q);
 
