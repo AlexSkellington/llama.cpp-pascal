@@ -4822,6 +4822,11 @@ private:
 
                         slot.state = SLOT_STATE_PROCESSING_PROMPT;
 
+                        // the drafter may skip the prompt positions it does not need (draft-mtp KV window)
+                        if (spec) {
+                            common_speculative_set_prompt_end(spec.get(), slot.id, input_tokens.pos_next());
+                        }
+
                         SLT_TRC(slot, "new prompt, n_ctx_slot = %d, n_keep = %d, task.n_tokens = %d\n",
                                 slot.n_ctx, slot.task->params.n_keep, slot.task->n_tokens());
 
@@ -5314,12 +5319,13 @@ private:
                         //  - 4
                         // ref: https://github.com/ggml-org/llama.cpp/pull/20288
                         if (do_checkpoint) {
-                            static const int checkpoint_offsets[] = {4 + n_ubatch, 4};
-                            // local patch 0121: only the end-4 checkpoint by default (LLAMA_CKPT_DEEP=1 restores the 4 + n_ubatch one)
-                            static const bool ckpt_deep = [] {
-                                const char * e = getenv("LLAMA_CKPT_DEEP");
-                                return e != nullptr && atoi(e) != 0; // default off (0121)
-                            }();
+                            const int checkpoint_offsets[] = {4 + n_ubatch, 4};
+                            // Local patch 0121 avoids an extra split and recurrent-state copy in tensor-parallel prefill.
+                            // Keep both checkpoints by default for the other split modes.
+                            static const char * ckpt_deep_env = getenv("LLAMA_CKPT_DEEP");
+                            const bool ckpt_deep = ckpt_deep_env != nullptr
+                                ? atoi(ckpt_deep_env) != 0
+                                : params_base.split_mode != LLAMA_SPLIT_MODE_TENSOR;
 
                             bool should_break = false;
                             for (int offset : checkpoint_offsets) {

@@ -404,7 +404,7 @@ private:
         size_t cap_i = 0, cap_oi = 0;
         std::vector<int32_t> hi; std::vector<float> hf; std::vector<double> hd; std::vector<int32_t> hoi;
         ggml_tensor * rsb[2] = {}; ggml_tensor * rrs = nullptr;  // row statistics (max, sum exp) per device, device 1's on 0
-        ggml_backend_t pb[2] = {}; const void * pdata[2] = {}; ggml_backend_buffer_t pbuf[2] = {}; int64_t pnv[2] = {};
+        ggml_backend_t pb[2] = {}; void * pdata[2] = {}; ggml_backend_buffer_t pbuf[2] = {}; int64_t pnv[2] = {};
         bool parts_valid = false;                                // the logits of the decode are still on the devices
         uint64_t big_epoch = 0; int64_t cap_big = 0; int kb0 = 0, kb1 = 0;                // wide lists (open chains)
         uint64_t stats_epoch = 0;                                // row statistics computed for this decode
@@ -431,7 +431,7 @@ private:
         int32_t last_served = -1;          // the prepared row lp140_sample_ith handed out last
     } lp140c;
     bool lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_out, int64_t row_off, int64_t n_total);
-    bool lp140_topk_into(int j, ggml_backend_t b, const void * pdata, ggml_backend_buffer_t pbuf, int64_t nv, int64_t n_out,
+    bool lp140_topk_into(int j, ggml_backend_t b, void * pdata, ggml_backend_buffer_t pbuf, int64_t nv, int64_t n_out,
                          int k, ggml_tensor * lv, ggml_tensor * li, int64_t row_off);
     void lp140_copy10(ggml_backend_t b1, ggml_backend_t b0, ggml_tensor * t1, ggml_tensor * t0, int64_t e0, int64_t n);
     bool lp140_big();
