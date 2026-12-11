@@ -3857,6 +3857,16 @@ int32_t llama_model_n_layer_nextn(const llama_model * model) {
     return model->hparams.n_layer_nextn;
 }
 
+// local patch 0195: see get_rope_factors(), the long factors take over above n_ctx_orig_yarn
+uint32_t llama_model_n_ctx_rope_switch(const llama_model * model) {
+    for (const auto & layer : model->layers) {
+        if (layer.rope_freqs == nullptr && layer.rope_long != nullptr) {
+            return model->hparams.n_ctx_orig_yarn;
+        }
+    }
+    return 0;
+}
+
 llama_dflash_variant llama_model_dflash_variant(const llama_model * model) {
     const auto * dflash = dynamic_cast<const llama_model_dflash *>(model);
     if (dflash == nullptr) {

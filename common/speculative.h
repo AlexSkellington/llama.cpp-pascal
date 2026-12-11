@@ -91,6 +91,15 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
 // LLAMA_MTP_DRAFT_KV_WINDOW, then skips the prompt positions older than the window); common_speculative_begin ends it
 void common_speculative_set_prompt_end(common_speculative * spec, llama_seq_id seq_id, llama_pos pos_end);
 
+// local patch 0195: the draft-mtp KV window in positions per sequence (--spec-draft-kv-window, else
+// LLAMA_MTP_DRAFT_KV_WINDOW), 0 = no window
+int32_t common_speculative_draft_kv_window(const common_params_speculative_draft & params);
+
+// local patch 0195: the number of cells to create the draft context with. The target's n_ctx, except with
+// --spec-draft-kv-alloc bounded, a draft KV window and an MTP draft that can use it: then per sequence the window, the
+// quarter it may grow by before it is trimmed, one target batch and one draft round, padded
+uint32_t common_speculative_draft_n_ctx(const common_params & params, const llama_model * model_dft, uint32_t n_ctx_tgt);
+
 // process the batch and update the internal state of the speculative context
 bool common_speculative_process(common_speculative * spec, const common_batch & batch);
 

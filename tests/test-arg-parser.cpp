@@ -295,6 +295,63 @@ static void test(void) {
     assert(true == common_params_parse(argv.size(), list_str_to_char(argv).data(), params, LLAMA_EXAMPLE_SPECULATIVE));
     assert(params.speculative.draft.n_max == 123);
 
+    // local patch 0195: --spec-draft-kv-alloc and the bounded draft context size
+    {
+        common_params kv_params;
+        argv = {"binary_name", "--spec-draft-kv-alloc", "bounded", "--spec-draft-kv-window", "16384"};
+        assert(true == common_params_parse(argv.size(), list_str_to_char(argv).data(), kv_params, LLAMA_EXAMPLE_SERVER));
+        assert(kv_params.speculative.draft.kv_bounded);
+        assert(kv_params.speculative.draft.kv_window == 16384);
+        assert(common_speculative_draft_kv_window(kv_params.speculative.draft) == 16384);
+
+        argv = {"binary_name", "--spec-draft-kv-alloc", "full"};
+        assert(true == common_params_parse(argv.size(), list_str_to_char(argv).data(), kv_params, LLAMA_EXAMPLE_SERVER));
+        assert(!kv_params.speculative.draft.kv_bounded);
+
+        common_params bad_params;
+        argv = {"binary_name", "--spec-draft-kv-alloc", "paged"};
+        assert(false == common_params_parse(argv.size(), list_str_to_char(argv).data(), bad_params, LLAMA_EXAMPLE_SERVER));
+
+        common_params p;
+        p.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
+        p.speculative.draft.kv_window = 16384;
+        p.speculative.draft.n_max     = 3;
+        p.n_parallel = 1;
+        p.n_batch    = 2048;
+        p.kv_unified = false;
+
+        // full by default
+        assert(common_speculative_draft_n_ctx(p, nullptr, 262144) == 262144);
+
+        // window + quarter + batch + draft round + slack = 22788, padded to 256
+        p.speculative.draft.kv_bounded = true;
+        assert(common_speculative_draft_n_ctx(p, nullptr, 262144) == 23040);
+
+        // per sequence
+        p.n_parallel = 2;
+        assert(common_speculative_draft_n_ctx(p, nullptr, 524288) == 46080);
+
+        // never larger than the target
+        assert(common_speculative_draft_n_ctx(p, nullptr, 32768) == 32768);
+
+        // no window: full
+        p.speculative.draft.kv_window = 0;
+        assert(common_speculative_draft_n_ctx(p, nullptr, 524288) == 524288);
+        p.speculative.draft.kv_window = 16384;
+
+        // another type that uses the draft context: full
+        p.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP, COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE };
+        assert(common_speculative_draft_n_ctx(p, nullptr, 524288) == 524288);
+
+        // n-gram types do not use it
+        p.speculative.types = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP, COMMON_SPECULATIVE_TYPE_NGRAM_MOD };
+        assert(common_speculative_draft_n_ctx(p, nullptr, 524288) == 46080);
+
+        // no MTP: full
+        p.speculative.types = { COMMON_SPECULATIVE_TYPE_NGRAM_MOD };
+        assert(common_speculative_draft_n_ctx(p, nullptr, 524288) == 524288);
+    }
+
     {
         common_params synth_params;
         argv = {"binary_name", "--spec-synth-len", "3.4"};

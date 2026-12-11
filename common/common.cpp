@@ -1340,6 +1340,14 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
     };
+    // local patch 0195: a bounded draft context (--spec-draft-kv-alloc bounded) has a fixed size whatever the target's, so
+    // every probe creates it at that size and it counts as fixed memory, not per target cell
+    const uint32_t n_cap32   = (uint32_t) std::min<uint64_t>(n_cap, UINT32_MAX);
+    const uint32_t n_dft_fix = common_speculative_draft_n_ctx(params, model_sep ? model_sep : model, n_cap32);
+    const bool     dft_fixed = n_dft_fix < n_cap32;
+    if (dft_fixed) {
+        LOG_INF("kv-plan: bounded draft KV, the draft context has %u cells in every probe%s", n_dft_fix, "\n");
+    }
     // create the contexts at n_ctx, read every GPU's free memory, free them; false if creation failed
     auto probe = [&](uint32_t n_ctx, std::vector<int64_t> & fr) -> bool {
         llama_context_params cp = cparams;
@@ -1353,14 +1361,14 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         llama_context * ctx_dft = nullptr;
         if (model_sep != nullptr) { // 0167: the separate draft's context, built as common_speculative_init_result builds it
             llama_context_params cps = cparams_sep;
-            cps.n_ctx     = n_ctx;
+            cps.n_ctx     = dft_fixed ? n_dft_fix : n_ctx;
             cps.ctx_other = ctx;
             cps.samplers   = nullptr;
             cps.n_samplers = 0;
             ctx_dft = llama_init_from_model(model_sep, cps);
         } else if (spec_mtp) {
             llama_context_params cpd = cparams_dft;
-            cpd.n_ctx = n_ctx;
+            cpd.n_ctx = dft_fixed ? n_dft_fix : n_ctx;
             ctx_dft = llama_init_from_model(model, cpd);
         }
         read_free(fr, nullptr);

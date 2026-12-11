@@ -4300,6 +4300,20 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_LOOKUP, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}));
     add_opt(common_arg(
+        {"--spec-draft-kv-alloc"}, "{full,bounded}",
+        "MTP draft KV allocation: 'full' sizes the draft context like the target context, 'bounded' sizes it for "
+        "--spec-draft-kv-window plus headroom (needs the window; default: full)",
+        [](common_params & params, const std::string & value) {
+            if (value == "full") {
+                params.speculative.draft.kv_bounded = false;
+            } else if (value == "bounded") {
+                params.speculative.draft.kv_bounded = true;
+            } else {
+                throw std::invalid_argument("expected 'full' or 'bounded'");
+            }
+        }
+    ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_DRAFT_KV_ALLOC"));
+    add_opt(common_arg(
         {"--spec-draft-n-min"}, "N",
         string_format("minimum number of draft tokens to use for speculative decoding (default: %d)", params.speculative.draft.n_min),
         [](common_params & params, int value) {
