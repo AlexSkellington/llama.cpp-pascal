@@ -876,14 +876,17 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     ggml_tensor * k_raw = build_lora_mm(model.layers[il].index_k_proj, cur);
     cb(k_raw, "indexer_k_raw", il);
 
+    ggml_tensor * pzero  = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
+    ggml_tensor * kcat   = ggml_concat(ctx0, k_raw, pzero, 0);
     ggml_tensor * packed = nullptr;
     if (mctx_hyb->get_pooled_compact()) {
-        // LLAMA_IDX_POOLED_COMPACT: the cache rows hold the raw key only, the pooled keys have a store of their own
-        // the raw key quantizes block by block, so it is stored bit for bit as in the first half of a raw | pooled row
-        packed = ggml_reshape_3d(ctx0, k_raw, idx_dim, 1, n_tokens);
+        // LLAMA_IDX_POOLED_COMPACT: the cache rows hold the raw key only, the pooled keys have a store of their own.
+        // The graph keeps the same nodes and compute tensors as without the switch (fill, concat, then a no-op view
+        // where the reshape was), so the compute buffer layout and every allocation-dependent kernel choice or fusion
+        // stay the same; only the raw half of the concat goes to the cache, block for block the same bytes.
+        packed = ggml_view_3d(ctx0, kcat, idx_dim, 1, n_tokens, ggml_row_size(kcat->type, idx_dim), kcat->nb[1], 0);
     } else {
-        ggml_tensor * pzero = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
-        packed = ggml_reshape_3d(ctx0, ggml_concat(ctx0, k_raw, pzero, 0), 2*idx_dim, 1, n_tokens);
+        packed = ggml_reshape_3d(ctx0, kcat, 2*idx_dim, 1, n_tokens);
     }
     ggml_build_forward_expand(gf, mctx_idx->cpy_k(ctx0, packed, inp_kpool->k_idxs, il));
 
