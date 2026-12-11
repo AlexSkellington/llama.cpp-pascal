@@ -73,6 +73,22 @@ GGML_API bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph
 
 GGML_API size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id);
 
+// local patch 0188: shared compute arena
+// An arena is a gallocr (same buffer types) that only holds buffers. Allocators whose graphs never compute at the same
+// time can use the arena buffers instead of buffers of their own: each keeps its own plan (offsets) into them.
+// The arena must outlive every use of the allocators that borrow from it; an allocator never frees or reallocates a
+// borrowed buffer. A reserve whose plan does not fit into the arena buffer uses a buffer of its own again.
+// ggml_gallocr_arena_fit:   grow the planned arena sizes to hold the last reserve (or reserve_n_size) of galloc, no allocation
+// ggml_gallocr_arena_size:  planned (or allocated) bytes per arena buffer, 0 for a buffer type seen before
+// ggml_gallocr_arena_alloc: allocate the arena buffers at the planned sizes, once; returns false on failure
+// ggml_gallocr_set_arena:   later reserves of galloc use the arena buffers when the plan fits (NULL = stop, drop the borrowed buffers)
+// ggml_gallocr_is_borrowed: buffer buffer_id of galloc is an arena buffer
+GGML_API void ggml_gallocr_arena_fit  (ggml_gallocr_t arena, ggml_gallocr_t galloc);
+GGML_API void ggml_gallocr_arena_size (ggml_gallocr_t arena, size_t * sizes);
+GGML_API bool ggml_gallocr_arena_alloc(ggml_gallocr_t arena);
+GGML_API void ggml_gallocr_set_arena  (ggml_gallocr_t galloc, ggml_gallocr_t arena);
+GGML_API bool ggml_gallocr_is_borrowed(ggml_gallocr_t galloc, int buffer_id);
+
 // Utils
 // Create a buffer and allocate all the tensors in a ggml_context
 
