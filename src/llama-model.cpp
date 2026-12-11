@@ -435,9 +435,15 @@ llama_model * llama_model_create(llama_model_loader & ml, const llama_model_para
 }
 
 // local patch 0180: parsed once from LLAMA_SPLIT_FORCE
-static const std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> & lp180_split_force() {
-    static const std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> rules = [] {
-        std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> r;
+struct lp180_rule {
+    std::regex                   first;
+    ggml_backend_meta_split_axis second;
+    int                          dev; // single-device placement: device index, -1 = alternate by layer
+};
+
+static const std::vector<lp180_rule> & lp180_split_force() {
+    static const std::vector<lp180_rule> rules = [] {
+        std::vector<lp180_rule> r;
         const char * e = getenv("LLAMA_SPLIT_FORCE");
         if (!e || !*e) {
             return r;
@@ -457,15 +463,20 @@ static const std::vector<std::pair<std::regex, ggml_backend_meta_split_axis>> & 
             }
             const std::string ax = item.substr(eq + 1);
             ggml_backend_meta_split_axis axis;
+            int dev = -1;
             if (ax == "m" || ax == "M") {
                 axis = GGML_BACKEND_SPLIT_AXIS_MIRRORED;
+            } else if (ax[0] == 'd' && (ax.size() == 1 || (ax.size() == 2 && ax[1] >= '0' && ax[1] <= '9'))) {
+                // d = whole tensor on one device, alternating by layer; d0, d1, ... = on that device
+                axis = GGML_BACKEND_SPLIT_AXIS_NONE;
+                dev  = ax.size() == 2 ? ax[1] - '0' : -1;
             } else if (ax.size() == 1 && ax[0] >= '0' && ax[0] <= '3') {
                 axis = (ggml_backend_meta_split_axis) (ax[0] - '0');
             } else {
-                LLAMA_LOG_WARN("%s: LLAMA_SPLIT_FORCE entry '%s': unknown axis '%s' (use 0..3 or m)\n", __func__, item.c_str(), ax.c_str());
+                LLAMA_LOG_WARN("%s: LLAMA_SPLIT_FORCE entry '%s': unknown axis '%s' (use 0..3, m, d or d0..d9)\n", __func__, item.c_str(), ax.c_str());
                 continue;
             }
-            r.emplace_back(std::regex(item.substr(0, eq)), axis);
+            r.push_back({std::regex(item.substr(0, eq)), axis, dev});
             LLAMA_LOG_WARN("%s: LLAMA_SPLIT_FORCE: tensors matching '%s' -> %s\n", __func__, item.substr(0, eq).c_str(),
                 ggml_backend_meta_split_axis_name(axis));
         }
@@ -567,6 +578,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
 
         uint32_t il;
         size_t   rotation; // when assigning tensor slices, rotate how the rounding is done for more even allocation
+        int      dev = -1; // GGML_BACKEND_SPLIT_AXIS_NONE: device index, -1 = follow the rotation
     };
 
     auto get_tensor_config_impl = [&](
@@ -610,7 +622,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             tensor_axis_0 = ud->model->get_tensor((prefix + suffix_fallback).c_str());
         }
         GGML_ASSERT(tensor_axis_0 != nullptr);
-        return {axis, tensor_axis_0, il, rotation};
+        return {axis, tensor_axis_0, il, rotation, -1};
     };
 
     auto get_tensor_config = [&]() -> tensor_config {
@@ -618,12 +630,14 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         // (axis 0..3 = split along that dimension, m = mirrored); the first matching entry wins
         for (const auto & f : lp180_split_force()) {
             if (std::regex_match(tensor_name, f.first)) {
-                return get_tensor_config_impl(f.second);
+                tensor_config tc_forced = get_tensor_config_impl(f.second);
+                tc_forced.dev = f.dev;
+                return tc_forced;
             }
         }
         if (ud->model->arch == LLM_ARCH_HRM_TEXT || ud->model->arch == LLM_ARCH_METIS16) {
             // aliased cache slots cannot satisfy the meta-split invariants, so replicate all tensors
-            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0};
+            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0, -1};
         }
         if (is_dsv4) {
             if (std::regex_match(tensor_name, pattern_kv_cache) ||
@@ -674,6 +688,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
 
         // the qsa indexer has one key head and its projections are mirrored, so its cache cannot be split
         if (std::regex_match(tensor_name, pattern_idx_cache)) {
+            // LLAMA_QWEN4_IDX_UNMIRROR=1: the cache of a layer is on one device, the devices take turns by layer
+            static const bool idx_unmirror = [] { const char * e = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); return e && atoi(e) != 0; }();
+            if (idx_unmirror && ud->model->arch == LLM_ARCH_QWEN4EXP) {
+                return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_NONE);
+            }
             return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
 
@@ -1190,6 +1209,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         memset(split_state.ne, 0, sizeof(split_state.ne));
         split_state.nr[0] = 1;
         split_state.n_segments = 1;
+        if (split_state.axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+            const size_t j_dev = tc.dev >= 0 ? (size_t) tc.dev : tc.rotation % ud->n_devices;
+            GGML_ASSERT(j_dev < ud->n_devices);
+            split_state.ne[j_dev] = 1;
+        }
         if (split_state.axis == GGML_BACKEND_SPLIT_AXIS_PARTIAL) {
             GGML_ASSERT(tc.tensor_axis_0 != tensor);
             const ggml_backend_meta_split_state source_split_state = llama_meta_device_get_split_state(tc.tensor_axis_0, userdata);

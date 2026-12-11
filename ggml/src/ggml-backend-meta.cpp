@@ -1247,6 +1247,9 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         if (has_none_axis) {
             // if at least one NONE, then all other sources must be NONE with same dev or MIRRORED:
             GGML_ASSERT(all_axes_none_or_mirrored);
+            if (tensor->flags & GGML_TENSOR_FLAG_BCAST) {
+                return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+            }
             if (tensor->op == GGML_OP_MUL_MAT || tensor->op == GGML_OP_MUL_MAT_ID) {
                 // the synchronization pattern is to sync and restore MIRRORED after 2 matrix multiplications,
                 //   therefore if src1 is already NONE, then we should transition back to PARTIAL/MIRRORED
@@ -3502,7 +3505,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                     continue;
                 }
 
-                const int i_delayed = host_view ? i : get_i_delayed(i);
+                const int i_delayed = host_view || (node->flags & GGML_TENSOR_FLAG_BCAST) ? i : get_i_delayed(i);
 
                 // If we can delay the AllReduce we need to consider the interaction with zero-sized tensor slices.
                 // A backend with such a slice would normally have valid data after participating in the AllReduce with a node that has
