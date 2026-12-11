@@ -3485,7 +3485,13 @@ static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
-    const long long gate = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
+    const ggml_tensor * V = dst->src[2];
+    // local patch 0196: 0031's gate keeps short batches on the native vec kernel below 4096 (2048) KV rows. IQ4_NL has no
+    // vec instance, so there the alternative is an F16 copy of K and V plus the F16 vec / tile kernel: this route is
+    // 41-68 % faster from 1024 rows (P5000, D 256, GQA 6, 1-3 query tokens). q4_0 / q5_0 keep the 0031 gate.
+    const bool no_vec = K->type == GGML_TYPE_IQ4_NL || V->type == GGML_TYPE_IQ4_NL;
+    const long long gate = min_kv31 >= 0 ? min_kv31 : no_vec ? 1024LL :
+        (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
     return on31 && lp27_enabled() && Q->ne[1] <= max_q31 && Q->ne[1] < 128 && K->ne[1] >= gate && K->ne[1] >= 1024 &&
         lp111_common(dst, cc);
 }
