@@ -6,7 +6,7 @@
 // one block per row: fill the row with -inf, then copy the mask cells of the live picks and the extra cells
 template <typename T>
 static __global__ void top_k_mask_kernel(
-        const T * mask, const int32_t * top_k, const float * score, const int32_t * blocks, const int32_t * extra, T * dst,
+        const T * mask, const int32_t * top_k, const float * score, const half * score_h, const int32_t * blocks, const int32_t * extra, T * dst,
         const int64_t n_kv, const int64_t ne1, const int64_t ne2,
         const int64_t m1, const int64_t m2, const int64_t m3,
         const int64_t n_top, const int64_t n_pick, const int64_t n_blk, const int64_t n_extra,
@@ -67,6 +67,9 @@ static __global__ void top_k_mask_kernel(
         if (score && !(score[p*ss0 + i1*ss1 + i2*ss2 + i3*ss3] > -INFINITY)) {
             continue;
         }
+        if (score_h && !(__half2float(score_h[p*ss0 + i1*ss1 + i2*ss2 + i3*ss3]) > -INFINITY)) {
+            continue;
+        }
         if (!blocks) {
             if (p < n_kv) {
                 dst_row[p] = mask_row[p];
@@ -103,7 +106,8 @@ static void top_k_mask_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst) 
     const int64_t n_pick = blocks ? blocks->ne[1] : score ? score->ne[0] : n_kv;
 
     const size_t si = sizeof(int32_t);
-    const size_t sf = sizeof(float);
+    const bool score_f16 = score && score->type == GGML_TYPE_F16;
+    const size_t sf = score_f16 ? sizeof(half) : sizeof(float);
 
     const dim3 block_dims(CUDA_TOP_K_MASK_BLOCK_SIZE, 1, 1);
     const dim3 grid_dims(ggml_nrows(dst), 1, 1);
@@ -111,7 +115,8 @@ static void top_k_mask_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst) 
 
     ggml_cuda_kernel_launch(top_k_mask_kernel<T>, launch_params,
             (const T *) mask->data, (const int32_t *) top_k->data,
-            score  ? (const float   *) score->data  : nullptr,
+            score && !score_f16 ? (const float *) score->data : nullptr,
+            score_f16           ? (const half  *) score->data : nullptr,
             blocks ? (const int32_t *) blocks->data : nullptr,
             extra  ? (const int32_t *) extra->data  : nullptr,
             (T *) dst->data,

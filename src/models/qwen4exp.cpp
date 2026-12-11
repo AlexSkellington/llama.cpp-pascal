@@ -945,23 +945,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     const ggml_type type_mask = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
 
     // LLAMA_QWEN4_IDX_UNMIRROR=1: the indexer cache of a layer is on one device only (see llama_meta_device_get_split_state).
-    // That device sets its dead picks to -1 and the pick list is copied to the other devices, so every device builds the
-    // mask from the picks alone.
+    // That device scores and picks, the pick list is copied to the other devices, and every device builds the mask.
+    // The other devices do not have the scores: a pick is live when its pool is visible, which is what pool_mask holds.
     static const bool idx_unmirror = [] { const char * e = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); return e && atoi(e) != 0; }();
-    auto live_picks = [&](ggml_tensor * top, ggml_tensor * sc) -> ggml_tensor * {
-        const int64_t n_top = top->ne[0];
-        const int64_t n_row = top->ne[1];
-        ggml_tensor * top_score = ggml_get_rows(ctx0, ggml_reshape_3d(ctx0, sc, 1, sc->ne[0], sc->ne[1]), top); // [1, n_top, n_row]
-        ggml_tensor * live = ggml_clamp(ctx0, ggml_scale_bias(ctx0, top_score, 1.0f, 1.0f), 0.0f, 1.0f);
-        live = ggml_reshape_2d(ctx0, live, n_top, n_row);
-        // (idx + 1)*live - 1: the index of a live pick, -1 for a dead one
-        ggml_tensor * idx_f = ggml_scale_bias(ctx0, ggml_cast(ctx0, top, GGML_TYPE_F32), 1.0f, 1.0f);
-        idx_f = ggml_scale_bias(ctx0, ggml_mul(ctx0, idx_f, live), 1.0f, -1.0f);
-        ggml_tensor * picks = ggml_cast(ctx0, idx_f, GGML_TYPE_I32);
-        picks->flags |= GGML_TENSOR_FLAG_BCAST;
-        cb(picks, "indexer_picks", il);
-        return picks;
-    };
 
     // local patch 0176: score and select per chunk (the chunk list of build_layer_attn); the pooling above is shared
     if (chunks != nullptr && !chunks->empty() && cparams.fused_top_k_mask && !lp173_rows) {
@@ -979,10 +965,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
             ggml_tensor * top_c = ggml_top_k(ctx0, score_c, n_top_pool);
             cb(top_c, "indexer_top_k", il);
             if (idx_unmirror) {
-                c.sel = ggml_top_k_mask(ctx0, keep, live_picks(top_c, score_c), nullptr, inp_kpool->pool_idxs, t_c);
-            } else {
-                c.sel = ggml_top_k_mask(ctx0, keep, top_c, score_c, inp_kpool->pool_idxs, t_c); // [n_kv, n]
+                top_c->flags |= GGML_TENSOR_FLAG_BCAST;
             }
+            c.sel = ggml_top_k_mask(ctx0, keep, top_c, idx_unmirror ? pm_c : score_c, inp_kpool->pool_idxs, t_c); // [n_kv, n]
             res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, c.sel, il});
             cb(c.sel, "indexer_sel", il);
         }
@@ -1006,9 +991,11 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
 
         ggml_tensor * keep = ggml_fill(ctx0, ggml_new_tensor_1d(ctx0, type_mask, inp_kpool->n_kv), 0.0f);
-        ggml_tensor * sel  = idx_unmirror ?
-            ggml_top_k_mask(ctx0, keep, live_picks(top_k, score), nullptr, inp_kpool->pool_idxs, inp_kpool->tail_idxs) :
-            ggml_top_k_mask(ctx0, keep, top_k, score, inp_kpool->pool_idxs, inp_kpool->tail_idxs); // [n_kv, n_tokens]
+        if (idx_unmirror) {
+            top_k->flags |= GGML_TENSOR_FLAG_BCAST;
+        }
+        ggml_tensor * sel  = ggml_top_k_mask(ctx0, keep, top_k, idx_unmirror ? inp_kpool->pool_mask : score,
+                inp_kpool->pool_idxs, inp_kpool->tail_idxs); // [n_kv, n_tokens]
         res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, sel, il});
         cb(sel, "indexer_sel", il);
 
