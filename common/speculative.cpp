@@ -15,8 +15,10 @@
 #include <cassert>
 #include <cmath>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <map>
 #include <random>
 #include <cinttypes>
@@ -212,6 +214,9 @@ struct common_speculative_impl {
     virtual void draft(common_speculative_draft_params_vec & dparams) = 0;
 
     virtual void accept(llama_seq_id seq_id, uint16_t n_accepted, bool is_other) = 0;
+
+    // (optional) a new prompt of seq_id starts, it ends before position pos_end; see common_speculative_set_prompt_end
+    virtual void set_prompt_end(llama_seq_id /*seq_id*/, llama_pos /*pos_end*/) {}
 
     // (optional) serialize/restore per-seq internal state (e.g. eagle3's deferred boundary).
     virtual bool get_state(llama_seq_id /*seq_id*/, std::vector<uint8_t> & /*data*/) const { return false; }
@@ -2030,6 +2035,19 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int32_t n_max_long_ctx = 32768;
     std::vector<int32_t> n_max_seq; // [n_seq] draft length of the current draft() call
 
+    // LLAMA_MTP_DRAFT_KV_WINDOW=N: the draft context keeps (and its block attends over) only the last ~N positions of
+    // each sequence. Its QSA indexer, top-k, masks and the host-side pool inputs follow the draft context's n_kv, so
+    // without a window every draft step and every catch-up ubatch grows with the depth. Positions keep their absolute
+    // values (RoPE); the oldest positions are dropped in chunks (span > N + N/4 -> N) so that it is not done every step
+    // and the pools are regrouped rarely; prompt tokens older than the window are not ingested at all (the server tells
+    // where the prompt ends, see set_prompt_end). The target still verifies the drafted proposals. 0 / unset = off (no change to any code path). Not used with shared memory or chained heads.
+    int32_t kv_win = 0;
+    std::vector<llama_pos> kv_win_skip; // [n_seq] target positions below this are not ingested (prompt in flight)
+    // [n_seq] a lower bound of the draft cache's first position, tracked here: llama_memory_seq_pos_min() of the
+    // hybrid draft memory reports the recurrent part's (the last position), and a seq_rm on every step would cost a
+    // scan of all cells plus a full pool regroup
+    std::vector<llama_pos> kv_win_lo;
+
     common_speculative_impl_draft_mtp(const common_params_speculative & params, uint32_t n_seq)
         : common_speculative_impl(COMMON_SPECULATIVE_TYPE_DRAFT_MTP, n_seq, params.draft.n_max)
         , params(params.draft)
@@ -2111,6 +2129,26 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
 
+        kv_win_skip.assign(n_seq, std::numeric_limits<llama_pos>::min());
+        kv_win_lo.assign(n_seq, 0);
+        int32_t window = this->params.kv_window;
+        if (window < 0) {
+            if (const char * e = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW")) {
+                char * end = nullptr;
+                const long value = std::strtol(e, &end, 10);
+                if (end != e && *end == '\0' && value > 0 && value <= INT32_MAX / 2) {
+                    window = std::max<int32_t>(int32_t(value), 256);
+                }
+            }
+        }
+        if (window > 0 && !is_mem_shared && !chain_heads) {
+            kv_win = window;
+            LOG_INF("%s: draft-mtp draft KV window %d positions per sequence, trimmed at %d\n",
+                    __func__, kv_win, kv_win + kv_win/4);
+        } else if (window > 0) {
+            LOG_WRN("%s: MTP draft KV window ignored (shared memory or chained heads)\n", __func__);
+        }
+
         i_last.assign(n_seq, -1);
         i_batch_beg.assign(n_seq, -1);
         i_batch_end.assign(n_seq, -1);
@@ -2150,9 +2188,43 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         backend_chains.clear();
     }
 
+    void set_prompt_end(llama_seq_id seq_id, llama_pos pos_end) override {
+        if (kv_win > 0 && seq_id >= 0 && seq_id < (llama_seq_id) n_seq) {
+            kv_win_skip[seq_id] = pos_end - kv_win;
+            // the cache may still hold anything from an earlier request (prefix reuse, a restored state): check from 0
+            kv_win_lo[seq_id]   = 0;
+        }
+    }
+
+    // drop the oldest positions of the sequences of the last catch-up once their span passes the window plus a quarter
+    void kv_win_trim() {
+        auto * mem_dft = llama_get_memory(this->params.ctx_dft);
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+            if (i_batch_end[seq_id] < 0) {
+                continue;
+            }
+            const llama_pos pmax = llama_memory_seq_pos_max(mem_dft, seq_id);
+            if (pmax < 0 || pmax - kv_win_lo[seq_id] + 1 <= kv_win + kv_win/4) {
+                continue;
+            }
+            const llama_pos cut = pmax + 1 - kv_win;
+            // front removal: the attention and indexer caches drop the cells, the (layer-less) recurrent part keeps
+            // its tail; the k-pools of the sequence regroup from its new first position on the next ubatch
+            if (!llama_memory_seq_rm(mem_dft, seq_id, -1, cut)) {
+                SPC_WRN("draft KV window: seq_rm [0, %d) of seq %d refused, window disabled\n", (int) cut, (int) seq_id);
+                kv_win = 0;
+                return;
+            }
+            kv_win_lo[seq_id] = cut;
+        }
+    }
+
     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
         // reset here rather than per round, or two identical requests differ
         common_sampler_reset(smpls[seq_id].get());
+
+        // the prompt is done: from here on every target position is ingested
+        kv_win_skip[seq_id] = std::numeric_limits<llama_pos>::min();
 
         const int32_t N = (int32_t) prompt.size();
         if (N <= 0) {
@@ -2228,6 +2300,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
                 const llama_seq_id seq_id = t.seq_id;
 
+                // draft KV window: prompt positions older than the window are not ingested; a later token still pairs
+                // with the target row k - 1 of this batch, which is the h of the token before it
+                if (kv_win > 0 && t.pos[0] < kv_win_skip[seq_id]) {
+                    continue;
+                }
+
                 // vision tokens carry an embedding instead of an id
                 const int32_t idx = t.id != LLAMA_TOKEN_NULL
                     ? batch.add(t.id, t.pos[0], seq_id, false)
@@ -2248,7 +2326,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             auto * mem_dft = llama_get_memory(ctx_dft);
 
             bool ok = true;
-            for (int head = 0; head < n_mtp_layers; ++head) {
+            // with a draft KV window a whole prompt batch can be older than the window: nothing to decode
+            const int n_heads_run = (kv_win > 0 && batch.size() == 0) ? 0 : n_mtp_layers;
+            for (int head = 0; head < n_heads_run; ++head) {
                 if (chain_heads) {
                     // ref: https://github.com/ggml-org/llama.cpp/pull/24340/changes#r3413498544
                     for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
@@ -2274,6 +2354,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
             if (!ok) {
                 return false;
+            }
+
+            if (kv_win > 0) {
+                kv_win_trim();
             }
         }
 
@@ -3916,6 +4000,16 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
         common_time_meas tm(impl->t_begin_us, !impl->gen_perf);
         impl->begin(seq_id, prompt);
         impl->n_call_begin++;
+    }
+}
+
+void common_speculative_set_prompt_end(common_speculative * spec, llama_seq_id seq_id, llama_pos pos_end) {
+    if (spec == nullptr) {
+        return;
+    }
+
+    for (auto & impl : spec->impls) {
+        impl->set_prompt_end(seq_id, pos_end);
     }
 }
 
