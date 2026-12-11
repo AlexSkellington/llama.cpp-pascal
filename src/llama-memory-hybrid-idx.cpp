@@ -167,7 +167,7 @@ void llama_memory_hybrid_idx::idx_pooled_compact_alloc() {
     const double    pooled = n_l*row*pc_rows/MiB;
 
     // the indexer cache is mirrored under a tensor split, so every device holding these layers pays all of it
-    LLAMA_LOG_INFO("%s: LLAMA_IDX_POOLED_COMPACT on: kpool = %u, %d layers, %s, raw cache %u cells x %u streams = %.2f MiB, "
+    LLAMA_LOG_WARN("%s: LLAMA_IDX_POOLED_COMPACT on: kpool = %u, %d layers, %s, raw cache %u cells x %u streams = %.2f MiB, "
             "pooled store %u rows = %.2f MiB; idx cache per device %.2f -> %.2f MiB, saved %.2f MiB per device\n", __func__,
             kpool, (int) layer_ids.size(), ggml_type_name(type), kv_size, mem_idx->get_n_stream(), raw,
             pc_rows, pooled, 2.0*raw, raw + pooled, raw - pooled);
@@ -746,8 +746,9 @@ llama_memory_hybrid_idx_context::kpool_access::kpool_access(ggml_context * ctx, 
         // LLAMA_IDX_POOLED_COMPACT: the cache rows are the raw keys, the pooled keys are rows of their own store
         GGML_ASSERT(k->ne[0] == n_embd && pooled_store->ne[0] == n_embd && pooled_store->type == k->type);
 
+        // both are views, as without the switch, so the graph has the same nodes
         key_gate = ggml_view_2d(ctx, k, n_embd, k->ne[1]*k->ne[2], k->nb[1], 0);
-        pooled   = pooled_store;
+        pooled   = ggml_view_2d(ctx, pooled_store, n_embd, pooled_store->ne[1], pooled_store->nb[1], 0);
 
         return;
     }
