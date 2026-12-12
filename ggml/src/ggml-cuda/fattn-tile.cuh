@@ -3483,9 +3483,20 @@ static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
     static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return !(e && atoi(e) == 0); }();
     static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
+    static const bool gate196 = [] { const char * e = getenv("GGML_CUDA_LP0196_GATE"); return !(e && atoi(e) == 0); }();
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
-    const long long gate = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
+    const ggml_tensor * V = dst->src[2];
+    // local patch 0196 (reconciled: CT202/CT201 campaign probes + PR #49): below the 0031 gate, iq4_nl K/V short
+    // batches fall back to an F16 copy of K/V because IQ4_NL has no vec instance; the 0111 DP4A tile route wins the
+    // 1024-4095-row verify band (fa-probe Q=2-3: -23..-39%, both P5000 boxes; PR #49 test-backend-ops shape: -41..-58%).
+    // Q=1 keeps the legacy gate (prod-shaped probe: parity; PR #49 reports a win on its masked harness - reconciliation
+    // pending). Mixed K/V pairs excluded (unmeasured by both campaigns). q8_0/q4_0/q5_0 untouched. Default ON per the
+    // fleet no-fallback directive; exact revert: GGML_CUDA_LP0196_GATE=0 (byte-identical legacy behavior).
+    const bool iq4nl_pair = K->type == GGML_TYPE_IQ4_NL && V->type == GGML_TYPE_IQ4_NL;
+    const long long gate_q = (iq4nl_pair && gate196 && Q->ne[1] >= 2) ? 1024LL
+        : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
+    const long long gate = min_kv31 >= 0 ? min_kv31 : gate_q;
     return on31 && lp27_enabled() && Q->ne[1] <= max_q31 && Q->ne[1] < 128 && K->ne[1] >= gate && K->ne[1] >= 1024 &&
         lp111_common(dst, cc);
 }
