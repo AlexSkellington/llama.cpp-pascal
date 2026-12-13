@@ -527,6 +527,25 @@ static fattn_vec_case_t ggml_cuda_get_fattn_vec_case(const int64_t head_size, co
     FATTN_VEC_CASES_ALL_D(BF16, F8_E4M3)
     FATTN_VEC_CASES_ALL_D(F8_E4M3, F8_E4M3)
 
+    FATTN_VEC_CASES_ALL_D(F16, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(Q4_0, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(Q4_1, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(Q5_0, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(Q5_1, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(Q8_0, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(BF16, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(F8_E4M3, IQ4_NL)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, IQ4_NL)
+
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, F16)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, Q4_0)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, Q4_1)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, Q5_0)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, Q5_1)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, Q8_0)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, BF16)
+    FATTN_VEC_CASES_ALL_D(IQ4_NL, F8_E4M3)
+
     return nullptr;
 }
 
@@ -569,7 +588,7 @@ static bool ggml_cuda_fattn_kv_type_supported(const ggml_type type) {
         case GGML_TYPE_Q5_0:
         case GGML_TYPE_Q5_1:
         case GGML_TYPE_Q8_0:
-        case GGML_TYPE_IQ4_NL: // local patch 0111 (lab DP4A routes on Pascal; F16 copy elsewhere)
+        case GGML_TYPE_IQ4_NL: // local patch 0111 (lab DP4A routes on Pascal) and the vector kernel
         case GGML_TYPE_F8_E4M3:
             return true;
         default:
