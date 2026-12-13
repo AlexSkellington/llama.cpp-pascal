@@ -15346,6 +15346,14 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_flash_attn_ext(64, 64, 1, {8, 1}, 8192,  512, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 2, 1, 3}, false));
     test_cases.emplace_back(new test_flash_attn_ext(64, 64, 1, {8, 1}, 8193,  513, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_Q8_0, GGML_TYPE_Q8_0, {0, 2, 1, 3}, false));
 
+    // IQ4_NL K/V on the vector kernel (short cache, 1-2 tokens) and on the longer-cache routes, Qwen4 shape (head 256, GQA 8)
+    for (int kv : {256, 512, 1024, 4096}) {
+        for (int nb : {1, 2}) {
+            test_cases.emplace_back(new test_flash_attn_ext(256, 256, 2, {8, 1}, kv, nb, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_NL));
+            test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {4, 1}, kv, nb, true, false, 0, 0, GGML_PREC_F32, GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_NL));
+        }
+    }
+
     // Grouped decode uses Q's head stride, which is not eight-element aligned here.
     for (int nb : {1, 3}) {
         for (ggml_type type_KV : {GGML_TYPE_F16, GGML_TYPE_Q8_0}) {
