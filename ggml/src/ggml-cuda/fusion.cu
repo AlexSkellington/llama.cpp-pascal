@@ -2487,6 +2487,275 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
     return 0;
 }
 
+// local patch 0190 (sm_61, decode; GGML_CUDA_LP0190=1 enables, default off = the old path):
+// UNARY sigmoid -> SCALE -> DSV4_HC_POST (the qwen4exp hyper-connection combine, fused today as one kd_hc_post kernel)
+// followed directly by the next mixer's RMS_NORM -> MUL -> (views) -> MUL_MAT (fused today by kd_fuse_norm_q8 into a
+// norm+Q8_1 kernel plus the MMVQ). 0190 computes the HC_POST values inside the norm kernel: 3 launches -> 2, once after
+// every attention and every FFN block (2 per layer). Each value goes through the same float expressions in the same
+// order (see lp0190_hc_post_rms_norm_mul_q8_1_k); the HC_POST output is still written for its later readers.
+static int lp0190_fuse_hc_post_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return e != nullptr && atoi(e) != 0; }();
+    if (!on || i + 5 >= g->n_nodes || g->nodes[i]->op != GGML_OP_UNARY || !ctx->stream_context().concurrent_events.empty()) {
+        return 0;
+    }
+    const int cc = ggml_cuda_info().devices[ctx->device].cc;
+    if (cc != GGML_CUDA_CC_DP4A ||
+            !ggml_cuda_can_fuse(g, i, { GGML_OP_UNARY, GGML_OP_SCALE, GGML_OP_DSV4_HC_POST }, { GGML_UNARY_OP_SIGMOID })) {
+        return 0;
+    }
+    ggml_tensor * sig = g->nodes[i];
+    ggml_tensor * sc  = g->nodes[i + 1];
+    ggml_tensor * hc  = g->nodes[i + 2];
+    if (sc->src[0] != sig || hc->src[2] != sc || hc->src[3] != nullptr || ggml_get_op_params_f32(sc, 1) != 0.0f) {
+        return 0;
+    }
+    // exactly the operands the existing fused call ggml_cuda_op_dsv4_hc_post(ctx, hc, nullptr, sc) uses
+    const ggml_tensor * post     = sig->src[0];
+    const float         gate_in  = 1.0f;
+    const float         gate_out = ggml_get_op_params_f32(sc, 0);
+    const ggml_tensor * bo  = hc->src[0];
+    const ggml_tensor * res = hc->src[1];
+    for (int k = 0; k < 3; ++k) {
+        if (!(g->nodes[i + k]->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+            return 0;
+        }
+    }
+
+    // the norm part: the checks of kd_fuse_norm_q8 at i + 3
+    const int ir = i + 3;
+    ggml_tensor * rms = g->nodes[ir];
+    if (rms->op != GGML_OP_RMS_NORM || rms->src[0] != hc || ir + 2 >= g->n_nodes ||
+            !ggml_cuda_can_fuse(g, ir, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
+        return 0;
+    }
+    ggml_tensor * mul = g->nodes[ir + 1];
+    const int j = kd_next_compute(g, ir + 2, ir + 10);
+    if (j < 0) {
+        return 0;
+    }
+    ggml_tensor * mm = g->nodes[j];
+    if (mm->op != GGML_OP_MUL_MAT) {
+        return 0;
+    }
+    const ggml_tensor * x  = mm->src[1];
+    const ggml_tensor * m  = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+    if (!x || x->data != mul->data || ggml_nelements(x) != ggml_nelements(mul) || x->ne[0] % MATRIX_ROW_PADDING != 0 ||
+            !kd_prequant_ok(mm, x, cc)) {
+        return 0;
+    }
+    if (!kd_same_or_disjoint(mul, hc) || lp0018_overlap(mul, m) || lp0018_overlap(mm, mul) || lp0018_overlap(mm, hc) ||
+            lp0018_overlap(mm, m)) {
+        return 0;
+    }
+    // the HC_POST part: a block reads the block output row of its token (shared by the hc blocks of that token) and the
+    // post weights, so nothing written may touch them; the residual and the outputs may only coincide element for element
+    if (lp0018_overlap(hc, bo) || lp0018_overlap(hc, post) || !kd_same_or_disjoint(hc, res) || lp0018_overlap(hc, m) ||
+            lp0018_overlap(mul, bo) || lp0018_overlap(mul, post) || !kd_same_or_disjoint(mul, res) ||
+            lp0018_overlap(mm, bo) || lp0018_overlap(mm, res) || lp0018_overlap(mm, post)) {
+        return 0;
+    }
+    ggml_cuda_pool_alloc<char> q(ctx->pool(), kd_q8_1_bytes(x, x->ne[0]));
+    if (!lp0190_hc_post_rms_norm_mul_q8_1(*ctx, hc, post, gate_in, gate_out, rms, mul, q.get())) {
+        return 0;
+    }
+    kd_mul_mat_vec_q_prequant(*ctx, mm, q.get());
+    return j - i;
+}
+
+// local patch 0191 (sm_61, decode; GGML_CUDA_LP0191=1 enables, default off = the old path): the gated DSV4_HC_PRE
+// (mixer output of qwen4exp, consumed by the attention / FFN matmuls) also writes the Q8_1 activation that its MMVQ
+// consumers would each compute with a separate quantize_q8_1 launch; the consumers (lp0018 groups, the fused gate/up
+// and shared-expert MMVQs, plain MMVQs) take it instead. One quantize launch less per mixer, 2 per layer.
+// The activation stays valid until a node writes memory overlapping the HC_PRE output (checked node by node by the
+// executor through lp0191_check) or the evaluation ends; only one activation is held at a time, so the pool sees
+// strictly nested (LIFO) allocations.
+struct lp0191_cache_t {
+    std::unique_ptr<ggml_cuda_pool_alloc<char>> buf;
+    const ggml_tensor * prod    = nullptr;
+    const void *        data    = nullptr;
+    int64_t             ne0     = 0;
+    int64_t             n       = 0;
+    int                 device  = -1;
+    int                 i_prod  = -1;
+    int                 checked = -1;
+};
+static thread_local lp0191_cache_t lp0191_cache;
+
+void lp0191_reset() {
+    lp0191_cache.buf.reset();
+    lp0191_cache.prod = nullptr;
+    lp0191_cache.data = nullptr;
+}
+
+const void * lp0191_cached_q8(const ggml_tensor * src1) {
+    const lp0191_cache_t & c = lp0191_cache;
+    // the tensor itself or a view of it (a reshape): a later tensor that merely reuses the memory never matches
+    if (c.data == nullptr || src1 == nullptr || (src1 != c.prod && src1->view_src != c.prod) ||
+            src1->data != c.data || src1->type != GGML_TYPE_F32 ||
+            !ggml_is_contiguous(src1) || src1->ne[0] != c.ne0 || ggml_nelements(src1) != c.n ||
+            c.device != ggml_cuda_get_device()) {
+        return nullptr;
+    }
+    return c.buf->get();
+}
+
+void lp0191_check(const ggml_cgraph * g, int i) {
+    lp0191_cache_t & c = lp0191_cache;
+    if (c.data == nullptr) {
+        return;
+    }
+    for (int k = std::max(c.checked + 1, 0); k <= i && k < g->n_nodes; ++k) {
+        const ggml_tensor * t = g->nodes[k];
+        if (k != c.i_prod && !ggml_cuda_is_view_or_noop(t) && lp0018_overlap(t, c.prod)) {
+            lp0191_reset();
+            return;
+        }
+    }
+    c.checked = i;
+}
+
+static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return e != nullptr && atoi(e) != 0; }();
+    ggml_tensor * hp = g->nodes[i];
+    if (!on || hp->op != GGML_OP_DSV4_HC_PRE || !ctx->stream_context().concurrent_events.empty() ||
+            ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A || ggml_get_op_params_i32(hp, 1) == 0 ||
+            !(hp->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+        return false;
+    }
+    // only worth it when a matmul reads the output; the inputs must not alias the output (the kernel reads them while
+    // other threads write)
+    if (lp0018_overlap(hp, hp->src[0]) || lp0018_overlap(hp, hp->src[1])) {
+        return false;
+    }
+    bool consumer = false;
+    for (int j = i + 1; j < std::min(g->n_nodes, i + 160) && !consumer; ++j) {
+        const ggml_tensor * y = g->nodes[j];
+        consumer = (y->op == GGML_OP_MUL_MAT || y->op == GGML_OP_MUL_MAT_ID) && y->src[1] && y->src[1]->data == hp->data;
+    }
+    if (!consumer) {
+        return false;
+    }
+    lp0191_reset(); // the previous activation (if any) is freed before the new one is taken: LIFO for the pool
+    const int64_t n = ggml_nelements(hp);
+    auto buf = std::make_unique<ggml_cuda_pool_alloc<char>>(ctx->pool(), (size_t) n * sizeof(block_q8_1) / QK8_1);
+    if (!lp0191_hc_pre_q8(*ctx, hp, buf->get())) {
+        return false;
+    }
+    lp0191_cache_t & c = lp0191_cache;
+    c.buf     = std::move(buf);
+    c.prod    = hp;
+    c.data    = hp->data;
+    c.ne0     = hp->ne[0];
+    c.n       = n;
+    c.device  = ctx->device;
+    c.i_prod  = i;
+    c.checked = i;
+    nodes_fused[i] = true; // computed here; the executor skips it
+    return true;
+}
+
+// local patch 0193 (sm_61; GGML_CUDA_LP0193=1 enables, default off): qwen4exp linear-attention gate chain
+//   ADD(alpha view, ssm_dt [H]) -> UNARY softplus -> MUL(ssm_a [H])   (today kd_bin_small + unary_gated, or 3 launches)
+//   then, if the next compute node (only views between) is UNARY sigmoid of the beta view, that one as well
+// in one launch. Returns the nodes to skip.
+static bool lp0193_flat2(const ggml_tensor * t, int64_t H, int64_t T, int64_t & s1) {
+    // t holds H contiguous floats per "row", T rows with one row stride (dims above 0 collapse)
+    if (t->type != GGML_TYPE_F32 || t->nb[0] != sizeof(float)) {
+        return false;
+    }
+    int64_t ne[4] = { t->ne[0], t->ne[1], t->ne[2], t->ne[3] };
+    size_t  nb[4] = { t->nb[0], t->nb[1], t->nb[2], t->nb[3] };
+    int d = 0;
+    if (ne[0] == 1 && ne[1] == H && nb[1] == sizeof(float)) {
+        d = 1; // [1, H, ...] (the beta view)
+    } else if (ne[0] != H) {
+        return false;
+    }
+    int64_t rows = 1;
+    size_t  rs   = 0;
+    for (int k = d + 1; k < 4; ++k) {
+        if (ne[k] == 1) {
+            continue;
+        }
+        if (rows == 1) {
+            rs = nb[k];
+        } else if (nb[k] != rs*rows) {
+            return false;
+        }
+        rows *= ne[k];
+    }
+    if (rows != T || rs % sizeof(float) != 0 || rs/sizeof(float) > INT32_MAX) {
+        return false;
+    }
+    s1 = rows == 1 ? H : (int64_t) (rs / sizeof(float));
+    return true;
+}
+
+static int lp0193_fuse_gdn_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0193"); return e != nullptr && atoi(e) != 0; }();
+    ggml_tensor * add = g->nodes[i];
+    if (!on || add->op != GGML_OP_ADD || i + 2 >= g->n_nodes || !ctx->stream_context().concurrent_events.empty() ||
+            ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A) {
+        return 0;
+    }
+    ggml_tensor * sp  = g->nodes[i + 1];
+    ggml_tensor * mul = g->nodes[i + 2];
+    if (sp->op != GGML_OP_UNARY || ggml_get_unary_op(sp) != GGML_UNARY_OP_SOFTPLUS || sp->src[0] != add ||
+            mul->op != GGML_OP_MUL || mul->src[0] != sp ||
+            !ggml_can_fuse_subgraph(g, i, { GGML_OP_ADD, GGML_OP_UNARY, GGML_OP_MUL }, { i + 2 })) {
+        return 0;
+    }
+    const ggml_tensor * alpha = add->src[0];
+    const ggml_tensor * dt    = add->src[1];
+    const ggml_tensor * a     = mul->src[1];
+    const int64_t H = add->ne[0];
+    const int64_t T = ggml_nelements(add) / std::max<int64_t>(H, 1);
+    int64_t sa1 = 0, sg1 = 0, tmp = 0;
+    if (H <= 0 || H > 4096 || ggml_nelements(add) > (1 << 20) || add->type != GGML_TYPE_F32 || sp->type != GGML_TYPE_F32 ||
+            mul->type != GGML_TYPE_F32 || !lp0193_flat2(alpha, H, T, sa1) ||
+            dt->type != GGML_TYPE_F32 || ggml_nelements(dt) != H || !ggml_is_contiguous(dt) || dt->ne[0] != H ||
+            a->type != GGML_TYPE_F32 || ggml_nelements(a) != H || !ggml_is_contiguous(a) || a->ne[0] != H ||
+            !ggml_are_same_shape(mul, add) || !ggml_is_contiguous(mul) || !lp0193_flat2(mul, H, T, sg1) ||
+            !ggml_are_same_shape(add, alpha)) {
+        return 0;
+    }
+    (void) sg1;
+    for (int k = 0; k < 3; ++k) {
+        if (!(g->nodes[i + k]->flags & GGML_TENSOR_FLAG_COMPUTE)) {
+            return 0;
+        }
+    }
+    // outputs may not touch any input (the inputs are read by other threads while outputs are written)
+    if (lp0018_overlap(mul, alpha) || lp0018_overlap(mul, dt) || lp0018_overlap(mul, a)) {
+        return 0;
+    }
+    // optional: the sigmoid of the beta view right after (only views / no-ops in between)
+    int j = kd_next_compute(g, i + 3, i + 8);
+    ggml_tensor * sig  = nullptr;
+    const ggml_tensor * beta = nullptr;
+    int64_t sb1 = 0;
+    if (j >= 0) {
+        ggml_tensor * c = g->nodes[j];
+        if (c->op == GGML_OP_UNARY && ggml_get_unary_op(c) == GGML_UNARY_OP_SIGMOID && c->type == GGML_TYPE_F32 &&
+                (c->flags & GGML_TENSOR_FLAG_COMPUTE) && ggml_is_contiguous(c) && ggml_nelements(c) == H*T &&
+                lp0193_flat2(c->src[0], H, T, sb1) && lp0193_flat2(c, H, T, tmp) && c->src[0] != mul && c->src[0] != add &&
+                !lp0018_overlap(c, c->src[0]) && !lp0018_overlap(c, alpha) && !lp0018_overlap(c, dt) && !lp0018_overlap(c, a) &&
+                !lp0018_overlap(c, mul) && !lp0018_overlap(mul, c->src[0])) {
+            bool views_only = true;
+            for (int k = i + 3; k < j && views_only; ++k) {
+                views_only = ggml_cuda_is_view_or_noop(g->nodes[k]);
+            }
+            if (views_only) {
+                sig  = c;
+                beta = c->src[0];
+            }
+        }
+    }
+    lp0193_gdn_gate(*ctx, (const float *) alpha->data, (const float *) dt->data, (const float *) a->data, (float *) mul->data,
+        beta ? (const float *) beta->data : nullptr, sig ? (float *) sig->data : nullptr, (int) H, (int) (H*T), (int) sa1, (int) sb1);
+    return sig ? j - i : 2;
+}
+
 // local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_FUSE_NORM=0 disables): prefill form of kd_fuse_norm_q8.
 // RMS_NORM -> MUL (weight) -> (views) -> MUL_MAT on the MMQ path at >= 128 columns: the norm kernel also writes the MMQ
 // Q8_1 activation of the MUL output, the MUL_MAT then skips its own quantization. Values and order as unfused.
@@ -2594,6 +2863,19 @@ static int ktp_fuse_hc_pre(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
+        return n;
+    }
+
+    // local patch 0190 (sm_61, GGML_CUDA_LP0190=1): hc combine + next mixer norm + Q8_1 + MMVQ
+    if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
+        return n;
+    }
+    // local patch 0191 (sm_61, GGML_CUDA_LP0191=1): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
+    if (lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
+        return 0;
+    }
+    // local patch 0193 (sm_61, GGML_CUDA_LP0193=1): linear-attention gate chain in one launch
+    if (const int n = lp0193_fuse_gdn_gate(cuda_ctx, cgraph, i)) {
         return n;
     }
 

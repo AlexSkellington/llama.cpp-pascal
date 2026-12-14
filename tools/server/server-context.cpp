@@ -444,6 +444,8 @@ struct server_slot {
 
         const int64_t t_start = ggml_time_us();
 
+        common_speculative_flush(spec, id); // deferred draft work first (LLAMA_MTP_OPT_FOLD_CATCHUP)
+
         const size_t cur_size_tgt =           llama_state_seq_get_size_ext(ctx_tgt, id, LLAMA_STATE_SEQ_FLAGS_NONE);
         const size_t cur_size_dft = ctx_dft ? llama_state_seq_get_size_ext(ctx_dft, id, LLAMA_STATE_SEQ_FLAGS_NONE) : 0;
 
@@ -516,6 +518,9 @@ struct server_slot {
     // not in server_slot_stats to avoid copying to every task result
     std::vector<uint64_t> n_accepted_per_pos;
 
+    // --spec-draft-n-adapt: drafts per draft length
+    std::vector<uint64_t> n_draft_len_hist;
+
     std::function<void(int /* id_slot */)>   callback_on_release;
     std::function<void(const server_slot &)> callback_on_reset; // called before reset()
 
@@ -558,6 +563,7 @@ struct server_slot {
         // note: callback_on_reset() must have run before this, see release()
         stats = {};
         n_accepted_per_pos.clear();
+        n_draft_len_hist.clear();
 
         n_predict_max = -1;
 
@@ -770,6 +776,9 @@ struct server_slot {
 
             SLT_INF(*this, "stop processing: n_tokens = %d, truncated = %d\n", prompt.n_tokens(), truncated);
 
+            // the draft context ends where the target does (LLAMA_MTP_OPT_FOLD_CATCHUP defers the last catch-up)
+            common_speculative_flush(spec, id);
+
             t_last_used = ggml_time_us();
 
             state = SLOT_STATE_IDLE;
@@ -915,6 +924,16 @@ struct server_slot {
                     draft_ratio, n_draft_accepted, n_draft_total, mean_acc_len);
             SLT_TRC(*this,
                     "     acc per pos = (%s)\n", acceptance_rates_per_pos.c_str());
+
+            if (!n_draft_len_hist.empty()) {
+                std::string hist;
+                for (size_t n = 1; n < n_draft_len_hist.size(); ++n) {
+                    if (n_draft_len_hist[n] > 0) {
+                        hist += string_format("%s%zu=%llu", hist.empty() ? "" : " ", n, (unsigned long long) n_draft_len_hist[n]);
+                    }
+                }
+                SLT_INF(*this, "draft n: %s\n", hist.c_str());
+            }
         }
 
         common_speculative_print_stats(spec);
@@ -3011,6 +3030,7 @@ private:
         //       this is not true for SWA models: https://github.com/ggml-org/llama.cpp/pull/24411#issuecomment-4677983225
         cur.update_pos(slot.prompt.n_tokens() - n_tokens_cur, pos_min, pos_max);
 
+        common_speculative_flush(spec.get(), slot.id); // LLAMA_MTP_OPT_FOLD_CATCHUP
         cur.update_tgt(ctx_tgt, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
         cur.update_dft(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
         // stash the draft's speculative state with the checkpoint
@@ -3168,6 +3188,7 @@ private:
         n_written = 0;
         std::vector<uint8_t> data_dft;
         std::vector<uint8_t> data_spec;
+        common_speculative_flush(spec.get(), slot.id); // LLAMA_MTP_OPT_FOLD_CATCHUP
         if (ctx_dft != nullptr) {
             data_dft.resize(llama_state_seq_get_size_ext(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_NONE));
             llama_state_seq_get_data_ext(ctx_dft, data_dft.data(), data_dft.size(), slot.id, LLAMA_STATE_SEQ_FLAGS_NONE);
@@ -3553,6 +3574,7 @@ private:
         if (llama_state_seq_get_data_ext(ctx_tgt, main.data(), main.size(), slot.id, LLAMA_STATE_SEQ_FLAGS_NONE) != main.size()) {
             return false;
         }
+        common_speculative_flush(spec.get(), slot.id); // LLAMA_MTP_OPT_FOLD_CATCHUP
         if (ctx_dft != nullptr) {
             drft.resize(llama_state_seq_get_size_ext(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_NONE));
             if (llama_state_seq_get_data_ext(ctx_dft, drft.data(), drft.size(), slot.id, LLAMA_STATE_SEQ_FLAGS_NONE) != drft.size()) {
@@ -4672,6 +4694,8 @@ private:
                                 llama_memory_seq_pos_max(llama_get_memory(ctx_tgt), slot.id));
 
                         if (use_ckpt_dft) {
+                            // a checkpoint taken before the draft must hold the deferred catch-up (no fold this round)
+                            common_speculative_flush(spec.get(), slot.id);
                             slot.spec_ckpt.update_dft(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
                         }
 
@@ -4710,6 +4734,12 @@ private:
             auto & ckpt  = slot.spec_ckpt;
 
             slot.stats.n_draft_tokens += draft.size();
+            if (params_base.speculative.draft.n_adapt && !draft.empty()) {
+                if (slot.n_draft_len_hist.size() <= draft.size()) {
+                    slot.n_draft_len_hist.resize(draft.size() + 1, 0);
+                }
+                slot.n_draft_len_hist[draft.size()]++;
+            }
 
             // TODO: avoid restoring the draft context and re-evaluating the drafted tokens when not needed [TAG_SPEC_AVOID_DRAFT_REEVAL]
             const bool use_ckpt_dft = ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;

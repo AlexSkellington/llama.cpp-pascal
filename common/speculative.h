@@ -91,13 +91,17 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
 // LLAMA_MTP_DRAFT_KV_WINDOW, then skips the prompt positions older than the window); common_speculative_begin ends it
 void common_speculative_set_prompt_end(common_speculative * spec, llama_seq_id seq_id, llama_pos pos_end);
 
+// write any deferred draft-context work of seq_id now (LLAMA_MTP_OPT_FOLD_CATCHUP); call before reading or saving
+// the draft context state of seq_id
+void common_speculative_flush(common_speculative * spec, llama_seq_id seq_id);
+
 // process the batch and update the internal state of the speculative context
 bool common_speculative_process(common_speculative * spec, const common_batch & batch);
 
 // generate drafts for the sequences specified with `common_speculative_get_draft_params`
 void common_speculative_draft(common_speculative * spec);
 
-// --spec-select: the draft of seq_id was verified, n_accepted of its tokens accepted; called once per draft at its
+// --spec-select, --spec-draft-n-adapt: the draft of seq_id was verified, n_accepted of its tokens accepted; called once per draft at its
 // verification, before a checkpoint restore (whose replay reports one more to common_speculative_accept). n_batch: the
 // tokens of the batch that verified it; clean: no prompt was computed alongside (a second context), so that a step's
 // time is only learned from a batch of the drafts alone
