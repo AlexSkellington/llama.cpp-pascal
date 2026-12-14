@@ -1208,7 +1208,7 @@ static __global__ void mul_mat_q(
         const uint2 tmp2 = fast_div_modulo(blockIdx.z, nchannels_y);
         const int wt = tmp2.x;
         int       zt = tmp2.y;
-#if defined(GGML_USE_HIP)
+#if defined(GGML_USE_HIP) || (defined(__CUDA_ARCH__) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A)
         // Row tiles innermost for MoE, see launch_mul_mat_q.
         const int jt = ids_dst ? blockIdx.y : blockIdx.x;
         const int it = ids_dst ? blockIdx.x : blockIdx.y;
@@ -1632,7 +1632,10 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
     // Therefore the row tiles are innermost for MoE. The column-innermost order is kept for dense multiplication.
     const bool rows_innermost = args.ids_dst != nullptr;
 #else
-    constexpr bool rows_innermost = false;
+    // On Pascal (sm_61, 2 MiB L2), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
+    // Match the exact compiled device arch so host grid layout always agrees with mul_mat_q's __CUDA_ARCH__ check.
+    const bool rows_innermost = GGML_CUDA_CC_IS_NVIDIA(cc) &&
+        ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && args.ids_dst != nullptr;
 #endif // defined(GGML_USE_HIP)
     const dim3 block_nums_xy_tiling = rows_innermost ? dim3(nti, args.ntj, ntzw) : dim3(args.ntj, nti, ntzw);
 
