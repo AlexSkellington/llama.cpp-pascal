@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <array>                // local patch 0170b
 #include <unordered_map>   // local patch 0090
+#include <unordered_set>   // local patch 0188b
 #include <atomic>
 #include <cassert>
 #include <cmath>
@@ -299,6 +300,27 @@ static ggml_backend_buffer_type_t ggml_backend_meta_buft_simple_buft(ggml_backen
     const ggml_backend_meta_buffer_type_context * meta_buft_ctx = (const ggml_backend_meta_buffer_type_context *) meta_buft->context;
     GGML_ASSERT(index < meta_buft_ctx->simple_bufts.size());
     return meta_buft_ctx->simple_bufts[index];
+}
+
+// local patch 0187e: a meta buffer of n bytes takes n bytes on every simple device, so what fits is bounded by the
+// smallest free memory of them
+size_t ggml_backend_meta_buft_min_free(ggml_backend_buffer_type_t buft) {
+    if (buft == nullptr || !ggml_backend_buft_is_meta(buft)) {
+        return SIZE_MAX;
+    }
+    size_t min_free = SIZE_MAX;
+    for (size_t i = 0; i < ggml_backend_meta_buft_n_bufts(buft); i++) {
+        ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_meta_buft_simple_buft(buft, i));
+        if (dev == nullptr) {
+            continue;
+        }
+        size_t free = 0, total = 0;
+        ggml_backend_dev_memory(dev, &free, &total);
+        if (total > 0) {
+            min_free = std::min(min_free, free);
+        }
+    }
+    return min_free;
 }
 
 static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size);
@@ -680,6 +702,72 @@ static int ggml_backend_meta_view_slab_dim(const struct ggml_tensor * view, cons
 }
 
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(const struct ggml_tensor * tensor, bool assume_sync);
+
+// local patch 0188b: the split state of a tensor is computed from the split states of its sources (src[], view_src),
+// recursively. ggml_backend_meta_buffer_init_tensor fills the cache in allocation order so that the recursion is one level
+// deep. A cache entry is lost when the cache of its buffer is cleared (0007: a tensor whose bytes and split state changed);
+// a graph that is not allocated again then resolves its tensors lazily through the whole ancestor chain, which can be
+// thousands of nodes and overflow the stack. With the 0188 shared arena, the slot graphs share one compute buffer and one
+// cache, so the (re)allocation of one slot clears the entries of the others. The sources are now resolved first,
+// iteratively in post-order, so the recursion stays shallow whatever the cache holds.
+static std::atomic<uint64_t> g_meta_ss_clears{0};
+
+static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
+        ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor, bool assume_sync);
+
+static bool lp188_ss_cold(const ggml_tensor * t) {
+    if (t == nullptr || t->buffer == nullptr || !ggml_backend_buffer_is_meta(t->buffer)) {
+        return false;
+    }
+    const ggml_backend_meta_buffer_context * buf_ctx = (const ggml_backend_meta_buffer_context *) t->buffer->context;
+    const auto it = buf_ctx->split_state_cache.find(std::make_pair(t, true));
+    return it == buf_ctx->split_state_cache.end() || memcmp(it->second.second, (const char *) t, sizeof(it->second.second)) != 0;
+}
+
+static const ggml_tensor * lp188_ss_edge(const ggml_tensor * t, int e) {   // the edges that calculate_split_state follows
+    const ggml_tensor * c = e < GGML_MAX_SRC ? t->src[e] : t->view_src;
+    return c == t ? nullptr : c;
+}
+
+static void lp188_ss_prewarm(ggml_backend_meta_simple_tensor_container & stc, const ggml_tensor * root) {
+    bool any = false;
+    for (int e = 0; e <= GGML_MAX_SRC && !any; e++) {
+        any = lp188_ss_cold(lp188_ss_edge(root, e));
+    }
+    if (!any) {
+        return;   // the common case: allocation order, every source is cached
+    }
+    std::vector<std::pair<const ggml_tensor *, int>> st;
+    std::unordered_set<const ggml_tensor *> seen;
+    for (int pass = 0; pass < 64; pass++) {
+        st.clear();
+        seen.clear();
+        st.emplace_back(root, 0);
+        bool restart = false;
+        while (!st.empty() && !restart) {
+            const size_t k = st.size() - 1;
+            const ggml_tensor * t = st[k].first;
+            if (st[k].second <= GGML_MAX_SRC) {
+                const ggml_tensor * c = lp188_ss_edge(t, st[k].second++);
+                if (lp188_ss_cold(c) && seen.insert(c).second) {
+                    st.emplace_back(c, 0);
+                }
+                continue;
+            }
+            st.pop_back();
+            if (t == root) {
+                break;   // the caller computes the root itself
+            }
+            const uint64_t clears = g_meta_ss_clears.load(std::memory_order_relaxed);
+            ggml_backend_meta_get_split_state(stc, t, /*assume_sync =*/ true);
+            // a cleared cache drops what this pass resolved: walk again from the root
+            restart = g_meta_ss_clears.load(std::memory_order_relaxed) != clears;
+        }
+        if (!restart) {
+            return;
+        }
+    }
+}
 
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor, bool assume_sync) {
@@ -1480,6 +1568,12 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     const std::pair key = std::make_pair(tensor, assume_sync);
+    {   // local patch 0188b: resolve the sources first, iteratively, when this entry has to be computed
+        const auto it0 = buf_ctx->split_state_cache.find(key);
+        if (it0 == buf_ctx->split_state_cache.end() || memcmp(it0->second.second, (const char *) tensor, sizeof(it0->second.second)) != 0) {
+            lp188_ss_prewarm(stc, tensor);
+        }
+    }
     auto it = buf_ctx->split_state_cache.find(key);
     if (it != buf_ctx->split_state_cache.end() && memcmp(it->second.second, (const char *) tensor, sizeof(it->second.second)) != 0) {
         // local patch 0007: a tensor whose bytes changed (e.g. the MTP draft input, 1 token while drafting / 3 while verifying)
@@ -1500,6 +1594,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             memcpy(it->second.second, (const char *) tensor, sizeof(it->second.second));
         } else {
             buf_ctx->split_state_cache.clear();
+            g_meta_ss_clears.fetch_add(1, std::memory_order_relaxed);   // local patch 0188b
             it = buf_ctx->split_state_cache.end();
         }
     }
@@ -2592,7 +2687,16 @@ static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer(ggml_bac
     bufs.reserve(n_simple_bufts);
     for (size_t i = 0; i < n_simple_bufts; i++) {
         bufs.push_back(ggml_backend_buft_alloc_buffer(ggml_backend_meta_buft_simple_buft(buft, i), size));
-        GGML_ASSERT(bufs.back() != nullptr);
+        if (bufs.back() == nullptr) {
+            // local patch 0187e: fail like a simple buffer type (callers such as ggml-alloc handle NULL), not abort
+            GGML_LOG_ERROR("%s: allocating %.2f MiB on device %zu of %s failed\n", __func__, size / 1024.0 / 1024.0, i,
+                ggml_backend_buft_name(buft));
+            bufs.pop_back();
+            for (ggml_backend_buffer_t b : bufs) {
+                ggml_backend_buffer_free(b);
+            }
+            return nullptr;
+        }
         max_size = std::max(max_size, ggml_backend_buffer_get_size(bufs.back()));
     }
     ggml_backend_meta_buffer_context * buf_ctx = new ggml_backend_meta_buffer_context(stc_static, params, (int) n_simple_bufts, bufs);
