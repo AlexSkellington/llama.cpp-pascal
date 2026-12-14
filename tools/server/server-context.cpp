@@ -6296,7 +6296,11 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
         vllm_mm_scope vllm_mm(ctx_server.mctx, data); // local patch 0055: mm_processor_kwargs / media_io_kwargs
         mtmd_helper_init_opt vllm_init_opt = ctx_server.init_opt;
         vllm_mm.apply(vllm_init_opt);
-        if (res_type != TASK_RESPONSE_TYPE_NONE && ctx_server.mctx != nullptr) {
+        if (!params.chat_input_special && chat_session.has_template()) {
+            // --no-chat-input-special: the text of the messages is tokenized without parsing special tokens
+            inputs.push_back(tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, chat_session.prompt(), files,
+                json_value(data, "add_special_tokens", true), vllm_init_opt));
+        } else if (res_type != TASK_RESPONSE_TYPE_NONE && ctx_server.mctx != nullptr) {
             // This is the case used by OAI compatible chat path with MTMD. TODO It can be moved to the path below.
             inputs.push_back(process_mtmd_prompt(ctx_server.mctx, prompt.get<std::string>(), files, vllm_init_opt));
         } else {
@@ -8263,7 +8267,9 @@ std::unique_ptr<server_res_generator> server_routes::handle_count_tokens(const s
 
     // TODO @ngxson : refactor this code block, move this to server-common and reuse it in other places
     size_t n_tokens;
-    if (ctx_server.mctx != nullptr) {
+    if (!params.chat_input_special && session.has_template()) {
+        n_tokens = tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, session.prompt(), files, true, ctx_server.init_opt, true).size();
+    } else if (ctx_server.mctx != nullptr) {
         if (!prompt.is_string()) {
             throw std::runtime_error("for mtmd, input prompt must be a string.");
         }
