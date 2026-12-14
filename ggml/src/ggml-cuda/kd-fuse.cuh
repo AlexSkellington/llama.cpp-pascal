@@ -69,6 +69,27 @@ bool kd_swiglu_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * glu, void * q
 // of the MUL output (flat layout, the consumer's ne10 must be a multiple of MATRIX_ROW_PADDING).
 bool kd_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
 
+// norm.cu, local patch 0190: the gated hyper-connection combine (DSV4_HC_POST fused with its SIGMOID -> SCALE gate, as
+// kd_hc_post_f32) computed inside kd_rms_norm_mul_q8_1_k for the RMS_NORM that reads it; writes the HC_POST output,
+// the MUL output and the Q8_1 activation. Returns false (and launches nothing) when a precondition does not hold.
+// unary.cu, local patch 0193: the linear-attention gate chain (alpha + dt -> softplus -> * a, optional sigmoid(beta)).
+void lp0193_gdn_gate(ggml_backend_cuda_context & ctx, const float * alpha, const float * dt, const float * a, float * g_out,
+        const float * beta, float * b_out, int H, int n, int sa1, int sb1);
+
+// dsv4-hc.cu, local patch 0191: gated DSV4_HC_PRE (as kd_hc_pre_f32) plus the flat Q8_1 activation of its output.
+bool lp0191_hc_pre_q8(ggml_backend_cuda_context & ctx, ggml_tensor * dst, void * q);
+
+// fusion.cu, local patch 0191: the Q8_1 activation written by lp0191_hc_pre_q8, kept for the MMVQ consumers of the
+// HC_PRE output in this graph evaluation. lp0191_cached_q8 returns it for a src1 that is exactly that output (same
+// data, contiguous, same element count and row length), else nullptr. lp0191_check(g, i) drops it as soon as a node
+// up to i writes memory overlapping the output; lp0191_reset drops it (start and end of every evaluation).
+const void * lp0191_cached_q8(const ggml_tensor * src1);
+void lp0191_check(const ggml_cgraph * g, int i);
+void lp0191_reset();
+
+bool lp0190_hc_post_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * hc, const ggml_tensor * post,
+        float gate_in, float gate_out, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
+
 // mmvf.cu: MUL_MAT (F32 [2048,1] weight, 1..4 columns, as kd_mmvf_k2048 with one row) -> sigmoid -> MUL (broadcast)
 // -> ADD in one kernel; writes all four outputs.
 bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add);

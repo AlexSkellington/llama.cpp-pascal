@@ -6978,7 +6978,8 @@ struct ggml_tensor * ggml_top_k_mask(
     GGML_ASSERT(top_k->ne[1] % mask->ne[1] == 0 && top_k->ne[2] % mask->ne[2] == 0 && top_k->ne[3] % mask->ne[3] == 0);
 
     if (score) {
-        GGML_ASSERT(score->type == GGML_TYPE_F32);
+        // F16: a visibility mask in place of the score (0 = live, -inf = dead)
+        GGML_ASSERT(score->type == GGML_TYPE_F32 || score->type == GGML_TYPE_F16);
         GGML_ASSERT(score->ne[1] == top_k->ne[1] && score->ne[2] == top_k->ne[2] && score->ne[3] == top_k->ne[3]);
     }
 
