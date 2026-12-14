@@ -1100,25 +1100,80 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     float sum[J*I / (nwarps*warp_size)] = {0.0f};
 
     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
+    constexpr int nthreads_y = nwarps * warp_size;
+#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int y_total_v4 = (J * MMQ_TILE_Y_K) / 4;
+    constexpr int y1_v4_n    = (y_total_v4 + nthreads_y - 1) / nthreads_y;
+    constexpr bool use_y1_prefetch =
+        !fallback && J >= 16 && type != GGML_TYPE_Q2_K && type != GGML_TYPE_IQ4_XS;
+#endif
 
     for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
         load_tiles(x, x_gate, tile_x, offset_x + kb0, tile_x_i_max, stride_row_x);
         {
             const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
+#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+            const int4 * by0_v4 = (const int4 *) by0;
+            int4 * tile_y_v4    = (int4 *) tile_y;
 #pragma unroll
-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
+            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
+                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
+                    tile_y_v4[l] = by0_v4[l];
+                }
+            }
+#else
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nthreads_y) {
                 int l = l0 + threadIdx.y*warp_size + threadIdx.x;
 
                 tile_y[l] = by0[l];
             }
+#endif
         }
 
         __syncthreads();
+
+#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+        int4 y1_reg[use_y1_prefetch ? y1_v4_n : 1];
+        if constexpr (use_y1_prefetch) {
+            const int4 * by1_v4 = (const int4 *) (y + ncols_y * ((kb0 * qk / ne_block) * sz + sz));
+#pragma unroll
+            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
+                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
+                    y1_reg[l0 / nthreads_y] = by1_v4[l];
+                }
+            }
+        }
+#endif
 
         vec_dot(tile_x, tile_y, sum, 0);
 
         __syncthreads();
 
+#if defined(__CUDA_ARCH__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+        if constexpr (use_y1_prefetch) {
+            int4 * tile_y_v4 = (int4 *) tile_y;
+#pragma unroll
+            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
+                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
+                    tile_y_v4[l] = y1_reg[l0 / nthreads_y];
+                }
+            }
+        } else {
+            const int4 * by0_v4 = (const int4 *) (y + ncols_y * ((kb0 * qk / ne_block) * sz + sz));
+            int4 * tile_y_v4    = (int4 *) tile_y;
+#pragma unroll
+            for (int l0 = 0; l0 < y_total_v4; l0 += nthreads_y) {
+                const int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+                if (l0 + nthreads_y <= y_total_v4 || l < y_total_v4) {
+                    tile_y_v4[l] = by0_v4[l];
+                }
+            }
+        }
+#else
         {
             const int * by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
 #pragma unroll
@@ -1128,6 +1183,7 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
                 tile_y[l] = by0[l];
             }
         }
+#endif
 
         __syncthreads();
 
