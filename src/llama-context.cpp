@@ -8,6 +8,7 @@
 #include "llama-impl.h"
 #include "llama-batch.h"
 #include "llama-io.h"
+#include "llama-kv-cache.h"
 #include "llama-memory.h"
 #include "llama-mmap.h"
 #include "llama-model.h"
@@ -965,6 +966,9 @@ void llama_context::sched_reserve() {
 // split), and slots are added while they stay inside LLAMA_LP0187_MIB per device buffer type (default 384) and leave
 // LLAMA_LP0187_KEEP_MIB free on every GPU (default 768). Decoding only hands out these slots: a shape takes a slot
 // whose capacity holds it, else the batch runs on the main scheduler. LLAMA_LP0187=0 restores the lazy slots.
+// local patch 0198: a slot sized for the full context outgrows the budget at a large context (Qwen4 at 671k and more: 0 of
+// 14 slots), and then short chats lose the slots too. LLAMA_LP0187_KV=N reserves the slots for a KV length of at most N;
+// while the KV length is above N the batch runs on the main scheduler, as it does today with no slot. Default 0 = off.
 static void ubatch_prepare_reserve(llama_ubatch & ubatch, uint32_t n_outputs,
         const std::map<llama_seq_id, llama_sampler *> & samplers, uint32_t n_outputs_max_per_seq);   // defined with graph_reserve()
 
@@ -1038,6 +1042,7 @@ void llama_context::lp87_reserve() {
 
     lp87_on = false;
     lp87_n  = 0;
+    lp87_kv = 0;
     lp87_exp_size.assign(backend_ptrs.size(), 0);
 
     if (!active) {
@@ -1068,7 +1073,20 @@ void llama_context::lp87_reserve() {
         return;
     }
 
+    // local patch 0198: the cap is read when the full memory context is created, so it is set around that call only
+    static const uint32_t kv_cap = [] { const char * e = getenv("LLAMA_LP0187_KV"); return (uint32_t) (e ? std::max(0, atoi(e)) : 0); }();
+    // a multiple of the largest decode pad (LLAMA_KV_PAD_DECODE), so a KV length within the cap stays within it once padded
+    uint32_t kv_pad = 256;
+    while (kv_pad < llama_kv_pad_decode()) {
+        kv_pad *= 2;
+    }
+    const uint32_t kv_slots = kv_cap > 0 ? GGML_PAD(kv_cap, kv_pad) : 0;
+    const bool     kv_short = kv_slots > 0 && kv_slots < cparams.n_ctx_seq;
+    if (kv_short) {
+        llama_memory_reserve_cap_set(kv_slots);
+    }
     llama_memory_context_ptr mctx = memory->init_full();
+    llama_memory_reserve_cap_set(0);
     if (!mctx) {
         return;
     }
@@ -1219,6 +1237,10 @@ void llama_context::lp87_reserve() {
     const int64_t t_start_us = ggml_time_us();
 
     lp87_on = true;
+    lp87_kv = kv_short ? kv_slots : 0;
+    if (lp87_kv > 0) {
+        LLAMA_LOG_WARN("%s: 0198: decode slots are sized for a KV length of %u of %u\n", __func__, lp87_kv, cparams.n_ctx_seq);
+    }
 
     if (arena && !take.empty()) {
         if (!ggml_gallocr_arena_alloc(arena.get())) {
@@ -3572,7 +3594,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     const bool lp85_main_shape = lp85_main() && (gtype == LLM_GRAPH_TYPE_DEFAULT || gtype == LLM_GRAPH_TYPE_DECODER) &&
             (lp85_main_all() ? (ubatch.n_tokens >= 1 && ubatch.n_tokens <= 8) :
                                (ubatch.n_tokens >= 2 && ubatch.n_tokens <= 4 && (uint32_t) n_outputs == ubatch.n_tokens));
-    if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || lp85_main_shape)) {
+    // local patch 0198: above the KV length the slots were sized for, the main scheduler runs the batch (an unknown length
+    // counts as above)
+    const bool lp87_long = lp85_main_shape && lp87_on && lp87_kv > 0 && (mctx == nullptr || mctx->get_n_kv_bound() > lp87_kv);
+    if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || (lp85_main_shape && !lp87_long))) {
         for (auto & s : lp85_pool) {
             if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key &&
                     s.lane == lane_active) {   // 0185c: slots are per lane (their schedulers hold that lane's backends)
