@@ -1258,6 +1258,10 @@ extern "C" {
     LLAMA_API bool        llama_mtp_chain_feed     (struct llama_context * ctx, llama_token row, const float * h, int32_t n_embd);
     LLAMA_API bool        llama_mtp_chain_results  (struct llama_context * ctx, int32_t n, int32_t * rows, int32_t * ids, float * p, int32_t k);
     LLAMA_API llama_token llama_mtp_chain_row_token(struct llama_context * ctx, int32_t row);
+    // LLAMA_MTP_STEP_TIMING=1: phase timers of an MTP context in microseconds. out gets 20 values: 7 phases of the chained
+    // draft steps (prep, build, inputs, launch, gpu, pick, post), the same 7 of the other decodes, then decodes x2,
+    // tokens x2, graph rebuilds x2. Returns the number of values written (0 when timing is off)
+    LLAMA_API int32_t     llama_mtp_step_timing    (struct llama_context * ctx, int64_t * out, int32_t n, bool reset);
 
     // Get all output token embeddings.
     // when pooling_type == LLAMA_POOLING_TYPE_NONE or when using a generative model,

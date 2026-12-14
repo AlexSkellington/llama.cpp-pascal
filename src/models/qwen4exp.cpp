@@ -885,7 +885,17 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     cb(k_raw, "indexer_k_raw", il);
 
     ggml_tensor * pzero  = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, idx_dim, n_tokens), 0.0f);
-    ggml_tensor * packed = ggml_reshape_3d(ctx0, ggml_concat(ctx0, k_raw, pzero, 0), 2*idx_dim, 1, n_tokens);
+    ggml_tensor * kcat   = ggml_concat(ctx0, k_raw, pzero, 0);
+    ggml_tensor * packed = nullptr;
+    if (mctx_hyb->get_pooled_compact()) {
+        // LLAMA_IDX_POOLED_COMPACT: the cache rows hold the raw key only, the pooled keys have a store of their own.
+        // The graph keeps the same nodes and compute tensors as without the switch (fill, concat, then a no-op view
+        // where the reshape was), so the compute buffer layout and every allocation-dependent kernel choice or fusion
+        // stay the same; only the raw half of the concat goes to the cache, block for block the same bytes.
+        packed = ggml_view_3d(ctx0, kcat, idx_dim, 1, n_tokens, ggml_row_size(kcat->type, idx_dim), kcat->nb[1], 0);
+    } else {
+        packed = ggml_reshape_3d(ctx0, kcat, 2*idx_dim, 1, n_tokens);
+    }
     ggml_build_forward_expand(gf, mctx_idx->cpy_k(ctx0, packed, inp_kpool->k_idxs, il));
 
     // the raw keys and the persistent pooled slots, see llama_memory_hybrid_idx::mem_idx_stale
@@ -942,6 +952,11 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // flash attention requires an f16 mask
     const ggml_type type_mask = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
 
+    // LLAMA_QWEN4_IDX_UNMIRROR=1: the indexer cache of a layer is on one device only (see llama_meta_device_get_split_state).
+    // That device scores and picks, the pick list is copied to the other devices, and every device builds the mask.
+    // The other devices do not have the scores: a pick is live when its pool is visible, which is what pool_mask holds.
+    static const bool idx_unmirror = [] { const char * e = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); return e && atoi(e) != 0; }();
+
     // local patch 0176: score and select per chunk (the chunk list of build_layer_attn); the pooling above is shared
     if (chunks != nullptr && !chunks->empty() && cparams.fused_top_k_mask && !lp173_rows) {
         GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
@@ -957,7 +972,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
             cb(score_c, "indexer_score", il);
             ggml_tensor * top_c = ggml_top_k(ctx0, score_c, n_top_pool);
             cb(top_c, "indexer_top_k", il);
-            c.sel = ggml_top_k_mask(ctx0, keep, top_c, score_c, inp_kpool->pool_idxs, t_c); // [n_kv, n]
+            if (idx_unmirror) {
+                top_c->flags |= GGML_TENSOR_FLAG_BCAST;
+            }
+            c.sel = ggml_top_k_mask(ctx0, keep, top_c, idx_unmirror ? pm_c : score_c, inp_kpool->pool_idxs, t_c); // [n_kv, n]
             res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, c.sel, il});
             cb(c.sel, "indexer_sel", il);
         }
@@ -981,12 +999,18 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
 
         ggml_tensor * keep = ggml_fill(ctx0, ggml_new_tensor_1d(ctx0, type_mask, inp_kpool->n_kv), 0.0f);
-        ggml_tensor * sel  = ggml_top_k_mask(ctx0, keep, top_k, score, inp_kpool->pool_idxs, inp_kpool->tail_idxs); // [n_kv, n_tokens]
+        if (idx_unmirror) {
+            top_k->flags |= GGML_TENSOR_FLAG_BCAST;
+        }
+        ggml_tensor * sel  = ggml_top_k_mask(ctx0, keep, top_k, idx_unmirror ? inp_kpool->pool_mask : score,
+                inp_kpool->pool_idxs, inp_kpool->tail_idxs); // [n_kv, n_tokens]
         res->add_fused_node({LLM_FUSED_OP_TOP_K_MASK, sel, il});
         cb(sel, "indexer_sel", il);
 
         return sel;
     }
+
+    GGML_ASSERT(!idx_unmirror && "LLAMA_QWEN4_IDX_UNMIRROR needs the fused top-k mask");
 
     // the top blocks, then the incomplete tail with n_kv for missing cells
     ggml_tensor * sel_idx = ggml_get_rows(ctx0, inp_kpool->pool_idxs,

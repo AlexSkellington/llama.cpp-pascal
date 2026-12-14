@@ -34,6 +34,8 @@ struct ggml_cuda_graph_instance {
 #ifdef USE_CUDA_GRAPH_CLUSTER_CHECK
     std::vector<ggml_cuda_graph_cluster> clusters;
 #endif
+    uint32_t lp_n_kernels = 0; // local patch 0190: kernel nodes in this chunk (GGML_CUDA_LAUNCH_COUNT=1 only)
+    uint32_t lp_n_other   = 0; // local patch 0190: memcpy/memset/event nodes in this chunk
 
     operator cudaGraphExec_t() const { return handle; }
 };
