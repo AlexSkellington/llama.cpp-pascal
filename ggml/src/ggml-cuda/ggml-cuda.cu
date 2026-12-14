@@ -1623,10 +1623,93 @@ struct ggml_backend_cuda_comm_context {
 // ---------------------------------------------------------------------------
 #define LP0029_MAX_BLOCKS 32
 
+// local patch 0199: the direct-P2P all-reduces (0029, 0077) wait for the peer's flag inside a kernel. That wait had no limit: if
+// the peer's kernel never runs, both GPUs spin at 100 % forever and the process cannot even be stopped cleanly. After
+// LP0199_CYCLES the block that waited writes what it waited for to host memory and every later wait gives up at once, so both
+// streams drain; the sums are wrong from there on, so lp0199_check() ends the process at the next synchronize, before any
+// result is used. The wait itself is unchanged until then (a plain spin for the first 4096 polls, then the same spin with a clock).
+// GGML_CUDA_LP0199=0 restores the unlimited wait. GGML_CUDA_LP0199_TEST=N leaves out the second GPU's kernel of the N-th
+// all-reduce, to prove that the limit works.
+#define LP0199_CYCLES 30000000000LL   // about 16 s at 1.9 GHz
+#define LP0199_WORDS  6               // [0] set = given up, then kind, block, wanted, seen, elements
+static unsigned int * lp0199_err = nullptr;   // pinned host memory, mapped on every device; nullptr = no limit
+
+static void lp0199_init() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const char * e = getenv("GGML_CUDA_LP0199");
+        if (e && atoi(e) == 0) {
+            return;
+        }
+        void * ptr = nullptr;
+        if (cudaHostAlloc(&ptr, LP0199_WORDS * sizeof(unsigned int), cudaHostAllocPortable | cudaHostAllocMapped) != cudaSuccess) {
+            (void) cudaGetLastError();
+            GGML_LOG_WARN("LP0199: no pinned memory, the P2P all-reduce waits without a limit\n");
+            return;
+        }
+        memset(ptr, 0, LP0199_WORDS * sizeof(unsigned int));
+        lp0199_err = (unsigned int *) ptr;
+    });
+}
+
+static void lp0199_check() {
+    const volatile unsigned int * e = lp0199_err;
+    if (e != nullptr && e[0] != 0) {
+        GGML_ABORT("LP0199: a GPU waited too long for the other one in the P2P all-reduce (patch %u, block %u, wanted call %u, saw %u, %u elements); results are not usable, ending the process\n",
+                e[1], e[2], e[3], e[4], e[5]);
+    }
+}
+
+static bool lp0199_skip(const int rank) {   // test hook
+    static const long n = [] { const char * e = getenv("GGML_CUDA_LP0199_TEST"); return e ? atol(e) : 0L; }();
+    static std::atomic<long> calls{0};
+    return n > 0 && rank == 1 && ++calls == n;
+}
+
+static __device__ __noinline__ void lp0199_wait_slow(const unsigned int * my_flag, const unsigned int token, unsigned int * err,
+        const unsigned int kind, const unsigned int b, const unsigned int ne) {
+    volatile const unsigned int * f = (volatile const unsigned int *) my_flag;
+    volatile unsigned int *       e = (volatile unsigned int *) err;
+    const long long t0 = clock64();
+    long long t_poll = t0;
+    while ((int) (*f - token) < 0) {
+        const long long t = clock64();
+        if (t - t_poll < 2000000LL) {   // host memory is read about once per ms
+            continue;
+        }
+        t_poll = t;
+        if (e[0] != 0) {
+            return;
+        }
+        if (t - t0 > LP0199_CYCLES) {
+            e[1] = kind; e[2] = b; e[3] = token; e[4] = *f; e[5] = ne;
+            __threadfence_system();
+            e[0] = 1;
+            __threadfence_system();
+            return;
+        }
+    }
+}
+
+static __device__ __forceinline__ void lp0199_wait(const unsigned int * my_flag, const unsigned int token, unsigned int * err,
+        const unsigned int kind, const unsigned int b, const int64_t ne) {
+    volatile const unsigned int * f = (volatile const unsigned int *) my_flag;
+    if (err == nullptr) {
+        while ((int) (*f - token) < 0) { }
+        return;
+    }
+    for (int i = 0; i < 4096; ++i) {
+        if ((int) (*f - token) >= 0) {
+            return;
+        }
+    }
+    lp0199_wait_slow(my_flag, token, err, kind, b, (unsigned int) ne);
+}
+
 static __global__ void lp0029_allreduce_f32(
         float * __restrict__ data, float * __restrict__ peer_recv, unsigned int * __restrict__ peer_flag,
         const float * __restrict__ my_recv, const unsigned int * __restrict__ my_flag, unsigned int * __restrict__ my_cnt,
-        const int64_t ne, const int64_t slot_stride, const bool vec4) {   // local patch 0081: vec4 = float4 payload
+        const int64_t ne, const int64_t slot_stride, const bool vec4, unsigned int * err) {   // local patch 0081: vec4 = float4 payload; 0199: err
     __shared__ unsigned int token;
     const int b = blockIdx.x;
     if (threadIdx.x == 0) {
@@ -1654,7 +1737,7 @@ static __global__ void lp0029_allreduce_f32(
     __syncthreads();
     if (threadIdx.x == 0) {
         *((volatile unsigned int *) peer_flag + b) = token;
-        while ((int) (*((volatile const unsigned int *) my_flag + b) - token) < 0) { }
+        lp0199_wait(my_flag + b, token, err, 29, b, ne);
         __threadfence();
     }
     __syncthreads();
@@ -1674,6 +1757,7 @@ static __global__ void lp0029_allreduce_f32(
 }
 
 static void lp0029_init(ggml_backend_cuda_comm_context * c) {
+    lp0199_init();   // local patch 0199
     const char * on = getenv("GGML_CUDA_LP0029");
     if ((on && atoi(on) == 0) || c->dev_ids.size() != 2) {
         return;
@@ -1723,9 +1807,10 @@ static void lp0029_allreduce(ggml_backend_cuda_comm_context * c, struct ggml_ten
     for (int r = 0; r < 2; ++r) {
         ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
         ggml_cuda_set_device(cuda_ctx->device);
+        if (lp0199_skip(r)) { continue; }
         lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
             (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
-            c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4);
+            c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
         CUDA_CHECK(cudaGetLastError());
     }
 }
@@ -1788,7 +1873,7 @@ static __device__ __forceinline__ float4 lp0077_sum(const int p, const float f, 
 static __global__ void lp0077_allreduce_q8(
         float * __restrict__ data, int8_t * __restrict__ peer_qs, half * __restrict__ peer_d, unsigned int * __restrict__ peer_flag,
         const int8_t * __restrict__ my_qs, const half * __restrict__ my_d, const unsigned int * __restrict__ my_flag,
-        unsigned int * __restrict__ my_cnt, const int64_t ne, const int64_t slot_stride, const int mode) {
+        unsigned int * __restrict__ my_cnt, const int64_t ne, const int64_t slot_stride, const int mode, unsigned int * err) {
     __shared__ unsigned int token;
     const int b = blockIdx.x;
     if (threadIdx.x == 0) {
@@ -1834,7 +1919,7 @@ static __global__ void lp0077_allreduce_q8(
     __syncthreads();
     if (threadIdx.x == 0) {
         *((volatile unsigned int *) peer_flag + b) = token;
-        while ((int) (*((volatile const unsigned int *) my_flag + b) - token) < 0) { }
+        lp0199_wait(my_flag + b, token, err, 77, b, ne);
         __threadfence();
     }
     __syncthreads();
@@ -2008,10 +2093,11 @@ static void lp0077_allreduce(ggml_backend_cuda_comm_context * c, struct ggml_ten
         if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
             CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
         }
+        if (lp0199_skip(r)) { continue; }
         lp0077_allreduce_q8<<<c->lp0077_blocks, 256, 0, cuda_ctx->stream()>>>(
             (float *) tensors[r]->data, c->lp0077_qs[1 - r], c->lp0077_d[1 - r], c->lp0077_flag[1 - r],
             c->lp0077_qs[r], c->lp0077_d[r], c->lp0077_flag[r], c->lp0077_cnt[r], ne, c->lp0077_max,
-            c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load(std::memory_order_relaxed) ? LP0077_MODE_MOE : LP0077_MODE_DENSE));   // 0077b
+            c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load(std::memory_order_relaxed) ? LP0077_MODE_MOE : LP0077_MODE_DENSE), lp0199_err);   // 0077b
         CUDA_CHECK(cudaGetLastError());
     }
 }
@@ -2408,9 +2494,10 @@ static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_ten
     if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
         CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
     }
+    if (lp0199_skip(r)) { return true; }
     lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
         (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
-        c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4);
+        c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
     CUDA_CHECK(cudaGetLastError());
     return true;
 #else
@@ -4356,6 +4443,7 @@ static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *)backend->context;
 
     CUDA_CHECK(cudaStreamSynchronize(cuda_ctx->stream()));
+    lp0199_check();   // local patch 0199
 
     GGML_UNUSED(backend);
 }
@@ -6186,6 +6274,7 @@ static void ggml_backend_cuda_device_event_free(ggml_backend_dev_t dev, ggml_bac
 static void ggml_backend_cuda_device_event_synchronize(ggml_backend_dev_t dev, ggml_backend_event_t event) {
     GGML_UNUSED(dev);
     CUDA_CHECK(cudaEventSynchronize((cudaEvent_t)event->context));
+    lp0199_check();   // local patch 0199
 }
 
 static const ggml_backend_device_i ggml_backend_cuda_device_interface = {
