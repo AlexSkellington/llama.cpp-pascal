@@ -658,6 +658,7 @@ private:
     // each for one batch size at the full context and inside a fixed budget, so decoding never allocates or grows one
     bool                   lp87_on = false;  // slots were reserved at load: no lazy slot for main-decoder shapes
     int                    lp87_n  = 0;      // number of reserved slots (0 with lp87_on = the shapes run on the main scheduler)
+    uint32_t               lp87_kv = 0;      // local patch 0198: KV length the slots were reserved for (0 = the full context)
     std::vector<size_t>    lp87_exp_size;    // per backend: total of the reserved slots (also the model.no_alloc() sizing)
     void                   lp87_reserve();
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
