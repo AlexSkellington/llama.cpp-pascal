@@ -2075,6 +2075,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             SPC_ERR("draft-mtp fold: flush of %d rows at pos %d failed rc=%d\n", n, (int) r.pos[0], (int) rc);
             return false;
         }
+        // local patch 0200: a flush only happens on a step without a draft (about once per answer). Wait for it, so that the
+        // sampling of the target rows and the next target decode never run beside its all-reduces
+        static const bool lp200 = [] { const char * e = getenv("LLAMA_SPEC_SYNC_DFT"); return !(e && atoi(e) == 0); }();
+        if (lp200) {
+            llama_synchronize(ctx_dft);
+        }
         if (kv_win > 0) {
             kv_win_trim();
         }
