@@ -11969,8 +11969,9 @@ void ggml_compute_forward_top_k_mask(
                 continue;
             }
             if (score) {
-                const float s = *(const float *) ((const char *) score->data
-                    + p*score->nb[0] + i1*score->nb[1] + i2*score->nb[2] + i3*score->nb[3]);
+                const char * sp = (const char *) score->data
+                    + p*score->nb[0] + i1*score->nb[1] + i2*score->nb[2] + i3*score->nb[3];
+                const float s = score->type == GGML_TYPE_F16 ? GGML_CPU_FP16_TO_FP32(*(const ggml_fp16_t *) sp) : *(const float *) sp;
                 if (!(s > -INFINITY)) {
                     continue;
                 }

@@ -938,7 +938,13 @@ struct mtmd_context {
 
         ggml_backend_dev_t device = mtmd_select_device(ctx_params.use_gpu, ctx_params.device);
         // local patch 0163: tensor-split text model -> tensor-split projector (meta device over the same GPUs)
-        if (device != nullptr && ctx_params.split_devices != nullptr && ctx_params.n_split_devices > 1 &&
+        // a projector device other than the first split device was chosen with --mmproj-device: keep the projector whole on it
+        const bool lp163_whole = device != nullptr && ctx_params.split_devices != nullptr && ctx_params.n_split_devices > 1 &&
+            device != ctx_params.split_devices[0];
+        if (lp163_whole) {
+            LOG_INF("%s: local patch 0163: projector whole on %s (--mmproj-device)\n", __func__, ggml_backend_dev_name(device));
+        }
+        if (device != nullptr && !lp163_whole && ctx_params.split_devices != nullptr && ctx_params.n_split_devices > 1 &&
                 mtmd_lp163_splittable(mmproj_fname)) {
             device = mtmd_lp163_meta_device(ctx_params.split_devices, (size_t) ctx_params.n_split_devices);
             LOG_INF("%s: local patch 0163: projector tensor split over %d devices\n", __func__, ctx_params.n_split_devices);

@@ -187,6 +187,59 @@ static bool ggml_cuda_p2p_enabled() {
     return enabled;
 }
 
+// local patch 0190: GGML_CUDA_LAUNCH_COUNT=1 counts the kernels each graph compute enqueues, without a profiler. The
+// kernel nodes of every captured CUDA graph chunk are counted once at capture (cudaGraphGetNodes), each later launch
+// of the chunk adds that count. Computes that run without CUDA graphs (warmup, property changes) are counted as
+// "direct" and contribute no kernels. Logged every GGML_CUDA_LAUNCH_COUNT_EVERY computes per device (default 1000);
+// the meta backend (-sm tensor) also logs the kernels per meta graph compute (= per token at decode).
+// Off by default: no work at all unless set.
+static bool lp0190_lc_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT"); return e != nullptr && atoi(e) != 0; }();
+    return on;
+}
+static int64_t lp0190_lc_every() {
+    static const int64_t n = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT_EVERY"); const long long v = e ? atoll(e) : 0; return (int64_t) (v > 0 ? v : 1000); }();
+    return n;
+}
+enum { LP0190_LC_KERNELS = 0, LP0190_LC_OTHER, LP0190_LC_GRAPH_LAUNCHES, LP0190_LC_COMPUTES, LP0190_LC_DIRECT, LP0190_LC_N };
+static std::atomic<uint64_t> lp0190_lc[GGML_CUDA_MAX_DEVICES][LP0190_LC_N];
+
+static void lp0190_lc_add(int device, int what, uint64_t n) {
+    lp0190_lc[device][what].fetch_add(n, std::memory_order_relaxed);
+}
+
+// exported through the registry proc address "ggml_backend_cuda_lp_launch_count": the running total of `what` on `device`
+static uint64_t ggml_backend_cuda_lp_launch_count(int device, int what) {
+    if (device < 0 || device >= GGML_CUDA_MAX_DEVICES || what < 0 || what >= LP0190_LC_N) {
+        return 0;
+    }
+    return lp0190_lc[device][what].load(std::memory_order_relaxed);
+}
+
+static void lp0190_lc_compute_done(int device, bool direct) {
+    lp0190_lc_add(device, LP0190_LC_COMPUTES, 1);
+    if (direct) {
+        lp0190_lc_add(device, LP0190_LC_DIRECT, 1);
+    }
+    static thread_local uint64_t last[GGML_CUDA_MAX_DEVICES][LP0190_LC_N] = {};
+    const uint64_t c = lp0190_lc[device][LP0190_LC_COMPUTES].load(std::memory_order_relaxed);
+    if (c - last[device][LP0190_LC_COMPUTES] < (uint64_t) lp0190_lc_every()) {
+        return;
+    }
+    uint64_t d[LP0190_LC_N];
+    for (int w = 0; w < LP0190_LC_N; ++w) {
+        const uint64_t v = lp0190_lc[device][w].load(std::memory_order_relaxed);
+        d[w] = v - last[device][w];
+        last[device][w] = v;
+    }
+    GGML_LOG_INFO("lp0190 launch count: CUDA%d last %llu computes: %llu kernels in CUDA graphs (%.2f per compute), "
+            "%llu other graph nodes, %llu graph launches, %llu direct computes (not counted)\n", device,
+            (unsigned long long) d[LP0190_LC_COMPUTES], (unsigned long long) d[LP0190_LC_KERNELS],
+            d[LP0190_LC_COMPUTES] ? (double) d[LP0190_LC_KERNELS] / (double) d[LP0190_LC_COMPUTES] : 0.0,
+            (unsigned long long) d[LP0190_LC_OTHER], (unsigned long long) d[LP0190_LC_GRAPH_LAUNCHES],
+            (unsigned long long) d[LP0190_LC_DIRECT]);
+}
+
 bool ggml_cuda_pool_debug_enabled() {
     static const bool enabled = ggml_cuda_env_flag("GGML_CUDA_POOL_DEBUG");
     return enabled;
@@ -656,6 +709,14 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
         CUDA_CHECK(err);
         *actual_size = look_ahead_size;
         pool_size += look_ahead_size;
+        {
+            // GGML_CUDA_POOL_LOG=1: see ggml_cuda_pool_vmm::alloc
+            static const bool pool_log = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+            if (pool_log) {
+                GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (leg): new buffer of %.2f MiB for a request of %.2f MiB, %.2f MiB held\n",
+                              device, look_ahead_size/1048576.0, size/1048576.0, pool_size/1048576.0);
+            }
+        }
 #ifdef DEBUG_CUDA_MALLOC
         GGML_LOG_INFO("%s[%d]: %d buffers, max_size = %u MB, pool_size = %u MB, requested %u MB\n", __func__, device, nnz,
                            (uint32_t)(max_size / 1024 / 1024), (uint32_t)(pool_size / 1024 / 1024), (uint32_t)(size / 1024 / 1024));
@@ -809,6 +870,13 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
 
             // add to the pool
             pool_size += reserve_size;
+
+            // GGML_CUDA_POOL_LOG=1: one line per growth of the pool (it never shrinks), to find what raises the high-water mark
+            static const bool pool_log = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+            if (pool_log) {
+                GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (vmm): grew by %.2f MiB to %.2f MiB for a request of %.2f MiB (%.2f MiB in use)\n",
+                              device, reserve_size/1048576.0, pool_size/1048576.0, size/1048576.0, pool_used/1048576.0);
+            }
 
             //printf("cuda pool[%d]: size increased to %llu MB (reserved %llu MB)\n",
             //       device, (unsigned long long) (pool_size/1024/1024),
@@ -2320,6 +2388,9 @@ static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_ten
     if (ne == 0) {
         return true; // nothing to reduce (same as the full call)
     }
+    if (tensors[0]->flags & GGML_TENSOR_FLAG_BCAST) {
+        return false;
+    }
     if (ggml_nelements(tensors[1]) != ne || !(c->lp165_exact || ne < 32768) || ne > c->lp0029_max ||
             tensors[0]->type != GGML_TYPE_F32 || tensors[1]->type != GGML_TYPE_F32 ||
             !ggml_is_contiguously_allocated(tensors[0]) || !ggml_is_contiguously_allocated(tensors[1])) {
@@ -2348,11 +2419,53 @@ static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_ten
 #endif // GGML_USE_NCCL
 }
 
+// GGML_TENSOR_FLAG_BCAST: one device computed the tensor, the other gets an exact copy (any type, any size).
+static bool ggml_backend_cuda_comm_bcast(ggml_backend_cuda_comm_context * c, struct ggml_tensor ** tensors) {
+    if (c->backends.size() != 2 || (tensors[0]->flags & GGML_TENSOR_FLAG_BCAST) == 0) {
+        return false;
+    }
+    const bool comp0 = tensors[0]->flags & GGML_TENSOR_FLAG_COMPUTE;
+    const bool comp1 = tensors[1]->flags & GGML_TENSOR_FLAG_COMPUTE;
+    if (comp0 == comp1) {
+        return false;
+    }
+    const size_t nbytes = ggml_nbytes(tensors[0]);
+    if (nbytes == 0) {
+        return true;
+    }
+    GGML_ASSERT(ggml_nbytes(tensors[1]) == nbytes);
+    const int src = comp0 ? 0 : 1;
+    const int dst = 1 - src;
+    ggml_backend_cuda_context * ctx_src = (ggml_backend_cuda_context *) c->backends[src]->context;
+    ggml_backend_cuda_context * ctx_dst = (ggml_backend_cuda_context *) c->backends[dst]->context;
+    static cudaEvent_t ev[2]      = {nullptr, nullptr};
+    static cudaEvent_t ev_free[2] = {nullptr, nullptr};
+    // the destination memory can still be in use by an earlier node on the destination stream
+    ggml_cuda_set_device(ctx_dst->device);
+    if (ev_free[dst] == nullptr) {
+        CUDA_CHECK(cudaEventCreateWithFlags(&ev_free[dst], cudaEventDisableTiming));
+    }
+    CUDA_CHECK(cudaEventRecord(ev_free[dst], ctx_dst->stream()));
+    ggml_cuda_set_device(ctx_src->device);
+    if (ev[src] == nullptr) {
+        CUDA_CHECK(cudaEventCreateWithFlags(&ev[src], cudaEventDisableTiming));
+    }
+    CUDA_CHECK(cudaStreamWaitEvent(ctx_src->stream(), ev_free[dst], 0));
+    CUDA_CHECK(cudaMemcpyPeerAsync(tensors[dst]->data, ctx_dst->device, tensors[src]->data, ctx_src->device, nbytes, ctx_src->stream()));
+    CUDA_CHECK(cudaEventRecord(ev[src], ctx_src->stream()));
+    ggml_cuda_set_device(ctx_dst->device);
+    CUDA_CHECK(cudaStreamWaitEvent(ctx_dst->stream(), ev[src], 0));
+    return true;
+}
+
 static bool ggml_backend_cuda_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tensor ** tensors) {
     if (comm_ctx_v == nullptr) {
         return false;
     }
     auto * comm_ctx = static_cast<ggml_backend_cuda_comm_context *>(comm_ctx_v);
+    if (ggml_backend_cuda_comm_bcast(comm_ctx, tensors)) {
+        return true;
+    }
     return comm_ctx->try_allreduce(comm_ctx, tensors);
 }
 
@@ -3371,6 +3484,8 @@ static bool ktp_same_view(const ggml_tensor * a, const ggml_tensor * b) {
 }
 
 bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b);
+void lp0191_check(const ggml_cgraph * g, int i); // local patch 0191 (fusion.cu)
+void lp0191_reset();
 
 static bool ktp_moe_pair_ok(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b) {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_KTP_MOE_PAIR"); return !(e && e[0] == '0'); }();
@@ -4363,9 +4478,30 @@ static void ggml_cuda_graph_launch_chunk(ggml_backend_cuda_context * cuda_ctx, g
         graph->instances[idx].clusters = ggml_cuda_graph_get_clusters(cuda_graph, cuda_ctx->device);
 #endif // USE_CUDA_GRAPH_CLUSTER_CHECK
     }
+    if (lp0190_lc_on()) { // local patch 0190: count this chunk's kernel nodes once per capture
+        size_t n_nodes = 0;
+        CUDA_CHECK(cudaGraphGetNodes(cuda_graph, nullptr, &n_nodes));
+        std::vector<cudaGraphNode_t> nodes(n_nodes);
+        if (n_nodes > 0) {
+            CUDA_CHECK(cudaGraphGetNodes(cuda_graph, nodes.data(), &n_nodes));
+        }
+        uint32_t n_kernels = 0;
+        for (size_t i = 0; i < n_nodes; ++i) {
+            cudaGraphNodeType type;
+            CUDA_CHECK(cudaGraphNodeGetType(nodes[i], &type));
+            n_kernels += type == cudaGraphNodeTypeKernel;
+        }
+        graph->instances[idx].lp_n_kernels = n_kernels;
+        graph->instances[idx].lp_n_other   = (uint32_t) n_nodes - n_kernels;
+    }
     CUDA_CHECK(cudaGraphDestroy(cuda_graph));
 
     CUDA_CHECK(cudaGraphLaunch(graph->instances[idx], cuda_ctx->stream()));
+    if (lp0190_lc_on()) {
+        lp0190_lc_add(cuda_ctx->device, LP0190_LC_KERNELS, graph->instances[idx].lp_n_kernels);
+        lp0190_lc_add(cuda_ctx->device, LP0190_LC_OTHER, graph->instances[idx].lp_n_other);
+        lp0190_lc_add(cuda_ctx->device, LP0190_LC_GRAPH_LAUNCHES, 1);
+    }
 }
 #endif // USE_CUDA_GRAPH
 
@@ -4479,9 +4615,11 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                 return value ? atoi(value) : 0;
             }();
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
+            lp0191_reset();      // local patch 0191: no HC_PRE activation held yet in this evaluation
             std::vector<bool> nodes_fused(cgraph->n_nodes, false);
             for (int i = 0; i < cgraph->n_nodes; i++) {
                 ggml_tensor * node = cgraph->nodes[i];
+                lp0191_check(cgraph, i); // local patch 0191: drop the held activation once its source is overwritten
                 if (nodes_fused[i]) {
                     continue;
                 }
@@ -4667,6 +4805,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     try_launch_concurrent_event(node);
                }
             }
+            lp0191_reset(); // local patch 0191: release the held activation before the evaluation ends
         }
 
 #ifdef USE_CUDA_GRAPH
@@ -4691,8 +4830,13 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
     if (use_cuda_graph && !cuda_graph_update_required) {
         // the chunks were launched during capture, otherwise launch them here
-        for (cudaGraphExec_t instance : graph->instances) {
+        for (const ggml_cuda_graph_instance & instance : graph->instances) {
             CUDA_CHECK(cudaGraphLaunch(instance, cuda_ctx->stream()));
+            if (lp0190_lc_on()) {
+                lp0190_lc_add(cuda_ctx->device, LP0190_LC_KERNELS, instance.lp_n_kernels);
+                lp0190_lc_add(cuda_ctx->device, LP0190_LC_OTHER, instance.lp_n_other);
+                lp0190_lc_add(cuda_ctx->device, LP0190_LC_GRAPH_LAUNCHES, 1);
+            }
         }
 #else
         GGML_UNUSED(graph_key);
@@ -4781,6 +4925,10 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     }
 
     ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
+
+    if (lp0190_lc_on()) { // local patch 0190
+        lp0190_lc_compute_done(cuda_ctx->device, !use_cuda_graph);
+    }
 
     return GGML_STATUS_SUCCESS;
 }
@@ -6089,6 +6237,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     if (strcmp(name, "ggml_backend_comm_free") == 0) {
         return (void *)ggml_backend_cuda_comm_free;
     }
+    if (strcmp(name, "ggml_backend_cuda_lp_launch_count") == 0) {   // local patch 0190
+        return (void *)ggml_backend_cuda_lp_launch_count;
+    }
     if (strcmp(name, "ggml_backend_comm_lp170_rank") == 0) {   // local patch 0170b
         return (void *)ggml_backend_cuda_comm_lp170_rank;
     }
@@ -6111,6 +6262,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_cuda_lp137_sample") == 0) {   // local patch 0137
         return (void *)ggml_backend_cuda_lp137_sample;
+    }
+    if (strcmp(name, "ggml_backend_cuda_lp137_topk") == 0) {     // LLAMA_MTP_OPT_PICK_FUSED
+        return (void *)ggml_backend_cuda_lp137_topk;
     }
     if (strcmp(name, "ggml_backend_cuda_lp140_sample") == 0) {   // local patch 0140
         return (void *)ggml_backend_cuda_lp140_sample;
