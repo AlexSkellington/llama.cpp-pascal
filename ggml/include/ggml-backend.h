@@ -359,6 +359,15 @@ extern "C" {
     GGML_API void                 ggml_backend_sched_reserve_size(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph, size_t * sizes);
     GGML_API bool                 ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph); // returns success
 
+    // local patch 0188: schedulers whose graphs never compute at the same time can share one set of compute buffers (an
+    // arena, see ggml_gallocr_set_arena); each keeps its own graph and allocation plan
+    // ggml_backend_sched_arena_fit:     grow the arena plan to hold the last ggml_backend_sched_reserve_size of sched
+    // ggml_backend_sched_reserve_arena: reserve sched inside the allocated arena; false (nothing allocated) if the graph does not fit
+    // ggml_backend_sched_buffer_borrowed: the compute buffer of backend is the arena buffer
+    GGML_API void                 ggml_backend_sched_arena_fit(ggml_backend_sched_t sched, ggml_gallocr_t arena);
+    GGML_API bool                 ggml_backend_sched_reserve_arena(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph, ggml_gallocr_t arena);
+    GGML_API bool                 ggml_backend_sched_buffer_borrowed(ggml_backend_sched_t sched, ggml_backend_t backend);
+
     GGML_API int                  ggml_backend_sched_get_n_backends(ggml_backend_sched_t sched);
     GGML_API ggml_backend_t       ggml_backend_sched_get_backend(ggml_backend_sched_t sched, int i);
 
@@ -463,6 +472,10 @@ extern "C" {
 
     GGML_API ggml_backend_dev_t ggml_backend_meta_device(
         ggml_backend_dev_t * devs, size_t n_devs, ggml_backend_meta_get_split_state_t get_split_state, void * get_split_state_ud);
+
+    // local patch 0187e: the smallest free memory of the devices of a meta buffer type (a meta buffer takes its size on
+    // each of them); SIZE_MAX if buft is not a meta buffer type
+    GGML_API size_t ggml_backend_meta_buft_min_free(ggml_backend_buffer_type_t buft);
 
     //
     // Utils

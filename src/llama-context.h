@@ -608,16 +608,33 @@ private:
         int      lp137     = 0; // local patch 0137: 0 = plain, 1/2 = odd/even step of a chained draft round
         int      gtype     = -1; // graph type of the slot (MTP draft or, with LLAMA_LP0085_MAIN, short main-decoder batches)
         int      lane      = 0;  // local patch 0185c: the 0090 lane whose backends the slot's scheduler holds
+        uint32_t cap       = 0;  // local patch 0187: batch size the slot was reserved for at load (0 = lazy slot)
+        std::vector<size_t> rsize;   // local patch 0187: per backend, the reserved compute buffer size
+        bool     shared    = false;  // local patch 0188: reserved in the shared arena (lp88_arena)
         uint64_t last_used = 0;
         ggml_backend_sched_ptr            sched;
         std::unique_ptr<llm_graph_result> gf_res;
         llm_graph_result *                alloced = nullptr; // graph result whose allocation is live in this slot's scheduler
     };
+    // local patch 0188: the compute buffers that all reserved decode slots (0187) share; declared before lp85_pool so that
+    // it is destroyed after the slot schedulers that borrow its buffers
+    ggml_gallocr_ptr       lp88_arena;
     std::vector<lp85_slot> lp85_pool;
     uint64_t               lp85_tick = 0;
     ggml_backend_sched_t   sched_active = nullptr; // scheduler of the most recent ubatch (nullptr = main)
     ggml_backend_sched_t   sched_cur() const { return sched_active ? sched_active : sched.get(); }
     void                   lp85_invalidate();
+
+    // local patch 0187: the 0085 slots of short main-decoder batches (LLAMA_LP0085_MAIN) are created and reserved at load,
+    // each for one batch size at the full context and inside a fixed budget, so decoding never allocates or grows one
+    bool                   lp87_on = false;  // slots were reserved at load: no lazy slot for main-decoder shapes
+    int                    lp87_n  = 0;      // number of reserved slots (0 with lp87_on = the shapes run on the main scheduler)
+    std::vector<size_t>    lp87_exp_size;    // per backend: total of the reserved slots (also the model.no_alloc() sizing)
+    void                   lp87_reserve();
+    ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
+                                      ggml_gallocr_t arena = nullptr);
+    // local patch 0187e: false if the compute buffers of gf would not fit on the GPUs of a tensor split (measured, not tried)
+    static bool            lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;
