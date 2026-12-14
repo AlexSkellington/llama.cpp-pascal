@@ -4672,7 +4672,16 @@ private:
                 const bool use_ckpt_tgt = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
                 const bool use_ckpt_dft = ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_FULL;
 
-                const int n_draft_max = slot.get_n_draft_max();
+                int n_draft_max = slot.get_n_draft_max();
+                // local patch 0200, test hook: LLAMA_SPEC_TEST_NODRAFT=N makes every N-th step run without a draft, the step
+                // that otherwise only ends an answer (one token left)
+                static const int nodraft = [] { const char * e = getenv("LLAMA_SPEC_TEST_NODRAFT"); return e ? atoi(e) : 0; }();
+                if (nodraft > 0) {
+                    static int64_t n_step = 0;
+                    if (++n_step % nodraft == 0) {
+                        n_draft_max = 0;
+                    }
+                }
 
                 if (n_draft_max > 0) {
                     GGML_ASSERT(slot.can_speculate());
@@ -5541,6 +5550,13 @@ private:
         // note: the sync is done here too, so that the wait is also covered by the yield
         int ret = 0;
         queue_tasks.yield_to_queue([&]() {
+            // local patch 0200: a decode-sized target batch with no draft round before it can start while the draft context
+            // still runs its catch-up decode. Both decodes hold kernels in which the GPUs wait for each other, so they must
+            // not overlap. A draft round has already waited for it, then this costs nothing
+            static const bool lp200 = [] { const char * e = getenv("LLAMA_SPEC_SYNC_DFT"); return !(e && atoi(e) == 0); }();
+            if (lp200 && spec && ctx_dft && batch.view.size() <= 8) {
+                llama_synchronize(ctx_dft);
+            }
             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
             if (ret == 0 && has_output) {
                 llama_synchronize(ctx_tgt);
