@@ -1712,11 +1712,12 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 8, 1 },
-    // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (the default count) with 1/2/4/8 rows per block. Never matched by the loop
+    // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (the default count) with 1/2/4 rows per block (8 at 1 column only). Never matched by the loop
     // in kt_pick (mmin > mmax); pf_dense_rpb selects one when GGML_CUDA_PF_DENSE_RPB is set.
     { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 2, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 8, 1 },
-    { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 8, 1 },
-    { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 8, 1 },
+    { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 4, 1 },
+    { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 4, 1 },
+    // (rpb 8 at 2-3 columns is left out: nvcc 12.0 sm_61 gives it a 64/96-byte stack frame and 126-151 registers.)
 };
 static constexpr __host__ __device__ bool kt_listed(ggml_type type) {
     return type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q6_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_IQ4_XS; // + kd-kt
@@ -1734,7 +1735,7 @@ static bool kt_on() {
     return on;
 }
 // local patch pf-rpb (opt-in, sm_61): GGML_CUDA_PF_DENSE_RPB=r1,r2,r3 sets the rows per block of dense IQ4_XS MMVQ with
-// K >= 2048 at 1, 2 and 3 columns (1/2/4/8, 0 = default). Idea from PascalForge 02 (8 rows at 1 column, 4 rows at 2 columns,
+// K >= 2048 at 1, 2 and 3 columns (1/2/4, plus 8 at 1 column; 0 = default). Idea from PascalForge 02 (8 rows at 1 column, 4 rows at 2 columns,
 // Q4_0). The warp count stays 4 and each row keeps its lanes and order, so results are bit-identical to the default.
 static int pf_dense_rpb(int ncols) {
     static const std::array<int, 3> v = [] {
@@ -1765,7 +1766,7 @@ static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
             return {0, 0, 1};
         }
         const int pf_rpb = pf_dense_rpb(ncols);
-        if (kblocks >= 8 && (pf_rpb == 1 || pf_rpb == 2 || pf_rpb == 4 || pf_rpb == 8) && nrows % pf_rpb == 0) { // local patch pf-rpb
+        if (kblocks >= 8 && (pf_rpb == 1 || pf_rpb == 2 || pf_rpb == 4 || (pf_rpb == 8 && ncols == 1)) && nrows % pf_rpb == 0) { // local patch pf-rpb
             return {4, pf_rpb, 1};
         }
     }
