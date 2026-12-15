@@ -90,9 +90,18 @@ def tool(bin_key, name):
     return path
 
 
+SWITCHES = ("GGML_CUDA_PF_DENSE_RPB", "GGML_CUDA_KD_MOE_CFG", "GGML_CUDA_PF_MOE_JWIDE", "GGML_CUDA_GDN_FUSE",
+            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP")
+
+
+def clean_env():
+    """The caller's environment without any of this branch's switches, so D runs are always the true default."""
+    return {k: v for k, v in os.environ.items() if k not in SWITCHES}
+
+
 def run(cmd, env_str, tag):
     """Run cmd with env_str ("" or "A=B C=D") added; output goes to OUT/logs/<tag>.log. Returns (rc, output)."""
-    env = dict(os.environ)
+    env = clean_env()
     for kv in env_str.split():
         k, v = kv.split("=", 1)
         env[k] = v
@@ -339,7 +348,7 @@ def step_server():
                            temperature=0, seed=1, max_tokens=128)).encode()
     results = {}
     for arm, env in (("D", ""), ("A", "LLAMA_MTP_DRAFT_NO_PP=1")):
-        e = dict(os.environ)
+        e = clean_env()
         if env:
             k, v = env.split("=")
             e[k] = v
