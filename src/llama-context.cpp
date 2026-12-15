@@ -195,6 +195,14 @@ static const llm_fused_op_probe llm_fused_op_top_k_mask_probe = {
     /*.n_tokens_per_seq =*/ 1,
 };
 
+// local patch up33767 (upstream PR #33767, opt-in): LLAMA_MTP_DRAFT_NO_PP=1 turns off pipeline parallelism for the MTP
+// draft context. The draft runs one block per step, so the extra scheduler copies only cost memory on a layer split.
+// Off by default here because the fit/kv_plan memory estimates were measured with the copies in place.
+static bool mtp_draft_no_pp() {
+    static const bool on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_NO_PP"); return e && atoi(e) != 0; }();
+    return on;
+}
+
 llama_context::llama_context(
         const llama_model & model,
               llama_context_params params) :
@@ -673,7 +681,8 @@ llama_context::llama_context(
             model.split_mode() == LLAMA_SPLIT_MODE_LAYER &&
             cparams.offload_kqv &&
             !model.has_tensor_overrides() &&
-            cparams.moe_cache_size == 0; // not supported by the MoE cache
+            cparams.moe_cache_size == 0 && // not supported by the MoE cache
+            !(cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP && mtp_draft_no_pp()); // upstream #33767, opt-in here
 
         // pipeline parallelism requires support for async compute and events in all devices
         if (pipeline_parallel) {
