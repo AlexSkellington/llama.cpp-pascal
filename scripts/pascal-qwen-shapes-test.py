@@ -13,10 +13,10 @@ Required environment:
 Optional:
   SPLIT      split args for every run (default "-sm layer -ts 1,1"; llama-bench gets the same with 1/1)
   TEXT       text file for llama-perplexity (default: OUT/text.txt, made once from this repo's docs/*.md)
-  ONLY       comma list of arm names: identity and perf run only those arms (ops ignores it)
+  ONLY       comma list of arm names: identity and perf run only those arms (ops and ple ignore it)
   PRESET, MODEL_NAME_Q4, SERVER_BIN   only for the "server" step (see the plan)
 
-Steps: idle | ops | identity | perf | server | all   (all = idle ops identity perf; server is run on its own)
+Steps: idle | ops | identity | perf | ple | server | all   (all = idle ops identity perf ple; server is run on its own)
 """
 
 import csv
@@ -62,6 +62,11 @@ ARMS = [
     dict(name="gdn_fuse",  env="GGML_CUDA_GDN_FUSE=1",         bin="BR", models=["Q4", "Q36"], id_ubs=[1, 4, 32], perf=["tg"]),
     # upstream #33873: QSA indexer bypass while every pool fits in top-k (qwen4exp only)
     dict(name="qsa_bypass", env="LLAMA_QSA_PREFIX_BYPASS=1",   bin="BR", models=["Q4"],        id_ubs=[1, 512], perf=["tg", "pp"]),
+    # vLLM port: Qwen4 PLE table in mapped pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy).
+    # The GPU dequantizes the rows instead of the CPU; for a K-quant table that may move the last bit, so this arm
+    # alone is judged by KLD when its hash differs (kld_ok).
+    dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
+         kld_ok=True),
     # pf-magic: build-time I2F replacement in the Q4_K/Q5_K/Q6_K MMQ dot products
     dict(name="magic",     env="",                             bin="MAGIC", models=["Q38", "Q4", "Q36"], id_ubs=[512], perf=["pp"]),
 ]
@@ -73,6 +78,10 @@ if _ONLY:
     if _bad:
         sys.exit("STOP: unknown arm in ONLY: " + ",".join(_bad))
     ARMS = [a for a in ARMS if a["name"] in _ONLY]
+
+# ple_uva only (GPU instead of CPU dequantization of the gathered rows): pass if mean KLD <= this and same top token >= this %
+PLE_KLD_MAX = 1e-4
+PLE_TOP_MIN = 99.0
 
 GAIN_PCT = 1.0  # Alex's rule: a change counts only if it is > 1 % in both pairs of D A A D
 
@@ -91,7 +100,7 @@ def tool(bin_key, name):
 
 
 SWITCHES = ("GGML_CUDA_PF_DENSE_RPB", "GGML_CUDA_KD_MOE_CFG", "GGML_CUDA_PF_MOE_JWIDE", "GGML_CUDA_GDN_FUSE",
-            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP")
+            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA")
 
 
 def clean_env():
@@ -168,6 +177,13 @@ def step_ops():
                                       passed="/".join(npass[-1]) if npass else "?", fails=len(fails),
                                       result="PASS" if ok else "FAIL"))
             log(f"ops {tag} {op}: {'PASS' if ok else 'FAIL'} (rc {rc}, {len(fails)} FAIL lines)")
+    # LLAMA_QWEN4_PLE_UVA: rows gathered from mapped pinned host memory must equal a VRAM copy, on every GPU
+    rc, out = run([tool("BR", "test-cuda-host-mapped")], "", "ops_ple_uva_mapped")
+    ok = rc == 0 and out.strip().splitlines()[-1:] == ["PASS"]
+    ok_all &= ok
+    write_row("ops.csv", dict(row="ops_ple_uva", op="GET_ROWS mapped host", env="-", rc=rc,
+                              passed=str(out.count(" PASS")), fails=out.count(" FAIL"), result="PASS" if ok else "FAIL"))
+    log(f"ops ops_ple_uva mapped gather: {'PASS' if ok else 'FAIL'} (rc {rc})")
     log(f"ops: {'ALL PASS' if ok_all else 'SOME FAILED, see ops.csv and logs/'}")
     return ok_all
 
@@ -245,15 +261,23 @@ def step_identity():
             extra = ""
             if a["name"] == "qsa_bypass":
                 extra = " bypass-engaged" if "QSA indexer bypassed" in out else " bypass-NOT-engaged"
+            if a["name"] == "ple_uva":
+                extra = " uva-engaged" if "rows gathered on the GPU" in out else " uva-NOT-engaged"
             if h is None:
                 res, detail = "RUN FAILED", f"see logs/{tag}.log"
+            elif det and h == d1:
+                res, detail = "IDENTICAL", ""
+            elif det and a.get("kld_ok"):
+                kl, top = kld_stats(a["bin"], m, ub, a["env"], f_d1, tag + "_kld")
+                okk = kl is not None and top is not None and kl <= PLE_KLD_MAX and top >= PLE_TOP_MIN
+                res, detail = ("WITHIN TOLERANCE" if okk else "NUMERICS CHANGED"), f"KLD {kl} same-top-p {top}"
             elif det:
-                res, detail = ("IDENTICAL", "") if h == d1 else ("NUMERICS CHANGED", f"{h[:12]} vs {d1[:12]}")
+                res, detail = "NUMERICS CHANGED", f"{h[:12]} vs {d1[:12]}"
             else:
                 kl, top = kld_stats(a["bin"], m, ub, a["env"], f_d1, tag + "_kld")
                 okk = kl is not None and noise[0] is not None and kl <= 2 * noise[0] + 1e-6 and top >= noise[1] - 0.2
                 res, detail = ("WITHIN NOISE" if okk else "NUMERICS CHANGED"), f"KLD {kl} top {top} noise {noise}"
-            ok_all &= res in ("IDENTICAL", "WITHIN NOISE")
+            ok_all &= res in ("IDENTICAL", "WITHIN NOISE", "WITHIN TOLERANCE")
             write_row("identity.csv", dict(model=m, ub=ub, arm=a["name"], env=a["env"] or "-", result=res,
                                            detail=(detail + extra).strip()))
             log(f"identity {g} {a['name']}: {res}{extra} {detail}")
@@ -301,7 +325,7 @@ def bench_pp(b, model, env, tag):
 
 def step_perf():
     """D A A D per arm and model (D = branch default). pair1 = A1/D1 - 1, pair2 = A2/D2 - 1.
-    GAIN if both pairs >= +1 %, REGRESSION if both <= -1 %, else NEUTRAL. Only IDENTICAL/WITHIN NOISE arms count."""
+    GAIN if both pairs >= +1 %, REGRESSION if both <= -1 %, else NEUTRAL. Only arms that passed identity count."""
     for a in ARMS:
         for m in a["models"]:
             for kind in a["perf"]:
@@ -328,6 +352,105 @@ def step_perf():
                     log(f"perf {a['name']} {m} {metric}: {p1:+.2f}% {p2:+.2f}% {v}")
                 if not d1:
                     log(f"perf {a['name']} {m} {kind}: RUN FAILED, see logs/{t}_D1.log")
+
+
+# ---------------------------------------------------------------------------------------------------------------- ple
+PLE_RAM_MARGIN = 8 << 30  # free host RAM kept beyond the pinned PLE table
+
+
+def ple_table_bytes(path):
+    """Size of per_layer_token_embd.weight in the gguf (all shards), or None if it can't be read."""
+    try:
+        sys.path.insert(0, os.path.join(HERE, "..", "gguf-py"))
+        import glob
+        from gguf import GGUFReader
+        files = [path]
+        m = re.match(r"(.*)-\d{5}-of-(\d{5})\.gguf$", path)
+        if m:
+            files = sorted(glob.glob(f"{m.group(1)}-*-of-{m.group(2)}.gguf"))
+        for f in files:
+            for t in GGUFReader(f).tensors:
+                if t.name == "per_layer_token_embd.weight":
+                    return int(t.n_bytes)
+    except Exception as e:  # noqa: BLE001
+        log(f"ple: could not read the PLE table size ({e})")
+    return None
+
+
+def ple_ram_ok():
+    """The table is pinned whole in host RAM: need MemAvailable >= table + 8 GiB, else the ple_uva arm is skipped."""
+    if DRY:
+        return True
+    need = ple_table_bytes(MODELS["Q4"])
+    avail = 0
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                avail = int(line.split()[1]) * 1024
+    if need is None:
+        log(f"ple: table size unknown, MemAvailable {avail >> 20} MiB; going ahead")
+        return True
+    ok = avail >= need + PLE_RAM_MARGIN
+    log(f"ple: table {need >> 20} MiB, MemAvailable {avail >> 20} MiB -> {'OK' if ok else 'NOT ENOUGH RAM, ple_uva SKIPPED'}")
+    return ok
+
+
+def run_sampled(cmd, env_str, tag):
+    """run() plus peak GPU memory per GPU (nvidia-smi, every second) and peak resident host memory of the process."""
+    env = clean_env()
+    for kv in env_str.split():
+        k, v = kv.split("=", 1)
+        env[k] = v
+    os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
+    logf = os.path.join(OUT, "logs", tag + ".log")
+    peak_gpu, peak_rss = {}, 0
+    with open(logf, "w") as fh:
+        fh.write(f"# env: {env_str}\n# cmd: {shlex.join(cmd)}\n")
+        fh.flush()
+        p = subprocess.Popen(cmd, env=env, stdout=fh, stderr=subprocess.STDOUT)
+        while p.poll() is None:
+            time.sleep(1)
+            if not DRY:
+                q = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.used", "--format=csv,noheader,nounits"],
+                                   stdout=subprocess.PIPE, text=True).stdout
+                for line in q.strip().splitlines():
+                    i, mib = [x.strip() for x in line.split(",")]
+                    peak_gpu[i] = max(peak_gpu.get(i, 0), int(mib))
+            try:
+                with open(f"/proc/{p.pid}/status") as st:
+                    for line in st:
+                        if line.startswith("VmRSS:"):
+                            peak_rss = max(peak_rss, int(line.split()[1]) // 1024)
+            except OSError:
+                pass
+    out = open(logf, errors="replace").read()
+    return p.returncode, out, peak_gpu, peak_rss
+
+
+def step_ple():
+    """LLAMA_QWEN4_PLE_UVA memory check on Qwen4: the tg benchmark once without (D) and once with (A) the switch.
+    PASS = A loads the table into mapped host memory ('rows gathered on the GPU' in its log), both runs finish, and
+    no GPU uses more than 64 MiB above D. Host RSS is recorded: A holds the whole table in pinned RAM."""
+    cmd = [tool("BR", "llama-batched-bench"), "-m", MODELS["Q4"], "-c", "4096", "-b", "2048", "-ub", "512",
+           "-npp", "512", "-ntg", "128", "-npl", "1,2,3,4", "-ngl", "99", "--output-format", "jsonl"] + SPLIT
+    res = {}
+    for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1")):
+        rc, out, gpu, rss = run_sampled(cmd, env, f"ple_mem_{arm}")
+        line = next((l for l in out.splitlines() if "LLAMA_QWEN4_PLE_UVA:" in l and not l.startswith("#")), "")
+        res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line.strip())
+        log(f"ple {arm}: rc {rc}, peak GPU MiB {gpu}, peak RSS {rss} MiB, {line.strip() or 'no PLE_UVA line'}")
+    d, a = res["D"], res["A"]
+    engaged = "rows gathered on the GPU" in a["line"]
+    vram_ok = all(a["gpu"].get(i, 0) <= d["gpu"].get(i, 0) + 64 for i in set(d["gpu"]) | set(a["gpu"]))
+    ok = d["rc"] == 0 and a["rc"] == 0 and engaged and vram_ok
+    for arm in ("D", "A"):
+        r = res[arm]
+        write_row("ple.csv", dict(arm=arm, rc=r["rc"], peak_vram_mib=" ".join(f"gpu{i}:{v}" for i, v in sorted(r["gpu"].items())),
+                                  peak_rss_mib=r["rss"], load_line=r["line"] or "-",
+                                  result=("PASS" if ok else "FAIL") if arm == "A" else "-"))
+    log(f"ple: {'PASS' if ok else 'FAIL'} (engaged {engaged}, VRAM within 64 MiB of default {vram_ok}, "
+        f"host RSS {d['rss']} -> {a['rss']} MiB)")
+    return ok
 
 
 # ------------------------------------------------------------------------------------------------------------- server
@@ -408,6 +531,7 @@ def make_text():
 
 
 def main():
+    global ARMS
     if not OUT:
         sys.exit("STOP: set OUT")
     os.makedirs(OUT, exist_ok=True)
@@ -417,14 +541,23 @@ def main():
     if missing and step != "server":
         sys.exit("STOP: set " + ", ".join(missing))
     log(f"=== {step} {time.strftime('%Y-%m-%d %H:%M:%S')} arms {[a['name'] for a in ARMS]} split {SPLIT} text {TEXT}")
-    if step in ("idle", "all", "ops", "identity", "perf", "server"):
+    if step in ("idle", "all", "ops", "identity", "perf", "ple", "server"):
         step_idle()
+    ple_ok = True
+    if step in ("ple", "all") or (step in ("identity", "perf") and any(a["name"] == "ple_uva" for a in ARMS)):
+        ple_ok = ple_ram_ok()
+        if not ple_ok:
+            ARMS = [a for a in ARMS if a["name"] != "ple_uva"]
+            write_row("ple.csv", dict(arm="A", rc="-", peak_vram_mib="-", peak_rss_mib="-", load_line="-",
+                                      result="SKIPPED: not enough free RAM"))
     if step in ("ops", "all"):
         step_ops()
     if step in ("identity", "all"):
         step_identity()
     if step in ("perf", "all"):
         step_perf()
+    if step in ("ple", "all") and ple_ok:
+        step_ple()
     if step == "server":
         step_server()
 
