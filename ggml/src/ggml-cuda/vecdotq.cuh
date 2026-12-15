@@ -464,6 +464,19 @@ typedef float vmmq_kscale_t;
 typedef int   vmmq_kscale_t;
 #endif
 
+// local patch pf-magic (idea from llamascal p104 c7, opt-in at build time with -DGGML_CUDA_MMQ_MAGIC_I2F): the Q4_K, Q5_K
+// and Q6_K MMQ dot products start the dp4a sum at the bits of 12582912.0f (1.5*2^23), so for |sumi| < 2^22 the result's
+// bits are the float 12582912 + sumi and subtracting 12582912.0f gives (float) sumi exactly, a full-rate FADD instead of
+// the quarter-rate I2F of sm_61. Only with mmq_kscale_t float (sm_61), where the sum is converted to float anyway, so the
+// value fed to the same multiply is the same and the results are bit-identical (the sums here stay below 2^17).
+#if __CUDA_ARCH__ == 610 && defined(GGML_CUDA_MMQ_MAGIC_I2F)
+#define MMQ_SUMI_INIT         0x4B400000
+#define MMQ_SUMI_TO_KS(sumi)  (__int_as_float(sumi) - 12582912.0f)
+#else
+#define MMQ_SUMI_INIT         0
+#define MMQ_SUMI_TO_KS(sumi)  (sumi)
+#endif
+
 static __device__ __forceinline__ float vec_dot_q3_K_q8_1_impl_mmvq(
     const int * __restrict__ vl, const int * __restrict__ vh, const int * __restrict__ u, const int * __restrict__ scales,
     const float & d3, const float * __restrict__ d8) {
@@ -554,7 +567,7 @@ static __device__ __forceinline__ float vec_dot_q4_K_q8_1_impl_mmq(
 
 #pragma unroll
     for (int i = 0; i < QR4_K*VDR_Q4_K_Q8_1_MMQ/QI8_1; ++i) {
-        int sumi_d = 0;
+        int sumi_d = MMQ_SUMI_INIT;
 
 #pragma unroll
         for (int j = 0; j < QI8_1; ++j) {
@@ -563,7 +576,7 @@ static __device__ __forceinline__ float vec_dot_q4_K_q8_1_impl_mmq(
 
         const float2 ds8f = __half22float2(ds8[i]);
 
-        sumf_d += ds8f.x * ((mmq_kscale_t)sc[i] * sumi_d);
+        sumf_d += ds8f.x * ((mmq_kscale_t)sc[i] * MMQ_SUMI_TO_KS(sumi_d));
         sumf_m += ds8f.y *   m[i]; // sum of q8_1 block * q4_K min val
     }
 
@@ -617,7 +630,7 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_mmq(
 
 #pragma unroll
     for (int i = 0; i < QR5_K*VDR_Q5_K_Q8_1_MMQ/QI8_1; ++i) {
-        int sumi_d = 0;
+        int sumi_d = MMQ_SUMI_INIT;
 
 #pragma unroll
         for (int j = 0; j < QI8_1; ++j) {
@@ -626,7 +639,7 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_mmq(
 
         const float2 ds8f = __half22float2(ds8[i]);
 
-        sumf_d += ds8f.x * ((mmq_kscale_t)sc[i] * sumi_d);
+        sumf_d += ds8f.x * ((mmq_kscale_t)sc[i] * MMQ_SUMI_TO_KS(sumi_d));
         sumf_m += ds8f.y *   m[i]; // sum of q8_1 block * q4_K min val
     }
 
@@ -678,7 +691,7 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1_impl_mmq(
 
 #pragma unroll
     for (int i0 = 0; i0 < VDR_Q6_K_Q8_1_MMQ; i0 += 4) {
-        int2 sumi_d = {0, 0}; // 2 q6_K scales per q8_1 scale
+        int2 sumi_d = {MMQ_SUMI_INIT, MMQ_SUMI_INIT}; // 2 q6_K scales per q8_1 scale
 
 #pragma unroll
         for (int i = i0; i < i0 + 2; ++i) {
@@ -689,7 +702,7 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1_impl_mmq(
             sumi_d.y = ggml_cuda_dp4a(v[2*i+5], u[2*i+5], sumi_d.y); // SIMD dot product
         }
 
-        sumf_d += d8[i0/4] * ((mmq_kscale_t)sc_reg[i0/2+0]*sumi_d.x + (mmq_kscale_t)sc_reg[i0/2+1]*sumi_d.y);
+        sumf_d += d8[i0/4] * ((mmq_kscale_t)sc_reg[i0/2+0]*MMQ_SUMI_TO_KS(sumi_d.x) + (mmq_kscale_t)sc_reg[i0/2+1]*MMQ_SUMI_TO_KS(sumi_d.y));
     }
 
     return d6 * sumf_d;
