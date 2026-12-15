@@ -494,16 +494,26 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
                 "the indexer cache must track the attention cache cell for cell");
     }
 
+    // LLAMA_QWEN4_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
+    // after the CPU token gather, at the head of the first GPU split, instead of beside the token gather
+    const bool ple_on_gpu = model.per_layer_tok_embd && model.per_layer_tok_embd->buffer &&
+        strcmp(ggml_backend_buft_name(ggml_backend_buffer_get_type(model.per_layer_tok_embd->buffer)), "CUDA_Host_Mapped") == 0;
+
     ggml_tensor * ple_emb = nullptr;
     if (hparams.ple_n_heads > 0) {
         ple_emb = build_inp_ple(mctx_hyb);
-        // make sure ple_emb and build_inp_embd are in the same graph split
-        ggml_build_forward_expand(gf, ple_emb);
+        if (!ple_on_gpu) {
+            // make sure ple_emb and build_inp_embd are in the same graph split
+            ggml_build_forward_expand(gf, ple_emb);
+        }
     }
 
     ggml_tensor * inpL = build_inp_embd(model.tok_embd);
     cb(inpL, "model.input_embed", -1);
     ggml_build_forward_expand(gf, inpL);
+    if (ple_emb && ple_on_gpu) {
+        ggml_build_forward_expand(gf, ple_emb);
+    }
 
     // the QSA layers share one set of k-pool inputs
     // the CUDA lightning indexer takes 32 or 64 heads, QSA has a few, so it scores with plain ops
