@@ -26,6 +26,9 @@ Base: `pascal` at `a319373bc`. The branch adds opt-in changes for Qwen4-35B-A3B 
 | 7 | upstream #33767: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP=1` | Qwen4 MTP draft through the router | output identical | less VRAM (draft PP buffers), checked in the server step |
 | 8 | upstream #34597: FA mask scan with a shared mask | default on (bug fix) | only when one mask serves several Q sequences; not the Qwen server path | unchanged on Qwen | correctness |
 | 9 | upstream #32159: one-column MoE mat-vec store bound | default on (bug fix) | stores past the expert's rows; no change on valid shapes | unchanged on Qwen | correctness |
+| 10 | vLLM port: Qwen4 PLE table in pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy) | `LLAMA_QWEN4_PLE_UVA=1` | Qwen4 PLE gather, every token | GPU instead of CPU dequantizes the gathered rows: identical for F16/BF16/Q8_0 tables, last bit may move for K-quant tables (judged by KLD) | small: removes the CPU gather and the copy of the gathered rows; no VRAM saving here (see below) |
+
+About change 10. In vLLM the table moved from VRAM to host RAM. Here it is already in host RAM by default: the CPU gathers the rows (read lazily from the mmap when the table is over 4 GiB) and the scheduler copies them to the GPU. With the switch the whole table is loaded into pinned, GPU-mapped host memory at model load (it takes that much host RAM, pinned, for as long as the model is loaded) and the first GPU gathers the rows itself. Both P5000s may read the same buffer. It works with `-sm layer` (production) and `-sm none`; anything else ignores the switch with a warning. If the pinned allocation fails, or a GPU can't read it at its host address (no UVA), the table falls back to a normal CPU buffer and the run behaves like the default. The driver checks free RAM first and skips this arm if MemAvailable is under the table size plus 8 GiB.
 
 Left out on purpose: llamascal Q6_K VDR 4 (rejected Nov 2, 36 % slower), llamascal paired 8-byte loads (needs a data layout change), the head-256 FA tile pick (it also drives pascal's quantized-KV verify tile, so it would touch production KV paths).
 
@@ -52,8 +55,8 @@ CF="-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_CUDA=ON -DCMAKE_CUD
  -DGGML_CUDA_NCCL=ON -DNCCL_INCLUDE_DIR=/root/qwen4-lab/nccl-dl/nvidia/nccl/include -DNCCL_LIBRARY=/usr/lib/x86_64-linux-gnu/libnccl.so.2 \
  -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_BACKEND_DL=OFF \
  -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_EXAMPLES=OFF"
-T="--target llama-server test-backend-ops llama-bench llama-batched-bench llama-perplexity"
-(cd base && cmake -B build-61 $CF && nice -n 19 cmake --build build-61 -j 8 $T)
+T="--target llama-server test-backend-ops llama-bench llama-batched-bench llama-perplexity test-cuda-host-mapped"
+(cd base && cmake -B build-61 $CF && nice -n 19 cmake --build build-61 -j 8 ${T% test-cuda-host-mapped})
 (cd br   && cmake -B build-61 $CF && nice -n 19 cmake --build build-61 -j 8 $T)
 (cd br   && cmake -B build-61-magic $CF -DCMAKE_CUDA_FLAGS=-DGGML_CUDA_MMQ_MAGIC_I2F && nice -n 19 cmake --build build-61-magic -j 8 $T)
 ```
@@ -84,6 +87,8 @@ python3 $G qps-ident    $D identity
 python3 $G qps-perf-rpb env ONLY=rpb_c1_2,rpb_c1_4,rpb_c1_8,rpb_c2_1,rpb_c2_4,rpb_c3_1,rpb_c3_4 $D perf
 python3 $G qps-perf-moe env ONLY=moe_rpb8,moe_rpb8b,moe_jwide $D perf
 python3 $G qps-perf-gdn env ONLY=gdn_fuse,qsa_bypass,magic $D perf
+python3 $G qps-perf-ple env ONLY=ple_uva $D perf
+python3 $G qps-ple      $D ple
 python3 $G qps-server   env PRESET=$P MODEL_NAME_Q4=<Qwen4 section name in $P> $D server
 ```
 
@@ -91,14 +96,16 @@ If identity shows `DEFAULT CHANGED`, skip the perf and server lines and report.
 
 ### What each step checks, and its pass rule
 
-- **ops** (`ops.csv`): `test-backend-ops test -b CUDA0` against the CPU for MUL_MAT, MUL_MAT_ID, FLASH_ATTN_EXT, GATED_DELTA_NET, SSM_CONV at default, then each switch on its ops (including the new SSM_CONV_STATE and GDN_PROLOGUE cases). PASS = exit code 0 and no FAIL line in every row.
+- **ops** (`ops.csv`): `test-backend-ops test -b CUDA0` against the CPU for MUL_MAT, MUL_MAT_ID, FLASH_ATTN_EXT, GATED_DELTA_NET, SSM_CONV at default, then each switch on its ops (including the new SSM_CONV_STATE and GDN_PROLOGUE cases). PASS = exit code 0 and no FAIL line in every row. Row `ops_ple_uva` runs `test-cuda-host-mapped`: on every GPU, rows gathered from the mapped host table must be bit-identical to the same table in VRAM, for F32, F16, BF16, Q8_0, Q6_K and Q4_K tables, at 16 and 8192 rows. PASS = its last line is PASS.
 - **identity** (`identity.csv`): llama-perplexity logits (512 tokens) hashed per model and ubatch. The branch default runs twice and pascal once.
   - `DEFAULT_vs_pascal` must be IDENTICAL (or NONDETERMINISTIC when two default runs already differ). `DEFAULT CHANGED` = the branch is not safe: stop and report.
   - Each arm: IDENTICAL = PASS. On a nondeterministic group the arm is judged by KLD against the noise of the second default run: WITHIN NOISE = PASS. NUMERICS CHANGED = that arm fails and is dropped; report it.
   - `qsa_bypass` rows also say `bypass-engaged` or `bypass-NOT-engaged`. NOT-engaged means the arm did nothing at that shape; that is a result, not a failure.
+  - `ple_uva` rows say `uva-engaged` or `uva-NOT-engaged` (NOT-engaged = the table fell back to the CPU path; report it). This arm alone may pass as WITHIN TOLERANCE when its hash differs: mean KLD at most 1e-4 and same top token at least 99 %.
 - **perf** (`perf.csv`): D A A D against the branch default. `tg` arms: llama-batched-bench decode at 1-4 sequences. `pp` arms: llama-bench prefill 512 and 2048 tokens at ubatch 512/1024/2048, 3 repetitions. GAIN = both pairs at or above +1 %, REGRESSION = both at or below -1 %, otherwise NEUTRAL. Only arms that passed identity count.
+- **ple** (`ple.csv`): Qwen4 decode benchmark once without and once with `LLAMA_QWEN4_PLE_UVA=1`, sampling GPU memory and the process's host memory every second. PASS = the switched run logs `rows gathered on the GPU`, both runs finish, and no GPU peaks more than 64 MiB above the default. Expect host RSS to grow by about the table size (the log line gives it) and VRAM to stay the same.
 - **server** (`server.csv`): the router on test port 8091 with your preset copy, once without and once with `LLAMA_MTP_DRAFT_NO_PP=1`, one greedy request to Qwen4. PASS = replies identical. Useful if the arm shows one fewer `pipeline parallelism enabled` line and lower GPU memory.
 
 ## 5. Report to Alex
 
-Send: the branch sha, `ops.csv`, `identity.csv`, `perf.csv`, `server.csv`, `run.log`, and any STOP message or build error. `$OUT/logs/` has every command's full output if Alex asks. A short line per arm is enough: PASS/FAIL, then GAIN/NEUTRAL/REGRESSION with the pair numbers.
+Send: the branch sha, `ops.csv`, `identity.csv`, `perf.csv`, `ple.csv`, `server.csv`, `run.log`, and any STOP message or build error. `$OUT/logs/` has every command's full output if Alex asks. A short line per arm is enough: PASS/FAIL, then GAIN/NEUTRAL/REGRESSION with the pair numbers.
