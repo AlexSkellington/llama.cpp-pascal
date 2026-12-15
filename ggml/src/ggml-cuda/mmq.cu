@@ -358,6 +358,16 @@ static bool lab_mmq_mul_mat_q(
 
             // Each expert only sees ne12*n_expert_used/ne02 tokens on average.
             ncols_opt = (ne12*n_expert_used + ne02 - 1) / ne02;
+
+            // local patch pf-moe-jwide (PascalForge 03, opt-in with GGML_CUDA_PF_MOE_JWIDE=1): routing is skewed, so the
+            // busiest experts get well above the average column count and split across two J tiles, reading their weights
+            // twice. On sm_61 with deep rows (K >= 1408) widen the target ~1.5x. Tile width only: the Pascal DP4A configs of
+            // the affected types have no stream-k, so every output is still summed by one thread in the same k order.
+            // The 0013 MoE cap (J <= 64) still applies, so prefill ubatches of 2048 with 8 of 256 experts are unchanged.
+            static const bool pf_moe_jwide = [] { const char * e = getenv("GGML_CUDA_PF_MOE_JWIDE"); return e && atoi(e) != 0; }();
+            if (pf_moe_jwide && cc == GGML_CUDA_CC_DP4A && ne02 >= 32 && ne00 >= 1408 && ncols_opt >= 8) {
+                ncols_opt = std::min<int64_t>(ne12, (ncols_opt*3 + 1) / 2);
+            }
         }
 
         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr, ktp_q6_jcap);
