@@ -14149,6 +14149,16 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     for (int n : {64, 128, 256}) { // MoE MMQ with K = 2048 and 32 experts: average 16, 32, 64 columns per expert
         test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_IQ4_XS, GGML_TYPE_F32, 32, 8, false, 256, n, 2048));
     }
+    // local patch up32159 (from upstream PR #32159): one token, short K (several rows per block), rows not a multiple
+    // of the block: the last block of an expert slot must not write into the next slot
+    for (ggml_type type_a : all_types) {
+        if (ggml_blck_size(type_a) < 32) {
+            continue;
+        }
+        for (int n_used : {2, 4}) {
+            test_cases.emplace_back(new test_mul_mat_id(type_a, GGML_TYPE_F32, 4, n_used, false, 67, 1, 2*ggml_blck_size(type_a)));
+        }
+    }
 
 #if 0
     {

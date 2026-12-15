@@ -977,6 +977,12 @@ static __global__ void mul_mat_vec_q(
     const uint32_t sample_x    = fastdiv(sample_dst, sample_ratio);
     const uint32_t sample_y    = sample_dst;
 
+    // local patch up32159 (hand port of upstream PR #32159): with ids at one column the columns of dst are the expert
+    // slots, stride_col_dst is the token stride and stride_channel_dst (= dst->nb[1]) the real row count. Bounding the
+    // store by stride_col_dst let the last partial row block of a slot write into the next slot. No effect when the row
+    // count is a multiple of the rows per block, which holds for the Qwen shapes.
+    const uint32_t nrows_dst = (ncols_dst == 1 && ids && !shared_expert) ? stride_channel_dst : stride_col_dst;
+
     bool use_gate = false;
     bool use_bias = false;
     bool use_gate_bias = false;
@@ -1017,7 +1023,7 @@ static __global__ void mul_mat_vec_q(
         // 2. load only on threads that won't die after partial sum calculation
         const uint32_t channel_bias = ids ? channel_x : channel_dst;
         if (threadIdx.x < rows_per_cuda_block && threadIdx.y == 0 &&
-            (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < stride_col_dst)) {
+            (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_dst)) {
             if (use_bias) {
                 x_bias = x_bias + sample_dst * stride_sample_dst + channel_bias * stride_channel_dst + row0;
 #pragma unroll
@@ -1191,7 +1197,7 @@ static __global__ void mul_mat_vec_q(
             }
 
             if ((kt_g == 1 ? threadIdx.x == i : threadIdx.x % kt_w == i) &&
-                    ((rows_per_cuda_block == 1 && kt_g == 1) || uint32_t(row0 + i) < stride_col_dst)) {
+                    ((rows_per_cuda_block == 1 && kt_g == 1) || uint32_t(row0 + i) < nrows_dst)) {
                 float result = tmp[j][i];
                 if constexpr (has_fusion) {
                     if constexpr (type == GGML_TYPE_NVFP4) {
