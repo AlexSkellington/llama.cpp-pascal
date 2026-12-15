@@ -1215,6 +1215,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
         const buft_list_t * buft_list_layer, const LLM_TN_IMPL & tn, const std::initializer_list<int64_t> & ne, int flags) {
     // set below, before buft_for_tensor() runs
     bool is_lazy = false;
+    bool is_ple_uva = false;
 
     auto ctx_for_buft = [&](ggml_backend_buffer_type_t buft) -> ggml_context * {
         const ctx_key key { buft, is_lazy };
@@ -1357,6 +1358,10 @@ struct ggml_tensor * llama_model_loader::create_tensor(
                     !(scale_meta->ne[0] == t_meta->ne[1] && scale_meta->ne[1] == t_meta->ne[2] && scale_meta->ne[2] == 1 && scale_meta->ne[3] == 1)) {
                 throw std::runtime_error(format("weight scale tensor '%s' must be scalar, per expert or per output channel and expert", scale_name.c_str()));
             }
+        }
+
+        if (is_ple_uva) {
+            return ple_uva_buft;
         }
 
         if (is_lazy) {
@@ -1502,7 +1507,23 @@ struct ggml_tensor * llama_model_loader::create_tensor(
         return NULL;
     }
 
-    if (flags & TENSOR_READ_LAZY) {
+    // LLAMA_QWEN4_PLE_UVA: the whole PLE table goes to mapped pinned host memory, so it is not read lazily;
+    // a type the GPU cannot gather keeps the default path
+    if (ple_uva_buft && tn.tensor == LLM_TENSOR_PER_LAYER_TOKEN_EMBD && tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0) {
+        ggml_tensor probe = *cur;
+        probe.buffer = nullptr;
+        is_ple_uva = weight_buft_supported(hparams, &probe, nullptr, GGML_OP_GET_ROWS, ple_uva_buft,
+                ggml_backend_buft_get_device(ple_uva_buft));
+        if (is_ple_uva) {
+            LLAMA_LOG_INFO("%s: LLAMA_QWEN4_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows gathered on the GPU\n", __func__,
+                    tn.str().c_str(), ggml_type_name(cur->type), ggml_nbytes(cur)/1024.0/1024.0, ggml_backend_buft_name(ple_uva_buft));
+        } else {
+            LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA: the GPU cannot gather %s rows (%s), keeping the default path\n", __func__,
+                    tn.str().c_str(), ggml_type_name(cur->type));
+        }
+    }
+
+    if ((flags & TENSOR_READ_LAZY) && !is_ple_uva) {
         // the decision must not depend on the load mode, or the memory-fit pass (no_alloc, no mmap)
         is_lazy = lazy.add(tn.str(), cur, no_alloc ? nullptr : &require_weight(tn.str().c_str()));
     }
