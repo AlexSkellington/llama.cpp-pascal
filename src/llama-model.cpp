@@ -2066,6 +2066,24 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     LLAMA_LOG_INFO("%s: loading model tensors, this can take a while... (load_mode = %s)\n",
         __func__, load_mode_name);
 
+    // opt-in (LLAMA_QWEN4_PLE_UVA=1): keep the Qwen4 PLE table in pinned host memory that the GPU reads in place
+    // (UVA, zero copy) and gather its rows on the GPU, instead of the CPU gather plus a copy of the rows
+    {
+        const char * env = getenv("LLAMA_QWEN4_PLE_UVA");
+        if (env && atoi(env) != 0 && arch == LLM_ARCH_QWEN4EXP) {
+            ggml_backend_reg_t cuda_reg = ggml_backend_reg_by_name("CUDA");
+            using buft_fn_t = ggml_backend_buffer_type_t (*)(void);
+            auto * fn = cuda_reg ? (buft_fn_t) ggml_backend_reg_get_proc_address(cuda_reg, "ggml_backend_cuda_host_mapped_buffer_type") : nullptr;
+            if (!fn || devices.empty()) {
+                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA needs the CUDA backend and a GPU, ignored\n", __func__);
+            } else if (split_mode != LLAMA_SPLIT_MODE_LAYER && split_mode != LLAMA_SPLIT_MODE_NONE) {
+                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer or none only, ignored\n", __func__);
+            } else {
+                ml.ple_uva_buft = fn();
+            }
+        }
+    }
+
     // build a list of buffer types for the CPU and GPU devices
     pimpl->cpu_buft_list = make_cpu_buft_list(devices, params.use_extra_bufts, params.no_host);
     for (const auto & dev : devices) {
