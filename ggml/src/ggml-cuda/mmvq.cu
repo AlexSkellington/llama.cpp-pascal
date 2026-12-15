@@ -1709,6 +1709,11 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 8, 1 },
+    // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (the default count) with 1/2/4/8 rows per block. Never matched by the loop
+    // in kt_pick (mmin > mmax); pf_dense_rpb selects one when GGML_CUDA_PF_DENSE_RPB is set.
+    { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 2, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 8, 1 },
+    { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 8, 1 },
+    { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 3, 8, 1, 0, 4, 8, 1 },
 };
 static constexpr __host__ __device__ bool kt_listed(ggml_type type) {
     return type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q6_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_IQ4_XS; // + kd-kt
@@ -1725,6 +1730,21 @@ static bool kt_on() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_KT_MMVQ"); return !e || atoi(e) != 0; }();
     return on;
 }
+// local patch pf-rpb (opt-in, sm_61): GGML_CUDA_PF_DENSE_RPB=r1,r2,r3 sets the rows per block of dense IQ4_XS MMVQ with
+// K >= 2048 at 1, 2 and 3 columns (1/2/4/8, 0 = default). Idea from PascalForge 02 (8 rows at 1 column, 4 rows at 2 columns,
+// Q4_0). The warp count stays 4 and each row keeps its lanes and order, so results are bit-identical to the default.
+static int pf_dense_rpb(int ncols) {
+    static const std::array<int, 3> v = [] {
+        std::array<int, 3> a = {0, 0, 0};
+        const char * e = getenv("GGML_CUDA_PF_DENSE_RPB");
+        if (e) {
+            sscanf(e, "%d,%d,%d", &a[0], &a[1], &a[2]);
+        }
+        return a;
+    }();
+    return ncols >= 1 && ncols <= 3 ? v[ncols - 1] : 0;
+}
+
 static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
     if (type == GGML_TYPE_Q8_0 && kblocks == 8 && nrows >= 1024 && ncols >= 1 && ncols <= 3) { // local patch 0166
         static const int env_rpb = [] { const char * e = getenv("GGML_CUDA_LP166_RPB"); return e ? atoi(e) : -1; }();
@@ -1740,6 +1760,10 @@ static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
         static const bool kd_kt = [] { const char * e = getenv("GGML_CUDA_KD_KT"); return !e || atoi(e) != 0; }();
         if (!kd_kt) {
             return {0, 0, 1};
+        }
+        const int pf_rpb = pf_dense_rpb(ncols);
+        if (kblocks >= 8 && (pf_rpb == 1 || pf_rpb == 2 || pf_rpb == 4 || pf_rpb == 8) && nrows % pf_rpb == 0) { // local patch pf-rpb
+            return {4, pf_rpb, 1};
         }
     }
     for (const kt_entry & e : kt_table) {
