@@ -858,6 +858,12 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
     // When every live k-pool fits inside indexer_top_k, top-k selection retains all causal cells;
     // omit the unused pool_* selection leaves so no orphan leaves exist in the graph.
     if (want_prefix) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            LLAMA_LOG_INFO("%s: LLAMA_QSA_PREFIX_BYPASS: QSA indexer bypassed (%u pools fit in top-k %u)\n", __func__,
+                    n_pool - 1, hparams.indexer_top_k / kpool);
+        }
         const ggml_type type = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
         inp->prefix_mask = ggml_new_tensor_2d(ctx0, type, inp->n_kv, n_tokens);
         ggml_set_input(inp->prefix_mask);
