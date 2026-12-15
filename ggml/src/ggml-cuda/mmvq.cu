@@ -1519,6 +1519,8 @@ static void mul_mat_vec_q_switch_fusion(
 // IQ4_XS qs load width, register budget. Every row is still summed by the same lanes in the same order with the same
 // warp butterfly, so results are bit-identical (kd-bench + cmp). Shapes: IQ4_XS K = 2048 (ffn_gate/up_exps), Q4_K K = 256
 // (ffn_down_exps, 4 lane groups as before). GGML_CUDA_KD_MOE=0 disables; GGML_CUDA_KD_MOE_CFG=rpb,swap,w8,minb overrides.
+// local patch pf-moe-rpb8 (PascalForge 02 MoE rpb 8): rpb 8 is compiled but never picked by KD_MOE_TABLE; try it with
+// GGML_CUDA_KD_MOE_CFG=8,1,1,1 (IQ4_XS) or 8,1,0,1 (Q4_K). Same lanes, same order, same butterfly per row -> bit-identical.
 struct kd_moe_cfg { int rpb; int swap; int w8; int minb; };
 static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
     static const int en = [] { const char * e = getenv("GGML_CUDA_KD_MOE"); return e ? atoi(e) : 1; }();
@@ -1584,6 +1586,7 @@ static bool kd_moe_try(
         case 1: by_kd(std::integral_constant<int, 1>{}); break;
         case 2: by_kd(std::integral_constant<int, 2>{}); break;
         case 4: by_kd(std::integral_constant<int, 4>{}); break;
+        case 8: by_kd(std::integral_constant<int, 8>{}); break; // local patch pf-moe-rpb8: opt-in only (GGML_CUDA_KD_MOE_CFG=8,...)
         default: break;
     }
     return done;
