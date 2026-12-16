@@ -2080,8 +2080,12 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
-                // the tensor-split backend only reads its own buffers, so there the scheduler gives the gather to the CPU
-                ml.ple_uva_cpu_gather = split_mode == LLAMA_SPLIT_MODE_TENSOR;
+                if (split_mode == LLAMA_SPLIT_MODE_TENSOR) {
+                    // the meta device of a tensor split only accepts meta buffer types, so the scheduler runs the PLE
+                    // get_rows on the CPU backend; the table is still kept whole in pinned host memory (not read lazily)
+                    LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA under -sm tensor: the PLE table is kept whole in pinned host memory, "
+                            "but its rows are gathered by the CPU (the split device does not read the mapped buffer)\n", __func__);
+                }
             }
         }
     }
@@ -2279,6 +2283,15 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 buf = ggml_backend_buft_alloc_buffer(buft, /*size =*/ 0); // dummy buffer
                 for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
                     t->buffer = buf; // set dummy buffer for weights so that the backend scheduler won't try to allocate them
+                }
+            } else if (buft == ml.ple_uva_buft && ml.ple_uva_buf) {
+                // LLAMA_QWEN4_PLE_UVA: the PLE table goes into the pinned buffer create_tensor() allocated for it
+                buf = ml.ple_uva_buf.release();
+                ggml_tallocr talloc = ggml_tallocr_new(buf);
+                for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+                    if (t->data == nullptr && t->view_src == nullptr) {
+                        GGML_ASSERT(ggml_tallocr_alloc(&talloc, t) == GGML_STATUS_SUCCESS);
+                    }
                 }
             } else {
                 buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft); // real buffer
