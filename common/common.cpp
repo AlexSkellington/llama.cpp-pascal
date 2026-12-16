@@ -1398,6 +1398,20 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         LOG_WRN("kv-plan: probe context creation failed, keeping the default context size%s", "\n");
         return;
     }
+    // local patch 0188 (fit-serving-reserve): serving costs (first-request compute buffers +
+    // decode-graph instantiation at depth) are NOT in the load-time projection -- measured 2026-12-16
+    // (2xP5000, Qwen4-35B-A3B, --kv-unified pool): serving cliff at 754972 cells with 145 MiB to spare,
+    // 119 MiB short at 760276; an unfitted -c 0 defaulted to 1048576 and OOM'd on its FIRST request.
+    // Reserve space per device so the chosen ctx stays serving-safe by construction.
+    // Override: LLAMA_FIT_SERVING_RESERVE (MiB; 0 = off).
+    static const int64_t serving_reserve_mib = [] {
+        const char * e = getenv("LLAMA_FIT_SERVING_RESERVE");
+        return e ? int64_t(atoll(e)) : int64_t(256);
+    }();
+    const int64_t serving_reserve = serving_reserve_mib * MiB;
+    if (serving_reserve > 0) {
+        LOG_INF("kv-plan: serving reserve %lld MiB/device from the budget (LLAMA_FIT_SERVING_RESERVE)\n", (long long) serving_reserve_mib);
+    }
     std::vector<int64_t> avail(nd), fixedA(nd);
     std::vector<double>  slope(nd);
     uint64_t n_best = UINT64_MAX;
@@ -1408,6 +1422,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         if (params.fit_params_util > 0.0f) {
             avail[j] = std::min<int64_t>(avail[j], int64_t(double(total[j])*params.fit_params_util) - (total[j] - free0[j]));
         }
+        avail[j] -= serving_reserve;   // local patch 0188: keep first-request buffers + graph instantiation affordable
         fixedA[j] = free0[j] - freeA[j];
         slope[j]  = std::max(1.0, double(freeA[j] - freeB[j]) / double(nB - nA));
         const double n_j = double(nA) + double(avail[j] - fixedA[j]) / slope[j];
