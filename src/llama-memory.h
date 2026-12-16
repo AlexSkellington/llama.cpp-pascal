@@ -100,6 +100,10 @@ struct llama_memory_context_i {
     // see, for every cache inside it, known before apply(); 0 = no KV length (recurrent state only);
     // UINT32_MAX = unknown, the caller must then assume the full cache
     virtual uint32_t get_n_kv_bound() const { return UINT32_MAX; }
+
+    // LLAMA_KV_PAGED: the KV length that sizes this context's decode graphs. With a paged pool (qwen4exp QSA) that is the
+    // cells of the ubatch's own sequences, not the span of the whole pool; otherwise get_n_kv_bound(). After apply().
+    virtual uint32_t get_n_kv_paged_bound() const { return get_n_kv_bound(); }
 };
 
 // local patch 0175: while set (non-zero), full-cache contexts (init_full) present at most this many KV cells per stream,

@@ -920,7 +920,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         ggml_tensor *                           cur,
         ggml_tensor *                           inp_pos,
         int                                     il,
-        std::vector<qsa_chunk> *                chunks) {
+        std::vector<qsa_chunk> *                chunks,
+        ggml_tensor **                          paged_idx) {
     const llama_kv_cache_context * mctx_idx = mctx_hyb->get_idx();
 
     const int64_t idx_dim = hparams.indexer_head_size;
@@ -1049,6 +1050,52 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     ggml_tensor * top_k = ggml_top_k(ctx0, score, n_top_pool); // [n_top_pool, n_tokens], unordered
     cb(top_k, "indexer_top_k", il);
 
+    // LLAMA_KV_PAGED=1 (with --kv-unified and flash attention): a decode or verify ubatch gathers the cells each token
+    // keeps from the shared pool, PagedAttention-style, instead of masking the whole pool. The result is the list of
+    // kept cells [n_sel_pad, n_tokens] (in *paged_idx) and an additive mask over that list (returned); dead picks point
+    // at cell 0 under a -inf mask. No tensor of this path has the size of the pool, so a token's attention costs the
+    // same whatever the other sequences hold. See build_attn_qsa for the gather.
+    if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && chunks == nullptr) {
+        // logged by the first real ubatch (llama_kv_paged_log), so a test can tell which path runs
+        llama_kv_paged_note(idx_unmirror ? "LLAMA_QWEN4_IDX_UNMIRROR is set" : !cparams.flash_attn ? "flash attention is off" :
+                            !cparams.kv_unified || mctx_hyb->get_n_stream() != 1 ? "the KV cache is not unified (add --kv-unified)" : nullptr);
+    }
+    if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && !idx_unmirror && chunks == nullptr &&
+            cparams.flash_attn && cparams.kv_unified && mctx_hyb->get_n_stream() == 1) {
+        GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
+        const int64_t n_kv = inp_kpool->n_kv;
+
+        ggml_tensor * pidx = ggml_get_rows(ctx0, inp_kpool->pool_idxs,
+                ggml_reshape_1d(ctx0, top_k, n_top_pool*n_tokens)); // [kpool, n_top_pool*n_tokens]
+        pidx = ggml_reshape_2d(ctx0, pidx, kpool*n_top_pool, n_tokens);
+        pidx = ggml_concat(ctx0, pidx, inp_kpool->tail_idxs, 0); // [n_sel, n_tokens]
+        const int64_t n_sel = pidx->ne[0];
+
+        // a picked pool is live when visible (a visible score is >= 0, an invisible one -inf); a tail cell unless n_kv
+        ggml_tensor * top_score = ggml_get_rows(ctx0, ggml_reshape_3d(ctx0, score, 1, n_pool, n_tokens), top_k);
+        ggml_tensor * live_pool = ggml_clamp(ctx0, ggml_scale_bias(ctx0, top_score, 1.0f, 1.0f), 0.0f, 1.0f);
+        live_pool = ggml_reshape_2d(ctx0, ggml_repeat_4d(ctx0, live_pool, kpool, n_top_pool, n_tokens, 1), kpool*n_top_pool, n_tokens);
+        ggml_tensor * live_tail = ggml_cast(ctx0, inp_kpool->tail_idxs, GGML_TYPE_F32);
+        live_tail = ggml_clamp(ctx0, ggml_scale_bias(ctx0, live_tail, -1.0f, (float) n_kv), 0.0f, 1.0f);
+        ggml_tensor * live = ggml_concat(ctx0, live_pool, live_tail, 0); // [n_sel, n_tokens]
+
+        ggml_tensor * idx_f = ggml_mul(ctx0, ggml_cast(ctx0, pidx, GGML_TYPE_F32), live); // dead picks -> cell 0
+
+        // the flash attention kernels step over the KV in blocks of 256
+        const int64_t n_pad = GGML_PAD(n_sel, 256) - n_sel;
+        if (n_pad > 0) {
+            ggml_tensor * zeros = ggml_fill(ctx0, ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, n_pad, n_tokens), 0.0f);
+            idx_f = ggml_concat(ctx0, idx_f, zeros, 0);
+            live  = ggml_concat(ctx0, live,  zeros, 0);
+        }
+        *paged_idx = ggml_cast(ctx0, idx_f, GGML_TYPE_I32); // [n_sel_pad, n_tokens]
+        cb(*paged_idx, "indexer_paged_idx", il);
+
+        ggml_tensor * mask = ggml_cast(ctx0, ggml_log(ctx0, live), GGML_TYPE_F16); // 0 kept, -inf dead
+        cb(mask, "indexer_paged_mask", il);
+        return mask;
+    }
+
 
     // keep the cells of the live picked pools and the tail, -inf elsewhere
     // all retained cells are in the token's sequence, so the kq_mask is not needed
@@ -1131,7 +1178,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
         ggml_tensor *             sel,
         int64_t                   n_sel,
         float                     kq_scale,
-        int                       il) {
+        int                       il,
+        ggml_tensor *             paged_idx) {
     // rotate q/k/v before they reach a quantized cache, as the dense path does. the indexer
     // has already scored with its own query in build_qsa_sel, so the selection is unaffected.
     if (inp->self_k_rot[il]) {
@@ -1164,6 +1212,38 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
     ggml_tensor * q = q_cur;
     ggml_tensor * k = mctx_cur->get_k(ctx0, il);
     ggml_tensor * v = mctx_cur->get_v(ctx0, il);
+
+    // LLAMA_KV_PAGED: gather each token's kept cells (raw rows, still quantized) and attend over them alone, one stream
+    // per token; see build_qsa_sel
+    if (paged_idx != nullptr) {
+        const int64_t n_selp = paged_idx->ne[0];
+        const int64_t n_tok  = paged_idx->ne[1];
+        GGML_ASSERT(k->ne[3] == 1 && v->ne[3] == 1 && sel->ne[0] == n_selp && sel->ne[1] == n_tok);
+        GGML_ASSERT(v->nb[1] <= v->nb[2]); // flash attention: V is not transposed
+
+        ggml_tensor * idx = ggml_reshape_1d(ctx0, paged_idx, n_selp*n_tok);
+        auto gather = [&](ggml_tensor * t) {
+            GGML_ASSERT(t->nb[2] == ggml_row_size(t->type, t->ne[0]*t->ne[1]));
+            ggml_tensor * t2 = ggml_view_2d(ctx0, t, t->ne[0]*t->ne[1], t->ne[2], t->nb[2], 0);
+            ggml_tensor * g  = ggml_get_rows_raw(ctx0, t2, idx); // [n_embd_gqa, n_selp*n_tok]
+            return ggml_reshape_4d(ctx0, g, t->ne[0], t->ne[1], n_selp, n_tok);
+        };
+        ggml_tensor * kg = gather(k);
+        ggml_tensor * vg = gather(v);
+        cb(kg, "k_paged", il);
+        cb(vg, "v_paged", il);
+
+        ggml_tensor * mask = ggml_reshape_4d(ctx0, sel, n_selp, 1, 1, n_tok);
+        cb(mask, "kq_mask_qsa", il);
+
+        ggml_tensor * cur = build_attn_mha(q, kg, vg, nullptr, mask, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
+        cb(cur, "kqv_out", il);
+
+        if (inp->self_v_rot[il]) {
+            cur = llama_mul_mat_hadamard(ctx0, cur, inp->self_v_rot[il]);
+        }
+        return cur;
+    }
 
     // the selection replaces the kq_mask: split it into the streams of the K view
     const int64_t n_stream = k->ne[3];
@@ -1279,7 +1359,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
         }
     }
 
-    ggml_tensor * sel = qsa ? build_qsa_sel(mctx_hyb, inp_kpool, cur, inp_pos, il, chunks.empty() ? nullptr : &chunks) : nullptr;
+    ggml_tensor * paged_idx = nullptr;
+    ggml_tensor * sel = qsa ? build_qsa_sel(mctx_hyb, inp_kpool, cur, inp_pos, il, chunks.empty() ? nullptr : &chunks, &paged_idx) : nullptr;
     const bool chunked = qsa && !chunks.empty() && sel == nullptr;
 
     // Qwen3Next uses a single Q projection that outputs query + gate
@@ -1326,7 +1407,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     if (chunked) {
         cur = build_attn_qsa_chunks(inp, Qcur, Kcur, Vcur, chunks, inp_kpool->n_sel, kq_scale, il);
     } else if (sel) {
-        cur = build_attn_qsa(inp, Qcur, Kcur, Vcur, sel, inp_kpool->n_sel, kq_scale, il);
+        cur = build_attn_qsa(inp, Qcur, Kcur, Vcur, sel, inp_kpool->n_sel, kq_scale, il, paged_idx);
     } else {
         cur = build_attn(inp,
                     nullptr, nullptr,

@@ -3644,6 +3644,7 @@ bool llama_context::set_adapter_cvec(
 static bool mtp_tm_enabled();
 
 llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+    llama_kv_paged_log(); // LLAMA_KV_PAGED: which path the graphs took, once (no-op when the switch is off)
     if (mctx && !mctx->apply()) {
         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
         ret = GGML_STATUS_FAILED;
@@ -3659,7 +3660,15 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
                                (ubatch.n_tokens >= 2 && ubatch.n_tokens <= 4 && (uint32_t) n_outputs == ubatch.n_tokens));
     // local patch 0198: above the KV length the slots were sized for, the main scheduler runs the batch (an unknown length
     // counts as above)
-    const bool lp87_long = lp85_main_shape && lp87_on && lp87_kv > 0 && (mctx == nullptr || mctx->get_n_kv_bound() > lp87_kv);
+    // LLAMA_KV_PAGED: by the cells of the ubatch's own sequences, so a long neighbour in the pool keeps no chat off the slots
+    // (only where the graph takes the gather: a unified cache, flash attention, under 8 tokens, see qwen4exp build_qsa_sel)
+    static const bool kvp_env_ok = [] {
+        const char * u = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); const char * l = getenv("LLAMA_LP173"); const char * m = getenv("LLAMA_LP173_MTP");
+        return !(u && atoi(u) != 0) && !(l && l[0] == '0') && !(m && m[0] == '0');
+    }();
+    const bool kvp = llama_kv_paged() && kvp_env_ok && cparams.kv_unified && cparams.flash_attn && ubatch.n_tokens < 8;
+    const bool lp87_long = lp85_main_shape && lp87_on && lp87_kv > 0 &&
+            (mctx == nullptr || (kvp ? mctx->get_n_kv_paged_bound() : mctx->get_n_kv_bound()) > lp87_kv);
     if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || (lp85_main_shape && !lp87_long))) {
         for (auto & s : lp85_pool) {
             if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key &&

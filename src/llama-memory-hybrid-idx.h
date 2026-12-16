@@ -218,6 +218,7 @@ public:
     bool apply() override;
 
     uint32_t get_n_kv_bound() const override; // local patch 0175
+    uint32_t get_n_kv_paged_bound() const override; // LLAMA_KV_PAGED
 
     //
     // llama_memory_hybrid_idx_context specific API

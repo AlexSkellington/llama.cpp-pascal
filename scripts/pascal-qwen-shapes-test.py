@@ -26,11 +26,13 @@ Optional:
   PROD_ENV                     lp0187_cap, pool_prod: production switches as "K=V K=V"
   LP_CAPS, LP_MARGIN_MIB, LP_LONG_TOKENS                   lp0187_cap (see step_lp0187_cap)
   POOLP_LONG, POOLP_NEIGHBOR, POOLP_STRESS_N, POOLP_STRESS_MAX   pool_prod (see step_pool_prod)
+  PAGED_NEIGHBOR, PAGED_FULL, PAGED_MATCH_LONG, PAGED_STRESS_N, PAGED_STRESS_MAX   paged (see step_paged)
 Variables LLAMA_ARG_* and LLAMA_LOG_* in the shell are not passed to any run (they change arguments silently).
 
 Steps: idle | ops | identity | perf | ple | rep | all   (all = idle ops identity perf ple)
        server | ple_prod | determinism | pool   (llama-server on test ports 8091-8094, each run on its own)
        ple_engage | lp0187_cap | pool_prod      (12-16 asks, ports 8095-8097, each run on its own)
+       paged                                    (LLAMA_KV_PAGED, port 8098, on its own)
 """
 
 import csv
@@ -120,7 +122,7 @@ def tool(bin_key, name):
 
 
 SWITCHES = ("GGML_CUDA_PF_DENSE_RPB", "GGML_CUDA_KD_MOE_CFG", "GGML_CUDA_PF_MOE_JWIDE", "GGML_CUDA_GDN_FUSE",
-            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA")
+            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_KV_PAGED")
 
 
 _ENV_DROPPED_LOGGED = False
@@ -621,7 +623,9 @@ class Server:
         self.fh.write(f"# env: {env_str} {' '.join(f'{k}={v}' for k, v in (env_extra or {}).items())}\n"
                       f"# cmd: {shlex.join(self.cmd)}\n")
         self.fh.flush()
-        self.p = subprocess.Popen(self.cmd, env=env, stdout=self.fh, stderr=subprocess.STDOUT)
+        # stdin is a pipe held open until stop(): the fork's server shuts down when its stdin reaches EOF, which a
+        # headless runner (closed stdin) hit 0.1 s after listening (tester's note on issue 54, 12-16)
+        self.p = subprocess.Popen(self.cmd, env=env, stdout=self.fh, stderr=subprocess.STDOUT, stdin=subprocess.PIPE)
 
     def ready(self, timeout=2400):
         t0 = time.time()
@@ -707,6 +711,10 @@ class Server:
         return open(self.logf, errors="replace").read()
 
     def stop(self):
+        try:
+            self.p.stdin.close()
+        except Exception:  # noqa: BLE001
+            pass
         self.p.terminate()
         try:
             self.p.wait(120)
@@ -1228,6 +1236,24 @@ def gpu_free():
     return res
 
 
+def slots_off_reason(env_str):
+    """Why the 0187 decode slots are off for a server started with env_str on top of this environment, or None.
+    They exist only with LLAMA_LP0085_MAIN=1 or 2 (and not LLAMA_LP0085=0 / LLAMA_LP0187=0); without them
+    LLAMA_LP0187_KV changes nothing, /props shows lp0198_kv 0 and no "decode slots reserved" line prints."""
+    env = {k: v for k, v in os.environ.items() if k not in SWITCHES}
+    for kv in env_str.split():
+        k, v = kv.split("=", 1)
+        env[k] = v
+    num = lambda k: int(env[k]) if env.get(k, "").lstrip("-").isdigit() else None  # noqa: E731
+    if num("LLAMA_LP0085") == 0:
+        return "LLAMA_LP0085=0"
+    if num("LLAMA_LP0187") == 0:
+        return "LLAMA_LP0187=0"
+    if not num("LLAMA_LP0085_MAIN"):
+        return "LLAMA_LP0085_MAIN is not set (the slots need 1 or 2)"
+    return None
+
+
 def step_lp0187_cap():
     """Item 5b (12-16): how high can LLAMA_LP0187_KV go on the Hub? The cap does not use host RAM: it is the KV length
     the decode slots (0187) are reserved for, so a higher cap makes every slot's compute buffer larger on every GPU.
@@ -1249,6 +1275,13 @@ def step_lp0187_cap():
     if "LLAMA_LP0187_KV" in penv:
         sys.exit("STOP: PROD_ENV must not set LLAMA_LP0187_KV (this step sets it)")
     caps = [int(x) for x in os.environ.get("LP_CAPS", "262144,393216,524288").split(",") if x]
+    off = slots_off_reason(penv)
+    if off:
+        # 12-16 round 3: every cap read lp0198_kv 0 with no slot line; that is this case, not a failing cap
+        write_row("lp0187_cap.csv", dict(cap="-", started="-", lp0198_kv="-", result="NOT RUN",
+                                         detail=f"decode slots are off in this environment: {off}; the cap does nothing"))
+        log(f"lp0187_cap: NOT RUN - decode slots are off in this environment ({off}); LLAMA_LP0187_KV does nothing")
+        return
     margin = int(os.environ.get("LP_MARGIN_MIB", "768"))
     n_long = int(os.environ.get("LP_LONG_TOKENS", "0"))
     short = dict(prompt="Write a short story about a lighthouse keeper and a storm.", n_predict=150, temperature=0,
@@ -1443,6 +1476,194 @@ def step_pool_prod():
         log(f"pool_prod {r['check']}: {r['result']} - {r['detail']}")
 
 
+# ------------------------------------------------------------------------------------------------------------- paged
+PAGED_GATE_PCT = 1.0  # Alex's ask (12-16): a short chat's decode next to a long one within 1 % of the same chat alone
+
+
+def step_paged():
+    """LLAMA_KV_PAGED=1 (opt-in): a shared pool in which a decode step attends only over each chat's own cells.
+
+    SERVER_ARGS_FILE and PROD_ENV as for pool_prod (LLAMA_LP0187_KV=262144 included). Port 8098. Every arm runs the
+    production arguments plus --kv-unified --kv-pool-sched; U = as today's unified pool, P = U plus LLAMA_KV_PAGED=1.
+    Checks:
+      a. engaged: P's log says "LLAMA_KV_PAGED: on", U's does not mention it
+      b. THE GATE, a short chat beside a long idle one, on P: in one server, short-chat decode alone (A), then with a
+         neighbor of PAGED_NEIGHBOR tokens (default 300000) held in slot 0 (B), B again, neighbor erased, alone (A).
+         Median of 3 greedy 150-token probes each. PASS = both A/B pairs within 1 % (B no more than 1 % slower).
+         The same run on U is reported as INFO: it is the cost P removes.
+      c. two chats decoding at once (a long one continuing, a short one new), U P P U, total tok/s: PASS = not a
+         REGRESSION by the two-pair rule; a GAIN is reported. A chat that shares a decode step with a long one waits
+         for that step in any batched server (vLLM too), so this compares P with today's pool, not with a chat alone.
+      d. same answers as today's pool: greedy 200 tokens for a 2000-token prompt and for a PAGED_MATCH_LONG-token
+         prompt (default 20000, past the QSA selection budget so the selection matters), U vs P. PASS = identical;
+         PASS (near) = the short prompt identical and the long one identical for at least 100 tokens (the gather adds
+         the same cells in another order, so the last bit can move); FAIL otherwise
+      e. one chat at nearly the full context on P: a PAGED_FULL-token prompt (default 800000) plus 64 tokens while a
+         second chat runs; no context error, no CUDA error, healthy after
+      f. peak VRAM per GPU on P at most U's peak + 256 MiB (the gathered cells are a few MiB per step)
+      g. stress on P: PAGED_STRESS_N (default 12) mixed requests up to PAGED_STRESS_MAX (32768) tokens, a quarter dropped
+         mid-stream: all answered, log clean, healthy
+    Enabling it in production needs Alex's go after a PASS."""
+    import threading
+    base = args_from_file("SERVER_ARGS_FILE")
+    base = strip_args(base, {"-kvu": 0, "--kv-unified": 0, "-no-kvu": 0, "--no-kv-unified": 0,
+                             "--kv-pool-sched": 0, "--no-kv-pool-sched": 0})
+    uni = base + ["--kv-unified", "--kv-pool-sched"]
+    penv = os.environ.get("PROD_ENV", "")
+    envs = {"U": penv, "P": (penv + " LLAMA_KV_PAGED=1").strip()}
+    n_nb = int(os.environ.get("PAGED_NEIGHBOR", "300000"))
+    n_full = int(os.environ.get("PAGED_FULL", "800000"))
+    n_match = int(os.environ.get("PAGED_MATCH_LONG", "20000"))
+    n_stress = int(os.environ.get("PAGED_STRESS_N", "12"))
+    max_stress = int(os.environ.get("PAGED_STRESS_MAX", "32768"))
+    rows, peaks, answers = [], {"U": {}, "P": {}}, {}
+    off = slots_off_reason(envs["P"])
+    rows.append(dict(check="slots", result="INFO", detail=f"decode slots off ({off}): the slot part of the switch is not tested"
+                     if off else "decode slots on: P sizes them by each chat's own cells"))
+
+    def check(name, ok, detail, info=False):
+        rows.append(dict(check=name, result="INFO" if info else ok if isinstance(ok, str) else "PASS" if ok else "FAIL",
+                         detail=detail))
+
+    def short_tps(srv, k0):
+        vals = []
+        for k in range(4):
+            st, j = srv.post("/completion", dict(prompt=f"Chat {k0 + k}: write a short story about a lighthouse.",
+                                                 n_predict=150, temperature=0, seed=1, ignore_eos=True, id_slot=1,
+                                                 cache_prompt=False))
+            if st == 200 and k > 0:
+                vals.append(j.get("timings", {}).get("predicted_per_second", 0.0))
+        return sorted(vals)[len(vals) // 2] if vals else 0.0
+
+    def greedy(srv, n_prompt, salt):
+        st, j = srv.post("/completion", dict(prompt=prompt_of(srv, n_prompt, salt=salt), n_predict=200, temperature=0,
+                                             seed=1, cache_prompt=False, return_tokens=True, id_slot=1))
+        return j.get("tokens") if st == 200 else None
+
+    def peak_merge(arm, pk):
+        for i, v in pk.items():
+            peaks[arm][i] = max(peaks[arm].get(i, 0), v)
+
+    # a, b: one server per pool kind; P carries the gate, U is the reference
+    for arm in ("P", "U"):
+        gs = GpuSampler()
+        srv = Server(uni, envs[arm], f"paged_b_{arm}", 8098)
+        try:
+            if not srv.ready():
+                check(f"b: short chat beside a long one ({arm})", False, f"server did not start, logs/paged_b_{arm}.log")
+                continue
+            tps = [short_tps(srv, 0)]
+            srv.post("/completion", dict(prompt=prompt_of(srv, n_nb, salt=66), n_predict=1, id_slot=0,
+                                         cache_prompt=True))
+            tps += [short_tps(srv, 10), short_tps(srv, 20)]
+            srv.post("/slots/0?action=erase", {})
+            tps.append(short_tps(srv, 30))
+            log_text = srv.text()
+            if arm == "P":
+                check("a: engaged", "LLAMA_KV_PAGED: on" in log_text,
+                      "log says on" if "LLAMA_KV_PAGED: on" in log_text else
+                      (re.findall(r"LLAMA_KV_PAGED: off[^\n]*", log_text) or ["no LLAMA_KV_PAGED line"])[0])
+            elif "LLAMA_KV_PAGED" in log_text:
+                check("a: engaged", False, "U mentions LLAMA_KV_PAGED (the switch leaked into U)")
+            ps = [100.0 * (b / a - 1.0) for a, b in ((tps[0], tps[1]), (tps[3], tps[2])) if a]
+            ok = len(ps) == 2 and all(p >= -PAGED_GATE_PCT for p in ps)
+            check(f"b: short chat beside a long one ({arm})", ok,
+                  f"neighbor {n_nb} tokens; tok/s alone {tps[0]:.2f}, beside {tps[1]:.2f} {tps[2]:.2f}, alone "
+                  f"{tps[3]:.2f}; pairs {' '.join(f'{p:+.2f}%' for p in ps)} (gate: both >= -{PAGED_GATE_PCT}%)",
+                  info=arm == "U")
+        finally:
+            srv.stop()
+            peak_merge(arm, gs.stop())
+
+    # c, d, f: U P P U
+    tot = {}
+    for i, arm in enumerate(("U", "P", "P", "U")):
+        gs = GpuSampler()
+        srv = Server(uni, envs[arm], f"paged_c_{i}{arm}", 8098)
+        try:
+            if not srv.ready():
+                tot[i] = 0.0
+                continue
+            if i in (0, 1):
+                answers[arm] = (greedy(srv, 2000, 31), greedy(srv, n_match, 32))
+            nb_prompt = prompt_of(srv, n_nb, salt=67)
+            srv.post("/completion", dict(prompt=nb_prompt, n_predict=1, id_slot=0, cache_prompt=True))
+            res = []
+            th = threading.Thread(target=lambda: res.append(srv.post("/completion", dict(
+                prompt=nb_prompt, n_predict=200, temperature=0, ignore_eos=True, id_slot=0, cache_prompt=True))))
+            t0 = time.time()
+            th.start()
+            st, j = srv.post("/completion", dict(prompt="Write a short story about a lighthouse.", n_predict=200,
+                                                 temperature=0, ignore_eos=True, id_slot=1, cache_prompt=False))
+            th.join()
+            wall = time.time() - t0
+            got = (j.get("tokens_predicted", 0) if st == 200 else 0) + sum(
+                r[1].get("tokens_predicted", 0) for r in res if r[0] == 200)
+            # the long chat's own prefill is cached; its first step re-evaluates at most one token
+            tot[i] = got / wall if wall > 0 else 0.0
+        finally:
+            srv.stop()
+            peak_merge(arm, gs.stop())
+    ps, v = pct_pairs([tot.get(0, 0), tot.get(3, 0)], [tot.get(1, 0), tot.get(2, 0)])
+    check("c: two chats decoding at once, P vs U", v not in ("REGRESSION", "RUN FAILED"),
+          f"neighbor {n_nb} tokens; total tok/s U {tot.get(0, 0):.2f} P {tot.get(1, 0):.2f} P {tot.get(2, 0):.2f} "
+          f"U {tot.get(3, 0):.2f}, pairs {' '.join(f'{p:+.2f}%' for p in ps)} -> {v}")
+
+    au, ap = answers.get("U"), answers.get("P")
+    if not au or not ap or None in au or None in ap:
+        check("d: same answers as today's pool", False, f"missing answers (U {au is not None}, P {ap is not None})")
+    else:
+        def first_diff(x, y):
+            return next((k for k, (a, b) in enumerate(zip(x, y)) if a != b), None if len(x) == len(y) else min(len(x), len(y)))
+        d_short, d_long = first_diff(au[0], ap[0]), first_diff(au[1], ap[1])
+        res = "PASS" if d_short is None and d_long is None else \
+              "PASS (near)" if d_short is None and d_long >= 100 else "FAIL"
+        check("d: same answers as today's pool", res,
+              f"2000-token prompt: {'identical' if d_short is None else f'differs from token {d_short}'}; "
+              f"{n_match}-token prompt: {'identical' if d_long is None else f'differs from token {d_long}'}")
+
+    over = {i: (peaks["P"].get(i, 0), peaks["U"].get(i, 0)) for i in peaks["P"]
+            if peaks["P"].get(i, 0) > peaks["U"].get(i, 0) + 256}
+    check("f: VRAM", not over, " ".join(f"gpu{i}: P {peaks['P'].get(i)} U {peaks['U'].get(i)} MiB"
+                                       for i in sorted(set(peaks["P"]) | set(peaks["U"]))) or "-")
+
+    # e, g on P
+    srv = Server(uni, envs["P"], "paged_e_P", 8098)
+    try:
+        if not srv.ready():
+            check("e: one chat at nearly the full context", False, "server did not start, logs/paged_e_P.log")
+        else:
+            side = []
+            th = threading.Thread(target=lambda: side.append(srv.post("/completion", dict(
+                prompt=prompt_of(srv, 4000, salt=78), n_predict=512, temperature=0, ignore_eos=True))[0]))
+            text_full = prompt_of(srv, n_full, salt=56)
+            th.start()
+            t0 = time.time()
+            st, j = srv.post("/completion", dict(prompt=text_full, n_predict=64, temperature=0, ignore_eos=True))
+            th.join()
+            took = time.time() - t0
+            log_text = srv.text()
+            hits = {w: log_text.count(w) for w in POOL_BAD_LOG if w in log_text}
+            ok = st == 200 and j.get("tokens_predicted", 0) == 64 and side == [200] and not hits and srv.healthy()
+            check("e: one chat at nearly the full context", ok,
+                  f"prompt {j.get('tokens_evaluated', '?') if st == 200 else n_full} tokens: http {st} in {took:.0f} s, "
+                  f"decode {j.get('timings', {}).get('predicted_per_second', 0) if st == 200 else 0:.2f} tok/s, "
+                  f"second chat {side}, log {hits or 'clean'}; {str(j)[:200] if st != 200 else ''}")
+            srv.post("/slots/0?action=erase", {})
+            srv.post("/slots/1?action=erase", {})
+            good, bad = stress_run(srv, n_stress, max_stress, 1024, seed=19)
+            log_text = srv.text()
+            hits = {w: log_text.count(w) for w in POOL_BAD_LOG if w in log_text}
+            check("g: stress", not bad and not hits and srv.healthy(),
+                  f"{good}/{n_stress} ok, log {hits or 'clean'}, {log_text.count('kv-pool: swapped out')} swaps; "
+                  + "; ".join(bad[:4]))
+    finally:
+        srv.stop()
+    for r in rows:
+        write_row("paged.csv", r)
+        log(f"paged {r['check']}: {r['result']} - {r['detail']}")
+
+
 def make_text():
     """The same text for every run: this repo's docs, in name order, about 60k tokens (llama-perplexity needs 1024)."""
     global TEXT
@@ -1469,7 +1690,7 @@ def main():
     make_text()
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
     missing = [k for k, v in list(BINS.items()) + list(MODELS.items()) if not v]
-    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod")
+    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod", "paged")
     if step not in ("idle", "all", "ops", "identity", "perf", "ple", "rep") + server_steps:
         sys.exit("STOP: unknown step " + step)
     missing = [k for k in missing if not (step in server_steps and k in ("BASE", "MAGIC", "Q36", "Q38"))]
@@ -1511,6 +1732,8 @@ def main():
         step_lp0187_cap()
     if step == "pool_prod":
         step_pool_prod()
+    if step == "paged":
+        step_paged()
 
 
 if __name__ == "__main__":
