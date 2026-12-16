@@ -2284,6 +2284,15 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
                     t->buffer = buf; // set dummy buffer for weights so that the backend scheduler won't try to allocate them
                 }
+            } else if (buft == ml.ple_uva_buft && ml.ple_uva_buf) {
+                // LLAMA_QWEN4_PLE_UVA: the PLE table goes into the pinned buffer create_tensor() allocated for it
+                buf = ml.ple_uva_buf.release();
+                ggml_tallocr talloc = ggml_tallocr_new(buf);
+                for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+                    if (t->data == nullptr && t->view_src == nullptr) {
+                        GGML_ASSERT(ggml_tallocr_alloc(&talloc, t) == GGML_STATUS_SUCCESS);
+                    }
+                }
             } else {
                 buf = ggml_backend_alloc_ctx_tensors_from_buft(ctx, buft); // real buffer
             }

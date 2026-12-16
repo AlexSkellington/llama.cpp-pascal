@@ -86,6 +86,9 @@ struct llama_model_loader {
     // opt-in (LLAMA_QWEN4_PLE_UVA=1): buffer type for the PLE table, pinned host memory the GPU gathers from in place
     // nullptr = off; set by llama_model::load_tensors before the create_tensor() calls
     ggml_backend_buffer_type_t ple_uva_buft = nullptr;
+    // the pinned buffer of the PLE table, created in create_tensor() before the lazy decision so that a failed
+    // allocation can keep the default path; load_tensors() places the table in it
+    ggml_backend_buffer_ptr ple_uva_buf;
 
     // handle TENSOR_READ_LAZY
     // use case: keep PLE / engrams embd tensors on disk, read them on demand
