@@ -1515,7 +1515,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
         is_ple_uva = weight_buft_supported(hparams, &probe, nullptr, GGML_OP_GET_ROWS, ple_uva_buft,
                 ggml_backend_buft_get_device(ple_uva_buft));
         if (is_ple_uva) {
-            LLAMA_LOG_INFO("%s: LLAMA_QWEN4_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows gathered on the GPU\n", __func__,
+            LLAMA_LOG_INFO("%s: LLAMA_QWEN4_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows read in place (by a GPU under -sm layer or none, by the CPU under -sm tensor)\n", __func__,
                     tn.str().c_str(), ggml_type_name(cur->type), ggml_nbytes(cur)/1024.0/1024.0, ggml_backend_buft_name(ple_uva_buft));
         } else {
             LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA: the GPU cannot gather %s rows (%s), keeping the default path\n", __func__,
