@@ -450,10 +450,12 @@ llama_context::llama_context(
         static const bool on = [] { const char * e = getenv("LLAMA_KV_UNIFIED_RES"); return !(e && atoi(e) == 0); }();
         const uint32_t r = std::max<uint32_t>(64, cparams.n_ubatch_res / cparams.n_seq_max);
         if (on && r < cparams.n_ubatch_res) {
-            cparams.n_kvu_floor = GGML_PAD(cparams.n_ctx / cparams.n_seq_max, 256);
+            cparams.n_kvu_floor  = GGML_PAD(cparams.n_ctx / cparams.n_seq_max, 256);
+            cparams.n_ubatch_kvu = cparams.n_ubatch_res; // what the per-sequence cache reserves (12-16: not n_ubatch,
+                                                         // production reserves 256 of 2048 and the 2048 floor did not fit)
             LLAMA_LOG_WARN("%s: --kv-unified: compute buffers sized for ubatch %u at KV %u (one sequence's share, as without "
-                    "--kv-unified); reserve ubatch at the full pool %u -> %u, the adaptive ubatch keeps %u where it fits "
-                    "(LLAMA_KV_UNIFIED_RES=0: old reserve)\n", __func__, cparams.n_ubatch, cparams.n_kvu_floor,
+                    "--kv-unified); reserve ubatch at the full pool %u -> %u, the adaptive ubatch keeps up to %u where it fits "
+                    "(LLAMA_KV_UNIFIED_RES=0: old reserve)\n", __func__, cparams.n_ubatch_kvu, cparams.n_kvu_floor,
                     cparams.n_ubatch_res, r, cparams.n_ubatch);
             cparams.n_ubatch_res = r;
         }
@@ -1596,7 +1598,8 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
             __func__, (t_end_us - t_start_us)/1000.0, ggml_backend_sched_get_n_copies(sched.get()));
 }
 
-// --kv-unified on an indexer model (n_kvu_floor > 0): reserve the full ubatch at one sequence's share of the pool, so that
+// --kv-unified on an indexer model (n_kvu_floor > 0): reserve the per-sequence cache's reserve ubatch (n_ubatch_kvu) at
+// one sequence's share of the pool, so that
 // the compute buffers are at least what the per-sequence cache reserved; reserves of smaller graphs after it keep them.
 // false = nothing reserved (off, or it did not fit)
 bool llama_context::kvu_floor_reserve(bool split_only, size_t * sizes) {
@@ -1609,7 +1612,7 @@ bool llama_context::kvu_floor_reserve(bool split_only, size_t * sizes) {
     if (!mctx) {
         return false;
     }
-    const uint32_t ub = std::min(cparams.n_ubatch, cparams.n_kvu_floor);
+    const uint32_t ub = std::min(cparams.n_ubatch_kvu, cparams.n_kvu_floor);
     if (!graph_reserve(ub, cparams.n_seq_max, std::min(ub, cparams.n_outputs_max), mctx.get(), split_only, sizes)) {
         LLAMA_LOG_WARN("%s: --kv-unified: the ubatch %u at KV %u did not fit, buffers sized for the reserve ubatch only\n",
                 __func__, ub, cparams.n_kvu_floor);

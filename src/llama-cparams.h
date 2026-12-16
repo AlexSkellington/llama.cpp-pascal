@@ -13,7 +13,8 @@ struct llama_cparams {
     uint32_t n_batch;
     uint32_t n_ubatch;
     uint32_t n_ubatch_res; // local patch 0175: ubatch reserved at the full context (== n_ubatch: adaptive ubatch off)
-    uint32_t n_kvu_floor = 0; // --kv-unified on an indexer model: the full ubatch is also reserved at this KV length (n_ctx/n_seq)
+    uint32_t n_kvu_floor = 0;    // --kv-unified on an indexer model: n_ubatch_kvu is also reserved at this KV length (n_ctx/n_seq)
+    uint32_t n_ubatch_kvu = 0;   // the reserve ubatch the per-sequence cache would have used (n_ubatch_res before the division)
     uint32_t n_seq_max;
     uint32_t n_rs_seq;        // number of recurrent-state snapshots per seq for rollback
     bool     rs_replay;       // roll back by replaying kept tokens instead of keeping n_rs_seq snapshots
