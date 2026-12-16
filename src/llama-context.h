@@ -215,6 +215,10 @@ struct llama_context {
 
     llama_memory_breakdown memory_breakdown() const;
 
+    // bytes on dev that the 0085 per-shape schedulers created on the first decode of a shape (not reserved at load) can
+    // take at this context size, for decode batches of 1..N tokens (N = the most lazy slots); 0 when there are none
+    size_t lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots);
+
     //
     // training
     //

@@ -1283,7 +1283,9 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     const uint32_t n_streams = cparams.kv_unified ? 1 : std::max<uint32_t>(1, cparams.n_seq_max);
     const uint32_t align     = 256 * n_streams;
     const uint32_t n_train   = llama_model_n_ctx_train(model);
-    const uint64_t n_cap     = uint64_t(n_train) * n_streams;
+    // --kv-pool-sched: the one unified pool may hold more than one trained context, every slot still stops at n_train
+    const uint64_t n_cap     = uint64_t(n_train) *
+        ((cparams.kv_unified && params.kv_pool_sched) ? std::max<uint32_t>(1, cparams.n_seq_max) : n_streams);
 
     // the MTP context follows the target context and runs on the same weights (common_fit_apply builds it the same way)
     const bool spec_mtp = std::find(params.speculative.types.begin(), params.speculative.types.end(),
@@ -1326,6 +1328,8 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         }
     }
 
+    std::vector<int64_t> lazy_last;   // --fit-lazy: per GPU, the on-demand compute buffers counted at the last probe
+    int32_t              lazy_shapes = 0;
     auto read_free = [&](std::vector<int64_t> & fr, std::vector<int64_t> * tot) {
         fr.assign(nd, 0);
         if (tot) {
@@ -1364,6 +1368,22 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             ctx_dft = llama_init_from_model(model, cpd);
         }
         read_free(fr, nullptr);
+        if (params.fit_params_lazy) {
+            // --fit-lazy: compute buffers created on the first decode of a shape are not allocated yet, count them here
+            lazy_last.assign(nd, 0);
+            int32_t n_lazy = 0;
+            for (size_t j = 0; j < nd; ++j) {
+                int32_t n_j = 0;
+                lazy_last[j] += int64_t(llama_lazy_slots_size(ctx, devs[j], &n_j));
+                n_lazy = std::max(n_lazy, n_j);
+                if (ctx_dft) {
+                    lazy_last[j] += int64_t(llama_lazy_slots_size(ctx_dft, devs[j], &n_j));
+                    n_lazy = std::max(n_lazy, n_j);
+                }
+                fr[j] -= lazy_last[j];
+            }
+            lazy_shapes = n_lazy;
+        }
         if (ctx_dft) {
             llama_free(ctx_dft);
         }
@@ -1445,6 +1465,16 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             fixedA[j]/MiB, nA, slope[j]/1024.0,
             uint64_t(std::max(0.0, double(nA) + double(avail[j] - fixedA[j]) / slope[j])), freeV[j]/MiB,
             j == j_lim ? "  <- limits" : "", "\n");
+    }
+    if (params.fit_params_lazy) {
+        for (size_t j = 0; j < nd && j < lazy_last.size(); ++j) {
+            LOG_INF("kv-plan:   %-8s on-demand decode compute buffers (--fit-lazy, %d shapes) counted: %" PRId64 " MiB at the chosen context%s",
+                ggml_backend_dev_name(devs[j]), (int) lazy_shapes, lazy_last[j]/MiB, "\n");
+        }
+    }
+    if (cparams.kv_unified && params.kv_pool_sched) {
+        LOG_INF("kv-plan: --kv-pool-sched: one shared pool of %" PRIu64 " cells for %u slot(s), any slot up to %u cells%s",
+            n_ctx, std::max<uint32_t>(1, cparams.n_seq_max), (uint32_t) std::min<uint64_t>(n_ctx, n_train), "\n");
     }
     LOG_INF("kv-plan: physical KV capacity %" PRIu64 " cells; model trained context %u x %u stream(s) = %" PRIu64 "; chosen n_ctx %" PRIu64
         " -> %" PRIu64 " cells per sequence (%u stream(s))%s",

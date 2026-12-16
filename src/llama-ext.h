@@ -116,6 +116,11 @@ LLAMA_API ggml_backend_dev_t llama_model_get_device(const struct llama_model * m
 
 LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * ctx);
 
+// bytes on dev that the per-shape decode schedulers which a context creates on the first decode of a shape (local patch
+// 0085, not reserved at load: MTP draft contexts, and main contexts without 0187) can take at the context size, for decode
+// batches of 1..n_slots tokens; 0 when the context has none. n_slots (optional) receives the number of shapes counted.
+LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
+
 LLAMA_API std::vector<ggml_tensor *> llama_memory_get_tensors(const llama_memory_t mem);
 
 // the backend buffers that a state write of this memory would touch - empty caches report none

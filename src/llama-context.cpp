@@ -921,6 +921,60 @@ static bool lp85_main_all() {
     return on;
 }
 
+// --fit-lazy: what the lazy 0085 slots of this context can take per device (see lazy_slots_size() in llama-context.h).
+// Main-decoder shapes are lazy only without the 0187 reservation; MTP draft contexts keep lazy slots (decode batches of
+// at most 32 tokens, at most LLAMA_LP0085_MTP_SLOTS of them). Each slot holds compute buffers of its own sized for its
+// shape at the full context, so the estimate measures the graphs of 1..n_slots tokens the way 0187 measures its slots.
+size_t llama_context::lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots) {
+    if (n_slots) {
+        *n_slots = 0;
+    }
+    if (lp85_slots() <= 0 || !memory || cparams.training || model.no_alloc() || lane_active != 0) {
+        return 0;
+    }
+    const auto gt  = ctx_type_to_graph_type(cparams.ctx_type);
+    const bool mtp = gt == LLM_GRAPH_TYPE_DECODER_MTP;
+    const bool lazy_main = !mtp && lp85_main() && !lp87_on && (gt == LLM_GRAPH_TYPE_DEFAULT || gt == LLM_GRAPH_TYPE_DECODER);
+    if (!mtp && !lazy_main) {
+        return 0;
+    }
+    static const int mtp_slots = [] { const char * e = getenv("LLAMA_LP0085_MTP_SLOTS"); return e ? std::max(1, atoi(e)) : 0; }();
+    const int n_max = (mtp && mtp_slots > 0) ? std::min(mtp_slots, lp85_slots()) : lp85_slots();
+    const uint32_t tok_min = mtp ? 1u : (lp85_main_all() ? 1u : 2u);
+    const uint32_t tok_max = std::min<uint32_t>(mtp ? 32u : (lp85_main_all() ? 8u : 4u), cparams.n_ctx);
+    if (n_max <= 0 || tok_max < tok_min) {
+        return 0;
+    }
+
+    llama_memory_context_ptr mctx = memory->init_full();
+    if (!mctx) {
+        return 0;
+    }
+    const size_t n_be = backend_ptrs.size();
+    ggml_backend_sched_ptr probe(ggml_backend_sched_new(backend_ptrs.data(), backend_buft.data(), n_be,
+            sched_params_cur.max_nodes, sched_params_cur.parallel, sched_params_cur.op_offload));
+    size_t total = 0;
+    int    n     = 0;
+    for (uint32_t t = tok_min; n < n_max; ++n) {
+        std::vector<size_t> sizes(n_be, 0);
+        if (!lp87_graph(probe.get(), t, mctx.get(), sizes.data())) {
+            break;
+        }
+        for (size_t i = 0; i < n_be; ++i) {
+            if (ggml_backend_buft_is_host(backend_buft[i]) || ggml_backend_get_device(backend_ptrs[i]) != dev) {
+                continue;
+            }
+            total += sizes[i];
+        }
+        t = t < tok_max ? t + 1 : tok_max;
+    }
+    gf_res_reserve->reset();
+    if (n_slots) {
+        *n_slots = n;
+    }
+    return total;
+}
+
 void llama_context::sched_new(const sched_params & params) {
     // reusing the scheduler avoids reallocating its buffers (incl. the compute buffers)
     if (sched && params.can_reuse(sched_params_cur)) {
@@ -7856,6 +7910,10 @@ int32_t llama_process(llama_context * ctx, llama_process_type type, llama_batch_
 
 llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * ctx) {
     return ctx->memory_breakdown();
+}
+
+size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots) {
+    return ctx->lazy_slots_size(dev, n_slots);
 }
 
 llama_context * llama_get_ctx_other(struct llama_context * ctx) {

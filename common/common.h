@@ -522,6 +522,7 @@ struct common_params {
     int32_t fit_params_min_ctx = 4096;  // minimum context size to set when trying to reduce memory use
     float   fit_params_util    = 0.0f;  // local patch 0112: max fraction of each GPU's total memory (0 = free memory - margin only)
     int32_t fit_params_slots   = -1;    // local patch 0113: max slots the KV planner may use (-1 = auto up to 8, 0 = keep --parallel)
+    bool    fit_params_lazy    = false; // the KV planner also counts compute buffers created on the first decode of a shape (0085 lazy slots)
 
     // margin per device in bytes for fitting parameters to free memory:
     std::vector<size_t> fit_params_target = std::vector<size_t>(llama_max_devices(), 1024 * 1024*1024);
