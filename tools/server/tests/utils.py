@@ -96,6 +96,8 @@ class ServerProcess:
     server_reranking: bool | None = False
     server_metrics: bool | None = False
     kv_unified: bool | None = False
+    kv_pool_sched: bool | None = False
+    kv_pool_watermark: float | None = None
     swa_full: bool | None = False
     server_slots: bool | None = False
     pooling: str | None = None
@@ -226,6 +228,10 @@ class ServerProcess:
             server_args.append("--metrics")
         if self.kv_unified:
             server_args.append("--kv-unified")
+        if self.kv_pool_sched:
+            server_args.append("--kv-pool-sched")
+        if self.kv_pool_watermark is not None:
+            server_args.extend(["--kv-pool-watermark", self.kv_pool_watermark])
         if self.swa_full:
             server_args.append("--swa-full")
         if self.server_slots:

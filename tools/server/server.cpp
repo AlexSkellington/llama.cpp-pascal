@@ -133,6 +133,12 @@ static bool server_prepare_params(common_params & params, server_role_type role_
             params.n_parallel = 4;
             params.kv_unified = true;
         }
+
+        // --kv-pool-sched schedules the one shared pool of --kv-unified; per-slot streams have nothing to share
+        if (params.kv_pool_sched && !params.kv_unified) {
+            SRV_WRN("%s", "--kv-pool-sched needs --kv-unified (or --parallel auto), ignored\n");
+            params.kv_pool_sched = false;
+        }
     }
 
     // size the KV pool from --kv-unified-per-slot, unless the user pinned it with -c

@@ -1731,6 +1731,29 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_KV_UNIFIED").set_examples({LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_PERPLEXITY, LLAMA_EXAMPLE_BATCHED, LLAMA_EXAMPLE_BENCH, LLAMA_EXAMPLE_PARALLEL, LLAMA_EXAMPLE_SPECULATIVE}));
     add_opt(common_arg(
+        {"--kv-pool-sched"},
+        {"--no-kv-pool-sched"},
+        "with --kv-unified, schedule the shared KV pool like vLLM: any slot may use the whole pool (up to the trained "
+        "context), a request starts only when its prompt fits in the free cells (else it waits in the queue), and when "
+        "the running slots fill the pool the newest generating one is swapped out to host RAM and resumed when cells free "
+        "up, instead of every slot failing with 'Context size has been exceeded'; with -c 0 and the measured KV planner "
+        "the pool may also grow past one trained context (default: disabled)",
+        [](common_params & params, bool value) {
+            params.kv_pool_sched = value;
+        }
+    ).set_env("LLAMA_ARG_KV_POOL_SCHED").set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--kv-pool-watermark"}, "F",
+        string_format("with --kv-pool-sched, fraction of the KV pool kept free when a request is admitted or a swapped-out "
+        "slot is resumed, so running slots can keep generating (default: %.2f)", (double) params.kv_pool_watermark),
+        [](common_params & params, const std::string & value) {
+            params.kv_pool_watermark = std::stof(value);
+            if (params.kv_pool_watermark < 0.0f || params.kv_pool_watermark > 0.5f) {
+                throw std::invalid_argument("--kv-pool-watermark must be in [0, 0.5]");
+            }
+        }
+    ).set_env("LLAMA_ARG_KV_POOL_WATERMARK").set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
         {"--cache-idle-slots"},
         {"--no-cache-idle-slots"},
         "save idle slots to the prompt cache on new task, and clear them when using unified KV (default: enabled, requires cache-ram)",
