@@ -82,6 +82,11 @@ ARMS = [
     # alone is judged by KLD when its hash differs (kld_ok).
     dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
          kld_ok=True),
+    # pascal 0362302c2: GGML_CUDA_MMQ_ROW_INNERMOST=0 goes back to the column-innermost MoE grid order (issue 54, 12-16 d).
+    # The order only differs once an expert gets more tokens than one MMQ tile, so only big prefill ubatches can move;
+    # decode is the same kernel launch either way. Outputs must stay bit-identical (only the block order changes).
+    dict(name="row_outer", env="GGML_CUDA_MMQ_ROW_INNERMOST=0", bin="BR", models=["Q4", "Q36"], id_ubs=[512, 2048],
+         perf=["pp"]),
     # pf-magic: build-time I2F replacement in the Q4_K/Q5_K/Q6_K MMQ dot products
     dict(name="magic",     env="",                             bin="MAGIC", models=["Q38", "Q4", "Q36"], id_ubs=[512], perf=["pp"]),
 ]
