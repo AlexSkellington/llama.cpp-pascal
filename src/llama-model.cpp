@@ -2080,6 +2080,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
+                // the tensor-split backend only reads its own buffers, so there the scheduler gives the gather to the CPU
+                ml.ple_uva_cpu_gather = split_mode == LLAMA_SPLIT_MODE_TENSOR;
             }
         }
     }
