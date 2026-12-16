@@ -2076,8 +2076,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
             auto * fn = cuda_reg ? (buft_fn_t) ggml_backend_reg_get_proc_address(cuda_reg, "ggml_backend_cuda_host_mapped_buffer_type") : nullptr;
             if (!fn || devices.empty()) {
                 LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA needs the CUDA backend and a GPU, ignored\n", __func__);
-            } else if (split_mode != LLAMA_SPLIT_MODE_LAYER && split_mode != LLAMA_SPLIT_MODE_NONE) {
-                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer or none only, ignored\n", __func__);
+            } else if (split_mode != LLAMA_SPLIT_MODE_LAYER && split_mode != LLAMA_SPLIT_MODE_NONE && split_mode != LLAMA_SPLIT_MODE_TENSOR) {
+                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
             }
