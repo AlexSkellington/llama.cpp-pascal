@@ -1512,12 +1512,31 @@ struct ggml_tensor * llama_model_loader::create_tensor(
     if (ple_uva_buft && tn.tensor == LLM_TENSOR_PER_LAYER_TOKEN_EMBD && tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0) {
         ggml_tensor probe = *cur;
         probe.buffer = nullptr;
-        is_ple_uva = weight_buft_supported(hparams, &probe, nullptr, GGML_OP_GET_ROWS, ple_uva_buft,
+        const bool type_ok = weight_buft_supported(hparams, &probe, nullptr, GGML_OP_GET_ROWS, ple_uva_buft,
                 ggml_backend_buft_get_device(ple_uva_buft));
+        is_ple_uva = type_ok;
+        // allocate the pinned buffer now, before the lazy decision below: when the pinned allocation or the UVA check
+        // fails (the buffer type then hands back a plain CPU buffer), the table takes the default path, read lazily
+        // from the mapping as without the switch, instead of a full copy in RAM. The memory-fit pass allocates nothing.
+        if (is_ple_uva && !no_alloc) {
+            const size_t align = ggml_backend_buft_get_alignment(ple_uva_buft);
+            const size_t size  = GGML_PAD(ggml_backend_buft_get_alloc_size(ple_uva_buft, &probe), align);
+            ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(ple_uva_buft, size);
+            if (buf == nullptr || ggml_backend_buffer_get_type(buf) != ple_uva_buft) {
+                if (buf != nullptr) {
+                    ggml_backend_buffer_free(buf);
+                }
+                is_ple_uva = false;
+                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA: no mapped pinned buffer for %s, keeping the default path\n", __func__,
+                        tn.str().c_str());
+            } else {
+                ple_uva_buf.reset(buf);
+            }
+        }
         if (is_ple_uva) {
             LLAMA_LOG_INFO("%s: LLAMA_QWEN4_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows read in place (by a GPU under -sm layer or none, by the CPU under -sm tensor)\n", __func__,
                     tn.str().c_str(), ggml_type_name(cur->type), ggml_nbytes(cur)/1024.0/1024.0, ggml_backend_buft_name(ple_uva_buft));
-        } else {
+        } else if (!type_ok) {
             LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA: the GPU cannot gather %s rows (%s), keeping the default path\n", __func__,
                     tn.str().c_str(), ggml_type_name(cur->type));
         }
