@@ -2080,6 +2080,12 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
+                if (split_mode == LLAMA_SPLIT_MODE_TENSOR) {
+                    // the meta device of a tensor split only accepts meta buffer types, so the scheduler runs the PLE
+                    // get_rows on the CPU backend; the table is still kept whole in pinned host memory (not read lazily)
+                    LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA under -sm tensor: the PLE table is kept whole in pinned host memory, "
+                            "but its rows are gathered by the CPU (the split device does not read the mapped buffer)\n", __func__);
+                }
             }
         }
     }
