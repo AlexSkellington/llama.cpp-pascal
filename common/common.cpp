@@ -1400,38 +1400,67 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     if (capacity) {
         *capacity = n_best; // local patch 0113
     }
-    uint64_t n_ctx = std::min<uint64_t>(n_best, n_cap);
-    n_ctx -= n_ctx % align;
-    if (n_ctx < align) {
+    uint64_t n_ctx = 0;
+    std::vector<int64_t> freeV;
+    bool verified = false;
+    uint64_t cand = std::min<uint64_t>(n_best, n_cap);
+    cand -= cand % align;
+    if (cand < align) {
         LOG_WRN("kv-plan: not even %u cells fit the budget, keeping the default context size%s", align, "\n");
         return;
     }
-    // verify on the devices and shrink until every GPU keeps its margin
-    std::vector<int64_t> freeV;
-    bool verified = false;
-    for (int it = 0; it < 4 && n_ctx >= align; ++it) {
-        if (!probe(uint32_t(n_ctx), freeV)) {
-            n_ctx = (n_ctx/2) - (n_ctx/2) % align;
-            continue;
-        }
-        int64_t deficit = 0;
+    auto chk = [&](uint64_t c) -> int64_t {
+        if (!probe(uint32_t(c), freeV)) return -1;
+        int64_t d = 0;
         for (size_t j = 0; j < nd; ++j) {
-            const int64_t left = freeV[j] - (free0[j] - avail[j]);   // free memory above the margin / util cap
-            if (left < 0) {
-                deficit = std::max<int64_t>(deficit, int64_t(double(-left) / slope[j]) + 1);
+            const int64_t L = freeV[j] - (free0[j] - avail[j]);
+            if (L < 0) d = std::max<int64_t>(d, int64_t(double(-L) / slope[j]) + 1);
+        }
+        return d;
+    };
+    uint64_t lo = 0, hi = 0;
+    int64_t d = chk(cand);
+    for (int it = 0; it < 20 && cand >= align; ++it) {
+        if (d == 0) {
+            lo = cand; verified = true;
+            if (hi && hi > lo + align) {
+                uint64_t m = lo + (hi - lo) / 2; m -= m % align;
+                if (m <= lo || m >= hi) break;
+                cand = m;
+            } else {
+                uint64_t m = cand * 2;
+                if (m > n_cap) m = n_cap;
+                m -= m % align;
+                if (m <= lo) break;
+                cand = m;
+            }
+        } else if (d > 0) {
+            hi = cand;
+            uint64_t m = cand > uint64_t(d) + align ? cand - uint64_t(d) - align : 0;
+            m -= m % align;
+            if (m < align || (lo && m <= lo)) break;
+            cand = m;
+        } else {
+            hi = cand;
+            if (!lo) {
+                uint64_t m = cand / 2 - (cand / 2) % align;
+                if (m < align) break;
+                cand = m;
+            } else {
+                if (hi <= lo + align) break;
+                uint64_t m = lo + (hi - lo) / 2; m -= m % align;
+                if (m <= lo) break;
+                cand = m;
             }
         }
-        if (deficit == 0) {
-            verified = true;
-            break;
-        }
-        n_ctx = n_ctx > uint64_t(deficit) + align ? n_ctx - deficit - align : 0;
-        n_ctx -= n_ctx % align;
+        if (cand < align) break;
+        d = chk(cand);
     }
     if (!verified) {
         LOG_WRN("kv-plan: could not verify a context size, keeping the default context size%s", "\n");
         return;
     }
+    n_ctx = lo;
     cparams.n_ctx = uint32_t(n_ctx);
     params.n_ctx  = int32_t(n_ctx);
 
