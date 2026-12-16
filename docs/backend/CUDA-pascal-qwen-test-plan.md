@@ -2,7 +2,7 @@
 
 For the tester on the lab box. Everything is already written: build three trees, set the paths, run the commands below in order, send Alex the result files. Nothing to edit, nothing to decide. If a step says STOP, stop and report.
 
-Base: `pascal` at `a319373bc`. The branch adds opt-in changes for Qwen4-35B-A3B (MoE, IQ4_XS), Qwen3.6-35B-A3B (MoE) and Qwen3.8-27B (dense), plus two small default-on bug fixes from upstream. Every opt-in is off unless its environment variable (or the magic build flag) is set, so the branch default must give the same logits as pascal on these models. The driver checks that.
+Base: `pascal` at `a319373bc` for round 1. Since round 1 the branch has `pascal` at `fe6bcdc64` merged in (the 8 picks, the PLE arm and its tensor-split guard), so **round 2 (section 6) uses `fe6bcdc64` as its base**. The branch adds opt-in changes for Qwen4-35B-A3B (MoE, IQ4_XS), Qwen3.6-35B-A3B (MoE) and Qwen3.8-27B (dense), plus two small default-on bug fixes from upstream. Every opt-in is off unless its environment variable (or the magic build flag, or a server flag) is set, so the branch default must give the same logits as pascal on these models. The driver checks that.
 
 ## Lab rules
 
@@ -26,9 +26,11 @@ Base: `pascal` at `a319373bc`. The branch adds opt-in changes for Qwen4-35B-A3B 
 | 7 | upstream #33767: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP=1` | Qwen4 MTP draft through the router | output identical | less VRAM (draft PP buffers), checked in the server step |
 | 8 | upstream #34597: FA mask scan with a shared mask | default on (bug fix) | only when one mask serves several Q sequences; not the Qwen server path | unchanged on Qwen | correctness |
 | 9 | upstream #32159: one-column MoE mat-vec store bound | default on (bug fix) | stores past the expert's rows; no change on valid shapes | unchanged on Qwen | correctness |
-| 10 | vLLM port: Qwen4 PLE table in pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy) | `LLAMA_QWEN4_PLE_UVA=1` | Qwen4 PLE gather, every token | GPU instead of CPU dequantizes the gathered rows: identical for F16/BF16/Q8_0 tables, last bit may move for K-quant tables (judged by KLD) | small: removes the CPU gather and the copy of the gathered rows; no VRAM saving here (see below) |
+| 10 | vLLM port: Qwen4 PLE table in pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy); merged in pascal, off in production after the 12-15 rollback | `LLAMA_QWEN4_PLE_UVA=1` | Qwen4 PLE gather, every token | GPU instead of CPU dequantizes the gathered rows: identical for F16/BF16/Q8_0 tables, last bit may move for K-quant tables (judged by KLD) | small: removes the CPU gather and the copy of the gathered rows; no VRAM saving here (see below) |
+| 11 | vLLM-style slots: shared KV pool with admission, a queue and swap-out preemption | server `--kv-pool-sched` (needs `--kv-unified` or `--parallel auto`), `--kv-pool-watermark F` | any slot can use the whole pool; a full pool queues or swaps the youngest request to host RAM instead of failing every request with "Context size has been exceeded." | a swapped request resumes with the same output (checked on CPU) | no more 500s when the pool fills; checked in the pool step |
+| 12 | KV auto-sizing: counts the MTP draft's on-demand decode buffers, larger pool cap with `--kv-pool-sched` | `--fit-lazy` (with `-c 0 --fit on`) | the KV planner left no room for the draft's per-shape compute buffers (the audit's gap, likely the Dec 8 crash) | unchanged | the planned pool stays inside `--fit-util`; checked in the pool step |
 
-About change 10. In vLLM the table moved from VRAM to host RAM. Here it is already in host RAM by default: the CPU gathers the rows (read lazily from the mmap when the table is over 4 GiB) and the scheduler copies them to the GPU. With the switch the whole table is loaded into pinned, GPU-mapped host memory at model load (it takes that much host RAM, pinned, for as long as the model is loaded) and the first GPU gathers the rows itself. Both P5000s may read the same buffer. It works with `-sm layer` (production) and `-sm none`; anything else ignores the switch with a warning. If the pinned allocation fails, or a GPU can't read it at its host address (no UVA), the table falls back to a normal CPU buffer and the run behaves like the default. The driver checks free RAM first and skips this arm if MemAvailable is under the table size plus 8 GiB.
+About change 10. In vLLM the table moved from VRAM to host RAM. Here it is already in host RAM by default: the CPU gathers the rows (read lazily from the mmap when the table is over 4 GiB) and the scheduler copies them to the GPU. With the switch the whole table is loaded into pinned, GPU-mapped host memory at model load (it takes that much host RAM, pinned, for as long as the model is loaded) and the first GPU gathers the rows itself. Both P5000s may read the same buffer. It works with `-sm layer`, `-sm none` and `-sm tensor`; under `-sm tensor` the split backend can't read that buffer, so the CPU gathers the rows from the pinned table (the load line says which: `rows gathered on the GPU` or `rows gathered by the CPU (-sm tensor)`). If the pinned allocation fails, or a GPU can't read it at its host address (no UVA), the table falls back to a normal CPU buffer and the run behaves like the default. The driver checks free RAM first and skips this arm if MemAvailable is under the table size plus 8 GiB.
 
 Left out on purpose: llamascal Q6_K VDR 4 (rejected Nov 2, 36 % slower), llamascal paired 8-byte loads (needs a data layout change), the head-256 FA tile pick (it also drives pascal's quantized-KV verify tile, so it would touch production KV paths).
 
@@ -109,3 +111,51 @@ If identity shows `DEFAULT CHANGED`, skip the perf and server lines and report.
 ## 5. Report to Alex
 
 Send: the branch sha, `ops.csv`, `identity.csv`, `perf.csv`, `ple.csv`, `server.csv`, `run.log`, and any STOP message or build error. `$OUT/logs/` has every command's full output if Alex asks. A short line per arm is enough: PASS/FAIL, then GAIN/NEUTRAL/REGRESSION with the pair numbers.
+
+## 6. Round 2 (after the 12-15 results)
+
+What changed because of round 1:
+
+- **PLE gate false negative**: the driver now drops every `LLAMA_ARG_*` and `LLAMA_LOG_*` variable from the shell before a run (a `LLAMA_ARG_LOG_VERBOSITY` below 3 hides every INFO line, which matches "WARNs captured, INFO lines lost"), passes `-lv 3`, and has each run also write its own `--log-file`. If the load line is still missing, the step says so and uses named fallback evidence (no fallback warning and host RSS up by at least 90 % of the table).
+- **PLE under `-sm tensor`**: by the code, the tensor-split backend only reads its own buffers, so there the scheduler gives the PLE gather to the CPU: the "rows gathered on the GPU" line was wrong for the production topology, and the arm also moved the gather after the token embedding, which can add a CPU part between two GPU parts in every graph. The arm now keeps the default graph order under `-sm tensor` and the load line says `rows gathered by the CPU (-sm tensor)`. Under `-sm tensor` the arm now only pins the table.
+- **Production slowdown (-21-25 %)**: not reproduced here (no GPU). Suspects ranked by the code: (1) the extra graph split above, (2) host memory pressure: a 20.7 GiB pin can push the mmap'd model file out of the page cache, (3) split-overlap lanes. `ple_prod` measures the first two with the exact production arguments.
+- **New steps**: `ple_prod`, `determinism` (item 3), `rep` (item 6: magic and the noisy qsa_bypass pp512_ub512), `pool` (items 11 and 12).
+
+Source: as in section 1, at the new branch sha. Build the branch tree (`build-61`, add `llama-server` to `$T` if it is missing; `rep` also needs `build-61-magic`). For the identity line below, build the base tree from `fe6bcdc64` instead of `a319373bc`.
+
+Your copies, never files under `/etc/llamacpp`:
+
+```
+# the production Qwen4 child command line, as ps shows it (ctx 819200, mmproj, --split-overlap, -np 2, spec args, override-tensor)
+ARGS_Q4=/root/qps/args-q4.txt     ARGS_Q36=/root/qps/args-q36.txt     ARGS_Q38=/root/qps/args-q38.txt
+export SERVER_BIN=$BR_BIN
+```
+
+Runs, one guard window each, in this order:
+
+```
+python3 $G qps2-ident   env ONLY=ple_uva $D identity
+python3 $G qps2-ple     $D ple
+python3 $G qps2-pleprod env SERVER_ARGS_FILE=$ARGS_Q4 $D ple_prod
+python3 $G qps2-det36   env SERVER_ARGS_FILE=$ARGS_Q36 $D determinism
+python3 $G qps2-det38   env SERVER_ARGS_FILE=$ARGS_Q38 $D determinism
+python3 $G qps2-rep     $D rep
+python3 $G qps2-pool    env POOL_ARGS_FILE=$ARGS_Q4 $D pool
+```
+
+If `qps2-ident` shows `DEFAULT CHANGED`, stop and report. Each determinism window is about 4 variants x 2 server loads plus two 64k-token prefills per load; set `DET_VARIANTS=as_is,no_cache` (then `no_spec,no_overlap` in a second window) if a window must be shorter. The pool step loads the model 7 times (one planned pool, two stress, four throughput).
+
+Pass rules:
+
+- **ple** (`ple.csv`): as before, now under `SPLIT_PLE` (default `-sm tensor -ts 1,1`). The row names how engagement was shown (`engaged_by`) and where the rows were gathered (`gather`: CPU under tensor split). PASS = both runs finish, engaged, VRAM within 64 MiB of the default.
+- **ple_prod** (`ple_prod.csv`): OFF ON ON OFF, fresh server each on port 8092 with the exact production arguments, 1 warm-up and 5 greedy 150-token probes. Per arm: median tok/s, major page faults during the probes, MemAvailable and Cached before/after, whether the split-overlap lanes were on, peak VRAM, the load line. PASS = not a REGRESSION by the two-pair rule. A REGRESSION with many more major faults in the ON arms points at page-cache eviction; a REGRESSION with no extra faults points at the graph or the lanes. Optional, only if RAM allows: `PLE_EXTRA=--mlock` for the ON arms in a second window. Enabling it in production stays Alex's call even on PASS.
+- **determinism** (`determinism.csv`): per variant, two fresh servers on port 8094; each sends a 64k-token greedy request (192 new tokens) twice (cold, then cached). PASS = all four outputs identical. Read across the variants: if only `no_cache` passes, the difference comes from the prompt cache restored from RAM or disk with other ubatch boundaries; only `no_spec`: from the draft/verify batch widths (mat-vec vs MMQ numerics); only `no_overlap`: from the 0090 lanes; none: from the TP2 all-reduce or the kernels. That tells Alex whether a 64k A/B can be made strict by a flag or needs the waiver.
+- **rep** (`rep.csv`): D A A D twice (4 pairs) of llama-bench prefill for `magic` (Q38, Q4, Q36) and `qsa_bypass` (Q4). GAIN only if all 4 pairs are at or above +1 %, REGRESSION only if all 4 are at or below -1 %; the median, min and max pair are listed so one outlier shows.
+- **pool** (`pool.csv`), port 8093, model args from `POOL_ARGS_FILE` without its context, slot and fit flags:
+  - a: with `-c 0 --fit on --fit-util 0.90 --fit-lazy --parallel 4 --kv-unified --kv-pool-sched` the log has `kv-plan: --kv-pool-sched: one shared pool of X cells for 4 slot(s), any slot up to Y cells`. The `--fit-lazy` line (MiB counted for the MTP draft's decode buffers) is recorded.
+  - b: one request with a prompt of 90 % of Y answers 64 tokens while 3 other requests run. PASS = all four answer.
+  - c: no GPU above 0.90 x its total + 64 MiB during a and b.
+  - d: with a small fixed pool (`-c 32768 --parallel 4 --kv-unified`), 24 mixed requests (prompts 256-8192, outputs 64-2048, every 4th dropped mid-stream) without and with `--kv-pool-sched`. The A run PASSES if every request answers in full, the log has no "Context size has been exceeded", cudaMalloc failure or CUDA error, and the server is healthy after. The D row is for comparison (expect "Context size has been exceeded" failures there).
+  - e: throughput D A A D, 8 concurrent requests that fit the pool. PASS = A is not a REGRESSION.
+
+Report as in section 5, adding `ple_prod.csv`, `determinism.csv`, `rep.csv`, `pool.csv`.
