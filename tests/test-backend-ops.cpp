@@ -14399,8 +14399,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     // CUDA few-row MMQ for MUL_MAT_ID: strided experts, more than 32 experts
     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q4_K, GGML_TYPE_F32,  16, 4, true,  72, 13, 2048, 80));
     test_cases.emplace_back(new test_mul_mat_id(GGML_TYPE_Q4_K, GGML_TYPE_F32, 128, 8, false, 72, 16, 2048));
-    // local patches pf-rpb, pf-moe-rpb8, pf-moe-jwide (opt-in CUDA launch shapes for sm_61): run these with the default
-    // environment and again with GGML_CUDA_PF_DENSE_RPB, GGML_CUDA_KD_MOE_CFG and GGML_CUDA_PF_MOE_JWIDE set.
+    // local patch pf-moe-rpb8 (opt-in CUDA launch shape for sm_61): run these with the default environment and again
+    // with GGML_CUDA_KD_MOE_CFG=8,1,1,1 and GGML_CUDA_KD_MOE_CFG=8,1,0,1. The dense cases are kept for the pf-rpb and
+    // pf-moe-jwide shapes, which are not in this branch (no switch here changes their launch).
     for (int n : {1, 2, 3}) { // dense IQ4_XS MMVQ, K >= 2048, rows a multiple of 8
         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_IQ4_XS, GGML_TYPE_F32, 1024, n, 5120, {1, 1}, {1, 1}));
         test_cases.emplace_back(new test_mul_mat(GGML_TYPE_IQ4_XS, GGML_TYPE_F32,  520, n, 2048, {1, 1}, {1, 1}));
