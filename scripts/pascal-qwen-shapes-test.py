@@ -22,10 +22,15 @@ Optional:
   DET_VARIANTS, DET_TOKENS     determinism: variants (as_is,no_cache,no_spec,no_overlap), prompt tokens (64000)
   REP_ARMS, REP_PAIRS          rep: arms (magic,qsa_bypass), pairs (4)
   POOL_ARGS_FILE, POOL_UTIL, POOL_NP, POOL_LONG_FRAC, POOL_STRESS_CTX, POOL_STRESS_N   pool (see step_pool)
+  ENGAGE_ENV_FILE              ple_engage: your copy of the production child environment (optional)
+  PROD_ENV                     lp0187_cap, pool_prod: production switches as "K=V K=V"
+  LP_CAPS, LP_MARGIN_MIB, LP_LONG_TOKENS                   lp0187_cap (see step_lp0187_cap)
+  POOLP_LONG, POOLP_NEIGHBOR, POOLP_STRESS_N, POOLP_STRESS_MAX   pool_prod (see step_pool_prod)
 Variables LLAMA_ARG_* and LLAMA_LOG_* in the shell are not passed to any run (they change arguments silently).
 
 Steps: idle | ops | identity | perf | ple | rep | all   (all = idle ops identity perf ple)
        server | ple_prod | determinism | pool   (llama-server on test ports 8091-8094, each run on its own)
+       ple_engage | lp0187_cap | pool_prod      (12-16 asks, ports 8095-8097, each run on its own)
 """
 
 import csv
@@ -447,17 +452,19 @@ def run_sampled(cmd, env_str, tag):
     return p.returncode, out, peak_gpu, peak_rss
 
 
-PLE_LINE = "LLAMA_QWEN4_PLE_UVA:"
-PLE_FALLBACK = ("cannot gather", "using a CPU buffer instead", "needs the CUDA backend", "ignored")
+PLE_LINE = "LLAMA_QWEN4_PLE_UVA"  # every load line and warning of the switch names it
+PLE_FALLBACK = ("cannot gather", "using a CPU buffer instead", "needs the CUDA backend", "ignored", "no mapped pinned buffer")
+# library INFO lines (the PLE load line, "loading model tensors") print at verbosity 4 in this fork, not at 3
+LV_INFO = "4"
 
 
 def step_ple():
     """LLAMA_QWEN4_PLE_UVA memory check on Qwen4: the tg benchmark once without (D) and once with (A) the switch,
     under SPLIT_PLE (default the production topology "-sm tensor -ts 1,1").
 
-    Every run logs at verbosity 3 to its own file (--log-file), besides the captured output, so INFO lines can't be
-    lost. engaged = A's load line "LLAMA_QWEN4_PLE_UVA: ... kept in CUDA_Host_Mapped" (it also says whether the GPU or
-    the CPU gathers the rows: -sm tensor gathers on the CPU). If neither copy has the line, the fallback evidence is
+    Every run logs at verbosity 4 to its own file (--log-file), besides the captured output: this fork prints library
+    INFO lines at verbosity 4, so at 3 the load line never shows. engaged = A's load line "LLAMA_QWEN4_PLE_UVA: ...
+    kept in CUDA_Host_Mapped". The rows are gathered by the CPU under -sm tensor and by a GPU otherwise. If neither copy has the line, the fallback evidence is
     used and named: no fallback warning and A's host RSS at least 90 % of the table above D's.
     PASS = both runs finish, engaged, and no GPU uses more than 64 MiB above D."""
     split = shlex.split(os.environ.get("SPLIT_PLE", "-sm tensor -ts 1,1"))
@@ -467,11 +474,12 @@ def step_ple():
         lfile = os.path.join(OUT, "logs", f"ple_mem_{arm}.logfile")
         cmd = [tool("BR", "llama-batched-bench"), "-m", MODELS["Q4"], "-c", "4096", "-b", "2048", "-ub", "512",
                "-npp", "512", "-ntg", "128", "-npl", "1,2,3,4", "-ngl", "99", "--output-format", "jsonl",
-               "-lv", "3", "--log-file", lfile] + split
+               "-lv", LV_INFO, "--log-file", lfile] + split
         rc, out, gpu, rss = run_sampled(cmd, env, f"ple_mem_{arm}")
         text = out + ("\n" + open(lfile, errors="replace").read() if os.path.exists(lfile) else "")
         line = next((l.strip() for l in text.splitlines() if PLE_LINE in l and "kept in" in l and not l.startswith("#")), "")
-        warn = next((l.strip() for l in text.splitlines() if PLE_LINE in l and any(w in l for w in PLE_FALLBACK)), "")
+        warn = next((l.strip() for l in text.splitlines()
+                     if PLE_LINE in l and not l.startswith("#") and any(w in l for w in PLE_FALLBACK)), "")
         res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line, warn=warn, n_lines=len(out.splitlines()))
         log(f"ple {arm}: rc {rc}, {res[arm]['n_lines']} lines captured, peak GPU MiB {gpu}, peak RSS {rss} MiB, "
             f"{line or warn or 'no PLE_UVA line'}")
@@ -482,7 +490,8 @@ def step_ple():
         engaged, how = True, f"no load line; RSS +{a['rss'] - d['rss']} MiB >= 90% of the {table >> 20} MiB table"
     else:
         engaged, how = False, a["warn"] or "no load line and RSS did not grow by the table"
-    gather = "CPU" if "by the CPU" in a["line"] else "GPU" if "on the GPU" in a["line"] else "?"
+    sm = split[split.index("-sm") + 1] if "-sm" in split else split[split.index("--split-mode") + 1] if "--split-mode" in split else "layer"
+    gather = "-" if not engaged else "CPU" if sm == "tensor" else "GPU"
     vram_ok = all(a["gpu"].get(i, 0) <= d["gpu"].get(i, 0) + 64 for i in set(d["gpu"]) | set(a["gpu"]))
     ok = d["rc"] == 0 and a["rc"] == 0 and engaged and vram_ok
     for arm in ("D", "A"):
@@ -590,18 +599,22 @@ def args_from_file(var):
 class Server:
     """One llama-server on a test port with its own log file; the production router (8081) is never touched."""
 
-    def __init__(self, args, env_str, tag, port):
+    def __init__(self, args, env_str, tag, port, lv="3", env_extra=None):
         self.port, self.tag = port, tag
         env = clean_env()
+        for k, v in (env_extra or {}).items():
+            env[k] = v
         for kv in env_str.split():
             k, v = kv.split("=", 1)
             env[k] = v
         os.makedirs(os.path.join(OUT, "logs"), exist_ok=True)
         self.logf = os.path.join(OUT, "logs", tag + ".log")
         srv = os.path.join(os.environ.get("SERVER_BIN", BINS["BR"]), "llama-server")
-        self.cmd = [srv] + args + ["-lv", "3", "--host", "127.0.0.1", "--port", str(port)]
+        args = strip_args(args, {"-lv": 1, "--verbosity": 1, "--log-verbosity": 1})  # the test sets its own
+        self.cmd = [srv] + args + ["-lv", lv, "--host", "127.0.0.1", "--port", str(port)]
         self.fh = open(self.logf, "w")
-        self.fh.write(f"# env: {env_str}\n# cmd: {shlex.join(self.cmd)}\n")
+        self.fh.write(f"# env: {env_str} {' '.join(f'{k}={v}' for k, v in (env_extra or {}).items())}\n"
+                      f"# cmd: {shlex.join(self.cmd)}\n")
         self.fh.flush()
         self.p = subprocess.Popen(self.cmd, env=env, stdout=self.fh, stderr=subprocess.STDOUT)
 
@@ -648,6 +661,23 @@ class Server:
             return st
         except Exception:  # noqa: BLE001
             return 0
+
+    def layout(self):
+        """GET /props "layout": where the PLE table lives and the KV layout, as the server runs ({} if missing)."""
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/props", timeout=60) as r:
+                return json.load(r).get("layout", {})
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def libs(self):
+        """Paths of the llama and ggml libraries the server process has loaded (to catch an LD_LIBRARY_PATH that
+        points at another build)."""
+        try:
+            paths = {l.split()[-1] for l in open(f"/proc/{self.p.pid}/maps") if "/lib" in l and ".so" in l}
+        except OSError:
+            return []
+        return sorted(x for x in paths if re.search(r"lib(llama|ggml)[^/]*\.so", x))
 
     def n_tokens(self, text):
         st, j = self.post("/tokenize", dict(content=text))
@@ -775,6 +805,7 @@ def step_ple_prod():
             if not srv.ready():
                 log(f"ple_prod {arm}: server did not start, see logs/ple_prod_{arm}.log")
             else:
+                r["ple"] = srv.layout().get("ple_table", {}).get("buffer", "-")
                 srv.post("/completion", body)
                 m0, f0 = meminfo(), srv.majflt()
                 for _ in range(probes):
@@ -788,19 +819,20 @@ def step_ple_prod():
             text = srv.text()
             srv.stop()
             peak = gs.stop()
-        r["line"] = next((l.strip() for l in text.splitlines() if PLE_LINE in l), "-")
+        r["line"] = next((l.strip() for l in text.splitlines() if PLE_LINE in l and not l.startswith("#")), "-")
         r["overlap"] = "split overlap (0090)" in text
         r["med"] = sorted(r["tps"])[len(r["tps"]) // 2] if r["tps"] else 0.0
         r["peak"] = " ".join(f"gpu{i}:{v}" for i, v in sorted(peak.items()))
         res[arm] = r
         log(f"ple_prod {arm}: median {r['med']:.2f} tok/s of {r['tps']}, major faults {r.get('majflt')}, "
-            f"MemAvailable {r.get('avail')} MiB, Cached {r.get('cached')} MiB, lanes {r['overlap']}, {r['line']}")
+            f"MemAvailable {r.get('avail')} MiB, Cached {r.get('cached')} MiB, lanes {r['overlap']}, "
+            f"PLE table in {r.get('ple', '-')}, {r['line']}")
     ps, v = pct_pairs([res["OFF1"]["med"], res["OFF2"]["med"]], [res["ON1"]["med"], res["ON2"]["med"]])
     for arm, r in res.items():
         write_row("ple_prod.csv", dict(arm=arm, median_tps=f"{r['med']:.2f}", probes=" ".join(f"{x:.2f}" for x in r["tps"]),
                                        major_faults=r.get("majflt", "-"), mem_available=r.get("avail", "-"),
                                        cached=r.get("cached", "-"), lanes=r["overlap"], peak_vram_mib=r["peak"],
-                                       load_line=r["line"], extra=" ".join(extra) if arm.startswith("ON") else "",
+                                       ple_buffer=r.get("ple", "-"), load_line=r["line"], extra=" ".join(extra) if arm.startswith("ON") else "",
                                        pairs=" ".join(f"{p:+.2f}%" for p in ps), verdict=v))
     log(f"ple_prod: pairs {' '.join(f'{p:+.2f}%' for p in ps)} -> {v} "
         f"(PASS = not a REGRESSION; enabling in production needs Alex's go even then)")
@@ -1080,6 +1112,332 @@ def step_pool():
         log(f"pool {r['check']}: {r['result']} - {r['detail']}")
 
 
+# ------------------------------------------------------------------------------------------------------- ple_engage
+def env_from_file(var):
+    """The environment in the file named by env var: KEY=VALUE lines (an "export " prefix is allowed) or a
+    NUL-separated /proc/<pid>/environ dump. {} if the variable is unset. Never a file under /etc/llamacpp."""
+    path = os.environ.get(var, "")
+    if not path:
+        return {}
+    if os.path.realpath(path).startswith("/etc/llamacpp"):
+        sys.exit(f"STOP: {var} points into /etc/llamacpp; use your own copy")
+    raw = open(path, "rb").read().decode(errors="replace")
+    items = raw.split("\0") if "\0" in raw else raw.splitlines()
+    env = {}
+    for it in items:
+        it = it.strip()
+        if it.startswith("export "):
+            it = it[7:].strip()
+        if not it or it.startswith("#") or "=" not in it:
+            continue
+        k, v = it.split("=", 1)
+        env[k.strip()] = v.strip().strip('"').strip("'")
+    return env
+
+
+VERBOSITY_FLAGS = ("-lv", "--verbosity", "--log-verbosity", "-v", "--verbose", "--log-disable", "--log-file",
+                   "--log-colors", "--log-prefix", "--log-timestamps")
+
+
+def step_ple_engage():
+    """Item 1a (12-16): does LLAMA_QWEN4_PLE_UVA take effect under the production arguments?
+
+    The evidence so far was the log and RSS, and neither can show it: this fork prints library INFO lines (the PLE load
+    line and "loading model tensors") only at verbosity 4, and under --lazy-mode off the table is resident either way.
+    This step asks the server instead: GET /props "layout" -> ple_table.buffer is CUDA_Host_Mapped when the switch
+    took effect.
+
+    SERVER_ARGS_FILE = your copy of the production Q4 child arguments. ENGAGE_ENV_FILE (optional) = your copy of the
+    production child's environment (KEY=VALUE lines or a /proc/<pid>/environ dump); its LLAMA_QWEN4_PLE_UVA is
+    replaced by each arm's value. Arms, each a fresh server on port 8095 at verbosity 4:
+      OFF   the production arguments and environment, without the switch
+      ON    the same with LLAMA_QWEN4_PLE_UVA=1, LD_LIBRARY_PATH of the environment file left out
+      ON_LD the same with that LD_LIBRARY_PATH kept (only if the file has one): tells whether it loads another build
+    Per arm: ple_table from /props, the libllama/libggml files the process loaded, the PLE lines in the log, whether
+    "loading model tensors" shows now, and the verbosity flags of the production arguments.
+    PASS = OFF reports a buffer other than CUDA_Host_Mapped and ON reports CUDA_Host_Mapped. If ON_LD differs from ON,
+    the environment's LD_LIBRARY_PATH explains the bisect result. The server only loads; no request is sent."""
+    base = args_from_file("SERVER_ARGS_FILE")
+    penv = env_from_file("ENGAGE_ENV_FILE")
+    penv.pop("LLAMA_QWEN4_PLE_UVA", None)
+    ld = penv.pop("LD_LIBRARY_PATH", None)
+    vflags = [f"{x} {base[i + 1]}" if i + 1 < len(base) and not base[i + 1].startswith("-") else x
+              for i, x in enumerate(base) if x in VERBOSITY_FLAGS]
+    venv = {k: v for k, v in penv.items() if k.startswith("LLAMA_LOG") or k == "LLAMA_ARG_LOG_VERBOSITY"}
+    log(f"ple_engage: production verbosity flags {vflags or 'none'} env {venv or 'none'} (library INFO lines need 4); "
+        f"environment file: {len(penv)} variables, LD_LIBRARY_PATH {'set' if ld else 'not set'}")
+    arms = [("OFF", "", None), ("ON", "LLAMA_QWEN4_PLE_UVA=1", None)]
+    if ld:
+        arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1", ld))
+    srv_dir = os.path.realpath(os.environ.get("SERVER_BIN", BINS["BR"]))
+    res = {}
+    for arm, env, ldp in arms:
+        extra = dict(penv)
+        if ldp:
+            extra["LD_LIBRARY_PATH"] = ldp
+        srv = Server(base, env, f"ple_engage_{arm}", 8095, lv=LV_INFO, env_extra=extra)
+        r = dict(up=False, ple={}, libs=[])
+        try:
+            r["up"] = srv.ready()
+            if r["up"]:
+                r["ple"] = srv.layout().get("ple_table", {})
+                r["libs"] = srv.libs()
+        finally:
+            text = srv.text()
+            srv.stop()
+        r["lines"] = [l.strip() for l in text.splitlines() if PLE_LINE in l and not l.startswith("#")]
+        r["load_info"] = "loading model tensors" in text
+        r["foreign_libs"] = [x for x in r["libs"] if not os.path.realpath(x).startswith(srv_dir)]
+        res[arm] = r
+        log(f"ple_engage {arm}: started {r['up']}, ple_table {r['ple'] or '-'}, libraries {r['libs'] or '-'}"
+            f"{' (NOT from ' + srv_dir + ')' if r['foreign_libs'] else ''}, 'loading model tensors' shown {r['load_info']}, "
+            f"PLE lines {r['lines'] or 'none'}")
+    off_buf = res["OFF"]["ple"].get("buffer", "-")
+    on_buf = res["ON"]["ple"].get("buffer", "-")
+    ok = res["OFF"]["up"] and res["ON"]["up"] and "Host_Mapped" not in off_buf and "Host_Mapped" in on_buf
+    for arm, r in res.items():
+        write_row("ple_engage.csv", dict(arm=arm, started=r["up"], ple_buffer=r["ple"].get("buffer", "-"),
+                                         ple_mib=r["ple"].get("mib", "-"), lazy=r["ple"].get("lazy", "-"),
+                                         libs=" ".join(r["libs"]) or "-", libs_not_from_server_bin=" ".join(r["foreign_libs"]) or "-",
+                                         loading_line_shown=r["load_info"], ple_lines=" | ".join(r["lines"]) or "-",
+                                         prod_verbosity=" ".join(vflags) or "-",
+                                         result=("PASS" if ok else "FAIL") if arm == "ON" else "-"))
+    msg = f"ple_engage: {'PASS' if ok else 'FAIL'} (OFF {off_buf}, ON {on_buf}"
+    if "ON_LD" in res:
+        msg += f", ON with the environment's LD_LIBRARY_PATH {res['ON_LD']['ple'].get('buffer', '-')}"
+    log(msg + ")")
+    return ok
+
+
+# ------------------------------------------------------------------------------------------------------- lp0187_cap
+def gpu_free():
+    """Free MiB per GPU now (memory.total - memory.used)."""
+    if DRY:
+        return {}
+    q = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.total,memory.used", "--format=csv,noheader,nounits"],
+                       stdout=subprocess.PIPE, text=True).stdout
+    res = {}
+    for line in q.strip().splitlines():
+        i, tot, used = [x.strip() for x in line.split(",")]
+        res[i] = int(tot) - int(used)
+    return res
+
+
+def step_lp0187_cap():
+    """Item 5b (12-16): how high can LLAMA_LP0187_KV go on the Hub? The cap does not use host RAM: it is the KV length
+    the decode slots (0187) are reserved for, so a higher cap makes every slot's compute buffer larger on every GPU.
+    A slot is only reserved while it fits LLAMA_LP0187_MIB (384 MiB by default) and leaves LLAMA_LP0187_KEEP_MIB
+    (768) free; a cap too high loses slots for every chat, short ones included (that is what 0198 fixed at 671k).
+
+    SERVER_ARGS_FILE = your copy of the production Q4 child arguments (ctx 819200), PROD_ENV (optional) = the
+    production switches as "K=V K=V" (for example the live GDN/MoE switches) without LLAMA_LP0187_KV.
+    LP_CAPS (default 262144,393216,524288): one fresh server per cap on port 8096; per cap /props kv.lp0198_kv, the
+    log's "N of M decode slots reserved" line, free MiB per GPU after load, and the median of 3 greedy 150-token
+    probes on a short prompt. A cap PASSES if the server starts, lp0198_kv equals it, every slot is reserved (N == M,
+    as at 262144) and every GPU keeps LP_MARGIN_MIB (default 768) free after load.
+    LP_LONG_TOKENS (default 0 = skip; about 300000 to test the range Alex wants): D A A D at that KV length, D = cap
+    262144 (the length is above it, so the main scheduler runs the batch), A = the highest passing cap (the slot
+    runs it): each arm prefills the prompt once, then 3 cached greedy 150-token probes. A GAIN by Alex's rule is the
+    case for raising the cap; NEUTRAL means 262144 is enough."""
+    base = args_from_file("SERVER_ARGS_FILE")
+    penv = os.environ.get("PROD_ENV", "")
+    if "LLAMA_LP0187_KV" in penv:
+        sys.exit("STOP: PROD_ENV must not set LLAMA_LP0187_KV (this step sets it)")
+    caps = [int(x) for x in os.environ.get("LP_CAPS", "262144,393216,524288").split(",") if x]
+    margin = int(os.environ.get("LP_MARGIN_MIB", "768"))
+    n_long = int(os.environ.get("LP_LONG_TOKENS", "0"))
+    short = dict(prompt="Write a short story about a lighthouse keeper and a storm.", n_predict=150, temperature=0,
+                 seed=1, ignore_eos=True, cache_prompt=False)
+    passed = []
+    for cap in caps:
+        srv = Server(base, f"{penv} LLAMA_LP0187_KV={cap}".strip(), f"lp0187_cap_{cap}", 8096)
+        r = dict(up=False, kv={}, free={}, tps=[])
+        try:
+            r["up"] = srv.ready()
+            if r["up"]:
+                r["kv"] = srv.layout().get("kv", {})
+                r["free"] = gpu_free()
+                srv.post("/completion", short)
+                for _ in range(3):
+                    st, j = srv.post("/completion", short)
+                    if st == 200:
+                        r["tps"].append(j.get("timings", {}).get("predicted_per_second", 0.0))
+        finally:
+            text = srv.text()
+            srv.stop()
+        m = re.search(r"(\d+) of (\d+) decode slots reserved[^\n]*", text)
+        arena = re.search(r"shared arena of (\d+) MiB per device", text)
+        n_res, n_all = (int(m.group(1)), int(m.group(2))) if m else (-1, -1)
+        min_free = min(r["free"].values()) if r["free"] else -1
+        ok = r["up"] and r["kv"].get("lp0198_kv") == cap and n_res == n_all > 0 and (DRY or min_free >= margin)
+        if ok:
+            passed.append(cap)
+        med = sorted(r["tps"])[len(r["tps"]) // 2] if r["tps"] else 0.0
+        write_row("lp0187_cap.csv", dict(cap=cap, started=r["up"], lp0198_kv=r["kv"].get("lp0198_kv", "-"),
+                                         n_ctx_seq=r["kv"].get("n_ctx_seq", "-"), slots=f"{n_res} of {n_all}",
+                                         arena_mib=arena.group(1) if arena else "-",
+                                         free_mib=" ".join(f"gpu{i}:{v}" for i, v in sorted(r["free"].items())) or "-",
+                                         short_tps=f"{med:.2f}", result="PASS" if ok else "FAIL"))
+        log(f"lp0187_cap {cap}: {'PASS' if ok else 'FAIL'} - started {r['up']}, lp0198_kv {r['kv'].get('lp0198_kv')}, "
+            f"{m.group(0) if m else 'no slot line'}, free MiB {r['free']}, short decode {med:.2f} tok/s")
+    if n_long <= 0:
+        log("lp0187_cap: long-KV A/B skipped (LP_LONG_TOKENS not set)")
+        return
+    hi = max([c for c in passed if c > 262144], default=0)
+    if not hi:
+        log("lp0187_cap: no cap above 262144 passed; long-KV A/B skipped")
+        return
+    if not 262144 < n_long < hi:
+        log(f"lp0187_cap: LP_LONG_TOKENS {n_long} must lie between 262144 and {hi} to compare the two paths; skipped")
+        return
+    tps = {}
+    for i, cap in enumerate((262144, hi, hi, 262144)):
+        srv = Server(base, f"{penv} LLAMA_LP0187_KV={cap}".strip(), f"lp0187_long_{i}_{cap}", 8096)
+        vals = []
+        try:
+            if srv.ready():
+                text = prompt_of(srv, n_long, salt=4242)
+                body = dict(prompt=text, n_predict=150, temperature=0, seed=1, ignore_eos=True, cache_prompt=True)
+                srv.post("/completion", body)  # prefill once; the probes reuse the cached prompt
+                for _ in range(3):
+                    st, j = srv.post("/completion", body)
+                    if st == 200:
+                        vals.append(j.get("timings", {}).get("predicted_per_second", 0.0))
+        finally:
+            srv.stop()
+        tps[i] = sorted(vals)[len(vals) // 2] if vals else 0.0
+        log(f"lp0187_cap long {i} cap {cap}: {vals}")
+    ps, v = pct_pairs([tps[0], tps[3]], [tps[1], tps[2]])
+    write_row("lp0187_cap.csv", dict(cap=f"long {n_long}: 262144 vs {hi}", started="-", lp0198_kv="-", n_ctx_seq="-",
+                                     slots="-", arena_mib="-", free_mib="-",
+                                     short_tps=" ".join(f"{tps[k]:.2f}" for k in range(4)),
+                                     result=f"{' '.join(f'{p:+.2f}%' for p in ps)} {v}"))
+    log(f"lp0187_cap long-KV {n_long}: 262144 vs {hi}: {' '.join(f'{p:+.2f}%' for p in ps)} -> {v}")
+
+
+# --------------------------------------------------------------------------------------------------------- pool_prod
+def step_pool_prod():
+    """Alex's ask (12-16): any single chat can use the whole 819200 context, the pool shared between the chats.
+
+    SERVER_ARGS_FILE = your copy of the production Q4 child arguments (ctx 819200, -np 2, spec args, mmproj, tensor
+    split); PROD_ENV (optional) = the production switches as "K=V K=V", LLAMA_LP0187_KV=262144 included. Port 8097.
+    D = the arguments as they are (two separate halves of 409600); U = the same plus --kv-unified --kv-pool-sched.
+    Checks:
+      a. U's /props kv: unified, n_ctx_slot above n_ctx / n_slots (it is min(n_ctx, n_ctx_train))
+      b. U answers one chat with a prompt of POOLP_LONG tokens (default 450000, more than half of 819200) and a
+         second chat during it; no "Context size has been exceeded", no CUDA error, healthy after
+      c. correctness: the same greedy 200-token answer to a 2000-token prompt on D and on U (as_is, MTP draft on)
+      d. cost of sharing: decode speed of a short chat while the other chat holds POOLP_NEIGHBOR tokens (default
+         300000) in its slot, D U U D. In one pool every chat's attention, QSA scoring and the 0198 slot choice span
+         the pool's used cells, so a short chat next to a long one may decode slower than in its own half; this
+         measures it. PASS = not a REGRESSION by Alex's rule (a REGRESSION is a finding to weigh, not a crash)
+      e. stress on U: POOLP_STRESS_N (default 12) requests, prompts 256 to POOLP_STRESS_MAX (32768), a quarter dropped mid-stream: all
+         answered, log clean, healthy
+      f. peak VRAM per GPU on U at most D's peak + 256 MiB (the pool is the same size; only the layout changes)
+    Enabling it in production needs Alex's go after a PASS."""
+    base = args_from_file("SERVER_ARGS_FILE")
+    base = strip_args(base, {"-kvu": 0, "--kv-unified": 0, "-no-kvu": 0, "--no-kv-unified": 0,
+                             "--kv-pool-sched": 0, "--no-kv-pool-sched": 0})
+    penv = os.environ.get("PROD_ENV", "")
+    n_long = int(os.environ.get("POOLP_LONG", "450000"))
+    n_nb = int(os.environ.get("POOLP_NEIGHBOR", "300000"))
+    n_stress = int(os.environ.get("POOLP_STRESS_N", "12"))
+    max_stress = int(os.environ.get("POOLP_STRESS_MAX", "32768"))
+    uni = base + ["--kv-unified", "--kv-pool-sched"]
+    rows, peaks, answers = [], {}, {}
+
+    def check(name, ok, detail, info=False):
+        rows.append(dict(check=name, result="INFO" if info else "PASS" if ok else "FAIL", detail=detail))
+
+    def greedy(srv):
+        st, j = srv.post("/completion", dict(prompt=prompt_of(srv, 2000, salt=31), n_predict=200, temperature=0,
+                                             seed=1, cache_prompt=False, return_tokens=True))
+        return j.get("tokens") if st == 200 else None
+
+    # a, b, c(U), e, f(U)
+    gs = GpuSampler()
+    srv = Server(uni, penv, "pool_prod_U", 8097)
+    try:
+        if not srv.ready():
+            check("a: unified layout", False, "server did not start, see logs/pool_prod_U.log")
+        else:
+            kv = srv.layout().get("kv", {})
+            half = kv.get("n_ctx", 0) // max(1, kv.get("n_slots", 1))
+            check("a: unified layout", kv.get("unified") is True and kv.get("n_ctx_slot", 0) > half,
+                  f"{kv} (per chat {kv.get('n_ctx_slot')} vs {half} today)")
+            answers["U"] = greedy(srv)
+            import threading
+            side = []
+            th = threading.Thread(target=lambda: side.append(srv.post("/completion", dict(
+                prompt=prompt_of(srv, 4000, salt=77), n_predict=512, temperature=0, ignore_eos=True))[0]))
+            text_long = prompt_of(srv, n_long, salt=55)
+            th.start()
+            t0 = time.time()
+            st, j = srv.post("/completion", dict(prompt=text_long, n_predict=64, temperature=0, ignore_eos=True))
+            th.join()
+            took = time.time() - t0
+            log_text = srv.text()
+            hits = {w: log_text.count(w) for w in POOL_BAD_LOG if w in log_text}
+            ok = st == 200 and j.get("tokens_predicted", 0) == 64 and side == [200] and not hits and srv.healthy()
+            check("b: one chat beyond half", ok,
+                  f"prompt {j.get('tokens_evaluated', '?') if st == 200 else n_long} tokens: http {st} in {took:.0f} s, "
+                  f"second chat {side}, log {hits or 'clean'}; {str(j)[:200] if st != 200 else ''}")
+            good, bad = stress_run(srv, n_stress, max_stress, 1024, seed=9)
+            log_text = srv.text()
+            hits = {w: log_text.count(w) for w in POOL_BAD_LOG if w in log_text}
+            check("e: stress", not bad and not hits and srv.healthy(),
+                  f"{good}/{n_stress} ok, log {hits or 'clean'}, {log_text.count('kv-pool: swapped out')} swaps; "
+                  + "; ".join(bad[:4]))
+    finally:
+        srv.stop()
+        peaks["U"] = gs.stop()
+
+    # c(D), f(D)
+    gs = GpuSampler()
+    srv = Server(base, penv, "pool_prod_D", 8097)
+    try:
+        if srv.ready():
+            answers["D"] = greedy(srv)
+    finally:
+        srv.stop()
+        peaks["D"] = gs.stop()
+    same = answers.get("D") is not None and answers.get("D") == answers.get("U")
+    first = next((i for i, (x, y) in enumerate(zip(answers.get("D") or [], answers.get("U") or [])) if x != y), None)
+    check("c: same greedy answer", same, "identical 200 tokens" if same else
+          f"differ from token {first}" if first is not None else f"missing answer (D {answers.get('D') is not None}, "
+                                                                 f"U {answers.get('U') is not None})")
+
+    # d: short chat next to a long one, D U U D
+    tps = {}
+    for i, arm in enumerate(("D", "U", "U", "D")):
+        srv = Server(uni if arm == "U" else base, penv, f"pool_prod_cost_{i}{arm}", 8097)
+        vals = []
+        try:
+            if srv.ready():
+                srv.post("/completion", dict(prompt=prompt_of(srv, n_nb, salt=66), n_predict=1, id_slot=0,
+                                             cache_prompt=True))
+                for k in range(4):
+                    st, j = srv.post("/completion", dict(prompt=f"Chat {k}: write a short story about a lighthouse.",
+                                                         n_predict=150, temperature=0, seed=1, ignore_eos=True,
+                                                         id_slot=1, cache_prompt=False))
+                    if st == 200 and k > 0:
+                        vals.append(j.get("timings", {}).get("predicted_per_second", 0.0))
+        finally:
+            srv.stop()
+        tps[i] = sorted(vals)[len(vals) // 2] if vals else 0.0
+    ps, v = pct_pairs([tps[0], tps[3]], [tps[1], tps[2]])
+    check("d: short chat beside a long one", v not in ("REGRESSION", "RUN FAILED"),
+          f"neighbor {n_nb} tokens; tok/s D {tps[0]:.2f} U {tps[1]:.2f} U {tps[2]:.2f} D {tps[3]:.2f}, pairs "
+          f"{' '.join(f'{p:+.2f}%' for p in ps)} -> {v}")
+    over = {i: (peaks["U"].get(i, 0), peaks["D"].get(i, 0)) for i in peaks["U"]
+            if peaks["U"].get(i, 0) > peaks["D"].get(i, 0) + 256}
+    check("f: VRAM", not over, " ".join(f"gpu{i}: U {peaks['U'].get(i)} D {peaks['D'].get(i)} MiB"
+                                       for i in sorted(set(peaks["U"]) | set(peaks["D"]))) or "-")
+    for r in rows:
+        write_row("pool_prod.csv", r)
+        log(f"pool_prod {r['check']}: {r['result']} - {r['detail']}")
+
+
 def make_text():
     """The same text for every run: this repo's docs, in name order, about 60k tokens (llama-perplexity needs 1024)."""
     global TEXT
@@ -1106,7 +1464,7 @@ def main():
     make_text()
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
     missing = [k for k, v in list(BINS.items()) + list(MODELS.items()) if not v]
-    server_steps = ("server", "ple_prod", "determinism", "pool")
+    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod")
     if step not in ("idle", "all", "ops", "identity", "perf", "ple", "rep") + server_steps:
         sys.exit("STOP: unknown step " + step)
     missing = [k for k in missing if not (step in server_steps and k in ("BASE", "MAGIC", "Q36", "Q38"))]
@@ -1142,6 +1500,12 @@ def main():
         step_rep()
     if step == "pool":
         step_pool()
+    if step == "ple_engage":
+        step_ple_engage()
+    if step == "lp0187_cap":
+        step_lp0187_cap()
+    if step == "pool_prod":
+        step_pool_prod()
 
 
 if __name__ == "__main__":
