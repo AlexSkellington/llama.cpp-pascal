@@ -219,6 +219,12 @@ struct llama_context {
     // take at this context size, for decode batches of 1..N tokens (N = the most lazy slots); 0 when there are none
     size_t lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots);
 
+    void kv_layout(bool * kv_unified, uint32_t * n_ctx_seq, uint32_t * lp0198_kv) const {
+        if (kv_unified) { *kv_unified = cparams.kv_unified; }
+        if (n_ctx_seq)  { *n_ctx_seq  = cparams.n_ctx_seq; }
+        if (lp0198_kv)  { *lp0198_kv  = lp87_kv; }
+    }
+
     //
     // training
     //

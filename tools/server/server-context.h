@@ -58,6 +58,9 @@ struct server_context_meta {
     uint64_t model_n_params;
     uint64_t model_size;
     std::string model_ftype;
+
+    // where the Qwen4 PLE table lives and the KV layout, read after load (GET /props "layout")
+    json layout;
 };
 
 using server_state_callback_t = std::function<void(server_state, json /* payload */)>;

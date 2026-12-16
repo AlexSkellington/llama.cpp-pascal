@@ -7937,6 +7937,10 @@ llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * c
     return ctx->memory_breakdown();
 }
 
+void llama_kv_layout(const struct llama_context * ctx, bool * kv_unified, uint32_t * n_ctx_seq, uint32_t * lp0198_kv) {
+    ctx->kv_layout(kv_unified, n_ctx_seq, lp0198_kv);
+}
+
 size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots) {
     return ctx->lazy_slots_size(dev, n_slots);
 }

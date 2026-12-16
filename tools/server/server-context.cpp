@@ -17,6 +17,7 @@
 #include "common.h"
 #include "fit.h"
 #include "llama.h"
+#include "../../src/llama-ext.h" // staging API: llama_model_ple_buft_name, llama_kv_layout
 #include "log.h"
 #include "sampling.h"
 #include "speculative.h"
@@ -6354,6 +6355,40 @@ private:
         return std::min(res, llama_model_n_ctx_train(model_tgt));
     }
 
+    // GET /props "layout": where the Qwen4 PLE table lives and the KV layout, so that a test sees whether
+    // LLAMA_QWEN4_PLE_UVA, --kv-unified and LLAMA_LP0187_KV took effect without reading logs or memory use
+    json get_layout() const {
+        json res = json::object();
+        size_t ple_bytes = 0;
+        bool   ple_lazy  = false;
+        const char * ple = model_tgt ? llama_model_ple_buft_name(model_tgt, &ple_bytes, &ple_lazy) : nullptr;
+        if (ple) {
+            res["ple_table"] = {
+                { "buffer",    ple },
+                { "mib",       (double) ple_bytes / (1024.0*1024.0) },
+                { "lazy",      ple_lazy },
+                { "uva",       strstr(ple, "Host_Mapped") != nullptr },
+            };
+        }
+        if (ctx_tgt) {
+            bool     unified   = false;
+            uint32_t n_ctx_seq = 0;
+            uint32_t lp0198_kv = 0;
+            llama_kv_layout(ctx_tgt, &unified, &n_ctx_seq, &lp0198_kv);
+            res["kv"] = {
+                { "unified",         unified },
+                { "n_ctx",           llama_n_ctx(ctx_tgt) },
+                { "n_ctx_seq",       n_ctx_seq },
+                { "n_ctx_slot",      n_ctx_slot() },
+                { "n_ctx_train",     llama_model_n_ctx_train(model_tgt) },
+                { "n_slots",         params_base.n_parallel },
+                { "kv_pool_sched",   params_base.kv_pool_sched },
+                { "lp0198_kv",       lp0198_kv },
+            };
+        }
+        return res;
+    }
+
     server_response_reader get_response_reader() {
         return server_response_reader(queue_tasks, queue_results, HTTP_POLLING_SECONDS);
     }
@@ -6555,6 +6590,7 @@ server_context_meta server_context::get_meta() const {
         /* model_n_params          */ llama_model_n_params(impl->model_tgt),
         /* model_size              */ llama_model_size(impl->model_tgt),
         /* model_ftype             */ ftype_name,
+        /* layout                  */ impl->get_layout(),
     };
 }
 
@@ -7041,6 +7077,9 @@ static json get_res_props(const server_context_meta & meta, const common_params 
         { "cors_proxy_enabled",          params.ui_mcp_proxy },
         { "ui_agent",                    params.ui_agent },
     };
+    if (!meta.layout.is_null()) {
+        props["layout"] = meta.layout;
+    }
 
     if (!params.server_connect_code.empty()) {
         props["connect_code"] = params.server_connect_code;
