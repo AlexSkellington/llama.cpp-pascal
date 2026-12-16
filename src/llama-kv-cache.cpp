@@ -6,6 +6,7 @@
 #include "llama-context.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstring>
@@ -1307,6 +1308,42 @@ uint32_t llama_kv_pad_decode() {
         return v > 256 ? (uint32_t) GGML_PAD(v, 256) : 0u;
     }();
     return n;
+}
+
+// LLAMA_KV_PAGED=1, opt-in, for a shared pool (--kv-unified): a decode or verify ubatch of a model with QSA attention
+// (qwen4exp) gathers the cells that each token keeps from the pool and attends over those alone, so a sequence's decode
+// does not read, mask or scan the cells of the other sequences (PagedAttention's per-sequence block list, built from the
+// QSA pick list). Default 0 = off: the masked attention over the whole pool, as before.
+bool llama_kv_paged() {
+    static const bool on = [] { const char * e = getenv("LLAMA_KV_PAGED"); return e && atoi(e) != 0; }();
+    return on;
+}
+
+// what the graphs built so far chose (bit 1: the gather, bit 2: off), with the reason for off; logged by the first real
+// ubatch, not by the graph build, because the build also runs inside --fit's trial contexts whose logs are hidden
+static std::atomic<int>          g_kv_paged_seen{0};
+static std::atomic<const char *> g_kv_paged_why{nullptr};
+
+void llama_kv_paged_note(const char * why_off) {
+    if (why_off) {
+        g_kv_paged_why = why_off;
+    }
+    g_kv_paged_seen |= why_off ? 2 : 1;
+}
+
+void llama_kv_paged_log() {
+    static std::atomic<int> logged{0};
+    if (!llama_kv_paged()) {
+        return;
+    }
+    const int seen = g_kv_paged_seen.load();
+    const int todo = seen & ~logged.fetch_or(seen);
+    if (todo & 1) {
+        LLAMA_LOG_WARN("%s: LLAMA_KV_PAGED: on, decode attention gathers each token's selected cells\n", __func__);
+    }
+    if (todo & 2) {
+        LLAMA_LOG_WARN("%s: LLAMA_KV_PAGED: off, %s\n", __func__, g_kv_paged_why.load());
+    }
 }
 
 // 0184b: the decode pad grows with the length (1/8 of it, a power of two, 256 .. LLAMA_KV_PAD_DECODE): at most ~12.5 %

@@ -1601,6 +1601,13 @@ extern "C" {
             struct ggml_tensor  * a,  // data
             struct ggml_tensor  * b); // row indices
 
+    // as ggml_get_rows, but the result keeps the type of a: each row is copied byte for byte (no dequantization).
+    // Supported for quantized, F16 and BF16 a (CPU, CUDA). Used to gather the KV cells of one sequence from a shared pool.
+    GGML_API struct ggml_tensor * ggml_get_rows_raw(
+            struct ggml_context * ctx,
+            struct ggml_tensor  * a,  // data
+            struct ggml_tensor  * b); // row indices
+
     GGML_API struct ggml_tensor * ggml_get_rows_back(
             struct ggml_context * ctx,
             struct ggml_tensor  * a,  // gradients of ggml_get_rows result

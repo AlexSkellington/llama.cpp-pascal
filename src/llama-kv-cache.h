@@ -18,6 +18,9 @@ struct llama_context;
 //
 
 uint32_t llama_kv_pad_decode(); // local patch 0184
+bool     llama_kv_paged();      // LLAMA_KV_PAGED=1: decode attention gathers each sequence's own cells (qwen4exp QSA)
+void     llama_kv_paged_note(const char * why_off); // a graph took the gather (nullptr) or not (the reason)
+void     llama_kv_paged_log();  // once per process and outcome, from a real ubatch
 uint32_t llama_kv_pad_for(uint32_t n_used, uint32_t pad_min, uint32_t pad_max); // 0184b
 
 class llama_kv_cache : public llama_memory_i {

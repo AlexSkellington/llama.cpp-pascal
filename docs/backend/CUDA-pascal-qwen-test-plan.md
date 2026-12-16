@@ -205,3 +205,50 @@ Pass rules:
 - **row_outer** (`identity.csv`, `perf.csv`): identity must be bit-identical at ubatch 512 and 2048; the off-switch is worth keeping only for a prefill GAIN by the two-pair rule.
 
 Report as in section 5, adding `ple_engage.csv`, `lp0187_cap.csv`, `pool_prod.csv`.
+
+## 8. Round 4: a shared pool with no slowdown for a short chat (LLAMA_KV_PAGED)
+
+Alex's ask (12-16): one pool that any chat can fill, without a short chat paying for a long neighbour. Branch head and the pascal tip it contains are in the copy of this plan in the project files. Build as in section 6; the build now also makes `test-get-rows-raw`.
+
+### From your round-3 interim results (issue 54, 12-16 03:48 UTC)
+
+- **The driver now holds the server's stdin open** (a pipe closed only at stop), so a headless window no longer loses the server 0.1 s after it listens. No wrapper is needed for that any more.
+- **`PROD_ENV` has to be the full production child environment** (every `KEY=VALUE` except `LD_LIBRARY_PATH`), as in your run 2. The 2254.96 MiB screen in run 1 is the main scheduler's reserve at n_ctx 819200; the production switches that shrink it were missing. It is not about the cap.
+- **lp0187_cap**: `lp0198_kv = 0` with no `decode slots reserved` line at every cap means the decode slots are off in that environment. They exist only with `LLAMA_LP0085_MAIN=1` or `2` (and without `LLAMA_LP0085=0` / `LLAMA_LP0187=0`); without them `LLAMA_LP0187_KV` changes nothing. The step now says `NOT RUN` with that reason instead of failing every cap. If the production child's environment has no `LLAMA_LP0085_MAIN`, the live `LLAMA_LP0187_KV=262144` does nothing there either, which matches the missing slot line in your production logs. Please check that variable; turning the slots on in production would be its own A/B, and Alex's call.
+- **ple_engage PASS** settles the bisect: the switch engages under the production arguments.
+
+### Why `--kv-unified` alone is not enough
+
+With one pool, every decode step of every chat reads the whole span of used cells: the QSA keep/mask tensors are `[n_kv]`, and flash attention walks all of them (0172 skips tiles that are fully masked, but still reads the mask). Correction to section 7: the fork's `kv_rows` (per-chat cell lists) only runs on Turing and newer MMA kernels; on the P5000 it falls back to the dense masked path, so it does not help here. The decode slots (LP0187/0198) also use the pool span, so a long neighbour pushes short chats off them.
+
+### What `LLAMA_KV_PAGED=1` does (opt-in, default unchanged)
+
+For decode and MTP-verify steps (ubatches under 8 tokens) of a QSA model with `--kv-unified` and flash attention: Qwen4's own QSA pick list already names the cells each token attends to (at most top_k plus the recent tail). The graph gathers exactly those K/V rows, still in IQ4_NL / Q8_0 (a byte copy, no dequantisation), and runs the same flash-attention kernels on that small set, one stream per token. A token's attention work then depends on its own selection, not on the pool or the neighbours. Also under the switch: the lightning indexer skips pools that a token's mask excludes (same result bit for bit), and the decode slots size by the ubatch's own pools, not the pool span. The server log says `LLAMA_KV_PAGED: on, ...` once, or `off` with the reason (for example "add --kv-unified").
+
+Reused, not rewritten: the QSA pick lists and pool order, the lp173 indexer rows, the existing FA / DP4A decode kernels, the `-sm tensor` split rules (a gather of the head-split cache stays split by head), the decode slots and `--kv-pool-sched`. Written: `ggml_get_rows_raw` (CPU and CUDA), the gather path in `qwen4exp.cpp`, the indexer skip, the slot bound, `test-get-rows-raw`, backend-op cases and the `paged` step.
+
+Checked here, CPU only: `test-get-rows-raw` (IQ4_NL, Q8_0, Q4_0, F16, BF16 up to 70000-row caches) passes; `test-llama-archs` passes with the switch on; on a random qwen4exp model the logits match the default unified path to 2e-8 with the same greedy tokens, and a short chat's decode graph holds no tensor of pool size. sm_61 compile of the changed CUDA files: OK. Not run on a GPU, not run under `-sm tensor`.
+
+What it cannot remove, and the gate allows for: when a short and a long chat share one decode step, the step waits for both, in any batched server (vLLM too); the short chat's selection is then bounded by top_k (its dead picks are masked), and the indexer's top_k still runs over both chats' pools. The graph is still rebuilt when the pool span crosses a padding step. The gate below is the case Alex described: a short chat beside a long one that is not decoding at the same moment.
+
+### Run
+
+```
+PRODENV="..."   # every KEY=VALUE of the production child except LD_LIBRARY_PATH (as in your round-3 run 2)
+python3 $G qps4-paged env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D paged
+```
+
+`PROD_ENV` is the full production child environment as above. Port 8098. Both arms run the production arguments plus `--kv-unified --kv-pool-sched`; U is today's unified pool, P adds `LLAMA_KV_PAGED=1`. It prefills a 300k neighbour about six times, a 20k prompt twice and an 800k prompt once; give it its own window. Sizes: `PAGED_NEIGHBOR` (300000), `PAGED_FULL` (800000), `PAGED_MATCH_LONG` (20000), `PAGED_STRESS_N` (12), `PAGED_STRESS_MAX` (32768).
+
+Pass rules (`paged.csv`):
+
+- **slots** (INFO): whether the decode slots are on in this environment; when they are off, the slot part of the switch is simply not exercised.
+- **a. engaged**: P's log has `LLAMA_KV_PAGED: on`; U's has no `LLAMA_KV_PAGED` line. If P says `off`, the reason is on the row.
+- **b. THE GATE**: one P server; a short chat's decode alone, beside an idle 300k chat (twice), and alone after the neighbour is erased (median of 3 greedy 150-token probes each). PASS = both alone/beside pairs within 1 % (beside no more than 1 % slower). The same on U is an INFO row: today's cost.
+- **c. two chats decoding at once**, U P P U total tok/s: PASS = not a REGRESSION by the two-pair rule; a GAIN is reported as such.
+- **d. same answers** as U: greedy 200 tokens on a 2000-token and a 20000-token prompt. PASS = identical; PASS (near) = the short prompt identical and the long one identical for at least 100 tokens (the gather sums the same cells in another order); FAIL otherwise.
+- **e. one chat at nearly the full context** on P: an 800k prompt plus 64 tokens while a second chat runs; HTTP 200, no context or CUDA error in the log, healthy after.
+- **f. VRAM**: P's peak per GPU at most U's + 256 MiB.
+- **g. stress** on P: 12 mixed requests up to 32768-token prompts, a quarter dropped mid-stream; all answered, log clean, healthy.
+
+Report as in section 5 with `paged.csv` and `logs/paged_*.log`. Enabling it in production stays Alex's call after a PASS.

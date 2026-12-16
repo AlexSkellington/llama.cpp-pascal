@@ -254,7 +254,8 @@ template <bool row8> // 0174c: rows 8-byte aligned -> 9 x uint2 loads, else 36 x
 static __global__ void lp174_indexer_rows_iq4nl(
         const float * __restrict__ Q, const char * __restrict__ K, const float * __restrict__ W, const half * __restrict__ M,
         float * __restrict__ dst, const int32_t * __restrict__ R, const int n_batch, const int n_kv,
-        const size_t nb1, const size_t nbq1, const size_t nbq2, const size_t nbk2, const size_t nbw1, const size_t nbm1) {
+        const size_t nb1, const size_t nbq1, const size_t nbq2, const size_t nbk2, const size_t nbw1, const size_t nbm1,
+        const bool skip_masked) {
     extern __shared__ float lp174_smem[];
     float4 * q_s = (float4 *) lp174_smem;                          // [n_batch][head][D/4]
     float  * w_s = lp174_smem + n_batch*LP174_NHEAD*LP174_D;       // [n_batch][head]
@@ -272,6 +273,22 @@ static __global__ void lp174_indexer_rows_iq4nl(
     const int i_kv = blockIdx.x*blockDim.x + threadIdx.x;
     if (i_kv >= n_kv) {
         return;
+    }
+
+    // LLAMA_KV_PAGED: a pool that a token's mask hides scores -inf for that token without the dot products (the same
+    // value: a finite score plus -inf), so in a batch of several sequences no token pays for the other sequences' pools
+    if (skip_masked) {
+        bool any = false;
+        for (int t = 0; t < n_batch; ++t) {
+            const float mv = __half2float(((const half *) ((const char *) M + t*nbm1))[i_kv]);
+            any = any || !(isinf(mv) && mv < 0.0f);
+        }
+        if (!any) {
+            for (int t = 0; t < n_batch; ++t) {
+                ((float *) ((char *) dst + t*nb1))[i_kv] = -INFINITY;
+            }
+            return;
+        }
     }
 
     const char * rowp = K + int64_t(R ? R[i_kv] : i_kv)*nbk2;
@@ -292,6 +309,13 @@ static __global__ void lp174_indexer_rows_iq4nl(
     }
 
     for (int t = 0; t < n_batch; ++t) {
+        if (skip_masked) {
+            const float mv = __half2float(((const half *) ((const char *) M + t*nbm1))[i_kv]);
+            if (isinf(mv) && mv < 0.0f) {
+                ((float *) ((char *) dst + t*nb1))[i_kv] = -INFINITY;
+                continue;
+            }
+        }
         const float4 * qt = q_s + t*LP174_NHEAD*(LP174_D/4);
         // butterfly of lane 0: D_i = p_i + p_i+16, s8_i = D_i + D_i+8, s4_i = s8_i + s8_i+4, s2_i = s4_i + s4_i+2, r = s2_0 + s2_1
         float s2[2][LP174_NHEAD];
@@ -873,12 +897,14 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
                 nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0) {
             const int nth = 128;
             const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
+            // LLAMA_KV_PAGED=1 (llama's opt-in for a shared pool) also skips the pools a token's mask hides; bit-exact
+            static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return e && atoi(e) != 0; }();
             if (nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0) {
                 lp174_indexer_rows_iq4nl<true><<<(n_kv + nth - 1)/nth, nth, smem, ctx.stream()>>>(
-                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1, skip_masked);
             } else {
                 lp174_indexer_rows_iq4nl<false><<<(n_kv + nth - 1)/nth, nth, smem, ctx.stream()>>>(
-                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1, skip_masked);
             }
             CUDA_CHECK(cudaGetLastError());
             return;

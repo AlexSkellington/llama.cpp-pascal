@@ -5825,6 +5825,10 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
             return op->type == GGML_TYPE_F32 && op->src[0]->type == GGML_TYPE_F32 && op->src[1]->type == GGML_TYPE_F32;
         case GGML_OP_GET_ROWS:
             {
+                // ggml_get_rows_raw: a byte copy of whole rows, any quantized, F16 or BF16 type
+                if (op->type == op->src[0]->type && op->type != GGML_TYPE_F32 && op->type != GGML_TYPE_I32) {
+                    return op->ne[1] <= INT32_MAX && op->ne[2] <= 65535 && op->ne[3] <= 65535;
+                }
                 switch (op->src[0]->type) {
                     case GGML_TYPE_F16:
                     case GGML_TYPE_F32:

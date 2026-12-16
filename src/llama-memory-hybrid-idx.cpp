@@ -731,6 +731,15 @@ uint32_t llama_memory_hybrid_idx_context::get_n_kv_bound() const {
     return ctx_idx ? std::max(b, ctx_idx->get_n_kv_bound()) : b;
 }
 
+// LLAMA_KV_PAGED: a qwen4exp decode graph has no tensor of the pool's size, only of the ubatch's own pools (the indexer
+// scores) and of the selection; the pools of the ubatch, in cells, bound it
+uint32_t llama_memory_hybrid_idx_context::get_n_kv_paged_bound() const {
+    if (!llama_kv_paged() || !ctx_idx || mem == nullptr || !mem->get_kpool_by_order()) {
+        return get_n_kv_bound();
+    }
+    return get_n_kpool()*mem->get_kpool();
+}
+
 const llama_kv_cache_context * llama_memory_hybrid_idx_context::get_idx() const {
     return static_cast<const llama_kv_cache_context *>(ctx_idx.get());
 }
