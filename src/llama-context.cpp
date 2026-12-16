@@ -1255,11 +1255,22 @@ void llama_context::ub_table_build() {
             ub_table1.clear();
         }
     }
-    for (size_t i = 0; i < nb && !ub_table.empty(); ++i) {
-        if (ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]) != ub_ref_size[i]) {
-            LLAMA_LOG_WARN("%s: the compute buffer changed while measuring, adaptive ubatch off\n", __func__);
-            ub_table.clear();
-            ub_table1.clear();
+    // 0175d: fit-on can re-size buffers to the settled n_ctx after ub_ref_size was captured (exploratory
+    // size larger, e.g. KV 456192 -> 328448). Discarding on mismatch -> "none" -> ~35% prefill loss.
+    // Re-baseline to settled buffers + rebuild once against them instead.
+    {
+        bool ubc = false;
+        for (size_t i = 0; i < nb && !ub_table.empty(); ++i)
+            if (ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]) != ub_ref_size[i]) { ubc = true; break; }
+        if (ubc) {
+            LLAMA_LOG_WARN("%s: buffer changed while measuring; re-baseline + rebuild (0175d)\n", __func__);
+            for (size_t i = 0; i < nb; ++i) ub_ref_size[i] = ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]);
+            ub_table.clear(); ub_table1.clear();
+            desc = build(ub_table, n_seqs, 0);
+            if (n_stream_kv > 1) desc1 = build(ub_table1, 1, 1);
+            kvu_floor_reserve(false, nullptr);
+            llama_memory_context_ptr mctx_rb = memory->init_full();
+            if (mctx_rb) graph_reserve(std::min(cparams.n_ctx, res), n_seqs, std::min(std::min(cparams.n_ctx, res), cparams.n_outputs_max), mctx_rb.get());
         }
     }
 
