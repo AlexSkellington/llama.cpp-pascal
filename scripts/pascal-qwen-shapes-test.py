@@ -23,16 +23,18 @@ Optional:
   REP_ARMS, REP_PAIRS          rep: arms (magic,qsa_bypass), pairs (4)
   POOL_ARGS_FILE, POOL_UTIL, POOL_NP, POOL_LONG_FRAC, POOL_STRESS_CTX, POOL_STRESS_N   pool (see step_pool)
   ENGAGE_ENV_FILE              ple_engage: your copy of the production child environment (optional)
-  PROD_ENV                     lp0187_cap, pool_prod: production switches as "K=V K=V"
+  PROD_ENV                     lp0187_cap, pool_prod, paged, kvu_load: production switches as "K=V K=V"
   LP_CAPS, LP_MARGIN_MIB, LP_LONG_TOKENS                   lp0187_cap (see step_lp0187_cap)
   POOLP_LONG, POOLP_NEIGHBOR, POOLP_STRESS_N, POOLP_STRESS_MAX   pool_prod (see step_pool_prod)
   PAGED_NEIGHBOR, PAGED_FULL, PAGED_MATCH_LONG, PAGED_STRESS_N, PAGED_STRESS_MAX   paged (see step_paged)
+  KVU_LOAD_OLD                 kvu_load: 1 also loads the old reserve (LLAMA_KV_UNIFIED_RES=0), expected to abort
 Variables LLAMA_ARG_* and LLAMA_LOG_* in the shell are not passed to any run (they change arguments silently).
 
 Steps: idle | ops | identity | perf | ple | rep | all   (all = idle ops identity perf ple)
        server | ple_prod | determinism | pool   (llama-server on test ports 8091-8094, each run on its own)
        ple_engage | lp0187_cap | pool_prod      (12-16 asks, ports 8095-8097, each run on its own)
        paged                                    (LLAMA_KV_PAGED, port 8098, on its own)
+       kvu_load                                 (shared-pool load canary, port 8099; run before pool_prod and paged)
 """
 
 import csv
@@ -1480,6 +1482,78 @@ def step_pool_prod():
 PAGED_GATE_PCT = 1.0  # Alex's ask (12-16): a short chat's decode next to a long one within 1 % of the same chat alone
 
 
+def kvu_load_lines(text):
+    """The lines that say how a context sized its compute buffers, and the abort if there was one."""
+    keep = ("reserve ubatch", "compute buffer size", "0187e", "n_ubatch_reserve", "GGML_ASSERT", "0175", "failed to")
+    return [ln.strip() for ln in text.splitlines() if any(k in ln for k in keep)][:40]
+
+
+def kvu_compute_mib(text):
+    """Sum of the 'compute buffer size = X MiB' lines (the text context, then the mmproj if it logs one)."""
+    return sum(float(m) for m in re.findall(r"compute buffer size = +([\d.]+) MiB", text))
+
+
+def step_kvu_load():
+    """Load canary for the shared pool (round 5): production arguments, with and without --kv-unified --kv-pool-sched.
+
+    SERVER_ARGS_FILE and PROD_ENV as for pool_prod. Port 8099. On a358ff29e the U arm aborted at load on every try
+    (GGML_ASSERT(meta_buf_ctx->bufs[i]) while the mmproj loaded): under --kv-unified the prompt graph's indexer and mask
+    tensors span the whole pool (n_ctx) rather than one sequence's share (n_ctx/n_seq), so the text context reserved
+    about twice the compute buffers and left the mmproj too little VRAM. The branch now reserves those buffers for
+    n_ubatch/n_seq tokens under --kv-unified (the adaptive ubatch keeps the full ubatch wherever it fits).
+    Arms, one server each, -lv 4 so the buffer lines show:
+      D   production arguments as today (reference)
+      U   plus --kv-unified --kv-pool-sched
+      U0  U with LLAMA_KV_UNIFIED_RES=0 (the old reserve), only when KVU_LOAD_OLD=1: expected to abort as before
+    Checks:
+      load (U): PASS = U answers /health and a 32-token completion, and its log has no GGML_ASSERT / out of memory
+      buffers: INFO = compute buffer MiB D vs U from the log, peak VRAM per GPU after load, the 'reserve ubatch' line
+      U0: INFO = whether the old reserve still aborts (confirms the cause)"""
+    base = args_from_file("SERVER_ARGS_FILE")
+    base = strip_args(base, {"-kvu": 0, "--kv-unified": 0, "-no-kvu": 0, "--no-kv-unified": 0,
+                             "--kv-pool-sched": 0, "--no-kv-pool-sched": 0})
+    uni = base + ["--kv-unified", "--kv-pool-sched"]
+    penv = os.environ.get("PROD_ENV", "")
+    arms = [("D", base, penv), ("U", uni, penv)]
+    if os.environ.get("KVU_LOAD_OLD", "") == "1":
+        arms.append(("U0", uni, (penv + " LLAMA_KV_UNIFIED_RES=0").strip()))
+    rows, info = [], {}
+    for name, a, e in arms:
+        gs = GpuSampler()
+        srv = Server(a, e, f"kvu_load_{name}", 8099, lv="4")
+        try:
+            up = srv.ready()
+            st = 0
+            if up:
+                st, _ = srv.post("/completion", dict(prompt="Write one sentence about the sea.", n_predict=32,
+                                                     temperature=0))
+            text = srv.text()
+            rc = srv.p.poll()
+        finally:
+            srv.stop()
+            pk = gs.stop()
+        bad = [w for w in ("GGML_ASSERT", "out of memory", "cudaMalloc failed") if w in text]
+        info[name] = dict(up=up, st=st, rc=rc, bad=bad, mib=kvu_compute_mib(text), pk=pk, lines=kvu_load_lines(text))
+        res = "PASS" if up and st == 200 and not bad else "FAIL"
+        if name == "U0":
+            res = "INFO"
+        rows.append(dict(check=f"load ({name})", result=res if name != "D" else ("INFO" if up else "FAIL"),
+                         detail=f"health {'ok' if up else 'no'}, completion http {st}, exit {rc}, "
+                                f"{', '.join(bad) or 'log clean'}; compute buffers {info[name]['mib']:.0f} MiB; "
+                                f"peak VRAM {' '.join(f'gpu{i} {v}' for i, v in sorted(pk.items())) or '-'} MiB; "
+                                + " | ".join(ln for ln in info[name]["lines"] if "reserve ubatch" in ln or "GGML_ASSERT" in ln)[:400]))
+    if "D" in info and "U" in info:
+        rows.append(dict(check="buffers U vs D", result="INFO",
+                         detail=f"compute buffers U {info['U']['mib']:.0f} MiB vs D {info['D']['mib']:.0f} MiB "
+                                f"(logs/kvu_load_*.log hold every buffer line)"))
+    for r in rows:
+        write_row("kvu_load.csv", r)
+        log(f"kvu_load {r['check']}: {r['result']} - {r['detail']}")
+    for name, i in info.items():
+        for ln in i["lines"]:
+            log(f"kvu_load {name} | {ln}")
+
+
 def step_paged():
     """LLAMA_KV_PAGED=1 (opt-in): a shared pool in which a decode step attends only over each chat's own cells.
 
@@ -1503,7 +1577,9 @@ def step_paged():
       f. peak VRAM per GPU on P at most U's peak + 256 MiB (the gathered cells are a few MiB per step)
       g. stress on P: PAGED_STRESS_N (default 12) mixed requests up to PAGED_STRESS_MAX (32768) tokens, a quarter dropped
          mid-stream: all answered, log clean, healthy
-    Enabling it in production needs Alex's go after a PASS."""
+      h. a short chat alone (no neighbor), measured at the start of the c servers, U P P U: PASS = not a REGRESSION by
+         the two-pair rule. This is "no slowdown" against today for the common case of one short chat
+    Run kvu_load first: on a358ff29e the U arm aborted at load. Enabling it in production needs Alex's go after a PASS."""
     import threading
     base = args_from_file("SERVER_ARGS_FILE")
     base = strip_args(base, {"-kvu": 0, "--kv-unified": 0, "-no-kvu": 0, "--no-kv-unified": 0,
@@ -1575,8 +1651,8 @@ def step_paged():
             srv.stop()
             peak_merge(arm, gs.stop())
 
-    # c, d, f: U P P U
-    tot = {}
+    # c, d, f, h: U P P U
+    tot, alone = {}, {}
     for i, arm in enumerate(("U", "P", "P", "U")):
         gs = GpuSampler()
         srv = Server(uni, envs[arm], f"paged_c_{i}{arm}", 8098)
@@ -1584,6 +1660,7 @@ def step_paged():
             if not srv.ready():
                 tot[i] = 0.0
                 continue
+            alone[i] = short_tps(srv, 40 + 10 * i)
             if i in (0, 1):
                 answers[arm] = (greedy(srv, 2000, 31), greedy(srv, n_match, 32))
             nb_prompt = prompt_of(srv, n_nb, salt=67)
@@ -1608,6 +1685,12 @@ def step_paged():
     check("c: two chats decoding at once, P vs U", v not in ("REGRESSION", "RUN FAILED"),
           f"neighbor {n_nb} tokens; total tok/s U {tot.get(0, 0):.2f} P {tot.get(1, 0):.2f} P {tot.get(2, 0):.2f} "
           f"U {tot.get(3, 0):.2f}, pairs {' '.join(f'{p:+.2f}%' for p in ps)} -> {v}")
+
+    ps, v = pct_pairs([alone.get(0, 0), alone.get(3, 0)], [alone.get(1, 0), alone.get(2, 0)])
+    check("h: a short chat alone, P vs U", v not in ("REGRESSION", "RUN FAILED"),
+          f"tok/s U {alone.get(0, 0):.2f} P {alone.get(1, 0):.2f} P {alone.get(2, 0):.2f} U {alone.get(3, 0):.2f}, "
+          f"pairs {' '.join(f'{p:+.2f}%' for p in ps)} -> {v} (a short pool span is not gathered, so P runs today's path "
+          f"here; LLAMA_KV_PAGED_MIN_RATIO sets where the gather starts)")
 
     au, ap = answers.get("U"), answers.get("P")
     if not au or not ap or None in au or None in ap:
@@ -1690,7 +1773,7 @@ def main():
     make_text()
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
     missing = [k for k, v in list(BINS.items()) + list(MODELS.items()) if not v]
-    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod", "paged")
+    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod", "paged", "kvu_load")
     if step not in ("idle", "all", "ops", "identity", "perf", "ple", "rep") + server_steps:
         sys.exit("STOP: unknown step " + step)
     missing = [k for k in missing if not (step in server_steps and k in ("BASE", "MAGIC", "Q36", "Q38"))]
@@ -1734,6 +1817,8 @@ def main():
         step_pool_prod()
     if step == "paged":
         step_paged()
+    if step == "kvu_load":
+        step_kvu_load()
 
 
 if __name__ == "__main__":

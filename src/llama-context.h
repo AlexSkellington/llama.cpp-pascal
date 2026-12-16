@@ -331,6 +331,8 @@ private:
     // local patch 0175 (adaptive ubatch): measure, for each ubatch above n_ubatch_res, the largest KV length whose graph
     // fits in the compute buffers reserved for n_ubatch_res at the full context
     void ub_table_build();
+    // --kv-unified on an indexer model: reserve the full ubatch at n_kv_floor (one sequence's share of the pool)
+    bool kvu_floor_reserve(bool split_only, size_t * sizes);
 
     // local patch 0090: make a scheduler lane the active one (sched, sched_params_cur, gf_res_prev, backend_ptrs)
     void lane_switch(int lane);

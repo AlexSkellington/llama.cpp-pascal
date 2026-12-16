@@ -2758,6 +2758,15 @@ static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer_n(ggml_b
                 t->buffer = meta_buf_ctx->bufs[i].get();
             }
         }
+        if (!meta_buf_ctx->bufs[i]) {
+            // name the device and the size, so a load that ran out of memory says so (12-16: --kv-unified child, mmproj)
+            size_t need = 0;
+            for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
+                need += ggml_backend_buft_get_alloc_size(simple_buft, t);
+            }
+            GGML_LOG_ERROR("%s: could not allocate %.2f MiB on %s (part %zu of a split buffer): out of device memory?\n",
+                    __func__, need/1048576.0, ggml_backend_buft_name(simple_buft), i);
+        }
         GGML_ASSERT(meta_buf_ctx->bufs[i]);
         meta_buf->size = std::max(meta_buf->size, ggml_backend_buffer_get_size(meta_buf_ctx->bufs[i].get()));
     }
