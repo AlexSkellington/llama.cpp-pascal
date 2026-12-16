@@ -1060,8 +1060,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         llama_kv_paged_note(idx_unmirror ? "LLAMA_QWEN4_IDX_UNMIRROR is set" : !cparams.flash_attn ? "flash attention is off" :
                             !cparams.kv_unified || mctx_hyb->get_n_stream() != 1 ? "the KV cache is not unified (add --kv-unified)" : nullptr);
     }
+    // the gather pays only when the pool holds more than the kept cells: with a short pool span (one short chat alone)
+    // the step attends over the whole span as today, so it costs exactly what --kv-unified costs without the switch.
+    // LLAMA_KV_PAGED_MIN_RATIO (default 2): gather when the KV span is at least that many times the padded kept cells
+    static const int64_t paged_ratio = [] { const char * e = getenv("LLAMA_KV_PAGED_MIN_RATIO"); return e ? std::max(0, atoi(e)) : 2; }();
+    const int64_t n_sel_pad0 = GGML_PAD((int64_t) inp_kpool->n_sel, 256);
     if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && !idx_unmirror && chunks == nullptr &&
-            cparams.flash_attn && cparams.kv_unified && mctx_hyb->get_n_stream() == 1) {
+            cparams.flash_attn && cparams.kv_unified && mctx_hyb->get_n_stream() == 1 &&
+            (int64_t) inp_kpool->n_kv >= paged_ratio*n_sel_pad0) {
         GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
         const int64_t n_kv = inp_kpool->n_kv;
 

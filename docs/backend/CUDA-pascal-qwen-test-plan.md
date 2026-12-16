@@ -252,3 +252,36 @@ Pass rules (`paged.csv`):
 - **g. stress** on P: 12 mixed requests up to 32768-token prompts, a quarter dropped mid-stream; all answered, log clean, healthy.
 
 Report as in section 5 with `paged.csv` and `logs/paged_*.log`. Enabling it in production stays Alex's call after a PASS.
+
+## 9. Round 5: the shared pool loads (fix for the U-arm abort)
+
+### From your round-4 results (issue 54, 12-16 04:09 and 04:23 UTC)
+
+- **The U arm's load abort is valid and reproducible** (5/5 on a358ff29e and 69d40d179, `GGML_ASSERT(meta_buf_ctx->bufs[i])` while the mmproj loads). 69d40d179 did not touch it. Cause, measured on CPU with a random qwen4exp (`-c 131072 -np 2`, ubatch 512): `--kv-unified` reserved 396 MiB of compute buffers against 218 MiB without it. The prompt graph's indexer scores, top-k mask and pooled-key gather are `[n_kv, n_ubatch]`, and n_kv of one shared pool reaches n_ctx where a per-sequence stream reached n_ctx/n_seq. At 819200 and `-sm tensor` that is GiBs per GPU (a meta buffer takes its size on every GPU), so the mmproj, loaded after the text context, found no room.
+- **The fix (on the branch, active only with `--kv-unified` on a model with an indexer)**: the compute buffers are sized for the full ubatch at one sequence's share of the pool (n_ctx/n_seq), exactly what the per-sequence cache reserved, and the ubatch reserved at the full pool is divided by n_seq so it fits in them. The adaptive ubatch (0175) keeps the full ubatch while the pool's span stays under about n_ctx/n_seq, which covers every prompt the per-sequence cache could hold. CPU: 217.64 MiB with and without `--kv-unified`; table `384@88320 512@65280`; logits bit-identical to the old reserve. `LLAMA_KV_UNIFIED_RES=0` restores the old reserve (for the confirmation arm only). The log line to look for: `--kv-unified: compute buffers sized for ubatch ... at KV ...`.
+- **A failed split-buffer allocation now says so** before the assert: `could not allocate X MiB on <device> (part i of a split buffer): out of device memory?`.
+- **LLAMA_KV_PAGED no longer gathers a short pool span**: with one short chat alone the step runs today's path (a CPU check showed the gather cost a short chat alone, a REGRESSION on that small model). It gathers once the span is at least `LLAMA_KV_PAGED_MIN_RATIO` (default 2) times the padded kept cells. The new check **h** covers it.
+- **The iq4_nl-iq4_nl FA warning**: it is about the vector kernel, which is not built for IQ4_NL K/V; decode over 4096 or more cells takes the DP4A tiles (patches 0031/0111), which read IQ4_NL directly, and shorter spans convert to f16. Paged does not need `GGML_CUDA_FA_QUANTS` changed: when it gathers fewer than 4096 cells (top_k plus tail), those few cells take the f16 route, in both arms equally for short spans. Building the vector kernel for IQ4_NL is a separate build choice, Alex's call. Optional arm below.
+- **Slots confirmed off in production** (no `LLAMA_LP0085_MAIN`): the live `LLAMA_LP0187_KV=262144` does nothing there. Nothing to run; turning slots on would be its own A/B.
+- `LLAMA_RESERVE_LOG=<MiB>` (any run) prints every tensor of a reserved graph of at least that size: what a context's compute buffers are made of.
+
+### Run, in this order, each on its own
+
+```
+PRODENV="..."   # every KEY=VALUE of the production child except LD_LIBRARY_PATH
+python3 $G qps5-load  env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" KVU_LOAD_OLD=1 $D kvu_load
+# only if kvu_load PASSes:
+python3 $G qps5-pool  env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV LLAMA_LP0187_KV=262144" $D pool_prod
+python3 $G qps5-paged env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D paged
+# optional: DP4A on the gathered cells too (both arms get it)
+python3 $G qps5-paged-dp4a env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV GGML_CUDA_LP0031_MIN_KV=1024" $D paged
+```
+
+`kvu_load` (port 8099, `-lv 4`): D = the production arguments as today, U = plus `--kv-unified --kv-pool-sched`, U0 (with `KVU_LOAD_OLD=1`) = U with the old reserve. Pass rules (`kvu_load.csv`):
+
+- **load (U)**: PASS = U answers /health and a 32-token completion, no `GGML_ASSERT` / out of memory in its log.
+- **load (D)**: INFO, the reference; FAIL only if today's arguments do not load.
+- **load (U0)**: INFO; expected to abort as before, which confirms the cause.
+- **buffers U vs D**: INFO; U's compute buffers should be at or below D's. The rows carry peak VRAM per GPU after load; every buffer line, the `0187e` lines and the `0175` table are in `run.log` and `logs/kvu_load_*.log`.
+
+`paged` is as in section 8 plus **h. a short chat alone**, U P P U at the start of the c servers: PASS = not a REGRESSION by the two-pair rule. If **load (U)** fails, stop there and send `kvu_load.csv` and the U log: the next fix depends on which buffer line is too large.

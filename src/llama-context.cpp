@@ -438,6 +438,27 @@ llama_context::llama_context(
         cparams.kv_unified = true;
     }
 
+    // --kv-unified on a model with a sparse-attention indexer (qwen4exp): the prompt graph's indexer scores and top-k mask
+    // are [n_kv, n_ubatch], and n_kv of one shared pool reaches n_ctx where a per-sequence stream reached n_ctx/n_seq_max,
+    // so the same ubatch needed n_seq_max times the compute buffers (12-16: the production --kv-unified child left too
+    // little for the mmproj and aborted at load). Instead the buffers are sized as without --kv-unified: the full ubatch
+    // at one sequence's share of the pool (n_kv_floor = n_ctx/n_seq_max, what a per-sequence stream reserved), and the
+    // reserve ubatch at the full pool is divided by n_seq_max so it fits in them. The adaptive ubatch (0175) then runs the
+    // full ubatch while the pool's used span stays under about n_ctx/n_seq_max, as the per-sequence cache did for any
+    // prompt it could hold. LLAMA_KV_UNIFIED_RES=0 keeps the old reserve.
+    if (params.kv_unified && cparams.n_seq_max > 1 && cparams.causal_attn && model.hparams.indexer_top_k > 0) {
+        static const bool on = [] { const char * e = getenv("LLAMA_KV_UNIFIED_RES"); return !(e && atoi(e) == 0); }();
+        const uint32_t r = std::max<uint32_t>(64, cparams.n_ubatch_res / cparams.n_seq_max);
+        if (on && r < cparams.n_ubatch_res) {
+            cparams.n_kvu_floor = GGML_PAD(cparams.n_ctx / cparams.n_seq_max, 256);
+            LLAMA_LOG_WARN("%s: --kv-unified: compute buffers sized for ubatch %u at KV %u (one sequence's share, as without "
+                    "--kv-unified); reserve ubatch at the full pool %u -> %u, the adaptive ubatch keeps %u where it fits "
+                    "(LLAMA_KV_UNIFIED_RES=0: old reserve)\n", __func__, cparams.n_ubatch, cparams.n_kvu_floor,
+                    cparams.n_ubatch_res, r, cparams.n_ubatch);
+            cparams.n_ubatch_res = r;
+        }
+    }
+
     cparams.moe_cache_size      = params.moe_cache_size;
     cparams.moe_cache_cpu_share = params.moe_cache_cpu_share;
 
@@ -1454,10 +1475,23 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     const uint32_t n_outputs_pp = std::min(n_tokens, cparams.n_outputs_max);
 
+    // --kv-unified on an indexer model: first the full ubatch at one sequence's share of the pool, so that the buffers
+    // are at least what the per-sequence cache reserved (the reserves below only grow them)
+    std::vector<size_t> kvu_floor_size;
+    if (cparams.n_kvu_floor > 0 && model.no_alloc()) {
+        kvu_floor_size.assign(backend_ptrs.size(), 0);
+    }
+    if (!kvu_floor_reserve(model.no_alloc(), kvu_floor_size.empty() ? nullptr : kvu_floor_size.data())) {
+        kvu_floor_size.clear();
+    }
+
     // reserve pp (prompt processing) graph first so that buffers are only allocated once
     {
         auto * gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get(),
                 model.no_alloc(), model.no_alloc() ? backend_buf_exp_size.data() : nullptr);
+        for (size_t i = 0; i < kvu_floor_size.size() && i < backend_buf_exp_size.size(); ++i) {
+            backend_buf_exp_size[i] = std::max(backend_buf_exp_size[i], kvu_floor_size[i]);
+        }
         if (!gf) {
             if (cparams.pipeline_parallel) {
                 LLAMA_LOG_WARN("%s: compute buffer allocation failed, retrying without pipeline parallelism\n", __func__);
@@ -1467,6 +1501,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
                     /*.parallel   =*/ false,
                     /*.op_offload =*/ cparams.op_offload,
                 });
+                kvu_floor_reserve(false, nullptr);
                 gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get());
             }
             if (!gf) {
@@ -1559,6 +1594,28 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     LLAMA_LOG_INFO("%s: reserve took %.2f ms, sched copies = %d\n",
             __func__, (t_end_us - t_start_us)/1000.0, ggml_backend_sched_get_n_copies(sched.get()));
+}
+
+// --kv-unified on an indexer model (n_kvu_floor > 0): reserve the full ubatch at one sequence's share of the pool, so that
+// the compute buffers are at least what the per-sequence cache reserved; reserves of smaller graphs after it keep them.
+// false = nothing reserved (off, or it did not fit)
+bool llama_context::kvu_floor_reserve(bool split_only, size_t * sizes) {
+    if (cparams.n_kvu_floor == 0 || !memory || cparams.n_kvu_floor >= cparams.n_ctx) {
+        return false;
+    }
+    llama_memory_reserve_cap_set(cparams.n_kvu_floor);
+    llama_memory_context_ptr mctx = memory->init_full();
+    llama_memory_reserve_cap_set(0);
+    if (!mctx) {
+        return false;
+    }
+    const uint32_t ub = std::min(cparams.n_ubatch, cparams.n_kvu_floor);
+    if (!graph_reserve(ub, cparams.n_seq_max, std::min(ub, cparams.n_outputs_max), mctx.get(), split_only, sizes)) {
+        LLAMA_LOG_WARN("%s: --kv-unified: the ubatch %u at KV %u did not fit, buffers sized for the reserve ubatch only\n",
+                __func__, ub, cparams.n_kvu_floor);
+        return false;
+    }
+    return true;
 }
 
 // local patch 0175 (adaptive ubatch). The compute buffers are reserved for n_ubatch_res tokens at the full context. A
@@ -1676,8 +1733,10 @@ void llama_context::ub_table_build() {
         desc1 = build(ub_table1, 1, 1);
     }
 
-    // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers
+    // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers (a measured
+    // graph larger than the buffers freed them; the --kv-unified floor graph comes first so they come back at its size)
     {
+        kvu_floor_reserve(false, nullptr);
         llama_memory_context_ptr mctx = memory->init_full();
         if (!mctx || !graph_reserve(std::min(cparams.n_ctx, res), n_seqs, std::min(std::min(cparams.n_ctx, res), cparams.n_outputs_max), mctx.get())) {
             LLAMA_LOG_WARN("%s: could not restore the reserved graph, adaptive ubatch off\n", __func__);
@@ -5183,6 +5242,25 @@ ggml_cgraph * llama_context::graph_reserve(
         GGML_ASSERT(!sizes);
         LLAMA_LOG_ERROR("%s: failed to allocate compute buffers\n", __func__);
         return nullptr;
+    }
+
+    // LLAMA_RESERVE_LOG=<MiB>: every tensor of a reserved graph of at least that many MiB (its own size), to see
+    // what a context's compute buffers are made of (for example why --kv-unified needs more of them)
+    static const int reserve_log_mib = [] { const char * e = getenv("LLAMA_RESERVE_LOG"); return e ? std::max(1, atoi(e)) : 0; }();
+    if (reserve_log_mib > 0 && !split_only) {
+        LLAMA_LOG_WARN("%s: reserve-log ubatch n_tokens %u n_seqs %u n_outputs %u\n", __func__, n_tokens, n_seqs, n_outputs);
+        for (int j = 0; j < ggml_graph_n_nodes(gf); ++j) {
+            ggml_tensor * t = ggml_graph_node(gf, j);
+            if (t->view_src != nullptr || t->data != nullptr) {
+                continue;
+            }
+            const size_t sz = ggml_nbytes(t);
+            if (sz >= (size_t) reserve_log_mib * 1048576) {
+                LLAMA_LOG_WARN("%s: reserve-log %-28s %-14s %s [%lld, %lld, %lld, %lld] %.2f MiB\n", __func__, t->name,
+                        ggml_op_desc(t), ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1],
+                        (long long) t->ne[2], (long long) t->ne[3], sz / 1048576.0);
+            }
+        }
     }
 
     return gf;
