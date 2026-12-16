@@ -121,6 +121,17 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
 // batches of 1..n_slots tokens; 0 when the context has none. n_slots (optional) receives the number of shapes counted.
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
+// Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example
+// "CUDA_Host_Mapped" when LLAMA_QWEN4_PLE_UVA took effect, "CPU" or "CPU_Mapped" otherwise), *bytes its size and
+// *lazy whether its rows are read lazily from the file. nullptr when the model has no PLE table. Lets a test see
+// whether the switch took effect without depending on the log level or on resident memory.
+LLAMA_API const char * llama_model_ple_buft_name(const struct llama_model * model, size_t * bytes, bool * lazy);
+
+// the KV layout a context runs with: *kv_unified (one shared pool of n_ctx cells for every sequence), *n_ctx_seq (the
+// most cells one sequence can use) and *lp0198_kv (LLAMA_LP0187_KV: the KV length the decode slots were reserved for,
+// 0 = the full context)
+LLAMA_API void llama_kv_layout(const struct llama_context * ctx, bool * kv_unified, uint32_t * n_ctx_seq, uint32_t * lp0198_kv);
+
 LLAMA_API std::vector<ggml_tensor *> llama_memory_get_tensors(const llama_memory_t mem);
 
 // the backend buffers that a state write of this memory would touch - empty caches report none

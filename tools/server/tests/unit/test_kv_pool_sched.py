@@ -110,3 +110,18 @@ def test_off_by_default_without_unified_kv():
     assert "--kv-pool-sched needs --kv-unified" in _log()
     res = _complete(_prompt(12, 3), 8)
     assert res.status_code == 200
+
+
+def test_props_layout():
+    # GET /props "layout" reports the KV layout the server runs with (and, for Qwen4 models, where the PLE table lives)
+    server.start()
+    res = server.make_request("GET", "/props")
+    assert res.status_code == 200
+    kv = res.body["layout"]["kv"]
+    assert kv["unified"] is True
+    assert kv["kv_pool_sched"] is True
+    assert kv["n_ctx"] == POOL
+    assert kv["n_ctx_seq"] == POOL          # one shared pool: a sequence can use all of it
+    assert kv["n_slots"] == N_SLOTS
+    assert kv["lp0198_kv"] == 0
+    assert "ple_table" not in res.body["layout"]  # this model has no PLE table

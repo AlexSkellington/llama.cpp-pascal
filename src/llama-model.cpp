@@ -4351,6 +4351,19 @@ int32_t llama_model_n_devices(const struct llama_model * model) {
     return (int32_t)model->devices.size();
 }
 
+const char * llama_model_ple_buft_name(const struct llama_model * model, size_t * bytes, bool * lazy) {
+    const ggml_tensor * t = model->per_layer_tok_embd;
+    if (bytes) { *bytes = t ? ggml_nbytes(t) : 0; }
+    if (lazy)  { *lazy  = t && model->can_prefetch.count(t) > 0; }
+    if (t == nullptr) {
+        return nullptr;
+    }
+    if (t->buffer == nullptr) {
+        return "none";
+    }
+    return ggml_backend_buft_name(ggml_backend_buffer_get_type(t->buffer));
+}
+
 ggml_backend_dev_t llama_model_get_device(const struct llama_model * model, int i) {
     if (i < 0 || i >= (int)model->devices.size()) {
         return nullptr;
