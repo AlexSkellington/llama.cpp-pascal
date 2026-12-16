@@ -285,3 +285,17 @@ python3 $G qps5-paged-dp4a env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV GGML
 - **buffers U vs D**: INFO; U's compute buffers should be at or below D's. The rows carry peak VRAM per GPU after load; every buffer line, the `0187e` lines and the `0175` table are in `run.log` and `logs/kvu_load_*.log`.
 
 `paged` is as in section 8 plus **h. a short chat alone**, U P P U at the start of the c servers: PASS = not a REGRESSION by the two-pair rule. If **load (U)** fails, stop there and send `kvu_load.csv` and the U log: the next fix depends on which buffer line is too large.
+
+## 10. Round 6: the shared pool reserves no more than today
+
+### From your kvu_load results (issue 54, 12-16 04:55 UTC)
+
+- **Valid, and they found two over-reserves.** U0 still aborts with the old reserve (cause confirmed); U no longer asserts but stops cleanly at load because lane 1's reserve did not fit (2770.74 MiB needed, 541.94 MiB free).
+- **Over-reserve 1 (mine, round 5):** the floor graph used the full ubatch (2048) at n_ctx/n_seq. Production reserves 256 of 2048 (adaptive ubatch), so the floor asked for far more than today's setup ever reserves. It now uses the reserve ubatch the per-sequence cache would have used (256 in production): the log line reads `compute buffers sized for ubatch 256 at KV 409600`.
+- **Over-reserve 2 (older, the larger part):** for a full-context reserve, the indexer counted `n_ctx/kpool` pools per sequence times n_seq. With one shared pool that is each chat filling the whole pool, so the indexer scores and the pooled-key re-pooling chain (`[128, n_kv/2]` tensors and a `[128, 2*n_kv]` gather, which do not shrink with the ubatch) were reserved twice. A shared pool holds `n_ctx/kpool` pools in all, plus one partly filled pool per sequence; that is what it reserves now. A cell copied into several chats (`llama_memory_seq_cp`, used by the server only for requests with `n` > 1 sharing a prompt) counts once per chat; `LLAMA_KVU_POOL_FULL=1` reserves for that case as before.
+- **CPU check with production's batch settings** (`-c 131072 -np 2 -b 2048 -ub 2048`, `LLAMA_UB_RESERVE=256`): compute buffers D 101.74 MiB, U 92.00 MiB (U was 181.87 MiB with the round-5 floor). U's adaptive table: `256@72448 512@32000 ... 1152@4864` against D's `512@32256 ... 1280@1280`. Logits unchanged (bit-identical to the old reserve), `test-llama-archs` passes with and without `LLAMA_KV_PAGED=1`.
+- Still to expect: with a shared pool, a prompt's attention spans the whole pool, so a short chat's prefill next to a long one costs more than in a per-sequence cache and its ubatch shrinks with the pool span. `LLAMA_KV_PAGED` covers decode only. pool_prod measures this.
+
+### Run
+
+Same commands as section 9, on the new head: `kvu_load` first (with `KVU_LOAD_OLD=1`), then `pool_prod` and `paged` only if load (U) PASSes. If U still fails, send `kvu_load.csv` and `logs/kvu_load_U.log` as before; the `0187e` lines with the needed and free MiB per lane are what the next step depends on.

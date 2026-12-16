@@ -645,7 +645,16 @@ llama_memory_hybrid_idx_context::llama_memory_hybrid_idx_context(llama_memory_hy
         if (llama_memory_reserve_streams_get() && idx->get_n_stream() > 1) {
             n_seq = std::min(n_seq, llama_memory_reserve_streams_get());
         }
-        const uint64_t n_pool_max = uint64_t(n_cells / mem->get_kpool()) * n_seq;
+        // a unified cache (one stream shared by n_seq sequences) holds n_cells cells in all, so its sequences' pools
+        // are at most n_cells/kpool plus one partly filled pool each; n_seq times that (each sequence filling the whole
+        // cache) doubled the reserved indexer and re-pooling tensors under --kv-unified (12-16: the production child
+        // then ran out of memory at load). A cell copied into several sequences (llama_memory_seq_cp) counts once per
+        // sequence; LLAMA_KVU_POOL_FULL=1 reserves for that case as before.
+        static const bool kvu_pool_full = [] { const char * e = getenv("LLAMA_KVU_POOL_FULL"); return e && atoi(e) != 0; }();
+        const bool shared_stream = idx->get_n_stream() == 1 && idx->get_n_seq_max() > 1 && !kvu_pool_full;
+        const uint64_t n_pool_max = shared_stream ?
+            uint64_t((n_cells + mem->get_kpool() - 1) / mem->get_kpool()) + n_seq :
+            uint64_t(n_cells / mem->get_kpool()) * n_seq;
         GGML_ASSERT(n_pool_max <= UINT32_MAX - 64);
         st.n_pool_real = std::max(st.n_pool_real, uint32_t(n_pool_max));
         st.n_pool_ub   = st.n_pool_real;
