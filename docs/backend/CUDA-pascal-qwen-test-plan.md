@@ -159,3 +159,49 @@ Pass rules:
   - e: throughput D A A D, 8 concurrent requests that fit the pool. PASS = A is not a REGRESSION.
 
 Report as in section 5, adding `ple_prod.csv`, `determinism.csv`, `rep.csv`, `pool.csv`.
+
+## 7. Round 3 (the 12-16 asks)
+
+Branch head and the pascal tip it contains are given in the copy of this plan in the project files. Build as in section 6 (branch tree only; `llama-server` must be in `$T`). Nothing here changes a default: every new piece is a read-only report or a run-only step.
+
+### Answers from the code
+
+- **a. PLE engagement under the production arguments.** No argument skips the loader: `load_tensors` is the only path that loads a model, and the switch is read there on every load. What the bisect saw is the log level. This fork maps library INFO lines to the trace level (`common_log_get_verbosity`: INFO -> 4), so at the default `-lv 3` neither `loading model tensors` nor the switch's `kept in ... rows read in place` line ever prints; WARN lines still print. Round 2's `-lv 3` advice was wrong for that reason; the driver now uses `-lv 4` for those lines. RSS cannot show it either under `--lazy-mode off`, where the table is resident with or without the switch. Second suspect, from your own process note: a production env dump with `LD_LIBRARY_PATH` set loads that directory's libraries, not the new binary's. The new `ple_engage` step settles both by asking the server: `GET /props` now has `layout.ple_table.buffer` (`CUDA_Host_Mapped` when the switch took effect).
+- **b. LLAMA_LP0187_KV above 262144.** Host RAM does not limit it. The cap is the KV length the decode slots' compute buffers are reserved for, on every GPU. A slot is only reserved while it fits `LLAMA_LP0187_MIB` (384 by default) and leaves `LLAMA_LP0187_KEEP_MIB` (768) free, so a cap that is too high loses slots for every chat, short ones included (at 671k it was 0 of 14). Whether 393216 or 524288 still reserves every slot on 16 GiB cards with ctx 819200 can only be measured: `lp0187_cap`.
+- **c. LLAMA_SPEC_SYNC_DFT.** In the code (42d4e5bfa) the switch is on unless it is set to `0`: `return !(e && atoi(e) == 0)`. So "stays off" is either a `LLAMA_SPEC_SYNC_DFT=0` in the production environment or a misreading; please check the child's environment. It costs nothing (a draft round has already waited) and guards against the draft context's catch-up decode overlapping the next target decode, both of which hold kernels in which the two GPUs wait for each other. The symptom without it is a child that stops at the end of an answer with `LP0199: a GPU waited too long for the other one in the P2P all-reduce` (before 0199: both GPUs at 100 % for good). `LLAMA_SPEC_TEST_NODRAFT=N` forces such steps for a test.
+- **d. GGML_CUDA_MMQ_ROW_INNERMOST=0.** Only the order in which MoE blocks are scheduled changes, and only when an expert gets more tokens than one MMQ tile (large prefill ubatches); at decode both orders launch the same blocks in the same order. Row-innermost keeps an expert's token tile in the 2 MiB L2 while the weight rows stream; column-innermost keeps a weight tile while token tiles stream, which can win when many tokens go to each expert (ubatch 2048 and up). That fits the unattributed prefill -1 % band. The `row_outer` arm measures it.
+
+### Full context per chat (Alex's ask)
+
+`--kv-unified` works on `qwen4exp` as it is: no arch wiring is missing (the HY_V4_FLASH line only forces it on for that arch). Checked on CPU with a random qwen4exp model: an 8192-cell pool with 2 slots took a 7950-token prompt in one slot, greedy answers matched the non-unified layout and `-np 1`, and 4 concurrent chats gave the same tokens as each alone. Sizing does not have to be `n_parallel x per_slot`: with `--kv-unified` the pool is `n_ctx` and any slot may use all of it (capped at `n_ctx_train`, shown as `layout.kv.n_ctx_slot` in `/props`), so ctx 819200 with `-np 2` lets one chat use up to 819200 while the other is idle. When the chats together need more than the pool, `--kv-pool-sched` (round 2) queues a request or moves the youngest chat's KV to host RAM and brings it back later; `--cache-ram` with `--cache-idle-slots` also frees idle chats' cells to RAM.
+
+What changes, from the code, and what `pool_prod` measures:
+
+- **One stream**: attention, QSA scoring and the KV mask span the pool's used cells, not one chat's, so a short chat beside a long one may decode slower than in its own half. FA skips fully masked 32-cell tiles under QSA (0172), and kv_rows (on with a unified cache) narrows plain attention to a chat's own cells, so the cost may be small; check d measures it.
+- **LP0187/0198**: the slot choice uses the pool's used span, so once the pool holds more than `LLAMA_LP0187_KV` cells (262144) every chat's decode runs on the main scheduler, short ones too, until cells are freed. Keep `LLAMA_LP0187_KV` set with `--kv-unified`: without it the slots would be sized for 819200 and none would fit.
+- **0175 adaptive ubatch**: one table instead of one per stream; nothing to change.
+- **MTP draft**: the draft context copies `--kv-unified` and keeps the same total size (51200 with `LLAMA_MTP_DRAFT_CTX_FIT`); its window trim is per chat. Not exercised on CPU (the random model has no MTP head): checks b, c and e run with the production spec arguments.
+- **Interim without code**: a `-np 1` child gives one chat the whole 819200 today, at the cost of concurrency.
+
+### Runs
+
+```
+ENV_Q4=/root/qps/env-q4.txt      # optional: your copy of the Q4 child's environment (KEY=VALUE lines or /proc/<pid>/environ)
+PRODSW="GGML_CUDA_GDN_FUSE=1 GGML_CUDA_KD_MOE_CFG=8,1,1,1"   # the live production switches, as you run them
+python3 $G qps3-engage env SERVER_ARGS_FILE=$ARGS_Q4 ENGAGE_ENV_FILE=$ENV_Q4 $D ple_engage
+python3 $G qps3-cap     env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODSW" $D lp0187_cap
+python3 $G qps3-pool    env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODSW LLAMA_LP0187_KV=262144" $D pool_prod
+python3 $G qps3-rowout  env ONLY=row_outer $D identity
+python3 $G qps3-rowoutp env ONLY=row_outer $D perf
+```
+
+`qps3-engage` and `qps3-cap` only load the model (plus three short probes per cap). `qps3-cap` with `LP_LONG_TOKENS=300000` adds a D A A D at a 300k KV length (four 300k prefills); run it in its own window, and only if a cap above 262144 passed. `qps3-pool` prefills a 450k prompt once and a 300k prompt four times.
+
+Pass rules:
+
+- **ple_engage** (`ple_engage.csv`, port 8095, verbosity 4): PASS = OFF reports a PLE buffer other than `CUDA_Host_Mapped` and ON reports `CUDA_Host_Mapped`. The rows also list the libraries each process loaded (flagged when not from `SERVER_BIN`), whether `loading model tensors` now shows, and the production verbosity flags. If ON passes and `ON_LD` (ON with the environment file's `LD_LIBRARY_PATH`) does not, the bisect ran an older build. The driver never passes an environment file's `LD_LIBRARY_PATH` otherwise.
+- **lp0187_cap** (`lp0187_cap.csv`, port 8096): per cap, PASS = the server starts, `/props` `layout.kv.lp0198_kv` equals the cap, the log says `N of N decode slots reserved` and every GPU keeps 768 MiB free after load. Pick the highest passing cap; the optional long-KV row raises it only if it is a GAIN by the two-pair rule.
+- **pool_prod** (`pool_prod.csv`, port 8097, the production arguments plus `--kv-unified --kv-pool-sched`): a `layout.kv.unified` and a per-chat limit above 409600; b one 450k-token chat answers while a second chat runs, log clean, healthy; c the same greedy 200 tokens as today's layout; d a short chat's decode beside a 300k chat, D U U D: PASS = not a REGRESSION (a REGRESSION is the cost of sharing to weigh, not a failure of the feature); e 12 mixed requests up to 32768-token prompts, all answered, log clean; f peak VRAM per GPU at most 256 MiB above today's. Enabling it in production stays Alex's call after a PASS.
+- **row_outer** (`identity.csv`, `perf.csv`): identity must be bit-identical at ubatch 512 and 2048; the off-switch is worth keeping only for a prefill GAIN by the two-pair rule.
+
+Report as in section 5, adding `ple_engage.csv`, `lp0187_cap.csv`, `pool_prod.csv`.
