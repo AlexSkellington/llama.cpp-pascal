@@ -3009,6 +3009,17 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         }
     ).set_env("LLAMA_ARG_FIT_SLOTS"));
     add_opt(common_arg(
+        { "--fit-lazy" },
+        { "--no-fit-lazy" },
+        "with the measured KV planner (-c 0, --fit on, tensor split or --fit-util), also count the compute buffers that are "
+        "created on the first decode of a batch shape and not reserved at load (local patch 0085 slots of the MTP draft "
+        "context, and of the main context without 0187), measured at the probed context sizes for decode batches of 1..N "
+        "tokens (N = LLAMA_LP0085_MTP_SLOTS or the 0085 slot count); the probes take longer (default: disabled)",
+        [](common_params & params, bool value) {
+            params.fit_params_lazy = value;
+        }
+    ).set_env("LLAMA_ARG_FIT_LAZY"));
+    add_opt(common_arg(
         { "-fitc", "--fit-ctx" }, "N",
         string_format("minimum ctx size that can be set by --fit option, default: %" PRIu32, params.fit_params_min_ctx),
         [](common_params & params, int value) {
