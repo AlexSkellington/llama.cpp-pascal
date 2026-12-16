@@ -1157,7 +1157,7 @@ static __global__ void mul_mat_q(
         const uint3 blocks_per_ne00, const int nrows_x, const int ncols_dst, const int stride_row_x, const int ncols_y, const int stride_col_dst,
         const uint3 channel_ratio, const uint3 nchannels_y, const int stride_channel_x, const int stride_channel_y, const int stride_channel_dst,
         const uint3 sample_ratio, const uint3 nsamples_y, const int stride_sample_x, const int stride_sample_y, const int stride_sample_dst,
-        const uint3 ntj) {
+        const uint3 ntj, const bool rows_innermost) {
 
 #ifdef TURING_MMA_AVAILABLE
     constexpr bool fusion_available = true;
@@ -1209,10 +1209,11 @@ static __global__ void mul_mat_q(
         const int wt = tmp2.x;
         int       zt = tmp2.y;
 #if defined(GGML_USE_HIP) || (defined(__CUDA_ARCH__) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A)
-        // Row tiles innermost for MoE, see launch_mul_mat_q.
-        const int jt = ids_dst ? blockIdx.y : blockIdx.x;
-        const int it = ids_dst ? blockIdx.x : blockIdx.y;
+        // Row tiles innermost for MoE, see launch_mul_mat_q (the host picks the grid order and passes it).
+        const int jt = rows_innermost ? blockIdx.y : blockIdx.x;
+        const int it = rows_innermost ? blockIdx.x : blockIdx.y;
 #else
+        GGML_UNUSED(rows_innermost);
         const int jt = blockIdx.x;
         const int it = blockIdx.y;
 #endif // defined(GGML_USE_HIP)
@@ -1634,7 +1635,8 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
 #else
     // On Pascal (sm_61, 2 MiB L2), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
     // Match the exact compiled device arch so host grid layout always agrees with mul_mat_q's __CUDA_ARCH__ check.
-    const bool rows_innermost = GGML_CUDA_CC_IS_NVIDIA(cc) &&
+    // GGML_CUDA_MMQ_ROW_INNERMOST=0 keeps the column-innermost order of before a319373bc (for A/B tests).
+    const bool rows_innermost = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_mmq_row_innermost_enabled() &&
         ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && args.ids_dst != nullptr;
 #endif // defined(GGML_USE_HIP)
     const dim3 block_nums_xy_tiling = rows_innermost ? dim3(nti, args.ntj, ntzw) : dim3(args.ntj, nti, ntzw);
@@ -1659,7 +1661,7 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
              blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
              channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
              sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-             ntj_fd);
+             ntj_fd, rows_innermost);
         return;
     }
 
@@ -1688,7 +1690,7 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
              blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
              channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
              sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-             ntj_fd);
+             ntj_fd, rows_innermost);
         return;
     }
 
@@ -1722,7 +1724,7 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
          blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
          channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
          sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-         ntj_fd);
+         ntj_fd, false); // stream-k: the tile index comes from the work partition, not from the grid order
 
     if (!fixup_needed) {
         return;
@@ -1883,6 +1885,9 @@ bool ktp_mmq_prec_q8(ggml_type type, const ggml_tensor * y, int cc);            
 bool ktp_mmq_run_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const std::function<bool(void *)> & fill);
 
 bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t n_experts);
+
+// a319373bc row-innermost MoE grid order on sm_61: on unless GGML_CUDA_MMQ_ROW_INNERMOST=0 (read once, mmq.cu)
+bool ggml_cuda_mmq_row_innermost_enabled();
 
 // prec_requested: the src1 precision requested by the fused MUL_MATs.
 bool ggml_cuda_mmq_fusion_is_efficient(ggml_type type, ggml_prec prec_requested, int64_t nrows_x, int64_t ncols, int64_t nchannels, int device);

@@ -11,6 +11,17 @@
 #include "mmvq.cuh"
 
 #include <cstdint>
+#include <cstdlib>
+
+// a319373bc: row-innermost MoE grid order on sm_61, on by default; GGML_CUDA_MMQ_ROW_INNERMOST=0 restores the
+// column-innermost order of before it, for A/B tests. Read once per process.
+bool ggml_cuda_mmq_row_innermost_enabled() {
+    static const bool on = [] {
+        const char * e = getenv("GGML_CUDA_MMQ_ROW_INNERMOST");
+        return e == nullptr || atoi(e) != 0;
+    }();
+    return on;
+}
 
 static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
     switch (args.type_x) {
