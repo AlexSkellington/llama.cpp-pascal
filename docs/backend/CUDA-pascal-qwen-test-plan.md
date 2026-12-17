@@ -322,3 +322,35 @@ python3 $G qps7-paged env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D paged
 ```
 
 Pass rules as in sections 8 to 10, with these changes: kvu_load **load (U0)** should abort again (INFO); pool_prod **c-fixed** PASS = identical, **f** compares peaks after the same work, **g** PASS = not a REGRESSION; paged **a** should now say `LLAMA_KV_PAGED: on` under the production environment. Enabling any of this in production stays Alex's decision.
+
+## 12. Round 8: model-agnostic placement, do the patches fire, and why the GPUs idle
+
+Three asks from Alex (12-17), run in one pass. Nothing here changes production: production's environment keeps working as it is, and every step runs on a test port.
+
+### What changed on the branch
+
+- **Placement is no longer keyed by a model family.** `LLAMA_QWEN4_IDX_UNMIRROR=1` (added Dec 11, live in production since Dec 13) is now the old name of `LLAMA_SPLIT_LADDER=layer`. The ladder is the same for every model: a tensor is split across the GPUs if the rules can split it; if not, and the model's graph can read it from one GPU (today: the QSA indexer cache, which the graph already computes on one GPU and copies), it is placed on one GPU per layer, alternating; otherwise mirrored. `LLAMA_SPLIT_LADDER=mirror` (the default) keeps the mirror step, as before Dec 13. Pinning a tensor to one GPU stays `LLAMA_SPLIT_FORCE "regex=dN"`. The old name still works and logs that it is the old name.
+- **Renamed, old names still work:** `LLAMA_QWEN4_SPLIT_SHEXP` → `LLAMA_SPLIT_SHEXP` (default on), `LLAMA_QWEN4_PLE_UVA` → `LLAMA_PLE_UVA` (now any model with a per-layer token embedding table).
+- **CPU checks:** every weight and cache tensor of the test Qwen4 model is placed the same with `LLAMA_SPLIT_LADDER=layer` as with `LLAMA_QWEN4_IDX_UNMIRROR=1`, and the same as the build before this change; the default is unchanged. `test-llama-archs` 160/160 at default, with `LLAMA_SPLIT_LADDER=layer LLAMA_KV_PAGED=1`, with `LLAMA_QWEN4_IDX_UNMIRROR=1 LLAMA_KV_PAGED=1`, and with `LLAMA_PLE_UVA=1`.
+- **New steps:** `placement`, `patch_fire`, `nsys`, `knobs` (ports 8100-8103), and `scripts/local-patch-catalog.py` (reads the source, lists every `local patch NNNN` with its switches and log lines).
+
+### Run, in this order, each on its own
+
+```
+PRODENV="..."   # every KEY=VALUE of the production child except LD_LIBRARY_PATH (LLAMA_QWEN4_IDX_UNMIRROR=1 included), as in section 11
+python3 $G qps8-place env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D placement
+python3 $G qps8-fire  env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D patch_fire
+python3 $G qps8-nsys  env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" NSYS_UB=1,0.5,0.25 $D nsys
+python3 $G qps8-knobs env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D knobs
+```
+
+`nsys` needs Nsight Systems on CT201 (`NSYS=/path/to/nsys` if it is not on PATH). If it is not installed, the step prints `STOP: nsys not found`: stop and report, since installing it is Alex's call. The `nsys` line may need a longer guard window (about 3 fills × 3 scenarios × 3 ubatches × 15 s of capture plus three server loads); split it into one line per `NSYS_UB` value if the window is too short. Optional: `PLACE_MIRROR=1` on the placement line adds the mirror arm (more VRAM, may not load at production's context; INFO only).
+
+### Pass rules
+
+- **placement** (`placement.csv`, `placement.json`): **a** PASS = arm O (production's environment as is) and arm G (the same with the new names: `LLAMA_SPLIT_LADDER=layer` for `LLAMA_QWEN4_IDX_UNMIRROR=1`) place every weight group and every cache tensor the same, from the `split report (0180)` lines at `-lv 4`. **b** PASS = identical 64-token greedy answer. **c** PASS = O's log says each old name it used is an old name, G's log names none. **d** INFO = how many cache tensors are on one GPU, mirrored or split.
+- **patch_fire** (`patch_fire.csv`, `patch_catalog.csv`, `layout.json`): one server, production's arguments and environment at `-lv 4`, with a short chat, a prompt of 2 % of one slot's context (`FIRE_PP_FRAC`) and two chats at once. Each row of `patch_fire.csv`: **PASS** = enabled (by production's environment, arguments or default) and its proof line is in the log; **FAIL** = enabled but the proof line is missing (set but not running: send these first); **NOT-ENABLED** = production leaves it off. Rows: CUDA graphs (from the `lp0190 launch count` lines: kernels launched from graphs), the placement ladder, the shared-expert split (0179), adaptive ubatch (0175), decode slots (0187/0198), PLE from host RAM, the paged pool, direct-P2P all-reduce (0029) and its int8 form (0077). `patch_catalog.csv` lists all local patches: **SEEN** = one of its own log lines printed; **NOT SEEN** = it has log lines but none printed (many print only on an event, so this is for review); **NO LOG LINE** = a kernel or path change that prints nothing (the `nsys` kernel list covers those).
+- **nsys** (`nsys.csv`, `nsys_detail.json`, `nsys/*.nsys-rep`): no PASS/FAIL. Per ubatch (fractions of production's `-ub`), per fill (fractions of one slot's context from `/props`: 0.5 %, 5 %, 25 % by default, `NSYS_FILL`), per scenario (prefill, decode, two chats at once) and per GPU: nvidia-smi utilization (mean, p10) sampled in the same window, kernel busy %, kernel gaps (count, p50, p95, share of time) and what sits in them (an all-reduce, a memcpy, a host synchronize, the CPU launching late, other), NCCL and memcpy share, share of kernels launched from CUDA graphs, tok/s. Send `nsys.csv` and `nsys_detail.json`; keep the `.nsys-rep` files for Alex.
+- **knobs** (`knobs.csv`): D A A D per runtime switch (`KNOBS`, default: `GGML_CUDA_GRAPH_CHUNK_SIZE=0`, `=2048`, `GGML_META_PLAN_BY_GRAPH=0`, `GGML_META_LP170=0`, `LLAMA_SPEC_SYNC_DFT=0`, `LLAMA_MTP_OPT_RESULTS_ASYNC=1`). Per arm: decode tok/s, prefill tok/s (median of three prompts of 1 % of a slot), two chats at once, peak VRAM, and the greedy answer. GAIN / REGRESSION by the > 1 % in both pairs rule per metric; **answer** must be SAME, otherwise the switch is not usable as is. Add `GGML_CUDA_ALLREDUCE=internal` to `KNOBS` only if `patch_fire` shows NCCL in use.
+
+The GitHub issue Alex asked for (GPU underutilization, prefill and decode) points to this section for the runs. Enabling anything in production stays Alex's decision.
