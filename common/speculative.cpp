@@ -4180,7 +4180,7 @@ common_speculative_init_result::common_speculative_init_result(
     // the draft context holds as many tokens per sequence as the target context
     cparams.n_ctx = llama_n_ctx(ctx_tgt);
 
-    // LLAMA_MTP_DRAFT_CTX_FIT (default on when LLAMA_MTP_DRAFT_KV_WINDOW > 0, =0 disables): with a draft KV window the
+    // LLAMA_MTP_DRAFT_CTX_FIT (default on when the draft KV window is > 0, =0 disables): with a draft KV window the
     // draft memory of a sequence never spans more than the window plus its trim headroom plus one target batch (it is
     // trimmed after every catch-up), so its cells (KV + indexer keys) and the compute buffers reserved at full memory
     // are sized for that instead of the target context. Cells and positions are independent in the KV cache (a cell
@@ -4189,9 +4189,19 @@ common_speculative_init_result::common_speculative_init_result(
     // memory is ever full (see kv_fit_retry). Not for chained heads or shared memory (no window there).
     const uint32_t n_ctx_full = cparams.n_ctx;
     if (spec_mtp) {
-        const char * e_win = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW");
+        // the window as common_speculative_impl_draft_mtp resolves it: --spec-draft-kv-window, else the environment
+        int32_t w = params.speculative.draft.kv_window;
+        if (w < 0) {
+            w = 0;
+            if (const char * e_win = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW")) {
+                char * end = nullptr;
+                const long value = std::strtol(e_win, &end, 10);
+                if (end != e_win && *end == '\0' && value > 0 && value <= INT32_MAX / 2) {
+                    w = int32_t(value);
+                }
+            }
+        }
         const char * e_fit = std::getenv("LLAMA_MTP_DRAFT_CTX_FIT");
-        const int32_t w = e_win ? atoi(e_win) : 0;
         const bool fit = w > 0 && !(e_fit && atoi(e_fit) == 0);
         // a separate draft model is checked once its context is made (draft_ctx_fit_check)
         if (fit && (has_draft || llama_model_n_layer_nextn(model_tgt) <= 1)) {
