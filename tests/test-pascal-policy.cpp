@@ -34,5 +34,10 @@ int main() {
     assert(!staged_shape(2, 1024, 32767, 12, 2));
     assert(!staged_shape(8, 1024, 262145, 16, 2));
     assert(!staged_shape(8, 1023, 262144, 16, 2));
+    assert(staged_shape(8, 128, 300000, 16, 2, true));
+    assert(staged_shape(2, 4096, 32768, 12, 2, true));
+    assert(!staged_shape(2, 127, 32768, 12, 2, true));
+    assert(!staged_shape(2, 1024, 32767, 12, 2, true));
+    assert(!staged_shape(8, 1024, 65536, 12, 2, true));
     assert(!staged_shape(8, 1024, 262144, 12, 2));
 }
