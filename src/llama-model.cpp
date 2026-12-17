@@ -485,6 +485,33 @@ static const std::vector<lp180_rule> & lp180_split_force() {
     return rules;
 }
 
+std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t n_devs) {
+    const char * e = getenv("LLAMA_SPLIT_TENSOR_AUTO");
+    if (n_devs < 2 || (e && atoi(e) == 0)) {
+        return {};
+    }
+    std::vector<float> w(n_devs);
+    size_t t_min = SIZE_MAX, t_max = 0;
+    for (size_t j = 0; j < n_devs; j++) {
+        size_t free = 0, total = 0;
+        ggml_backend_dev_memory(devs[j], &free, &total);
+        t_min = std::min(t_min, total);
+        t_max = std::max(t_max, total);
+        w[j]  = float(double(total) / double(1 << 20));
+    }
+    // equal cards (a P5000 or P6000 pair) report totals within a few MiB: keep the equal split there
+    if (t_min == 0 || t_max - t_min <= t_max / 16) {
+        return {};
+    }
+    std::string desc;
+    for (size_t j = 0; j < n_devs; j++) {
+        desc += format("%s%s %.0f MiB", j ? ", " : "", ggml_backend_dev_name(devs[j]), w[j]);
+    }
+    LLAMA_LOG_INFO("%s: GPUs of unequal memory, -sm tensor splits by total memory (%s); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides\n",
+        __func__, desc.c_str());
+    return w;
+}
+
 struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const struct ggml_tensor * tensor, void * userdata) {
     const llama_meta_device_get_split_state_userdata * ud = (const llama_meta_device_get_split_state_userdata *) userdata;
     const llama_hparams & hparams = ud->model->hparams;
@@ -1176,10 +1203,17 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     if (split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS) {
         const int64_t blck_size = ggml_blck_size(tc.tensor_axis_0->type);
         const float * tensor_split = ud->model->tensor_split();
+        // no -ts given: GPUs of unequal memory split by memory (llama_meta_auto_split), equal GPUs stay equal
+        bool split_given = false;
+        for (size_t j = 0; tensor_split != nullptr && j < ud->n_devices; j++) {
+            split_given = split_given || tensor_split[j] != 0.0f;
+        }
+        const bool use_auto = !split_given && ud->auto_split.size() == ud->n_devices;
+        const float * split_w = split_given ? tensor_split : use_auto ? ud->auto_split.data() : nullptr;
         std::vector<float> tensor_split_scan;
         tensor_split_scan.reserve(ud->n_devices);
         for (size_t j = 0; j < ud->n_devices; j++) {
-            tensor_split_scan.push_back(tensor_split == nullptr ? 0.0f : tensor_split[(j + tc.rotation) % ud->n_devices]);
+            tensor_split_scan.push_back(split_w == nullptr ? 0.0f : split_w[(j + tc.rotation) % ud->n_devices]);
             if (j > 0) {
                 tensor_split_scan[j] += tensor_split_scan[j - 1];
             }
@@ -1197,6 +1231,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                     ne_s * (j+1)/ud->n_devices : ne_s * tensor_split_scan[j]/tensor_split_scan.back();
                 if (high % g_s != 0) {
                     high -= high % g_s;
+                }
+                if (use_auto && ne_s % g_s == 0 && ne_s >= int64_t(ud->n_devices)*g_s) {
+                    // the memory-weighted default never leaves a GPU without a share of a tensor
+                    high = std::max(high, low + g_s);
+                    high = std::min(high, ne_s - int64_t(ud->n_devices - 1 - j)*g_s);
                 }
                 split_state.ne[is*ud->n_devices + (j + tc.rotation) % ud->n_devices] = high - low;
                 low = high;
