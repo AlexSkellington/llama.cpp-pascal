@@ -3725,8 +3725,8 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     // LLAMA_KV_PAGED: by the cells of the ubatch's own sequences, so a long neighbour in the pool keeps no chat off the slots
     // (only where the graph takes the gather: a unified cache, flash attention, under 8 tokens, see qwen4exp build_qsa_sel)
     static const bool kvp_env_ok = [] {
-        const char * u = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); const char * l = getenv("LLAMA_LP173"); const char * m = getenv("LLAMA_LP173_MTP");
-        return !(u && atoi(u) != 0) && !(l && l[0] == '0') && !(m && m[0] == '0');
+        const char * l = getenv("LLAMA_LP173"); const char * m = getenv("LLAMA_LP173_MTP");
+        return !(l && l[0] == '0') && !(m && m[0] == '0');
     }();
     const bool kvp = llama_kv_paged() && kvp_env_ok && cparams.kv_unified && cparams.flash_attn && ubatch.n_tokens < 8;
     const bool lp87_long = lp85_main_shape && lp87_on && lp87_kv > 0 &&
@@ -4352,6 +4352,13 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
     // local patch 0175: the largest measured ubatch whose KV length bound fits its table entry, else n_ubatch_res
     uint32_t n_ubatch_use = cparams.n_ubatch_res < cparams.n_ubatch ? cparams.n_ubatch_res : n_ubatch_kv;
+    // LLAMA_UB_FIXED=N (test only): every batch splits into ubatches of min(N, n_ubatch), the table unused, so two
+    // layouts with different tables (--kv-unified or not) can be compared on the same split; the compute buffer grows
+    // if N's graph is larger than the reserve
+    static const uint32_t ub_fixed = [] { const char * e = getenv("LLAMA_UB_FIXED"); return e ? (uint32_t) std::max(0, atoi(e)) : 0u; }();
+    if (ub_fixed > 0) {
+        n_ubatch_use = std::min(ub_fixed, cparams.n_ubatch);
+    }
     // 0175c: a batch of one sequence uses the single-stream table (non-unified caches)
     int n_seq_batch = 0;
     for (llama_seq_id s = 0; s < (llama_seq_id) cparams.n_seq_max; ++s) {
@@ -4359,7 +4366,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     }
     const bool one_seq = n_seq_batch == 1 && !ub_table1.empty() && n_outputs_all <= 1;   // measured with one output
     const auto & ub_tab = one_seq ? ub_table1 : ub_table;
-    if (!ub_tab.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
+    if (ub_fixed == 0 && !ub_tab.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
         // the KV length bound of the batch hardly depends on the split: take it from the n_ubatch_res split (kept as the
         // fallback), use the largest ubatch whose limit covers it, and check that split's own bound again (0175b)
         mctx = memory->init_batch(*balloc, cparams.n_ubatch_res, embd_all);

@@ -751,6 +751,21 @@ class GpuSampler:
                     self.peak[i] = max(self.peak.get(i, 0), int(mib))
             time.sleep(1)
 
+    def snap(self):
+        return dict(self.peak)
+
+    @staticmethod
+    def total_mib(i):
+        if DRY:
+            return "?"
+        q = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.total", "--format=csv,noheader,nounits"],
+                           stdout=subprocess.PIPE, text=True).stdout
+        for line in q.strip().splitlines():
+            k, mib = [x.strip() for x in line.split(",")]
+            if k == str(i):
+                return mib
+        return "?"
+
     def stop(self):
         self._stop = True
         self.t.join()
@@ -780,6 +795,30 @@ def prompt_of(srv, n_tokens, salt=0):
             return text[:mid]
         lo, hi = (mid, hi) if n < n_tokens else (lo, mid)
     return text[:hi]
+
+
+SHORT_PROBE = "Chat 0: write a short story about a lighthouse."  # one prompt: the same greedy text and MTP acceptance
+
+
+def top_at(srv, prompt, prefix, n_probs=5):
+    """The n_probs most likely next tokens after prompt + prefix (token ids), as [(id, logprob)], greedy."""
+    st, j = srv.post("/tokenize", dict(content=prompt, add_special=True))
+    if st != 200:
+        return []
+    st, j = srv.post("/completion", dict(prompt=j["tokens"] + list(prefix), n_predict=1, temperature=0, n_probs=n_probs,
+                                         cache_prompt=False))
+    if st != 200:
+        return []
+    cp = (j.get("completion_probabilities") or [{}])[0]
+    top = cp.get("top_logprobs") or cp.get("top_probs") or cp.get("probs") or []
+    out = []
+    for t in top:
+        v = t.get("logprob", t.get("prob"))
+        if "prob" in t and "logprob" not in t and v:
+            import math
+            v = math.log(max(v, 1e-30))
+        out.append((t.get("id", t.get("tok_str")), v))
+    return out
 
 
 def pct_pairs(d, a):
@@ -1366,14 +1405,27 @@ def step_pool_prod():
       a. U's /props kv: unified, n_ctx_slot above n_ctx / n_slots (it is min(n_ctx, n_ctx_train))
       b. U answers one chat with a prompt of POOLP_LONG tokens (default 450000, more than half of 819200) and a
          second chat during it; no "Context size has been exceeded", no CUDA error, healthy after
-      c. correctness: the same greedy 200-token answer to a 2000-token prompt on D and on U (as_is, MTP draft on)
+      c. correctness: the same greedy 200-token answer to a 2000-token prompt on D and on U (as_is, MTP draft on).
+         Round 7: on 80516adfd the answers differed from token 4. The shared pool measures its own ubatch table, which
+         stops lower than today's one-sequence table (CPU: 1152 vs 1280 tokens), so the 2000-token prompt is split
+         differently, and on the GPU a different split gives slightly different numbers. c now also runs D and U with
+         LLAMA_UB_FIXED=POOLP_FIXED_UB (default 512: the same split on both) and reports, where D and U differ, D's
+         top-5 next tokens at the first differing position (a near tie flips on any change of split or kernel).
+         PASS = identical with the same split (c-fixed); the as-is row is INFO
       d. cost of sharing: decode speed of a short chat while the other chat holds POOLP_NEIGHBOR tokens (default
          300000) in its slot, D U U D. In one pool every chat's attention, QSA scoring and the 0198 slot choice span
          the pool's used cells, so a short chat next to a long one may decode slower than in its own half; this
          measures it. PASS = not a REGRESSION by Alex's rule (a REGRESSION is a finding to weigh, not a crash)
       e. stress on U: POOLP_STRESS_N (default 12) requests, prompts 256 to POOLP_STRESS_MAX (32768), a quarter dropped mid-stream: all
          answered, log clean, healthy
-      f. peak VRAM per GPU on U at most D's peak + 256 MiB (the pool is the same size; only the layout changes)
+      f. peak VRAM per GPU on U at most D's peak + 256 MiB after the same work on both: the greedy answer and one
+         chat of POOLP_SAME_LONG tokens (default 400000, what one half holds today) with a second chat beside it.
+         On 80516adfd only U ran a long chat (446k), D only the 2000-token answer, so the +634/+598 MiB compared
+         different work: the attention's scratch for a long chat grows with its length. U's peak after b (more than
+         half) and e is INFO with the headroom left
+      g. prefill speed of a POOLP_PP-token prompt alone (default 32000), D U U D, in the d servers before the neighbor:
+         PASS = not a REGRESSION (the shared pool's ubatch table is its own, so its prompt split can differ)
+    Rows are written as each check finishes, so a crash later in the step keeps them.
     Enabling it in production needs Alex's go after a PASS."""
     base = args_from_file("SERVER_ARGS_FILE")
     base = strip_args(base, {"-kvu": 0, "--kv-unified": 0, "-no-kvu": 0, "--no-kv-unified": 0,
@@ -1383,16 +1435,39 @@ def step_pool_prod():
     n_nb = int(os.environ.get("POOLP_NEIGHBOR", "300000"))
     n_stress = int(os.environ.get("POOLP_STRESS_N", "12"))
     max_stress = int(os.environ.get("POOLP_STRESS_MAX", "32768"))
+    n_same = int(os.environ.get("POOLP_SAME_LONG", "400000"))
+    n_pp = int(os.environ.get("POOLP_PP", "32000"))
+    fixed_ub = os.environ.get("POOLP_FIXED_UB", "512")
     uni = base + ["--kv-unified", "--kv-pool-sched"]
-    rows, peaks, answers = [], {}, {}
+    rows, peaks, answers, same_pk, prompts = [], {}, {}, {}, {}
 
     def check(name, ok, detail, info=False):
-        rows.append(dict(check=name, result="INFO" if info else "PASS" if ok else "FAIL", detail=detail))
+        r = dict(check=name, result="INFO" if info else "PASS" if ok else "FAIL", detail=detail)
+        rows.append(r)
+        write_row("pool_prod.csv", r)
+        log(f"pool_prod {r['check']}: {r['result']} - {r['detail']}")
 
     def greedy(srv):
-        st, j = srv.post("/completion", dict(prompt=prompt_of(srv, 2000, salt=31), n_predict=200, temperature=0,
+        prompts["c"] = prompt_of(srv, 2000, salt=31)
+        st, j = srv.post("/completion", dict(prompt=prompts["c"], n_predict=200, temperature=0,
                                              seed=1, cache_prompt=False, return_tokens=True))
         return j.get("tokens") if st == 200 else None
+
+    def same_work(srv):
+        """the work both arms run before f's peak: one chat of n_same tokens and a second chat beside it"""
+        if n_same <= 0:
+            return
+        import threading
+        side = []
+        th = threading.Thread(target=lambda: side.append(srv.post("/completion", dict(
+            prompt=prompt_of(srv, 4000, salt=79), n_predict=256, temperature=0, ignore_eos=True))[0]))
+        text = prompt_of(srv, n_same, salt=57)
+        th.start()
+        srv.post("/completion", dict(prompt=text, n_predict=32, temperature=0, ignore_eos=True))
+        th.join()
+
+    def first_diff(x, y):
+        return next((k for k, (a, b) in enumerate(zip(x or [], y or [])) if a != b), None)
 
     # a, b, c(U), e, f(U)
     gs = GpuSampler()
@@ -1406,6 +1481,8 @@ def step_pool_prod():
             check("a: unified layout", kv.get("unified") is True and kv.get("n_ctx_slot", 0) > half,
                   f"{kv} (per chat {kv.get('n_ctx_slot')} vs {half} today)")
             answers["U"] = greedy(srv)
+            same_work(srv)
+            same_pk["U"] = gs.snap()
             import threading
             side = []
             th = threading.Thread(target=lambda: side.append(srv.post("/completion", dict(
@@ -1435,47 +1512,84 @@ def step_pool_prod():
     # c(D), f(D)
     gs = GpuSampler()
     srv = Server(base, penv, "pool_prod_D", 8097)
+    tie = []
     try:
         if srv.ready():
             answers["D"] = greedy(srv)
+            k = first_diff(answers.get("D"), answers.get("U"))
+            if k is not None:
+                tie = top_at(srv, prompts["c"], answers["D"][:k])
+            same_work(srv)
+            same_pk["D"] = gs.snap()
     finally:
         srv.stop()
         peaks["D"] = gs.stop()
     same = answers.get("D") is not None and answers.get("D") == answers.get("U")
-    first = next((i for i, (x, y) in enumerate(zip(answers.get("D") or [], answers.get("U") or [])) if x != y), None)
-    check("c: same greedy answer", same, "identical 200 tokens" if same else
-          f"differ from token {first}" if first is not None else f"missing answer (D {answers.get('D') is not None}, "
-                                                                 f"U {answers.get('U') is not None})")
+    first = first_diff(answers.get("D"), answers.get("U"))
+    tie_s = ""
+    if first is not None:
+        tie_s = (f"; D's top-5 at token {first}: " + " ".join(f"{t}:{lp:.3f}" for t, lp in tie) +
+                 f" (D took {answers['D'][first]}, U took {answers['U'][first]})")
+    check("c: same greedy answer (as is)", same, ("identical 200 tokens" if same else
+          f"differ from token {first}{tie_s}" if first is not None else f"missing answer (D {answers.get('D') is not None}, "
+                                                                        f"U {answers.get('U') is not None})"), info=True)
 
-    # d: short chat next to a long one, D U U D
-    tps = {}
+    # c-fixed: the same prompt split on both (LLAMA_UB_FIXED), a short server each
+    fx = {}
+    for arm in ("D", "U"):
+        srv = Server(uni if arm == "U" else base, (penv + f" LLAMA_UB_FIXED={fixed_ub}").strip(),
+                     f"pool_prod_cfix_{arm}", 8097)
+        try:
+            if srv.ready():
+                fx[arm] = greedy(srv)
+        finally:
+            srv.stop()
+    ffirst = first_diff(fx.get("D"), fx.get("U"))
+    fsame = fx.get("D") is not None and fx.get("D") == fx.get("U")
+    check(f"c-fixed: same greedy answer, both split at {fixed_ub}", fsame,
+          "identical 200 tokens: the as-is difference is the prompt split, not the layout" if fsame else
+          f"differ from token {ffirst} with the same split: a layout difference to look at" if ffirst is not None else
+          f"missing answer (D {fx.get('D') is not None}, U {fx.get('U') is not None})")
+
+    # d (and g): short chat next to a long one, D U U D; g first, before the neighbor
+    tps, pps = {}, {}
     for i, arm in enumerate(("D", "U", "U", "D")):
         srv = Server(uni if arm == "U" else base, penv, f"pool_prod_cost_{i}{arm}", 8097)
         vals = []
         try:
             if srv.ready():
+                if n_pp > 0:
+                    st, j = srv.post("/completion", dict(prompt=prompt_of(srv, n_pp, salt=90 + i), n_predict=1,
+                                                         id_slot=1, cache_prompt=False))
+                    pps[i] = j.get("timings", {}).get("prompt_per_second", 0.0) if st == 200 else 0.0
                 srv.post("/completion", dict(prompt=prompt_of(srv, n_nb, salt=66), n_predict=1, id_slot=0,
                                              cache_prompt=True))
-                for k in range(4):
-                    st, j = srv.post("/completion", dict(prompt=f"Chat {k}: write a short story about a lighthouse.",
-                                                         n_predict=150, temperature=0, seed=1, ignore_eos=True,
-                                                         id_slot=1, cache_prompt=False))
+                # one prompt for every probe: the same greedy text, so the MTP acceptance is the same in every probe
+                for k in range(6):
+                    st, j = srv.post("/completion", dict(prompt=SHORT_PROBE, n_predict=150, temperature=0, seed=1,
+                                                         ignore_eos=True, id_slot=1, cache_prompt=False))
                     if st == 200 and k > 0:
                         vals.append(j.get("timings", {}).get("predicted_per_second", 0.0))
         finally:
             srv.stop()
         tps[i] = sorted(vals)[len(vals) // 2] if vals else 0.0
+    if n_pp > 0:
+        ps, v = pct_pairs([pps.get(0, 0), pps.get(3, 0)], [pps.get(1, 0), pps.get(2, 0)])
+        check("g: prefill alone, U vs D", v not in ("REGRESSION", "RUN FAILED"),
+              f"{n_pp}-token prompt; tok/s D {pps.get(0, 0):.1f} U {pps.get(1, 0):.1f} U {pps.get(2, 0):.1f} "
+              f"D {pps.get(3, 0):.1f}, pairs {' '.join(f'{p:+.2f}%' for p in ps)} -> {v}")
     ps, v = pct_pairs([tps[0], tps[3]], [tps[1], tps[2]])
     check("d: short chat beside a long one", v not in ("REGRESSION", "RUN FAILED"),
           f"neighbor {n_nb} tokens; tok/s D {tps[0]:.2f} U {tps[1]:.2f} U {tps[2]:.2f} D {tps[3]:.2f}, pairs "
           f"{' '.join(f'{p:+.2f}%' for p in ps)} -> {v}")
-    over = {i: (peaks["U"].get(i, 0), peaks["D"].get(i, 0)) for i in peaks["U"]
-            if peaks["U"].get(i, 0) > peaks["D"].get(i, 0) + 256}
-    check("f: VRAM", not over, " ".join(f"gpu{i}: U {peaks['U'].get(i)} D {peaks['D'].get(i)} MiB"
-                                       for i in sorted(set(peaks["U"]) | set(peaks["D"]))) or "-")
-    for r in rows:
-        write_row("pool_prod.csv", r)
-        log(f"pool_prod {r['check']}: {r['result']} - {r['detail']}")
+    su, sd = same_pk.get("U", {}), same_pk.get("D", {})
+    over = {i: (su.get(i, 0), sd.get(i, 0)) for i in su if su.get(i, 0) > sd.get(i, 0) + 256}
+    check("f: VRAM after the same work", bool(su) and bool(sd) and not over,
+          f"after the greedy answer and a {n_same}-token chat with a second beside it: " +
+          (" ".join(f"gpu{i}: U {su.get(i)} D {sd.get(i)} MiB" for i in sorted(set(su) | set(sd))) or "-"))
+    check("f-info: U's peak over the whole step", True,
+          " ".join(f"gpu{i}: U {peaks['U'].get(i)} of {GpuSampler.total_mib(i)} MiB" for i in sorted(peaks.get("U", {})))
+          + f" (b: {n_long} tokens, e: stress)", info=True)
 
 
 # ------------------------------------------------------------------------------------------------------------- paged
@@ -1504,7 +1618,9 @@ def step_kvu_load():
     Arms, one server each, -lv 4 so the buffer lines show:
       D   production arguments as today (reference)
       U   plus --kv-unified --kv-pool-sched
-      U0  U with LLAMA_KV_UNIFIED_RES=0 (the old reserve), only when KVU_LOAD_OLD=1: expected to abort as before
+      U0  U with LLAMA_KV_UNIFIED_RES=0 LLAMA_KVU_POOL_FULL=1 (the old reserve), only when KVU_LOAD_OLD=1: expected
+          to abort as before. Round 7: on 80516adfd U0 had only RES=0, which left round 6's shared pool count on, so
+          it loaded; both switches give the reserve of a358ff29e
     Checks:
       load (U): PASS = U answers /health and a 32-token completion, and its log has no GGML_ASSERT / out of memory
       buffers: INFO = compute buffer MiB D vs U from the log, peak VRAM per GPU after load, the 'reserve ubatch' line
@@ -1516,7 +1632,7 @@ def step_kvu_load():
     penv = os.environ.get("PROD_ENV", "")
     arms = [("D", base, penv), ("U", uni, penv)]
     if os.environ.get("KVU_LOAD_OLD", "") == "1":
-        arms.append(("U0", uni, (penv + " LLAMA_KV_UNIFIED_RES=0").strip()))
+        arms.append(("U0", uni, (penv + " LLAMA_KV_UNIFIED_RES=0 LLAMA_KVU_POOL_FULL=1").strip()))
     rows, info = [], {}
     for name, a, e in arms:
         gs = GpuSampler()
@@ -1563,7 +1679,8 @@ def step_paged():
       a. engaged: P's log says "LLAMA_KV_PAGED: on", U's does not mention it
       b. THE GATE, a short chat beside a long idle one, on P: in one server, short-chat decode alone (A), then with a
          neighbor of PAGED_NEIGHBOR tokens (default 300000) held in slot 0 (B), B again, neighbor erased, alone (A).
-         Median of 3 greedy 150-token probes each. PASS = both A/B pairs within 1 % (B no more than 1 % slower).
+         Median of 5 greedy 150-token probes of one fixed prompt each (round 7: one prompt, so every probe decodes the
+         same text with the same MTP acceptance). PASS = both A/B pairs within 1 % (B no more than 1 % slower).
          The same run on U is reported as INFO: it is the cost P removes.
       c. two chats decoding at once (a long one continuing, a short one new), U P P U, total tok/s: PASS = not a
          REGRESSION by the two-pair rule; a GAIN is reported. A chat that shares a decode step with a long one waits
@@ -1579,6 +1696,9 @@ def step_paged():
          mid-stream: all answered, log clean, healthy
       h. a short chat alone (no neighbor), measured at the start of the c servers, U P P U: PASS = not a REGRESSION by
          the two-pair rule. This is "no slowdown" against today for the common case of one short chat
+    Round 7: with production's LLAMA_QWEN4_IDX_UNMIRROR=1 the gather was off on 80516adfd (a says why); it now runs
+    with it (the pick list is copied to both GPUs and a pick's liveness comes from the pool mask, as the fused mask
+    path does), so P differs from U under the production environment.
     Run kvu_load first: on a358ff29e the U arm aborted at load. Enabling it in production needs Alex's go after a PASS."""
     import threading
     base = args_from_file("SERVER_ARGS_FILE")
@@ -1594,17 +1714,24 @@ def step_paged():
     max_stress = int(os.environ.get("PAGED_STRESS_MAX", "32768"))
     rows, peaks, answers = [], {"U": {}, "P": {}}, {}
     off = slots_off_reason(envs["P"])
-    rows.append(dict(check="slots", result="INFO", detail=f"decode slots off ({off}): the slot part of the switch is not tested"
-                     if off else "decode slots on: P sizes them by each chat's own cells"))
+    r0 = dict(check="slots", result="INFO", detail=f"decode slots off ({off}): the slot part of the switch is not tested"
+              if off else "decode slots on: P sizes them by each chat's own cells")
+    rows.append(r0)
+    write_row("paged.csv", r0)
 
     def check(name, ok, detail, info=False):
-        rows.append(dict(check=name, result="INFO" if info else ok if isinstance(ok, str) else "PASS" if ok else "FAIL",
-                         detail=detail))
+        r = dict(check=name, result="INFO" if info else ok if isinstance(ok, str) else "PASS" if ok else "FAIL",
+                 detail=detail)
+        rows.append(r)
+        write_row("paged.csv", r)
+        log(f"paged {r['check']}: {r['result']} - {r['detail']}")
 
     def short_tps(srv, k0):
+        # round 7: one prompt for every probe (k0 kept for the call sites). On 80516adfd each probe had its own prompt,
+        # so its own greedy text and MTP acceptance: the alone baseline moved ~8 % between reps, more than the gate
         vals = []
-        for k in range(4):
-            st, j = srv.post("/completion", dict(prompt=f"Chat {k0 + k}: write a short story about a lighthouse.",
+        for k in range(6):
+            st, j = srv.post("/completion", dict(prompt=SHORT_PROBE,
                                                  n_predict=150, temperature=0, seed=1, ignore_eos=True, id_slot=1,
                                                  cache_prompt=False))
             if st == 200 and k > 0:
@@ -1742,9 +1869,6 @@ def step_paged():
                   + "; ".join(bad[:4]))
     finally:
         srv.stop()
-    for r in rows:
-        write_row("paged.csv", r)
-        log(f"paged {r['check']}: {r['result']} - {r['detail']}")
 
 
 def make_text():

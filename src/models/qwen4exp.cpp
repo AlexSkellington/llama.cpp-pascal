@@ -1057,7 +1057,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // same whatever the other sequences hold. See build_attn_qsa for the gather.
     if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && chunks == nullptr) {
         // logged by the first real ubatch (llama_kv_paged_log), so a test can tell which path runs
-        llama_kv_paged_note(idx_unmirror ? "LLAMA_QWEN4_IDX_UNMIRROR is set" : !cparams.flash_attn ? "flash attention is off" :
+        llama_kv_paged_note(!cparams.flash_attn ? "flash attention is off" :
                             !cparams.kv_unified || mctx_hyb->get_n_stream() != 1 ? "the KV cache is not unified (add --kv-unified)" : nullptr);
     }
     // the gather pays only when the pool holds more than the kept cells: with a short pool span (one short chat alone)
@@ -1065,7 +1065,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // LLAMA_KV_PAGED_MIN_RATIO (default 2): gather when the KV span is at least that many times the padded kept cells
     static const int64_t paged_ratio = [] { const char * e = getenv("LLAMA_KV_PAGED_MIN_RATIO"); return e ? std::max(0, atoi(e)) : 2; }();
     const int64_t n_sel_pad0 = GGML_PAD((int64_t) inp_kpool->n_sel, 256);
-    if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && !idx_unmirror && chunks == nullptr &&
+    if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && chunks == nullptr &&
             cparams.flash_attn && cparams.kv_unified && mctx_hyb->get_n_stream() == 1 &&
             (int64_t) inp_kpool->n_kv >= paged_ratio*n_sel_pad0) {
         GGML_ASSERT(kpool*n_top_pool + inp_kpool->tail_idxs->ne[0] == inp_kpool->n_sel);
@@ -1077,8 +1077,14 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         pidx = ggml_concat(ctx0, pidx, inp_kpool->tail_idxs, 0); // [n_sel, n_tokens]
         const int64_t n_sel = pidx->ne[0];
 
-        // a picked pool is live when visible (a visible score is >= 0, an invisible one -inf); a tail cell unless n_kv
-        ggml_tensor * top_score = ggml_get_rows(ctx0, ggml_reshape_3d(ctx0, score, 1, n_pool, n_tokens), top_k);
+        // a picked pool is live when visible (a visible score is >= 0, an invisible one -inf); a tail cell unless n_kv.
+        // LLAMA_QWEN4_IDX_UNMIRROR=1: only the device that holds the layer's indexer cache has the scores, so the pick list
+        // is copied to the other devices and visibility comes from pool_mask (0 visible, -inf not), as the fused mask does
+        if (idx_unmirror) {
+            top_k->flags |= GGML_TENSOR_FLAG_BCAST;
+        }
+        ggml_tensor * vis = idx_unmirror ? ggml_cast(ctx0, inp_kpool->pool_mask, GGML_TYPE_F32) : score;
+        ggml_tensor * top_score = ggml_get_rows(ctx0, ggml_reshape_3d(ctx0, vis, 1, n_pool, n_tokens), top_k);
         ggml_tensor * live_pool = ggml_clamp(ctx0, ggml_scale_bias(ctx0, top_score, 1.0f, 1.0f), 0.0f, 1.0f);
         live_pool = ggml_reshape_2d(ctx0, ggml_repeat_4d(ctx0, live_pool, kpool, n_top_pool, n_tokens, 1), kpool*n_top_pool, n_tokens);
         ggml_tensor * live_tail = ggml_cast(ctx0, inp_kpool->tail_idxs, GGML_TYPE_F32);
