@@ -2083,6 +2083,15 @@ private:
         return slot.kvp_swapped ? 0 : slot.prompt.n_tokens();
     }
 
+    // get_n_draft_max() bounds a request by *remaining context and output*.
+    // Only reserve what a configured drafter can actually emit this step.
+    // Count a partially verified draft even if the remaining budget has changed.
+    static int32_t kvp_next_batch(const server_slot & slot) {
+        const int32_t limit = std::max(0, slot.get_n_draft_max());
+        const int32_t draft = std::min(limit, common_speculative_n_max(slot.spec));
+        return 1 + std::max<int32_t>(draft, slot.spec_draft.size());
+    }
+
     static int32_t kvp_pending(const server_slot & slot) {
         if (!slot.is_processing() || slot.kvp_swapped || !slot.task) {
             return 0;
@@ -2093,7 +2102,7 @@ private:
             case SLOT_STATE_PROCESSING_PROMPT:
                 return std::max<int32_t>(0, slot.task->n_tokens() - slot.prompt.n_tokens()) + 1;
             case SLOT_STATE_GENERATING:
-                return 1 + std::max(0, slot.get_n_draft_max());
+                return kvp_next_batch(slot);
             default:
                 return 1;
         }
@@ -2109,7 +2118,7 @@ private:
             if (skip_also && std::find(skip_also->begin(), skip_also->end(), &slot) != skip_also->end()) {
                 continue;
             }
-            res += slot.kvp_swapped ? slot.prompt.n_tokens() + 1 : kvp_held(slot) + kvp_pending(slot);
+            res += slot.kvp_swapped ? slot.prompt.n_tokens() + kvp_next_batch(slot) : kvp_held(slot) + kvp_pending(slot);
         }
         return res;
     }
@@ -2274,7 +2283,7 @@ private:
             if (oldest == nullptr) {
                 break;
             }
-            const int32_t need = oldest->prompt.n_tokens() + 1 + std::max(0, oldest->get_n_draft_max());
+            const int32_t need = oldest->prompt.n_tokens() + kvp_next_batch(*oldest);
             int32_t used = kvp_in_use();
             while (used + need + wm > pool && kvp_purge_idle()) {
                 used = kvp_in_use();
