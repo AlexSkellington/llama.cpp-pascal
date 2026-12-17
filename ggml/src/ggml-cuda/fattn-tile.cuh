@@ -3687,7 +3687,7 @@ static __global__ void lp111_k8t(const char * __restrict__ K, const int64_t KV, 
 
 // local patch 0111: 0050's V8T tile (int8 per (32-key tile, dim) + 256 scales, 2304 words) for every supported V type
 template <int vt>
-static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
+static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
         const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out) {
     constexpr int DV = 256, NKG = 8;
     const int64_t hs = blockIdx.y, seq = hs / nh, head = hs % nh;
@@ -3717,6 +3717,63 @@ static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, 
         ((float *) o)[NKG*DV + dim] = m*(1.0f/127.0f);
     }
 }
+
+template <int vt>
+static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
+        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out) {
+    lp111_pack_v<vt>(V, KV, ntiles, nh, nb1, nb2, nb3, out);
+}
+
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+// One CTA per 32 keys. Each warp expands a whole block across 32 keys,
+// writing both halves from the same lookup. The V pass reuses the grid,
+// with independent strides and the original rounding and reduction order.
+static __global__ void lp111_pack_iq4_pair(
+        const char * K, const char * V, int64_t rows, int64_t tiles, int64_t heads,
+        int64_t k1, int64_t k2, int64_t k3, int64_t v1, int64_t v2, int64_t v3,
+        int * keys, int * values) {
+    const int64_t hs = blockIdx.y;
+    const char * base = K + (hs / heads)*k3 + (hs % heads)*k2;
+    const int block = threadIdx.x / 32;
+    const int lane = threadIdx.x % 32;
+    for (int64_t t = blockIdx.x; t < tiles; t += gridDim.x) {
+        const int64_t key = t*32 + lane;
+        int * dst = keys + (hs*tiles + t)*2304 + lane;
+        const char * src = key < rows ? base + key*k1 + block*sizeof(block_iq4_nl) : nullptr;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int2 pair = src ? lp111_word_pair<GGML_TYPE_IQ4_NL>(src, j) : make_int2(0, 0);
+            dst[(8*block + j)*32] = pair.x;
+            dst[(8*block + j + 4)*32] = pair.y;
+        }
+        dst[(64 + block)*32] = src ? __float_as_int(lp111_dm<GGML_TYPE_IQ4_NL>(src).x) : 0;
+    }
+    lp111_pack_v<GGML_TYPE_IQ4_NL>(V, rows, tiles, heads, v1, v2, v3, values);
+}
+
+static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * K, const ggml_tensor * V,
+                           int64_t tiles, int * keys, int * values) {
+    static const bool enabled = [] {
+        const char * flag = getenv("GGML_CUDA_PASCAL_PACK_PAIR");
+        return flag && strcmp(flag, "1") == 0;
+    }();
+    if (!enabled || K->type != GGML_TYPE_IQ4_NL || V->type != GGML_TYPE_IQ4_NL ||
+            K->ne[1] != V->ne[1] || K->ne[2] != V->ne[2] || K->ne[3] != V->ne[3]) {
+        return false;
+    }
+    const auto & device = ggml_cuda_info().devices[ctx.device];
+    if (device.cc != GGML_CUDA_CC_DP4A || device.nsm <= 0) {
+        return false;
+    }
+    // Size the grid per device (including mixed GP104/GP102 pairs).
+    const dim3 grid(unsigned(std::min<int64_t>(tiles, 32*device.nsm)), unsigned(K->ne[2]*K->ne[3]));
+    lp111_pack_iq4_pair<<<grid, 256, 0, ctx.stream()>>>(
+        (const char *) K->data, (const char *) V->data, K->ne[1], tiles, K->ne[2],
+        K->nb[1], K->nb[2], K->nb[3], V->nb[1], V->nb[2], V->nb[3], keys, values);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
+}
+#endif
 
 static void lp111_k8t_launch(cudaStream_t st, const ggml_tensor * K, const int64_t ntiles, int * out) {
     const int64_t nh = K->ne[2], ns = K->ne[3];
@@ -3824,7 +3881,6 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             }
             const int64_t KV = V->ne[1], ntiles = (KV + 31)/32, nh = V->ne[2], ns = V->ne[3];
             ggml_cuda_pool_alloc<int> v8t(ctx.pool(), size_t(ns*nh*ntiles*2304));
-            lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get());
             ggml_tensor Vt = *V;
             Vt.data  = v8t.get();
             Vt.nb[2] = size_t(ntiles*2304)*sizeof(int);
@@ -3832,7 +3888,13 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             const bool k_aff = lp111_aff(K->type);
             const int64_t kti = k_aff ? 2560 : 2304, nhk = K->ne[2], nsk = K->ne[3];
             ggml_cuda_pool_alloc<int> k8t(ctx.pool(), size_t(nsk*nhk*ntiles*kti));
-            lp111_k8t_launch(ctx.stream(), K, ntiles, k8t.get());
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+            if (!lp111_try_pair(ctx, K, V, ntiles, k8t.get(), v8t.get()))
+#endif
+            {
+                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get());
+                lp111_k8t_launch(ctx.stream(), K, ntiles, k8t.get());
+            }
             ggml_tensor Kt = *K;
             Kt.data  = k8t.get();
             Kt.nb[2] = size_t(ntiles*kti)*sizeof(int);
