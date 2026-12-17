@@ -15607,6 +15607,20 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
             }
         }
     }
+    // Pascal staged-V prefill (PRs #32/#35/#37): head 256, GQA 6 / 8, one KV head, n_kv >= 32768. nq 1024 takes the staged
+    // kernel by default; nq 256 / 1000 take it only with GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1. Slow on the CPU side.
+    for (auto kv_types : std::vector<std::array<ggml_type, 2>>{ {GGML_TYPE_Q8_0, GGML_TYPE_Q8_0}, {GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_NL},
+                                                                {GGML_TYPE_Q8_0, GGML_TYPE_IQ4_NL} }) {
+        for (int nr2 : { 6, 8, }) {
+            for (int nb : { 256, 1000, 1024, }) {
+                if (nb != 1024 && (nr2 != 8 || kv_types[0] != kv_types[1])) {
+                    continue;   // the wide shapes once per symmetric pair: each case is ~0.1-0.3 TFLOP on the CPU
+                }
+                test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {nr2, 1}, 32768, nb, true, false, 0, 0, GGML_PREC_F32,
+                                                                kv_types[0], kv_types[1]));
+            }
+        }
+    }
     // local patch 0067: Qwen3.8 shape -- head 256, GQA 6, q8_0 K/V, decode / MTP verify, long KV (DP4A fold route)
     for (int nb : { 1, 2, 3, }) {
         for (int kv : { 4096, 8192, 8192 + 77, }) {
