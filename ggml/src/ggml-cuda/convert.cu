@@ -234,6 +234,33 @@ static __global__ void dequantize_block_iq4_nl(const void * __restrict__ vx, dst
     dequantize_iq4_nl(vx, i, yy + i*QK_K, threadIdx.x);
 }
 
+// Adapted from Strata wide8<TYPE=23> (SM 6.1). See licenses/strata-MIT.txt.
+// Four adjacent lanes own a complete IQ4_XS subgroup. Unlike the generic
+// kernel, each lane produces a contiguous, vector-aligned run of 8 values.
+template<typename dst_t>
+static __global__ void dequantize_iq4_xs_wide(const block_iq4_xs * __restrict__ x, dst_t * __restrict__ y, int nb) {
+    const int b = blockIdx.x*4 + threadIdx.x/32;
+    if (b >= nb) {
+        return;
+    }
+    const int group = (threadIdx.x/4) % 8;
+    const int piece = threadIdx.x % 4;
+    const int ls = ((x[b].scales_l[group/2] >> (4*(group%2))) & 15) | (((x[b].scales_h >> (2*group)) & 3) << 4);
+    const float scale = (float) x[b].d * (ls - 32);
+    const uint2 qs = *reinterpret_cast<const uint2 *>(x[b].qs + group*16 + (piece%2)*8);
+    alignas(16) dst_t out[8];
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        const unsigned word = j < 4 ? qs.x : qs.y;
+        out[j] = ggml_cuda_cast<dst_t>(scale * kvalues_iq4nl[(word >> (8*(j%4) + 4*(piece/2))) & 15]);
+    }
+    uint4 * dst = reinterpret_cast<uint4 *>(y + int64_t(b)*QK_K + group*32 + piece*8);
+#pragma unroll
+    for (int j = 0; j < int(sizeof(out)/sizeof(uint4)); ++j) {
+        dst[j] = reinterpret_cast<const uint4 *>(out)[j];
+    }
+}
+
 template<typename dst_t>
 static __global__ void dequantize_block_iq4_xs(const void * __restrict__ vx, dst_t * __restrict__ yy) {
     const int64_t i = blockIdx.x;
@@ -371,6 +398,17 @@ static void dequantize_row_iq1_m_cuda(const void * vx, dst_t * y, const int64_t 
 template<typename dst_t>
 static void dequantize_row_iq4_xs_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
     const int nb = (k + QK_K - 1) / QK_K;
+    if (nb >= 512 && k % QK_K == 0 && (uintptr_t(vx) % 8) == 0 && (uintptr_t(y) % 16) == 0 &&
+        ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610) {
+        static const bool wide = [] {
+            const char * value = getenv("GGML_CUDA_PASCAL_IQ4_WIDE");
+            return value && atoi(value) == 1;
+        }();
+        if (wide) {
+            dequantize_iq4_xs_wide<<<(nb + 3)/4, 128, 0, stream>>>(static_cast<const block_iq4_xs *>(vx), y, nb);
+            return;
+        }
+    }
     dequantize_block_iq4_xs<<<nb, 32, 0, stream>>>(vx, y);
 }
 
