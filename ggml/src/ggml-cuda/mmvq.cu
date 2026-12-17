@@ -1666,7 +1666,7 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 1, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 2, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 8, 1 },
-    // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (the default count) with 1/2/4 rows per block (8 at 1 column only). Never matched by the loop
+    // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (0010 default: 2) with 2/4/8 rows at 1 column, 1/4 at 2..3. Never matched by the loop
     // in kt_pick (mmin > mmax); pf_dense_rpb selects one when GGML_CUDA_PF_DENSE_RPB is set.
     { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 2, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 8, 1 },
     { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 4, 1 },
@@ -1689,8 +1689,8 @@ static bool kt_on() {
     return on;
 }
 // local patch pf-rpb (opt-in, sm_61): GGML_CUDA_PF_DENSE_RPB=r1,r2,r3 sets the rows per block of dense IQ4_XS MMVQ with
-// K >= 2048 at 1, 2 and 3 columns (1/2/4, plus 8 at 1 column; 0 = default). Idea from PascalForge 02 (8 rows at 1 column, 4 rows at 2 columns,
-// Q4_0). The warp count stays 4 and each row keeps its lanes and order, so results are bit-identical to the default.
+// K >= 2048 at 1, 2 and 3 columns (0 = default; kernels are compiled for 2/4/8 at 1 column and 1/4 at 2..3). Idea from
+// PascalForge 02. It runs 4 warps where the default uses 2, which changes the per-warp K split: not bit-identical.
 static int pf_dense_rpb(int ncols) {
     static const std::array<int, 3> v = [] {
         std::array<int, 3> a = {0, 0, 0};
