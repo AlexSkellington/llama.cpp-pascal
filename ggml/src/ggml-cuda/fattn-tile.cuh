@@ -3464,7 +3464,7 @@ static bool lp111_common(const ggml_tensor * dst, const int cc) {
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
     if (!lp111_enabled() || cc != GGML_CUDA_CC_DP4A || !lp111_type_ok(K->type) || !lp111_type_ok(V->type) ||
-            (K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V))) {
+            (K->type == GGML_TYPE_Q8_0 && (V->type == GGML_TYPE_Q8_0 || V->type == GGML_TYPE_Q4_0))) { // by type, also with LP0071=0
         return false;
     }
     const bool alias = V->view_src &&
