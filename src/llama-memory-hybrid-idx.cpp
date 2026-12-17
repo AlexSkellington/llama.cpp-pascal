@@ -496,6 +496,16 @@ uint32_t kpool_pad(uint32_t n_pool) {
     return std::max<uint32_t>(64u, GGML_PAD(n_pool + 1, 64u));
 }
 
+// the most pools the cache can hold: n_cells/kpool per stream and sequence; a unified cache (one stream shared by
+// n_seq sequences) holds n_cells cells in all, so its sequences' pools are at most n_cells/kpool plus one partly
+// filled pool each (LLAMA_KVU_POOL_FULL=1: n_seq times n_cells/kpool, the count before 12-16). The full-cache reserve
+// and the decode pad's cap both use this count, so a long decode never pads past what the reserve sized.
+static uint64_t kpool_max_pools(const llama_kv_cache * idx, uint32_t n_cells, uint32_t kpool, uint32_t n_seq) {
+    static const bool kvu_pool_full = [] { const char * e = getenv("LLAMA_KVU_POOL_FULL"); return e && atoi(e) != 0; }();
+    const bool shared_stream = idx->get_n_stream() == 1 && idx->get_n_seq_max() > 1 && !kvu_pool_full;
+    return shared_stream ? uint64_t((n_cells + kpool - 1) / kpool) + n_seq : uint64_t(n_cells / kpool) * n_seq;
+}
+
 // local patch 0184: the scored pool list of this state, padded with the state's pad but never past the reserve size
 uint32_t kpool_pad_st(uint32_t n_pool, uint32_t pad, uint32_t cap) {
     const uint32_t base = kpool_pad(n_pool);
@@ -650,11 +660,7 @@ llama_memory_hybrid_idx_context::llama_memory_hybrid_idx_context(llama_memory_hy
         // cache) doubled the reserved indexer and re-pooling tensors under --kv-unified (12-16: the production child
         // then ran out of memory at load). A cell copied into several sequences (llama_memory_seq_cp) counts once per
         // sequence; LLAMA_KVU_POOL_FULL=1 reserves for that case as before.
-        static const bool kvu_pool_full = [] { const char * e = getenv("LLAMA_KVU_POOL_FULL"); return e && atoi(e) != 0; }();
-        const bool shared_stream = idx->get_n_stream() == 1 && idx->get_n_seq_max() > 1 && !kvu_pool_full;
-        const uint64_t n_pool_max = shared_stream ?
-            uint64_t((n_cells + mem->get_kpool() - 1) / mem->get_kpool()) + n_seq :
-            uint64_t(n_cells / mem->get_kpool()) * n_seq;
+        const uint64_t n_pool_max = kpool_max_pools(idx, n_cells, mem->get_kpool(), n_seq);
         GGML_ASSERT(n_pool_max <= UINT32_MAX - 64);
         st.n_pool_real = std::max(st.n_pool_real, uint32_t(n_pool_max));
         st.n_pool_ub   = st.n_pool_real;
@@ -925,7 +931,7 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
     if (llama_kv_pad_decode() > 0 && ubatch.n_tokens <= 8) {
         // 0184b: pools grow with the length like n_kv (1/8 of the pool count, a power of two, 64 .. pad / kpool)
         st.pool_pad = llama_kv_pad_for(st.n_pool_ub, 64u, std::max<uint32_t>(64u, llama_kv_pad_decode() / kpool));
-        st.pool_cap = kpool_pad(uint32_t(kv_size / kpool) * idx->get_n_seq_max());
+        st.pool_cap = kpool_pad(uint32_t(kpool_max_pools(idx, kv_size, kpool, idx->get_n_seq_max())));
     }
 
     // in order mode a token's cell gives its rank, and the rank its pool: positions cannot, as an image shares one
@@ -960,7 +966,7 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
 
     // a ubatch touches at most t_s/kpool + 1 pools per sequence, pad to that bound so the graph keeps its shape
     // as the count moves; reserve sizes the list for every pool the cache can hold, so never pad past n_pool_max
-    const uint32_t n_pool_max = kv_size / kpool * idx->get_n_seq_max();
+    const uint32_t n_pool_max = uint32_t(kpool_max_pools(idx, kv_size, kpool, idx->get_n_seq_max()));
     const uint32_t bound = ubatch.n_tokens/kpool + ubatch.n_seqs_unq;
     // LLAMA_IDX_POOLED_COMPACT: each padded entry needs a store row no pool owns, there are at least the spare rows
     const uint32_t n_free = compact ? mem->get_pooled_rows() - st.n_pool_real : UINT32_MAX;

@@ -299,3 +299,26 @@ python3 $G qps5-paged-dp4a env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV GGML
 ### Run
 
 Same commands as section 9, on the new head: `kvu_load` first (with `KVU_LOAD_OLD=1`), then `pool_prod` and `paged` only if load (U) PASSes. If U still fails, send `kvu_load.csv` and `logs/kvu_load_U.log` as before; the `0187e` lines with the needed and free MiB per lane are what the next step depends on.
+
+## 11. Round 7: the shared pool's two FAILs and the paged gate under production's environment
+
+### From your results on 80516adfd (issue 54, 12-16 05:30, 06:04 and 08:15 UTC)
+
+- **kvu_load: valid.** U loads with smaller buffers than D (3383 vs 3834 MiB). **U0 passing was my control's fault**: it set only `LLAMA_KV_UNIFIED_RES=0`, and round 6's shared pool count is a separate switch, so U0 no longer had the old reserve. U0 now sets both (`LLAMA_KV_UNIFIED_RES=0 LLAMA_KVU_POOL_FULL=1`); on CPU it is back to the old size (32 vs 21 MiB).
+- **pool_prod c (greedy differs from token 4): most likely the prompt split, not the layout.** The shared pool measures its own adaptive-ubatch table, and its one-sequence entries stop lower than today's one-sequence table (CPU, production batch settings: a 2000-token prompt runs as 1152 + 848 on U, 1280 + 720 on D). On the GPU a different split gives slightly different numbers (MMQ and FA pick kernels by batch size), and a near tie flips. On CPU, where those kernels do not change with the batch, D and U give bit-identical logits for 60 greedy tokens (alone, with a neighbor chat, with production's indexer switches). c now runs both arms again with `LLAMA_UB_FIXED=512` (new, test only: every batch split at 512) and reports D's top-5 next tokens where the as-is answers differ. **c-fixed is the PASS/FAIL row**; as-is is INFO.
+- **pool_prod f (+634/+598 MiB): two things.** (1) The check compared different work: U's peak included b (a 446k-token chat) and stress, D's only the 2000-token answer, and the attention's scratch (the DP4A K/V repack, `ntiles*2304` ints per head) grows with the chat's length. f now runs the same work on both arms first (the greedy answer and one `POOLP_SAME_LONG`-token chat, default 400000, with a second chat beside it) and compares the peaks at that point; U's peak over the whole step is INFO with the card's total. (2) A real mismatch from round 6: the decode pad's pool cap (0184) still allowed `n_seq` times the pools, while round 6 reserved a shared pool's pools once, so a decode near the full pool (your 800k run) could pad past the reserve and grow the compute buffer at run time. The cap and the reserve now use one count. Default (per-sequence) caches: unchanged.
+- **pool_prod d (GAIN) and g (new)**: d's probes now use one fixed prompt, and g measures a `POOLP_PP`-token prefill alone (default 32000), D U U D, since the shared pool's ubatch table is its own.
+- **paged: your reading is right.** Production's `LLAMA_QWEN4_IDX_UNMIRROR=1` turned the gather off at graph build, so P ran as U in both runs. The gather now runs with it: the pick list is copied to both GPUs and a pick's liveness comes from the pool mask, exactly as the fused mask path does under that switch. CPU: output identical to the mirrored gather (maxdiff 0), `test-llama-archs` 160/160 with `LLAMA_KV_PAGED=1` and `LLAMA_QWEN4_IDX_UNMIRROR=1`. **This is the first GPU run of the gather under `-sm tensor`**: a meta-backend assert or a CUDA error in P's log is the thing to send.
+- **Run 1's 800k OOM** was the unified pool without the gather: decode at 800k attends over the whole pool and its scratch scales with it. With the gather on, a decode step attends over the kept cells only; check e is the test of that. Run 1 lost its rows because they were written at the end of the step: pool_prod and paged now write each row as soon as it is decided.
+- **b's noise (~8 % between alone reps)**: every probe had its own prompt, so its own greedy text and MTP acceptance. All short-chat probes (paged b and h, pool_prod d) now use one fixed prompt and take the median of 5.
+
+### Run, in this order, each on its own
+
+```
+PRODENV="..."   # every KEY=VALUE of the production child except LD_LIBRARY_PATH (LLAMA_QWEN4_IDX_UNMIRROR=1 included)
+python3 $G qps7-load  env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" KVU_LOAD_OLD=1 $D kvu_load
+python3 $G qps7-pool  env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV LLAMA_LP0187_KV=262144" $D pool_prod
+python3 $G qps7-paged env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODENV" $D paged
+```
+
+Pass rules as in sections 8 to 10, with these changes: kvu_load **load (U0)** should abort again (INFO); pool_prod **c-fixed** PASS = identical, **f** compares peaks after the same work, **g** PASS = not a REGRESSION; paged **a** should now say `LLAMA_KV_PAGED: on` under the production environment. Enabling any of this in production stays Alex's decision.
