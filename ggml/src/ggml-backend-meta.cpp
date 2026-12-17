@@ -172,13 +172,24 @@ static bool ggml_backend_meta_device_supports_op(ggml_backend_dev_t dev, const g
         [op](ggml_backend_dev_t simple_dev) { return ggml_backend_dev_supports_op(simple_dev, op); });
 }
 
+// CUDA_Host_Mapped is portable pinned storage. Its allocator verifies that the
+// host address is a valid device pointer on every GPU. Never extend this to
+// ordinary CPU buffers or the non-mapped CUDA host staging allocator.
+static bool is_mapped_weight(const ggml_tensor * t) {
+    return t->op == GGML_OP_NONE && t->buffer && ggml_backend_buffer_is_host(t->buffer) &&
+           ggml_backend_buffer_get_usage(t->buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
+           strcmp(ggml_backend_buft_name(ggml_backend_buffer_get_type(t->buffer)), "CUDA_Host_Mapped") == 0;
+}
+
 static bool ggml_backend_meta_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
     GGML_ASSERT(ggml_backend_dev_is_meta(dev));
     ggml_backend_dev_t dev_buft = ggml_backend_buft_get_device(buft);
+    const auto * meta_dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
     if (!ggml_backend_dev_is_meta(dev_buft)) {
-        return false;
+        return strcmp(ggml_backend_buft_name(buft), "CUDA_Host_Mapped") == 0 &&
+            std::all_of(meta_dev_ctx->simple_devs.begin(), meta_dev_ctx->simple_devs.end(),
+                [buft](ggml_backend_dev_t d) { return ggml_backend_dev_supports_buft(d, buft); });
     }
-    const ggml_backend_meta_device_context * meta_dev_ctx      = (const ggml_backend_meta_device_context *) dev->context;
     const ggml_backend_meta_device_context * meta_buft_dev_ctx = (const ggml_backend_meta_device_context *) dev_buft->context;
     if (meta_dev_ctx->simple_devs.size() != meta_buft_dev_ctx->simple_devs.size()) {
         return false;
@@ -771,6 +782,9 @@ static void lp188_ss_prewarm(ggml_backend_meta_simple_tensor_container & stc, co
 
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor, bool assume_sync) {
+    if (is_mapped_weight(tensor)) {
+        return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
+    }
     // FIXME Currently this function preserves/erases the information in n_segments and nr in an inconsistent way.
     // Since the operations in question are developed specifically for llama.cpp this currently does not manifest as a bug there.
     // However, in a broader ggml context with arbitrary ggml graphs this can lead to unexpected results.
@@ -1667,6 +1681,9 @@ static bool ggml_backend_meta_is_host_view(const struct ggml_tensor * tensor) {
 }
 
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(const struct ggml_tensor * tensor, bool assume_sync) {
+    if (is_mapped_weight(tensor)) {
+        return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
+    }
     // [TAG_META_HOST_VIEWS]
     // TODO: technically, this check should not be needed if the backend scheduler correctly prevents assigning
     //       such host-buffer views to the meta backend. figure out how to update the scheduler logic to achieve that
