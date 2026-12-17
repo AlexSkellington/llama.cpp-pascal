@@ -4179,15 +4179,14 @@ common_speculative_init_result::common_speculative_init_result(
     if (spec_mtp) {
         const int32_t w = common_mtp_window(params.speculative.draft.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
         const char * e_fit = std::getenv("LLAMA_MTP_DRAFT_CTX_FIT");
-        const bool fit = w > 0 && !(e_fit && atoi(e_fit) == 0);
+        const bool fit = w > 0;
         // a separate draft model is checked once its context is made (draft_ctx_fit_check)
         if (fit && (has_draft || llama_model_n_layer_nextn(model_tgt) <= 1)) {
             const uint32_t win     = (uint32_t) w;
             const uint32_t n_seq   = std::max<uint32_t>(1, llama_n_seq_max(ctx_tgt));
             const uint32_t n_batch = llama_n_batch(ctx_tgt);
             // window + trim headroom (win/4) + one target batch + draft steps, folded rows and spare
-            const uint64_t per_seq = (uint64_t) win + win/4 + n_batch + 1024;
-            const uint64_t n_fit   = GGML_PAD(per_seq * n_seq, 256);
+            const uint32_t n_fit = common_mtp_fit_cells(n_ctx_full, w, n_seq, n_batch, e_fit);
             if (n_fit < cparams.n_ctx) {
                 cparams.n_ctx = (uint32_t) n_fit;
                 LOG_INF("%s: draft-mtp context fit to the KV window: n_ctx %u instead of %u (window %u, trim at %u, "
