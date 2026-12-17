@@ -198,7 +198,7 @@ static __host__ mmvq_parameter_table_id get_device_table_id(int cc) {
 // Check https://github.com/ggml-org/llama.cpp/pull/20905#issuecomment-4145835627 for details
 
 static constexpr __host__ __device__ int get_mmvq_mmid_max_batch_pascal_older(ggml_type type) {
-    // local patch 0062: measured on sm_61 (P5000, moebench 2026-11-14); see apply0062.py
+    // local patch 0062: measured on sm_61 (P5000, moebench 2026-11-14)
     switch (type) {
         case GGML_TYPE_Q8_0:    return 8;
         case GGML_TYPE_Q6_K:    return 14;
@@ -356,7 +356,7 @@ bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
     if (!ggml_is_quantized(type)) {
         return false;
     }
-    // local patch 0063: measured on sm_61 (P5000, 2026-11-14); see apply0063.py
+    // local patch 0063: measured on sm_61 (P5000, 2026-11-14)
     if (GGML_CUDA_CC_IS_NVIDIA(cc) && cc >= 610 && cc < GGML_CUDA_CC_VOLTA) {
         switch (type) {
             case GGML_TYPE_Q4_1:
@@ -531,7 +531,7 @@ static constexpr __device__ int get_mmvq_mmid_max_batch_for_device() {
 static constexpr __host__ __device__ bool lp72_has(ggml_type type) {
     return type == GGML_TYPE_IQ4_XS;
 }
-// local patch 0145: tiny-K tier for the listed types (one or two warp passes of K blocks per row), see apply0145.py
+// local patch 0145: tiny-K tier for the listed types (one or two warp passes of K blocks per row)
 // per-type shapes from the 11-30 mvbench3 sweep (p0145/lp145sweep.sh, P5000): IQ4_NL 2 warps x 4 rows (Inkling MoE down
 // 42.9 -> 38.0 us, bit-identical), IQ4_XS 1 x 4 up to 3 passes (Qwen3.6 MoE down 51.2 -> 25.2 us bit-identical, Inkling
 // attn_gate 14.1 -> 12.1, gate_up 60.6 -> 57.2), Q8_0 1 x 4 (Qwen3.6 shexp down 9.4 -> 8.2, bit-identical).
