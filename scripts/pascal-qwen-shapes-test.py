@@ -296,7 +296,7 @@ def step_identity():
             if a["name"] == "qsa_bypass":
                 extra = " bypass-engaged" if "QSA indexer bypassed" in out else " bypass-NOT-engaged"
             if a["name"] == "ple_uva":
-                extra = " uva-engaged" if "rows gathered on the GPU" in out else " uva-NOT-engaged"
+                extra = " uva-engaged" if "mapped GET_ROWS dispatched for per_layer_token_embd" in out else " uva-NOT-engaged"
             if h is None:
                 res, detail = "RUN FAILED", f"see logs/{tag}.log"
             elif det and h == d1:
@@ -473,7 +473,7 @@ def step_ple():
 
     Every run logs at verbosity 4 to its own file (--log-file), besides the captured output: this fork prints library
     INFO lines at verbosity 4, so at 3 the load line never shows. engaged = A's load line "LLAMA_QWEN4_PLE_UVA: ...
-    kept in CUDA_Host_Mapped". The rows are gathered by the CPU under -sm tensor and by a GPU otherwise. If neither copy has the line, the fallback evidence is
+    kept in CUDA_Host_Mapped". Check CUDA dispatch separately from allocation. If neither copy has the line, the fallback evidence is
     used and named: no fallback warning and A's host RSS at least 90 % of the table above D's.
     PASS = both runs finish, engaged, and no GPU uses more than 64 MiB above D."""
     split = shlex.split(os.environ.get("SPLIT_PLE", "-sm tensor -ts 1,1"))
@@ -489,7 +489,8 @@ def step_ple():
         line = next((l.strip() for l in text.splitlines() if PLE_LINE in l and "kept in" in l and not l.startswith("#")), "")
         warn = next((l.strip() for l in text.splitlines()
                      if PLE_LINE in l and not l.startswith("#") and any(w in l for w in PLE_FALLBACK)), "")
-        res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line, warn=warn, n_lines=len(out.splitlines()))
+        res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line, warn=warn, n_lines=len(out.splitlines()),
+                        dispatched="mapped GET_ROWS dispatched for per_layer_token_embd" in text)
         log(f"ple {arm}: rc {rc}, {res[arm]['n_lines']} lines captured, peak GPU MiB {gpu}, peak RSS {rss} MiB, "
             f"{line or warn or 'no PLE_UVA line'}")
     d, a = res["D"], res["A"]
@@ -499,10 +500,9 @@ def step_ple():
         engaged, how = True, f"no load line; RSS +{a['rss'] - d['rss']} MiB >= 90% of the {table >> 20} MiB table"
     else:
         engaged, how = False, a["warn"] or "no load line and RSS did not grow by the table"
-    sm = split[split.index("-sm") + 1] if "-sm" in split else split[split.index("--split-mode") + 1] if "--split-mode" in split else "layer"
-    gather = "-" if not engaged else "CPU" if sm == "tensor" else "GPU"
+    gather = "GPU" if a["dispatched"] else "unverified"
     vram_ok = all(a["gpu"].get(i, 0) <= d["gpu"].get(i, 0) + 64 for i in set(d["gpu"]) | set(a["gpu"]))
-    ok = d["rc"] == 0 and a["rc"] == 0 and engaged and vram_ok
+    ok = d["rc"] == 0 and a["rc"] == 0 and engaged and a["dispatched"] and vram_ok
     for arm in ("D", "A"):
         r = res[arm]
         write_row("ple.csv", dict(arm=arm, split=" ".join(split), rc=r["rc"],
