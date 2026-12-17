@@ -12,6 +12,7 @@
 #include "llama.h"
 #include "sampling.h"
 #include "speculative.h"
+#include "speculative-window.h"
 #include "unicode.h"
 
 #include <algorithm>
@@ -1365,7 +1366,19 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         } else if (spec_mtp) {
             llama_context_params cpd = cparams_dft;
             cpd.n_ctx = n_ctx;
+            if (cparams.kv_unified && params.kv_pool_sched && !params.speculative.has_dft() &&
+                    llama_model_n_layer_nextn(model) <= 1) {
+                cpd.ctx_other = ctx;
+                const int32_t w = common_mtp_window(params.speculative.draft.kv_window, getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
+                cpd.n_ctx = common_mtp_fit_cells(n_ctx, w, llama_n_seq_max(ctx), llama_n_batch(ctx),
+                        getenv("LLAMA_MTP_DRAFT_CTX_FIT"));
+            }
             ctx_dft = llama_init_from_model(model, cpd);
+            if (ctx_dft && cpd.n_ctx < n_ctx && llama_get_ctx_other(ctx_dft) == ctx) {
+                llama_free(ctx_dft);
+                cpd.n_ctx = n_ctx;
+                ctx_dft = llama_init_from_model(model, cpd);
+            }
         }
         read_free(fr, nullptr);
         if (params.fit_params_lazy) {
@@ -1476,9 +1489,10 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         LOG_INF("kv-plan: --kv-pool-sched: one shared pool of %" PRIu64 " cells for %u slot(s), any slot up to %u cells%s",
             n_ctx, std::max<uint32_t>(1, cparams.n_seq_max), (uint32_t) std::min<uint64_t>(n_ctx, n_train), "\n");
     }
-    LOG_INF("kv-plan: physical KV capacity %" PRIu64 " cells; model trained context %u x %u stream(s) = %" PRIu64 "; chosen n_ctx %" PRIu64
+    LOG_INF("kv-plan: projected KV capacity %" PRIu64 " cells; model trained context %u x %u slot(s) = %" PRIu64 "; chosen n_ctx %" PRIu64
         " -> %" PRIu64 " cells per sequence (%u stream(s))%s",
-        n_best, n_train, n_streams, n_cap, n_ctx, n_ctx / n_streams, n_streams, "\n");
+        n_best, n_train, cparams.kv_unified && params.kv_pool_sched ? std::max<uint32_t>(1, cparams.n_seq_max) : n_streams,
+        n_cap, n_ctx, n_ctx / n_streams, n_streams, "\n");
 }
 
 // local patch 0113: add slots while every slot keeps >= 90 % of the trained context (see apply0113.py)
