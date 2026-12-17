@@ -1251,7 +1251,7 @@ llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode
     return m;
 }
 
-// local patch 0112: measured KV capacity planning (see apply0112.py). Returns true if it chose cparams.n_ctx.
+// local patch 0112: measured KV capacity planning. Returns true if it chose cparams.n_ctx.
 static bool common_kv_plan_active(const common_params & params, const llama_model_params & mparams, const llama_context_params & cparams) {
     return cparams.n_ctx == 0 && params.fit_params && (mparams.split_mode == LLAMA_SPLIT_MODE_TENSOR || params.fit_params_util > 0.0f);
 }
@@ -1481,7 +1481,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         n_best, n_train, n_streams, n_cap, n_ctx, n_ctx / n_streams, n_streams, "\n");
 }
 
-// local patch 0113: add slots while every slot keeps >= 90 % of the trained context (see apply0113.py)
+// local patch 0113: add slots while every slot keeps >= 90 % of the trained context
 static void common_kv_plan_slots(common_params & params, llama_model * model, llama_context_params & cparams, const uint64_t capacity) {
     if (params.fit_params_slots == 0 || cparams.kv_unified || cparams.embeddings || cparams.n_ctx == 0 || capacity == 0) {
         return;

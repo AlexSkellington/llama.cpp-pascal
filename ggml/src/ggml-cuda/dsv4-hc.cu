@@ -260,7 +260,7 @@ static __global__ void kd_hc_post_f32(
 }
 
 static bool kd_hc_on() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_KD_HC"); return !(e && atoi(e) == 0); }();
+    static const bool on = kd_env_on("GGML_CUDA_KD_HC");
     return on;
 }
 

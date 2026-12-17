@@ -391,7 +391,7 @@ static void launch_gated_delta_net(
     }
 }
 
-// local patch 0049 v2: chunked GDN prefill for Pascal. See apply0049.py for the algebra.
+// local patch 0049 v2: chunked GDN prefill for Pascal.
 #define LP49_C  16   // chunk length
 #define LP49_D  128  // S_k == S_v
 #define LP49_NC 64   // state columns per scan block (v6: 512 threads, W/K/Q chunk read by 2 blocks per head)
@@ -779,7 +779,7 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
         int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
         int64_t sb1, int64_t sb2, int64_t sb3, int64_t neqk1, int64_t rq3,
         float scale, int64_t state_slot_stride, int K, bool keep_rs, cudaStream_t stream, const lp49_pre_t & pre) {
-    static const bool on49 = [] { const char * e = getenv("GGML_CUDA_LP0049"); return !(e && atoi(e) == 0); }();
+    static const bool on49 = kd_env_on("GGML_CUDA_LP0049");
     const int warp_size = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
     const bool aligned = ((uintptr_t) q_d % 16 == 0) && ((uintptr_t) k_d % 16 == 0) && ((uintptr_t) s_d % 16 == 0) &&
         ((uintptr_t) state_d % 16 == 0) && sq1 % 4 == 0 && sq2 % 4 == 0 && sq3 % 4 == 0 && state_slot_stride % 4 == 0;
@@ -1077,7 +1077,7 @@ static void ggml_cuda_op_gated_delta_net_impl(
             GDN_LAUNCH(true, false, false);
         }
     } else {
-        static const bool lp0122 = [] { const char * e = getenv("GGML_CUDA_LP0122"); return !(e && atoi(e) == 0); }();
+        static const bool lp0122 = kd_env_on("GGML_CUDA_LP0122");
         if (keep_rs) {
             GDN_LAUNCH(false, true, false);
         } else if (src_pend && lp0122 && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {

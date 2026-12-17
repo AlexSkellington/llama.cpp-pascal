@@ -1984,7 +1984,7 @@ static __global__ void lp152_rel_table_f32(const float * W, const float * R, con
 }
 
 static int ggml_cuda_try_fuse_rel_table(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP152"); return !e || atoi(e) != 0; }();
+    static const bool on = kd_env_on("GGML_CUDA_LP152");
     if (!on || i + 2 >= cgraph->n_nodes) {
         return 0;
     }
@@ -2595,7 +2595,7 @@ bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b) {
     return a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
 }
 
-// local patch 0148: single-column groups (see apply0148.py)
+// local patch 0148: single-column groups
 static int lp0148_min_ncols() {
     static const int m = [] { const char * e = getenv("GGML_CUDA_LP0148_N1"); return (!e || atoi(e) != 0) ? 1 : 2; }();
     return m;
@@ -2624,10 +2624,7 @@ static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int
 
 // returns true when node i was computed (together with the other group members)
 bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int i) {
-    static const bool enabled = [] {
-        const char * e = getenv("GGML_CUDA_LP0018");
-        return !e || atoi(e) != 0;
-    }();
+    static const bool enabled = kd_env_on("GGML_CUDA_LP0018");
     if (!enabled || !ctx->stream_context().concurrent_events.empty()) {
         return false;
     }
@@ -3926,7 +3923,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     }
 
     // local patch 0023 v3: early kill switch keeps disabled A/B legs on the original matcher path.
-    static const bool lp0023_enabled=[] { const char *e=getenv("GGML_CUDA_LP0023"); return !e || atoi(e)!=0; }();
+    static const bool lp0023_enabled=kd_env_on("GGML_CUDA_LP0023");
     // Cross only operations that have no remaining GPU work.
     if (lp0023_enabled && node->op==GGML_OP_RMS_NORM && i+3<cgraph->n_nodes &&
         cgraph->nodes[i+1]->op==GGML_OP_MUL && cuda_ctx->stream_context().concurrent_events.empty()) {
