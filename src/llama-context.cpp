@@ -1727,32 +1727,39 @@ void llama_context::ub_table_build() {
         return desc;
     };
 
-    std::string desc = build(ub_table, n_seqs, 0);
-    // 0175c: in a non-unified cache a batch of one sequence touches one stream (half the pools, masks of one stream):
-    // its own table, usually far deeper
+    std::string desc;
     std::string desc1;
-    const uint32_t n_stream_kv = cparams.kv_unified ? 1 : n_seqs;
-    if (n_stream_kv > 1) {
-        desc1 = build(ub_table1, 1, 1);
-    }
+    // Fit probes can leave a different capacity from the final reserved
+    // graph (0175d). Re-measure once against the settled sizes. A second
+    // change invalidates both tables, even if only a single stream fit.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        desc = build(ub_table, n_seqs, 0);
+        if (!cparams.kv_unified && n_seqs > 1) {
+            desc1 = build(ub_table1, 1, 1);
+        }
 
-    // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers (a measured
-    // graph larger than the buffers freed them; the --kv-unified floor graph comes first so they come back at its size)
-    {
+        // Oversize probes may free the buffers. Restore the floor first.
         kvu_floor_reserve(false, nullptr);
         llama_memory_context_ptr mctx = memory->init_full();
-        if (!mctx || !graph_reserve(std::min(cparams.n_ctx, res), n_seqs, std::min(std::min(cparams.n_ctx, res), cparams.n_outputs_max), mctx.get())) {
+        const uint32_t tokens = std::min(cparams.n_ctx, res);
+        if (!mctx || !graph_reserve(tokens, n_seqs, std::min(tokens, cparams.n_outputs_max), mctx.get())) {
             LLAMA_LOG_WARN("%s: could not restore the reserved graph, adaptive ubatch off\n", __func__);
             ub_table.clear();
             ub_table1.clear();
+            break;
         }
-    }
-    for (size_t i = 0; i < nb && !ub_table.empty(); ++i) {
-        if (ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]) != ub_ref_size[i]) {
-            LLAMA_LOG_WARN("%s: the compute buffer changed while measuring, adaptive ubatch off\n", __func__);
-            ub_table.clear();
-            ub_table1.clear();
+
+        for (size_t i = 0; i < nb; ++i) {
+            sz[i] = ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]);
         }
+        if (sz == ub_ref_size) {
+            break;
+        }
+        ub_table.clear();
+        ub_table1.clear();
+        ub_ref_size = sz;
+        LLAMA_LOG_WARN("%s: compute buffers changed during measurement, %s\n", __func__,
+                attempt == 0 ? "rebuilding adaptive ubatch tables" : "adaptive ubatch off");
     }
 
     LLAMA_LOG_WARN("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s%s%s (%d graphs, %.1f ms)\n",
