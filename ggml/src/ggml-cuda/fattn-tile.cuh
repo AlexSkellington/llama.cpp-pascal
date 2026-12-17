@@ -3287,6 +3287,17 @@ static bool lp27_enabled() {
     return enabled;
 }
 
+// The 0050/0073/0111 pre-pass tiles are head-major and the kernels take their head stride (ntiles*kti ints) as int32
+// and multiply it by the KV head index in int32; past this bound (about 1.07M KV rows with 8 KV heads) that overflows.
+static bool lp8t_head_stride_ok(const ggml_tensor * dst) {
+    const ggml_tensor * K = dst->src[1];
+    const ggml_tensor * V = dst->src[2];
+    const int64_t ntiles = (K->ne[1] + 31)/32;
+    const int64_t kti    = lp111_aff(K->type) ? 2560 : 2304;
+    const int64_t nh     = std::max<int64_t>(1, std::max(K->ne[2], V->ne[2]));
+    return ntiles*kti*int64_t(sizeof(int))*nh <= int64_t(INT32_MAX);
+}
+
 // The allocator and launcher must agree when the DP4A prefill path reads packed Q8
 // K/V directly. Its separately allocated packed tiles do not use F16 conversion buffers.
 static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
@@ -3303,7 +3314,7 @@ static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
         Q->ne[1] >= 128 && K->ne[1] >= 1024 &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) &&
-        !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5];
+        !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5] && lp8t_head_stride_ok(dst);
 }
 
 static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc) {
@@ -3509,7 +3520,8 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
 // prefill: 0027 kernel on the 0073 K8T / 0050 V8T pre-pass tiles
 static bool lp111_prefill_eligible(const ggml_tensor * dst, const int cc) {
 #if LP73_ON
-    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1024 && lp111_common(dst, cc);
+    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1024 && lp111_common(dst, cc) &&
+        lp8t_head_stride_ok(dst);
 #else
     GGML_UNUSED(dst); GGML_UNUSED(cc);
     return false;
