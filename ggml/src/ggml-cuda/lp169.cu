@@ -1,6 +1,6 @@
 // local patch 0169b: scatter of staged graph inputs, one kernel per GPU and graph boundary.
-// The segment table and the packed data live in pinned host memory (cudaMallocHost: mapped and portable under UVA),
-// so the kernel reads them over PCIe directly; this replaces one cudaMemcpyAsync call per input (~4-5 us of host time each).
+// Since 0169c the segment table and packed data are copied to a per-GPU VRAM staging buffer by one H2D DMA and the
+// kernel reads them there; this replaces one cudaMemcpyAsync call per input (~4-5 us of host time each).
 #include "common.cuh"
 #include "sampling-device.cuh"
 #include "ggml-cuda.h"
