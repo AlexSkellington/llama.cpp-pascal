@@ -1,4 +1,4 @@
-// test-cuda-host-mapped: LLAMA_QWEN4_PLE_UVA check.
+// test-cuda-host-mapped: LLAMA_PLE_UVA check.
 //
 // A gather table in the CUDA_Host_Mapped buffer (pinned host memory the GPU reads in place through UVA) must give
 // the same rows, bit for bit, as the same table copied to VRAM, on every CUDA device, for each table type the PLE

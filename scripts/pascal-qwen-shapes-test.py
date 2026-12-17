@@ -35,6 +35,7 @@ Steps: idle | ops | identity | perf | ple | rep | all   (all = idle ops identity
        ple_engage | lp0187_cap | pool_prod      (12-16 asks, ports 8095-8097, each run on its own)
        paged                                    (LLAMA_KV_PAGED, port 8098, on its own)
        kvu_load                                 (shared-pool load canary, port 8099; run before pool_prod and paged)
+       placement | patch_fire | nsys | knobs    (round 8, ports 8100-8103, each run on its own; nsys needs Nsight Systems)
 """
 
 import csv
@@ -84,7 +85,7 @@ ARMS = [
     # vLLM port: Qwen4 PLE table in mapped pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy).
     # The GPU dequantizes the rows instead of the CPU; for a K-quant table that may move the last bit, so this arm
     # alone is judged by KLD when its hash differs (kld_ok).
-    dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
+    dict(name="ple_uva",   env="LLAMA_PLE_UVA=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
          kld_ok=True),
     # pascal 0362302c2: GGML_CUDA_MMQ_ROW_INNERMOST=0 goes back to the column-innermost MoE grid order (issue 54, 12-16 d).
     # The order only differs once an expert gets more tokens than one MMQ tile, so only big prefill ubatches can move;
@@ -124,7 +125,7 @@ def tool(bin_key, name):
 
 
 SWITCHES = ("GGML_CUDA_PF_DENSE_RPB", "GGML_CUDA_KD_MOE_CFG", "GGML_CUDA_PF_MOE_JWIDE", "GGML_CUDA_GDN_FUSE",
-            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_KV_PAGED")
+            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_PLE_UVA", "LLAMA_KV_PAGED")
 
 
 _ENV_DROPPED_LOGGED = False
@@ -461,7 +462,7 @@ def run_sampled(cmd, env_str, tag):
     return p.returncode, out, peak_gpu, peak_rss
 
 
-PLE_LINE = "LLAMA_QWEN4_PLE_UVA"  # every load line and warning of the switch names it
+PLE_LINE = "PLE_UVA"  # every load line and warning of the switch names it (LLAMA_PLE_UVA, old name LLAMA_QWEN4_PLE_UVA)
 PLE_FALLBACK = ("cannot gather", "using a CPU buffer instead", "needs the CUDA backend", "ignored", "no mapped pinned buffer")
 # library INFO lines (the PLE load line, "loading model tensors") print at verbosity 4 in this fork, not at 3
 LV_INFO = "4"
@@ -479,7 +480,7 @@ def step_ple():
     split = shlex.split(os.environ.get("SPLIT_PLE", "-sm tensor -ts 1,1"))
     table = ple_table_bytes(MODELS["Q4"]) if not DRY else None
     res = {}
-    for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1")):
+    for arm, env in (("D", ""), ("A", "LLAMA_PLE_UVA=1")):
         lfile = os.path.join(OUT, "logs", f"ple_mem_{arm}.logfile")
         cmd = [tool("BR", "llama-batched-bench"), "-m", MODELS["Q4"], "-c", "4096", "-b", "2048", "-ub", "512",
                "-npp", "512", "-ntg", "128", "-npl", "1,2,3,4", "-ngl", "99", "--output-format", "jsonl",
@@ -608,7 +609,7 @@ def args_from_file(var):
 class Server:
     """One llama-server on a test port with its own log file; the production router (8081) is never touched."""
 
-    def __init__(self, args, env_str, tag, port, lv="3", env_extra=None):
+    def __init__(self, args, env_str, tag, port, lv="3", env_extra=None, wrap=None):
         self.port, self.tag = port, tag
         env = clean_env()
         for k, v in (env_extra or {}).items():
@@ -620,7 +621,7 @@ class Server:
         self.logf = os.path.join(OUT, "logs", tag + ".log")
         srv = os.path.join(os.environ.get("SERVER_BIN", BINS["BR"]), "llama-server")
         args = strip_args(args, {"-lv": 1, "--verbosity": 1, "--log-verbosity": 1})  # the test sets its own
-        self.cmd = [srv] + args + ["-lv", lv, "--host", "127.0.0.1", "--port", str(port)]
+        self.cmd = list(wrap or []) + [srv] + args + ["-lv", lv, "--host", "127.0.0.1", "--port", str(port)]
         self.fh = open(self.logf, "w")
         self.fh.write(f"# env: {env_str} {' '.join(f'{k}={v}' for k, v in (env_extra or {}).items())}\n"
                       f"# cmd: {shlex.join(self.cmd)}\n")
@@ -852,7 +853,7 @@ def step_ple_prod():
     res = {}
     for arm in ("OFF1", "ON1", "ON2", "OFF2"):
         on = arm.startswith("ON")
-        srv = Server(base + (extra if on else []), "LLAMA_QWEN4_PLE_UVA=1" if on else "", f"ple_prod_{arm}", 8092)
+        srv = Server(base + (extra if on else []), "LLAMA_PLE_UVA=1" if on else "", f"ple_prod_{arm}", 8092)
         gs = GpuSampler()
         r = dict(tps=[], ok=False)
         try:
@@ -1214,15 +1215,16 @@ def step_ple_engage():
     base = args_from_file("SERVER_ARGS_FILE")
     penv = env_from_file("ENGAGE_ENV_FILE")
     penv.pop("LLAMA_QWEN4_PLE_UVA", None)
+    penv.pop("LLAMA_PLE_UVA", None)
     ld = penv.pop("LD_LIBRARY_PATH", None)
     vflags = [f"{x} {base[i + 1]}" if i + 1 < len(base) and not base[i + 1].startswith("-") else x
               for i, x in enumerate(base) if x in VERBOSITY_FLAGS]
     venv = {k: v for k, v in penv.items() if k.startswith("LLAMA_LOG") or k == "LLAMA_ARG_LOG_VERBOSITY"}
     log(f"ple_engage: production verbosity flags {vflags or 'none'} env {venv or 'none'} (library INFO lines need 4); "
         f"environment file: {len(penv)} variables, LD_LIBRARY_PATH {'set' if ld else 'not set'}")
-    arms = [("OFF", "", None), ("ON", "LLAMA_QWEN4_PLE_UVA=1", None)]
+    arms = [("OFF", "", None), ("ON", "LLAMA_PLE_UVA=1", None)]
     if ld:
-        arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1", ld))
+        arms.append(("ON_LD", "LLAMA_PLE_UVA=1", ld))
     srv_dir = os.path.realpath(os.environ.get("SERVER_BIN", BINS["BR"]))
     res = {}
     for arm, env, ldp in arms:
@@ -1871,6 +1873,609 @@ def step_paged():
         srv.stop()
 
 
+# ------------------------------------------------------------------------------------------- round 8: placement
+def env_swap(env_str, drop=(), add=()):
+    """env_str with the KEY=VALUE items whose key is in drop removed and the items of add appended."""
+    items = [kv for kv in env_str.split() if kv.split("=", 1)[0] not in drop]
+    return " ".join(items + list(add))
+
+
+def split_report_lines(text):
+    """The split report lines of a -lv 4 log (weights by group and, at LLAMA_SPLIT_REPORT=2, every cache tensor)."""
+    out = []
+    for ln in text.splitlines():
+        if "split report (0180)" in ln or "llama_meta_split_report:   " in ln:
+            out.append(re.sub(r"^.*?(split report \(0180\)|llama_meta_split_report:)", r"\1", ln).strip())
+    return out
+
+
+def placement_of(lines):
+    """{name or group: state} from split_report_lines; the totals line is left out (it holds sizes)."""
+    out = {}
+    for ln in lines:
+        m = re.search(r"cache (\S+) \[([^\]]+)\](?: on device (\d+))?", ln)
+        if m:
+            out[m.group(1)] = m.group(2) + (f"@{m.group(3)}" if m.group(3) else "")
+            continue
+        m = re.search(r"llama_meta_split_report:\s+(\S+ \[[^\]]+\])\s+x(\d+)", ln)
+        if m:
+            out[m.group(1)] = "x" + m.group(2)
+    return out
+
+
+def step_placement():
+    """Round 8: the placement ladder is the same for every model, and production's placement does not change.
+
+    Alex asked for no switch keyed by a model family: LLAMA_QWEN4_IDX_UNMIRROR (Dec 11, merged into pascal Dec 13) is now
+    the old name of LLAMA_SPLIT_LADDER=layer, which applies to any tensor the rules cannot split and the model's graph
+    can read from one GPU (today: the QSA indexer cache). SERVER_ARGS_FILE and PROD_ENV as for pool_prod. Port 8100.
+    Arms, one server each, -lv 4 with LLAMA_SPLIT_REPORT=2 (every weight group and every cache tensor with its placement):
+      O  production's environment as is (with LLAMA_QWEN4_IDX_UNMIRROR=1 if production sets it)
+      G  the same with the generic names: LLAMA_QWEN4_IDX_UNMIRROR=1 -> LLAMA_SPLIT_LADDER=layer,
+         LLAMA_QWEN4_SPLIT_SHEXP -> LLAMA_SPLIT_SHEXP, LLAMA_QWEN4_PLE_UVA -> LLAMA_PLE_UVA (same values)
+      M  only with PLACE_MIRROR=1: G with LLAMA_SPLIT_LADDER=mirror (the indexer cache mirrored as before Dec 13; needs
+         more VRAM and may not load at production's context: INFO only)
+    Checks:
+      a. same placement: PASS = O and G place every weight group and every cache tensor the same
+      b. same answer: PASS = the 64-token greedy answer to the fixed prompt is identical in O and G
+      c. old names: PASS = O's log says each old name it used still works (and names the new one), G's log names none
+      d. ladder used: INFO = how many cache tensors are on one GPU (NONE), mirrored, split, per arm"""
+    base = args_from_file("SERVER_ARGS_FILE")
+    penv = os.environ.get("PROD_ENV", "")
+    olds = {"LLAMA_QWEN4_IDX_UNMIRROR": "LLAMA_SPLIT_LADDER", "LLAMA_QWEN4_SPLIT_SHEXP": "LLAMA_SPLIT_SHEXP",
+            "LLAMA_QWEN4_PLE_UVA": "LLAMA_PLE_UVA"}
+    pmap = dict(kv.split("=", 1) for kv in penv.split() if "=" in kv)
+    gadd = []
+    for o, n in olds.items():
+        if o in pmap:
+            if o == "LLAMA_QWEN4_IDX_UNMIRROR":
+                gadd.append("LLAMA_SPLIT_LADDER=" + ("layer" if pmap[o].strip() not in ("", "0") else "mirror"))
+            else:
+                gadd.append(f"{n}={pmap[o]}")
+    genv = env_swap(penv, drop=olds.keys(), add=gadd)
+    arms = [("O", penv), ("G", genv)]
+    if os.environ.get("PLACE_MIRROR", "") == "1":
+        arms.append(("M", env_swap(genv, drop=("LLAMA_SPLIT_LADDER",), add=("LLAMA_SPLIT_LADDER=mirror",))))
+    info, rows = {}, []
+    for name, e in arms:
+        srv = Server(base, e, f"placement_{name}", 8100, lv="4", env_extra={"LLAMA_SPLIT_REPORT": "2"})
+        try:
+            up = srv.ready()
+            st, j = (srv.post("/completion", dict(prompt=SHORT_PROBE, n_predict=64, temperature=0, cache_prompt=False))
+                     if up else (0, {}))
+            text = srv.text()
+        finally:
+            srv.stop()
+        lines = split_report_lines(text)
+        info[name] = dict(up=up, st=st, ans=(j.get("content") if isinstance(j, dict) else None), place=placement_of(lines),
+                          old=[ln.strip() for ln in text.splitlines() if "is the old name of" in ln], env=e)
+        if DRY:
+            info[name]["place"] = {"cache_idx_k_l3": "NONE@1", "blk.N.ffn_up_shexp.weight [1]": "x40"}
+            info[name]["ans"] = "dry"
+            info[name]["old"] = (["LLAMA_QWEN4_IDX_UNMIRROR=1 is the old name of LLAMA_SPLIT_LADDER=layer"]
+                                 if "QWEN4" in e else [])
+    o, g = info.get("O", {}), info.get("G", {})
+    diff = sorted(k for k in set(o.get("place", {})) | set(g.get("place", {}))
+                  if o.get("place", {}).get(k) != g.get("place", {}).get(k))
+    ok_a = o.get("up") and g.get("up") and bool(o.get("place")) and not diff
+    rows.append(dict(check="a: same placement", result="PASS" if ok_a else "FAIL",
+                     detail=(f"{len(o.get('place', {}))} weight groups and cache tensors compared" if ok_a else
+                             f"O up {o.get('up')}, G up {g.get('up')}, {len(o.get('place', {}))} entries; differ: "
+                             + "; ".join(f"{k}: O {o.get('place', {}).get(k)} G {g.get('place', {}).get(k)}" for k in diff[:12]))))
+    ok_b = o.get("st") == 200 and g.get("st") == 200 and o.get("ans") == g.get("ans")
+    rows.append(dict(check="b: same answer", result="PASS" if ok_b else "FAIL",
+                     detail=f"O http {o.get('st')}, G http {g.get('st')}, answers {'identical' if ok_b else 'differ'}"))
+    used_old = [k for k in olds if k in pmap]
+    ok_c = all(any(k in ln for ln in o.get("old", [])) for k in used_old) and not g.get("old")
+    rows.append(dict(check="c: old names", result="PASS" if ok_c else "FAIL",
+                     detail=f"production sets {', '.join(used_old) or 'none of the old names'}; O warns {len(o.get('old', []))}x, "
+                            f"G warns {len(g.get('old', []))}x; G env adds {' '.join(gadd) or '-'}"))
+    for name, i in info.items():
+        cache = {k: v for k, v in i.get("place", {}).items() if k.startswith("cache_")}
+        cnt = {}
+        for v in cache.values():
+            cnt[v.split("@")[0]] = cnt.get(v.split("@")[0], 0) + 1
+        rows.append(dict(check=f"d: ladder ({name})", result="INFO",
+                         detail=f"up {i.get('up')}; cache tensors: " + (", ".join(f"{k} {v}" for k, v in sorted(cnt.items())) or "none logged")))
+    for r in rows:
+        write_row("placement.csv", r)
+        log(f"placement {r['check']}: {r['result']} - {r['detail']}")
+    with open(os.path.join(OUT, "placement.json"), "w") as f:
+        json.dump({k: dict(v, place=v.get("place")) for k, v in info.items()}, f, indent=1)
+
+
+# ------------------------------------------------------------------------------------------ round 8: patch_fire
+def catalog():
+    """The local patch catalog (scripts/local-patch-catalog.py) of the source tree in REPO (default: this checkout)."""
+    repo = os.environ.get("REPO", os.path.join(HERE, ".."))
+    r = subprocess.run([sys.executable, os.path.join(HERE, "local-patch-catalog.py"), repo], stdout=subprocess.PIPE,
+                       text=True)
+    return json.loads(r.stdout or "[]")
+
+
+def fmt_probe(fmt):
+    """The fixed text of a printf format that a log line must contain: the longest run without a % spec, >= 10 chars."""
+    parts = re.split(r"%[-+ #0]*\d*(?:\.\d+)?(?:hh|h|ll|l|z|j|t|L)?[diouxXeEfFgGcspn%]", fmt.replace("\\n", " "))
+    best = max((p.strip() for p in parts), key=len, default="")
+    return best if len(best) >= 10 else ""
+
+
+def switch_value(name, penv):
+    m = dict(kv.split("=", 1) for kv in penv.split() if "=" in kv)
+    return m.get(name)
+
+
+# the patches and opt-ins whose effect a log line, /props or the split report proves. Each: what it is, the switch that
+# turns it on (None = always on), how it is on by default, and the proof: a regex over the -lv 4 log.
+FIRE_CHECKS = [
+    dict(name="CUDA graphs on Pascal (0006) + graph chunks", switch=None, default="on",
+         proof=r"lp0190 launch count: CUDA\d+ last \d+ computes: [1-9]\d* kernels in CUDA graphs"),
+    dict(name="placement ladder: indexer cache on one GPU per layer", switch="LLAMA_SPLIT_LADDER|LLAMA_QWEN4_IDX_UNMIRROR",
+         default="off", proof=r"split report \(0180\): cache cache_idx_k_l\d+ \[NONE\] on device"),
+    dict(name="shared expert split (0179)", switch="LLAMA_SPLIT_SHEXP|LLAMA_QWEN4_SPLIT_SHEXP", default="on",
+         proof=r"ffn_(up|gate|down)_shexp\.weight \[[0-3]\]"),
+    dict(name="adaptive ubatch (0175)", arg=("-ubr", "--ubatch-reserve"), switch="LLAMA_UB_RESERVE", default="off",
+         proof=r"adaptive ubatch \(0175\): reserve"),
+    dict(name="decode slots (0187/0198)", switch="LLAMA_LP0085_MAIN", default="off",
+         proof=r"0187: .*decode slots reserved|0198: decode slots are sized"),
+    dict(name="PLE table from host RAM (LLAMA_PLE_UVA)", switch="LLAMA_PLE_UVA|LLAMA_QWEN4_PLE_UVA", default="off",
+         proof=r"LLAMA_PLE_UVA: \S+ \(.*\) kept in"),
+    dict(name="paged shared pool (LLAMA_KV_PAGED)", switch="LLAMA_KV_PAGED", default="off",
+         proof=r"LLAMA_KV_PAGED: on"),
+    dict(name="direct-P2P all-reduce for small tensors (0029)", switch="GGML_CUDA_LP0029", default="on",
+         proof=r"LP0029: direct-P2P all-reduce"),
+    dict(name="direct-P2P int8 all-reduce (0077)", switch="GGML_CUDA_LP0077", default="on",
+         proof=r"LP0077: direct-P2P int8 all-reduce"),
+]
+
+
+def step_patch_fire():
+    """Round 8: does every relevant patch actually run under production's arguments? (Alex, 12-17)
+
+    SERVER_ARGS_FILE and PROD_ENV as for pool_prod. Port 8101. One server, production's arguments and environment plus
+    the logging switches (-lv 4, LLAMA_SPLIT_REPORT=2, GGML_CUDA_LAUNCH_COUNT=1 every 20 computes), then: a short chat
+    (128 tokens), a prompt of FIRE_PP_FRAC (default 0.02) of one slot's context, and two chats at once. The log, /props
+    and the patch catalog (scripts/local-patch-catalog.py: every "local patch NNNN" in the source, its switches and log
+    lines) give:
+      patch_fire.csv, one row per check of FIRE_CHECKS:
+        PASS = enabled (by production's environment or by default) and its proof line is in the log
+        FAIL = enabled but the proof line is missing (the patch is set but does not run)
+        NOT-ENABLED = production leaves it off (its row says which switch would turn it on)
+      patch_catalog.csv, one row per local patch: its switches with production's value (or the default), and SEEN when
+        one of its own log lines printed, NOT SEEN when it has log lines but none printed (many print only on an event,
+        so NOT SEEN is for review, not a failure), NO LOG LINE when the patch prints nothing (a kernel-level patch: the
+        nsys step's kernel list, and its kernels check, prove those)
+      layout.json: the "layout" of /props as the server ran (PLE buffer, KV layout, slots)"""
+    base = args_from_file("SERVER_ARGS_FILE")
+    penv = os.environ.get("PROD_ENV", "")
+    extra = {"LLAMA_SPLIT_REPORT": "2", "GGML_CUDA_LAUNCH_COUNT": "1", "GGML_CUDA_LAUNCH_COUNT_EVERY": "20"}
+    srv = Server(base, penv, "patch_fire", 8101, lv="4", env_extra=extra)
+    props = {}
+    try:
+        up = srv.ready()
+        if up:
+            props = srv.layout()
+            n_slot = int((props.get("kv") or {}).get("n_ctx_slot") or 0)
+            srv.post("/completion", dict(prompt=SHORT_PROBE, n_predict=128, temperature=0, cache_prompt=False))
+            frac = float(os.environ.get("FIRE_PP_FRAC", "0.02"))
+            if n_slot and TEXT:
+                srv.post("/completion", dict(prompt=prompt_of(srv, max(256, int(n_slot * frac))), n_predict=16,
+                                             temperature=0, cache_prompt=False))
+            import threading
+            th = [threading.Thread(target=srv.post, args=("/completion", dict(prompt=f"Chat {i}: " + SHORT_PROBE,
+                  n_predict=96, temperature=0, cache_prompt=False))) for i in (1, 2)]
+            for t in th:
+                t.start()
+            for t in th:
+                t.join()
+            time.sleep(2)
+        text = srv.text()
+    finally:
+        srv.stop()
+    with open(os.path.join(OUT, "layout.json"), "w") as f:
+        json.dump(props, f, indent=1)
+    if DRY:
+        text += ("\nlp0190 launch count: CUDA0 last 20 computes: 9000 kernels in CUDA graphs (450.00 per compute)\n"
+                 "llama_model_load: split report (0180): cache cache_idx_k_l3 [NONE] on device 1\n"
+                 "llama_meta_split_report:   blk.N.ffn_up_shexp.weight [1] x40   12.0 MiB\n"
+                 "llama_context: adaptive ubatch (0175): reserve 256 at n_ctx 819200\n")
+
+    def enabled(chk):
+        if chk.get("arg"):
+            hit = [a for a in base if a.split("=", 1)[0] in chk["arg"]]
+            if hit:
+                return True, f"{hit[0]} in production's arguments"
+        if chk.get("switch") is None:
+            return True, "always on"
+        for sw in chk["switch"].split("|"):
+            v = switch_value(sw, penv)
+            if v is not None:
+                on = v.strip() not in ("", "0", "mirror")
+                return on, f"{sw}={v} in production"
+        return chk["default"] == "on", (f"{chk['switch'].split('|')[0]} unset (default {chk['default']})"
+                                        + (f" and {chk['arg'][-1]} not in production's arguments" if chk.get("arg") else ""))
+
+    up_ok = up or DRY
+    for chk in FIRE_CHECKS:
+        on, why = enabled(chk)
+        seen = re.search(chk["proof"], text) is not None
+        res = ("NOT-ENABLED" if not on else "PASS" if seen else "FAIL") if up_ok else "RUN FAILED"
+        write_row("patch_fire.csv", dict(patch=chk["name"], result=res, why=why,
+                                         proof=("line found" if seen else "line missing: /" + chk["proof"] + "/")))
+        log(f"patch_fire {chk['name']}: {res} ({why})")
+    n = dict(SEEN=0, NOT_SEEN=0, NO_LOG=0)
+    for p in catalog():
+        probes = [x for x in (fmt_probe(l) for l in p["logs"]) if x]
+        sws = "; ".join(f"{k}={switch_value(k, penv) if switch_value(k, penv) is not None else '(default ' + v + ')'}"
+                        for k, v in p["switches"].items())
+        if not probes:
+            res = "NO LOG LINE"
+            n["NO_LOG"] += 1
+        elif any(x in text for x in probes):
+            res = "SEEN"
+            n["SEEN"] += 1
+        else:
+            res = "NOT SEEN"
+            n["NOT_SEEN"] += 1
+        write_row("patch_catalog.csv", dict(patch=p["id"], result=res, switches=sws or "none (always on)",
+                                            about=p["about"][:100], where=p["where"][0]))
+    log(f"patch_fire catalog: {n['SEEN']} seen, {n['NOT_SEEN']} not seen, {n['NO_LOG']} without a log line "
+        f"(patch_catalog.csv)")
+
+
+# ------------------------------------------------------------------------------------- round 8: nsys utilization
+NSYS = os.environ.get("NSYS", "nsys")
+
+
+def nsys_cmd(*a):
+    return subprocess.run([NSYS] + list(a), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+class UtilSampler:
+    """nvidia-smi utilization.gpu per GPU every 100 ms into a list, between start() and stop() (mean, p10 per GPU)."""
+
+    def __init__(self):
+        self.p, self.f = None, None
+
+    def start(self, path):
+        self.path = path
+        if DRY:
+            return
+        self.f = open(path, "w")
+        self.p = subprocess.Popen(["nvidia-smi", "--query-gpu=index,utilization.gpu", "--format=csv,noheader,nounits",
+                                   "-lms", "100"], stdout=self.f, stderr=subprocess.DEVNULL)
+
+    def stop(self):
+        if self.p:
+            self.p.terminate()
+            self.p.wait()
+            self.f.close()
+        out = {}
+        if not DRY and os.path.exists(self.path):
+            for ln in open(self.path):
+                try:
+                    i, u = [x.strip() for x in ln.split(",")]
+                    out.setdefault(i, []).append(float(u))
+                except ValueError:
+                    pass
+        return {i: dict(mean=sum(v) / len(v), p10=sorted(v)[len(v) // 10], n=len(v)) for i, v in out.items() if v}
+
+
+def nsys_analyze(sqlite_path, gap_us=(20, 100)):
+    """Per GPU: busy % (union of kernel time over the capture span), kernel gaps and their likely cause, NCCL / P2P
+    share, CUDA graph coverage, host API rates. Reads the sqlite export of nsys; column names differ by nsys version, so
+    every lookup checks the table first."""
+    import sqlite3
+    con = sqlite3.connect(sqlite_path)
+    cur = con.cursor()
+
+    def cols(t):
+        try:
+            return [r[1] for r in cur.execute(f"PRAGMA table_info({t})")]
+        except sqlite3.Error:
+            return []
+    strs = {}
+    if cols("StringIds"):
+        strs = dict(cur.execute("SELECT id, value FROM StringIds"))
+    kc = cols("CUPTI_ACTIVITY_KIND_KERNEL")
+    if not kc:
+        return {"error": "no kernel table (was CUDA tracing on?)"}
+    name_col = "shortName" if "shortName" in kc else ("demangledName" if "demangledName" in kc else None)
+    gcol = "graphNodeId" if "graphNodeId" in kc else None
+    sel = f"SELECT start, end, deviceId, correlationId, {name_col or 'NULL'}, {gcol or 'NULL'} FROM CUPTI_ACTIVITY_KIND_KERNEL"
+    ks = cur.execute(sel).fetchall()
+    rt = {}
+    rc = cols("CUPTI_ACTIVITY_KIND_RUNTIME")
+    rt_rows = []
+    if rc:
+        rt_rows = cur.execute("SELECT start, end, nameId, correlationId FROM CUPTI_ACTIVITY_KIND_RUNTIME").fetchall()
+        rt = {r[3]: r for r in rt_rows}
+    mc = cols("CUPTI_ACTIVITY_KIND_MEMCPY")
+    mem = cur.execute("SELECT start, end, deviceId, bytes, copyKind FROM CUPTI_ACTIVITY_KIND_MEMCPY").fetchall() if mc else []
+    if not ks:
+        return {"error": "no kernels in the capture"}
+    t0 = min(k[0] for k in ks)
+    t1 = max(k[1] for k in ks)
+    span = max(1, t1 - t0)
+    syncs = sorted((r[0], r[1]) for r in rt_rows if "Synchronize" in strs.get(r[2], ""))
+    api_count = {}
+    for r in rt_rows:
+        nm = strs.get(r[2], "?").split("_v")[0]
+        api_count[nm] = api_count.get(nm, 0) + 1
+
+    def overlaps(iv, a, b):
+        import bisect
+        i = bisect.bisect_left(iv, (a, 0)) - 1
+        for s, e in iv[max(0, i):]:
+            if s > b:
+                break
+            if e >= a and s <= b:
+                return True
+        return False
+    out = {"span_ms": span / 1e6, "api_per_s": {k: v / (span / 1e9) for k, v in sorted(api_count.items(), key=lambda x: -x[1])[:12]}}
+    for dev in sorted({k[2] for k in ks}):
+        kd = sorted(k for k in ks if k[2] == dev)
+        md = sorted((m[0], m[1]) for m in mem if m[2] == dev)
+        busy, gaps = 0, []
+        cs, ce, prev = kd[0][0], kd[0][1], kd[0]
+        for k in kd[1:]:
+            if k[0] > ce:
+                busy += ce - cs
+                gaps.append((ce, k[0], prev, k))
+                cs, ce = k[0], k[1]
+            elif k[1] > ce:
+                ce = k[1]
+            prev = k if k[1] >= prev[1] else prev
+        busy += ce - cs
+        cause = {}
+        for a, b, kp, kn in gaps:
+            if b - a < gap_us[0] * 1000:
+                continue
+            npn = strs.get(kp[4], "") if kp[4] is not None else ""
+            nnn = strs.get(kn[4], "") if kn[4] is not None else ""
+            api = strs.get(rt.get(kn[3], (0, 0, None))[2], "") if kn[3] in rt else ""
+            if "nccl" in (npn + nnn).lower() or "all_reduce" in (npn + nnn).lower() or "allreduce" in (npn + nnn).lower():
+                c = "around an all-reduce (waits for the other GPU)"
+            elif overlaps(md, a, b):
+                c = "a memcpy (P2P or host) in the gap"
+            elif overlaps(syncs, a, b):
+                c = "host synchronize in the gap"
+            elif kn[3] in rt and rt[kn[3]][0] > a:
+                c = f"CPU launched the next work late ({api.split('_v')[0] or 'launch'})"
+            else:
+                c = "other"
+            d = cause.setdefault(c, [0, 0])
+            d[0] += 1
+            d[1] += b - a
+        gl = sorted(b - a for a, b, _, _ in gaps)
+        n_graph = sum(1 for k in kd if k[5] is not None) if gcol else None
+        tk = {}
+        for k in kd:
+            nm = strs.get(k[4], str(k[4])) if k[4] is not None else "?"
+            tk[nm] = tk.get(nm, 0) + (k[1] - k[0])
+        out[f"gpu{dev}"] = dict(
+            busy_pct=100.0 * busy / span, kernels=len(kd), gaps=len(gl),
+            gap_p50_us=(gl[len(gl) // 2] / 1e3 if gl else 0), gap_p95_us=(gl[int(len(gl) * 0.95)] / 1e3 if gl else 0),
+            gaps_over_20us=sum(1 for g in gl if g >= gap_us[0] * 1000), gaps_over_100us=sum(1 for g in gl if g >= gap_us[1] * 1000),
+            gap_time_pct=100.0 * sum(gl) / span,
+            gap_causes={c: dict(n=v[0], ms=v[1] / 1e6, pct=100.0 * v[1] / span) for c, v in sorted(cause.items(), key=lambda x: -x[1][1])},
+            graph_kernel_pct=(100.0 * n_graph / len(kd) if n_graph is not None else None),
+            nccl_pct=100.0 * sum(k[1] - k[0] for k in kd if "nccl" in strs.get(k[4], "").lower()) / span,
+            memcpy_pct=100.0 * sum(e - s for s, e in md) / span,
+            top_kernels=[(n, t / 1e6) for n, t in sorted(tk.items(), key=lambda x: -x[1])[:15]],
+            kernel_names=sorted(tk))
+    return out
+
+
+def ub_of(args):
+    for i, a in enumerate(args):
+        if a in ("-ub", "--ubatch-size") and i + 1 < len(args):
+            return int(args[i + 1])
+    return 512
+
+
+def step_nsys():
+    """Round 8: why do the P5000s sit at 85-95 % busy (vLLM on the 3090s reaches 99-100 %)? (Alex, 12-17)
+
+    Nsight Systems on production's arguments and environment (SERVER_ARGS_FILE, PROD_ENV as for pool_prod), port 8102.
+    Needs nsys (NSYS=path if it is not on PATH). The server runs under `nsys launch` once per ubatch; every scenario is
+    captured for NSYS_WIN seconds (default 15) with `nsys start/stop`, while nvidia-smi samples utilization every 100 ms.
+    Nothing is sized by a fixed context: the fills are fractions of one slot's context from /props, the ubatches fractions
+    of production's -ub.
+      NSYS_FILL  fractions of a slot's context for the prompts (default 0.005,0.05,0.25)
+      NSYS_UB    fractions of production's -ub, one server each (default 1; e.g. 1,0.5,0.25 for a microbatch sweep)
+      NSYS_TG    tokens per decode request (default 512, long enough to fill the window)
+      NSYS_GRAPH_TRACE  node (default: every kernel inside a CUDA graph is traced, so graph coverage and gaps inside
+                 graphs show) or graph (one range per graph launch, less overhead, but busy_pct and the gaps then
+                 miss the kernels inside graphs: use it only to see what the tracer costs, from tok_per_s)
+    Tracing adds some overhead of its own: the nvidia-smi columns are sampled during the same window, so a large gap
+    between smi_util_mean and busy_pct points at the tracer rather than the server.
+    Scenarios per fill: prefill (one prompt, captured mid-prefill), decode (the same prompt cached, captured while it
+    generates), concurrent (two different prompts of that fill, then both decode together: one per slot).
+    Results:
+      nsys.csv, one row per scenario and GPU: nvidia-smi mean/p10 utilization, kernel busy %, kernel gaps (count, p50,
+        p95, share of time), the gap time by likely cause (around an all-reduce, a memcpy, a host synchronize, the CPU
+        launching late, other), NCCL and memcpy share, share of kernels launched from CUDA graphs, tokens/s
+      nsys/*.nsys-rep and *.sqlite (open in the Nsight Systems GUI), nsys_detail.json (top kernels, API call rates,
+        kernel names per scenario: the patch_fire step's kernel proof reads it)
+    There is no PASS/FAIL here: the rows are the measurements the issue asks for; the knobs step tests fixes by A/B."""
+    if not DRY and subprocess.run(["which", NSYS], stdout=subprocess.DEVNULL).returncode != 0 and not os.path.exists(NSYS):
+        sys.exit("STOP: nsys not found (set NSYS to its path)")
+    base = args_from_file("SERVER_ARGS_FILE")
+    penv = os.environ.get("PROD_ENV", "")
+    fills = [float(x) for x in os.environ.get("NSYS_FILL", "0.005,0.05,0.25").split(",") if x]
+    ubf = [float(x) for x in os.environ.get("NSYS_UB", "1").split(",") if x]
+    win = float(os.environ.get("NSYS_WIN", "15"))
+    n_tg = int(os.environ.get("NSYS_TG", "512"))
+    ub0 = ub_of(base)
+    os.makedirs(os.path.join(OUT, "nsys"), exist_ok=True)
+    detail = {}
+    for uf in ubf:
+        ub = max(1, int(ub0 * uf))
+        args = strip_args(base, {"-ub": 1, "--ubatch-size": 1}) + ["-ub", str(ub)]
+        sess = f"qps8_{ub}"
+        wrap = [NSYS, "launch", f"--session-new={sess}", "--trace=cuda,nvtx,osrt",
+                "--cuda-graph-trace=" + os.environ.get("NSYS_GRAPH_TRACE", "node"),
+                "--sample=none", "--cpuctxsw=none"]
+        srv = Server(args, penv, f"nsys_ub{ub}", 8102, lv="3", wrap=None if DRY else wrap)
+        try:
+            if not srv.ready():
+                write_row("nsys.csv", dict(scenario=f"ub {ub}", gpu="-", result="RUN FAILED: server did not start"))
+                continue
+            kv = srv.layout().get("kv") or {}
+            n_slot = int(kv.get("n_ctx_slot") or 0) or (4096 if DRY else 0)
+            for f in fills:
+                n_p = max(64, int(n_slot * f))
+                for sc in ("prefill", "decode", "concurrent"):
+                    tag = f"ub{ub}_fill{f}_{sc}"
+                    import threading
+                    prompts = [prompt_of(srv, n_p, salt=s) for s in ((1,) if sc != "concurrent" else (2, 3))]
+                    if sc in ("decode", "concurrent"):  # prefill first, outside the capture
+                        for pr in prompts:
+                            srv.post("/completion", dict(prompt=pr, n_predict=0, cache_prompt=True))
+                    res = {}
+
+                    def go(i, pr):
+                        t = time.time()
+                        st, j = srv.post("/completion", dict(prompt=pr, n_predict=(1 if sc == "prefill" else n_tg),
+                                                             temperature=0, cache_prompt=(sc != "prefill")))
+                        res[i] = (st, j if isinstance(j, dict) else {}, time.time() - t)
+                    th = [threading.Thread(target=go, args=(i, pr)) for i, pr in enumerate(prompts)]
+                    for t in th:
+                        t.start()
+                    time.sleep(min(3.0, win / 5))  # let the work start (a prefill at a small fill may end sooner)
+                    us = UtilSampler()
+                    us.start(os.path.join(OUT, "nsys", tag + ".smi.csv"))
+                    rep = os.path.join(OUT, "nsys", tag)
+                    if not DRY:
+                        nsys_cmd("start", f"--session={sess}", "-o", rep, "--force-overwrite=true")
+                    time.sleep(win)
+                    if not DRY:
+                        nsys_cmd("stop", f"--session={sess}")
+                    util = us.stop()
+                    for t in th:
+                        t.join()
+                    tps = []
+                    for st, j, dt in res.values():
+                        tm = j.get("timings") or {}
+                        tps.append(tm.get("prompt_per_second") if sc == "prefill" else tm.get("predicted_per_second"))
+                    an = {}
+                    if not DRY and os.path.exists(rep + ".nsys-rep"):
+                        nsys_cmd("export", "--type=sqlite", "--force-overwrite=true", "-o", rep + ".sqlite", rep + ".nsys-rep")
+                        an = nsys_analyze(rep + ".sqlite") if os.path.exists(rep + ".sqlite") else {"error": "export failed"}
+                    detail[tag] = dict(n_prompt=n_p, util=util, tps=tps, analysis=an)
+                    for g in sorted({k for k in an if k.startswith("gpu")} or {"-"}):
+                        a = an.get(g, {})
+                        smi = util.get(g[3:], {}) if g != "-" else {}
+                        write_row("nsys.csv", dict(
+                            scenario=tag, gpu=g, n_prompt=n_p, smi_util_mean=round(smi.get("mean", 0), 1),
+                            smi_util_p10=smi.get("p10", ""), busy_pct=round(a.get("busy_pct", 0), 1),
+                            gaps=a.get("gaps", ""), gap_p50_us=round(a.get("gap_p50_us", 0), 1),
+                            gap_p95_us=round(a.get("gap_p95_us", 0), 1), gap_time_pct=round(a.get("gap_time_pct", 0), 1),
+                            gap_causes="; ".join(f"{c}: {v['pct']:.1f}% ({v['n']})" for c, v in (a.get("gap_causes") or {}).items()),
+                            nccl_pct=round(a.get("nccl_pct", 0), 1), memcpy_pct=round(a.get("memcpy_pct", 0), 1),
+                            graph_kernel_pct=("" if a.get("graph_kernel_pct") is None else round(a["graph_kernel_pct"], 1)),
+                            tok_per_s=" ".join(f"{x:.1f}" for x in tps if x), error=an.get("error", "")))
+                    log(f"nsys {tag}: util {', '.join(f'gpu{i} {v['mean']:.0f}%' for i, v in util.items()) or '-'}; "
+                        + "; ".join(f"{g} busy {an[g]['busy_pct']:.1f}% gaps {an[g]['gap_time_pct']:.1f}%" for g in an if g.startswith("gpu")))
+        finally:
+            srv.stop()
+            if not DRY:
+                nsys_cmd("shutdown", f"--session={sess}")
+    with open(os.path.join(OUT, "nsys_detail.json"), "w") as f:
+        json.dump(detail, f, indent=1)
+
+
+# ---------------------------------------------------------------------------------------- round 8: runtime knobs
+KNOBS_DEFAULT = ("GGML_CUDA_GRAPH_CHUNK_SIZE=0", "GGML_CUDA_GRAPH_CHUNK_SIZE=2048", "GGML_META_PLAN_BY_GRAPH=0",
+                 "GGML_META_LP170=0", "LLAMA_SPEC_SYNC_DFT=0", "LLAMA_MTP_OPT_RESULTS_ASYNC=1")
+
+
+def knob_metrics(srv, n_slot):
+    """Decode tok/s (fixed short prompt, median of 3 after a warm-up), prefill tok/s (median of three different prompts of
+    KNOB_PP_FRAC of a slot's context, default 0.01), two chats at once (sum of their decode tok/s), and the 64-token greedy answer for the correctness check."""
+    import statistics
+    import threading
+    dec = []
+    for i in range(4):
+        st, j = srv.post("/completion", dict(prompt=SHORT_PROBE, n_predict=256, temperature=0, cache_prompt=False))
+        if st == 200 and i > 0:
+            dec.append((j.get("timings") or {}).get("predicted_per_second", 0))
+    st, j = srv.post("/completion", dict(prompt=SHORT_PROBE, n_predict=64, temperature=0, cache_prompt=False))
+    ans = j.get("content") if st == 200 and isinstance(j, dict) else None
+    pps = []
+    if TEXT and n_slot:
+        n_pp = max(256, int(n_slot * float(os.environ.get("KNOB_PP_FRAC", "0.01"))))
+        for salt in (7, 8, 9):  # three different prompts (no cache reuse), median
+            st, j = srv.post("/completion", dict(prompt=prompt_of(srv, n_pp, salt=salt), n_predict=1, temperature=0,
+                                                 cache_prompt=False))
+            pps.append((j.get("timings") or {}).get("prompt_per_second", 0) if st == 200 else 0)
+    pp = statistics.median(pps) if pps else 0
+    res = {}
+
+    def go(i):
+        st, j = srv.post("/completion", dict(prompt=f"Chat {i}: " + SHORT_PROBE, n_predict=256, temperature=0,
+                                             cache_prompt=False))
+        res[i] = (j.get("timings") or {}).get("predicted_per_second", 0) if st == 200 else 0
+    th = [threading.Thread(target=go, args=(i,)) for i in (1, 2)]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    return dict(dec=statistics.median(dec) if dec else 0, pp=pp, conc=sum(res.values()), ans=ans)
+
+
+def step_knobs():
+    """Round 8: A/B of the runtime switches that change how the GPUs are fed (launch chunking, scheduling, syncs).
+
+    SERVER_ARGS_FILE and PROD_ENV as for pool_prod. Port 8103. KNOBS = space-separated KEY=VALUE arms (default:
+    KNOBS_DEFAULT); each arm is production's environment with that one key set. Per arm D A A D (D = production as is),
+    a fresh server each time: decode tok/s, prefill tok/s, two chats at once, peak VRAM, and the greedy answer.
+      result: GAIN / REGRESSION / NEUTRAL by Alex's rule (> 1 % in both pairs) per metric, written as dec/pp/conc;
+      answer: SAME or DIFFERS vs D (a scheduling switch must not change the answer; a DIFFERS arm is not adoptable as is)
+    The arms are the existing switches; a switch that wins goes into the issue's results for Alex to decide."""
+    base = args_from_file("SERVER_ARGS_FILE")
+    penv = os.environ.get("PROD_ENV", "")
+    knobs = os.environ.get("KNOBS", "").split() or list(KNOBS_DEFAULT)
+    for kn in knobs:
+        k = kn.split("=", 1)[0]
+        aenv = env_swap(penv, drop=(k,), add=(kn,))
+        m = {"D": [], "A": []}
+        pk = {"D": [], "A": []}
+        ans = {}
+        for i, arm in enumerate("DAAD"):
+            gs = GpuSampler()
+            srv = Server(base, penv if arm == "D" else aenv, f"knob_{k}_{i}{arm}", 8103)
+            try:
+                if not srv.ready():
+                    m[arm].append(None)
+                    continue
+                n_slot = int((srv.layout().get("kv") or {}).get("n_ctx_slot") or 0)
+                r = knob_metrics(srv, n_slot)
+                m[arm].append(r)
+                ans.setdefault(arm, r["ans"])
+            finally:
+                srv.stop()
+                pk[arm].append(max(gs.stop().values(), default=0))
+        if None in m["D"] + m["A"]:
+            write_row("knobs.csv", dict(knob=kn, result="RUN FAILED", detail="a server did not start"))
+            continue
+        out = []
+        for met in ("dec", "pp", "conc"):
+            d = [m["D"][0][met], m["D"][1][met]]
+            a = [m["A"][0][met], m["A"][1][met]]
+            ps, verdict = pct_pairs(d, a)
+            out.append(f"{met} {verdict} ({' / '.join(f'{p:+.2f}%' for p in ps)})")
+        same = ans.get("D") == ans.get("A")
+        row = dict(knob=kn, result=", ".join(out), answer="SAME" if same else "DIFFERS",
+                   peak_vram_mib=f"D {max(pk['D'])} A {max(pk['A'])}",
+                   detail=f"D dec {[round(x['dec'], 2) for x in m['D']]} A dec {[round(x['dec'], 2) for x in m['A']]}; "
+                          f"D pp {[round(x['pp'], 1) for x in m['D']]} A pp {[round(x['pp'], 1) for x in m['A']]}; "
+                          f"D conc {[round(x['conc'], 2) for x in m['D']]} A conc {[round(x['conc'], 2) for x in m['A']]}")
+        write_row("knobs.csv", row)
+        log(f"knobs {kn}: {row['result']}; answer {row['answer']}")
+
+
 def make_text():
     """The same text for every run: this repo's docs, in name order, about 60k tokens (llama-perplexity needs 1024)."""
     global TEXT
@@ -1897,7 +2502,8 @@ def main():
     make_text()
     step = sys.argv[1] if len(sys.argv) > 1 else "all"
     missing = [k for k, v in list(BINS.items()) + list(MODELS.items()) if not v]
-    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod", "paged", "kvu_load")
+    server_steps = ("server", "ple_prod", "determinism", "pool", "ple_engage", "lp0187_cap", "pool_prod", "paged", "kvu_load",
+                    "placement", "patch_fire", "nsys", "knobs")
     if step not in ("idle", "all", "ops", "identity", "perf", "ple", "rep") + server_steps:
         sys.exit("STOP: unknown step " + step)
     missing = [k for k in missing if not (step in server_steps and k in ("BASE", "MAGIC", "Q36", "Q38"))]
@@ -1943,6 +2549,14 @@ def main():
         step_paged()
     if step == "kvu_load":
         step_kvu_load()
+    if step == "placement":
+        step_placement()
+    if step == "patch_fire":
+        step_patch_fire()
+    if step == "nsys":
+        step_nsys()
+    if step == "knobs":
+        step_knobs()
 
 
 if __name__ == "__main__":
