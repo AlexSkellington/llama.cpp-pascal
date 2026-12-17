@@ -22,9 +22,6 @@
 #if __has_include("mmvq-autotune.h")
 #include "mmvq-autotune.h"
 #endif
-#if __has_include("mmvq-pascal-tune.h")
-#include "mmvq-pascal-tune.h"
-#endif
 #include "quantize.cuh"
 #include "unary.cuh"
 #include "vecdotq.cuh"
@@ -355,31 +352,6 @@ int get_mmvq_mmid_max_batch(ggml_type type, int cc) {
     return MMVQ_MAX_BATCH_SIZE;
 }
 
-bool ggml_cuda_should_use_pascal_iq4_mmvq(const ggml_tensor * dst, int cc) {
-    const ggml_tensor * weights = dst->src[0];
-    const ggml_tensor * activations = dst->src[1];
-    const int64_t tokens = dst->ne[2];
-
-    if (cc != GGML_CUDA_CC_DP4A || weights->ne[2] != 128 || dst->ne[1] != 8 ||
-            activations->type != GGML_TYPE_F32 || (tokens != 6 && tokens != 7)) {
-        return false;
-    }
-
-    // The measured SM 6.1 cases are the two expert shards. Keep other layouts
-    // on the existing MMQ dispatch while retaining the same host API.
-    const bool gate_up = weights->type == GGML_TYPE_IQ4_XS && weights->ne[0] == 2304 &&
-            (weights->ne[1] == 1024 || weights->ne[1] == 1280);
-    if (!gate_up || ggml_get_src_scale(dst, 0) || ggml_get_src_scale(dst, 1)) {
-        return false;
-    }
-
-    static const bool enabled = [] {
-        const char * env = std::getenv("GGML_CUDA_PASCAL_IQ4_MOE_MMVQ");
-        return !env || env[0] != '0' || env[1] != '\0';
-    }();
-    return enabled;
-}
-
 bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
     if (!ggml_is_quantized(type)) {
         return false;
@@ -619,11 +591,6 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
             return w;
         }
 #endif
-#ifdef MMVQ_PASCAL_TUNE
-        if (type == GGML_TYPE_Q8_0 && !small_k && ncols_dst >= 1 && ncols_dst <= 4) {
-            return ncols_dst == 1 ? MMVQ_PT_NW1 : MMVQ_PT_NW24;
-        }
-#endif
         switch (ncols_dst) {
             case 1:
             case 2:
@@ -808,11 +775,6 @@ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int
         if (const int r = mmvq_at_rpb(type, ncols_dst, small_k, nwarps); r > 0) {
             return r;
         }
-    }
-#endif
-#ifdef MMVQ_PASCAL_TUNE
-    if (table_id == MMVQ_PARAMETERS_GENERIC && type == GGML_TYPE_Q8_0 && !small_k && ncols_dst >= 1 && ncols_dst <= 4) {
-        return ncols_dst == 1 ? MMVQ_PT_RPB1 : MMVQ_PT_RPB24;
     }
 #endif
     if (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_GCN || table_id == MMVQ_PARAMETERS_TURING || table_id == MMVQ_PARAMETERS_GB10 || table_id == MMVQ_PARAMETERS_RDNA1) {
@@ -1608,11 +1570,7 @@ static void mul_mat_vec_q_moe_launch(
         const uint32_t ncols_dst, const uint32_t ids_stride,
         const int warp_size, const int nchannels_dst, cudaStream_t stream) {
 
-#ifdef MMVQ_PT_MOE_RPB
-    constexpr int rows_per_block = MMVQ_PT_MOE_RPB;
-#else
     constexpr int rows_per_block = 2; // 2 gives best perf based on tuning
-#endif
     const int64_t nblocks_rows = (nrows_x + rows_per_block - 1) / rows_per_block;
     const dim3 block_nums(nblocks_rows, nchannels_dst + (fusion.shared_up != nullptr));
     const dim3 block_dims(warp_size, ncols_dst);
@@ -1630,17 +1588,6 @@ static void mul_mat_vec_q_moe_launch(
         }
     }
 #endif
-    if constexpr (type == GGML_TYPE_IQ4_XS) {
-        if (!has_fusion && ncols_dst > get_mmvq_mmid_max_batch_pascal_older(type) &&
-                ncols_dst <= 7 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A) {
-            ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, rows_per_block, false, 1, 7>, launch_params,
-                    vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x,
-                    stride_row_x, stride_col_y, stride_col_dst,
-                    stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
-            return;
-        }
-    }
-
 #ifdef MMVQ_MOE_LANEGROUPS
     {   // local patch 0011: tiny K -> G lane groups per warp, each on its own rows (bit-identical)
         const int bpi = get_vdr_mmvq_moe(type) * warp_size / ggml_cuda_type_traits<type>::qi; // 0038   // K blocks per warp pass
@@ -1659,7 +1606,7 @@ static void mul_mat_vec_q_moe_launch(
                     stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
             }
         };
-        if (mmvq_moe_listed(type) && fusion.shared_up == nullptr) {
+        if (fusion.shared_up == nullptr) {
             if (bpr * 4 <= bpi && nrows_x % (rows_per_block*4) == 0) { go(std::integral_constant<int, 4>{}); return; }
             if (bpr * 2 <= bpi && nrows_x % (rows_per_block*2) == 0) { go(std::integral_constant<int, 2>{}); return; }
         }
@@ -1978,14 +1925,6 @@ static void mul_mat_vec_q_switch_ncols_dst(
                     }
                 }
 #endif
-#ifdef MMVQ_AUTOTUNE
-                if constexpr (mmvq_at_tiny(type)) {
-                    if (table_id == MMVQ_PARAMETERS_GENERIC && blocks_per_row_x <= blocks_per_iter_1warp) {
-                        launch(std::true_type{}, std::true_type{});   // local patch 0010: tiny K -> 1 warp, bit-identical
-                        break;
-                    }
-                }
-#endif
                 launch(std::true_type{},  std::false_type{});
             } else if (should_halve_iters()) {
                 launch(std::false_type{}, std::true_type{});
@@ -1995,16 +1934,6 @@ static void mul_mat_vec_q_switch_ncols_dst(
         } break;
         case 2: {
             constexpr int c_ncols_dst = 2;
-            if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
-                    std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
-                    mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-                 channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                 sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                 dims.first, dims.second, 0, ids_stride, stream);
-        break;
-                }
-            }
             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
@@ -2013,16 +1942,6 @@ static void mul_mat_vec_q_switch_ncols_dst(
         } break;
         case 3: {
             constexpr int c_ncols_dst = 3;
-            if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
-                    std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
-                    mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
-                 channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                 sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst,
-                 dims.first, dims.second, 0, ids_stride, stream);
-        break;
-                }
-            }
             std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id);
             mul_mat_vec_q_switch_fusion<type, c_ncols_dst>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
