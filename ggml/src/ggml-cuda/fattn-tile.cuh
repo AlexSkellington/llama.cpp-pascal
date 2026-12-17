@@ -3758,6 +3758,17 @@ static void lp111_v8t_launch(cudaStream_t st, const ggml_tensor * V, const int64
     CUDA_CHECK(cudaGetLastError());
 }
 
+// Staged-V prefill shape (PRs #32/#35/#37): GQA group 6 or 8, measured at nq == 1024 and 32768 <= n_kv <= 262144.
+// GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1 (opt-in, unmeasured) also stages nq >= 128 and n_kv above 262144; the
+// int32 head-stride guard of the prefill predicates still bounds n_kv.
+static bool lp_staged_prefill_shape(const ggml_tensor * Q, const ggml_tensor * K, const int group) {
+    static const bool wide = [] { const char * e = getenv("GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE"); return e && atoi(e) != 0; }();
+    if (Q->ne[2] != group*K->ne[2] || K->ne[1] < 32768) {
+        return false;
+    }
+    return wide ? Q->ne[1] >= 128 : (Q->ne[1] == 1024 && K->ne[1] <= 262144);
+}
+
 template <int DKQ, int DV, int ncols2, bool use_logit_softcap>
 static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * Q = dst->src[0];
@@ -3809,8 +3820,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         return !(flag && strcmp(flag, "0") == 0);
                     }();
                     constexpr int group = ncols2 == 2 ? 6 : 8;
-                    if (enabled && cc == GGML_CUDA_CC_DP4A && Q->ne[1] == 1024 &&
-                            Q->ne[2] == group*K->ne[2] && K->ne[1] >= 32768 && K->ne[1] <= 262144 &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A && lp_staged_prefill_shape(Q, K, group) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -3860,8 +3870,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         return !flag || strcmp(flag, "0") != 0;
                     }();
                     constexpr int group = ncols2 == 2 ? 6 : 8;
-                    if (enabled && cc == GGML_CUDA_CC_DP4A && Q->ne[1] == 1024 &&
-                            Q->ne[2] == group*K->ne[2] && K->ne[1] >= 32768 && K->ne[1] <= 262144 &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A && lp_staged_prefill_shape(Q, K, group) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
