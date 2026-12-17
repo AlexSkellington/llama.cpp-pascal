@@ -51,7 +51,7 @@ static __global__ void kd_moe_wr_f32(const float * __restrict__ experts, const f
 
 static bool kd_moe_wr_try(const float * experts, const float * expert_scale, const float * weights, float * dst,
         int64_t n_embd, int64_t n_tokens, int n_expert_used, cudaStream_t stream) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_KD_MOEWR"); return !(e && atoi(e) == 0); }();
+    static const bool on = kd_env_on("GGML_CUDA_KD_MOEWR");
     if (!on || ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A ||
             n_tokens * n_expert_used * n_embd >= INT32_MAX || n_tokens > 65535) {
         return false;

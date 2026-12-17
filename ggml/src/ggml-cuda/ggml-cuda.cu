@@ -600,6 +600,12 @@ const ggml_cuda_device_info & ggml_cuda_info() {
 // #define DEBUG_CUDA_MALLOC
 
 // buffer pool for cuda (legacy)
+// GGML_CUDA_POOL_LOG=1: one line per growth of a pool (it never shrinks), to find what raises the high-water mark
+static bool ggml_cuda_pool_log() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+    return on;
+}
+
 struct ggml_cuda_pool_leg : public ggml_cuda_pool {
     static const int MAX_BUFFERS = 256;
 
@@ -710,8 +716,7 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
         *actual_size = look_ahead_size;
         pool_size += look_ahead_size;
         {
-            // GGML_CUDA_POOL_LOG=1: see ggml_cuda_pool_vmm::alloc
-            static const bool pool_log = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+            const bool pool_log = ggml_cuda_pool_log();
             if (pool_log) {
                 GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (leg): new buffer of %.2f MiB for a request of %.2f MiB, %.2f MiB held\n",
                               device, look_ahead_size/1048576.0, size/1048576.0, pool_size/1048576.0);
@@ -871,8 +876,7 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
             // add to the pool
             pool_size += reserve_size;
 
-            // GGML_CUDA_POOL_LOG=1: one line per growth of the pool (it never shrinks), to find what raises the high-water mark
-            static const bool pool_log = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
+            const bool pool_log = ggml_cuda_pool_log();
             if (pool_log) {
                 GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (vmm): grew by %.2f MiB to %.2f MiB for a request of %.2f MiB (%.2f MiB in use)\n",
                               device, reserve_size/1048576.0, pool_size/1048576.0, size/1048576.0, pool_used/1048576.0);
@@ -1189,7 +1193,7 @@ static inline void lp0077_note_tensor(const ggml_tensor * t) {
     }
 }
 
-// local patch 0124: deferred stream syncs for batched host state copies (see p0124.py)
+// local patch 0124: deferred stream syncs for batched host state copies
 static thread_local int      lp124_defer = 0;
 static thread_local uint64_t lp124_mask  = 0;
 static inline bool lp124_skip_sync(int device) {
@@ -1619,7 +1623,6 @@ struct ggml_backend_cuda_comm_context {
 
 // ---------------------------------------------------------------------------
 // local patch 0029: one-shot direct-P2P all-reduce for small FP32 tensors on 2 GPUs.
-// See apply0029.py in the lab patch bundle for the design and the ordering argument.
 // ---------------------------------------------------------------------------
 #define LP0029_MAX_BLOCKS 32
 
@@ -1799,10 +1802,14 @@ static void lp0029_init(ggml_backend_cuda_comm_context * c) {
                   (long long) c->lp0029_max, d0, d1, c->lp0029_blocks);
 }
 
+// local patch 0081: float4 payload when both ranks can use it (same partition on both sides); GGML_CUDA_LP0081=0 disables
+static bool lp0081_on() {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0081"); return !(e && atoi(e) == 0); }();
+    return on;
+}
+
 static void lp0029_allreduce(ggml_backend_cuda_comm_context * c, struct ggml_tensor ** tensors, const int64_t ne) {
-    // local patch 0081: float4 payload when both ranks can use it (same partition on both sides)
-    static const bool lp81 = [] { const char * e = getenv("GGML_CUDA_LP0081"); return !(e && atoi(e) == 0); }();
-    const bool vec4 = lp81 && ne % 4 == 0 && c->lp0029_max % 4 == 0 &&
+    const bool vec4 = lp0081_on() && ne % 4 == 0 && c->lp0029_max % 4 == 0 &&
         ((uintptr_t) tensors[0]->data & 15) == 0 && ((uintptr_t) tensors[1]->data & 15) == 0;
     for (int r = 0; r < 2; ++r) {
         ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
@@ -2076,15 +2083,19 @@ static void lp0077_init(ggml_backend_cuda_comm_context * c) {
                   (long long) c->lp0077_max, c->lp0077_blocks, c->lp0077_mode, (int) c->lp0077_moe, (int) c->lp0077_dense);
 }
 
+// 0077b: the explicit mode, else the MoE or dense default picked by the first MoE node seen
+static int lp0077_eff_mode(const ggml_backend_cuda_comm_context * c) {
+    return c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load(std::memory_order_relaxed) ? LP0077_MODE_MOE : LP0077_MODE_DENSE);
+}
+
 static void lp0077_allreduce(ggml_backend_cuda_comm_context * c, struct ggml_tensor ** tensors, const int64_t ne) {
     static std::atomic<int> logged{0};
     if (logged.exchange(1) == 0) {
         GGML_LOG_WARN("LP0077: int8 all-reduce in use (%s model, mode %d)\n", lp0077_moe_seen.load() ? "MoE" : "dense",
-                      c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load() ? LP0077_MODE_MOE : LP0077_MODE_DENSE));
+                      lp0077_eff_mode(c));
     }
     if (c->lp0091_on) {   // local patch 0091
-        lp0091_allreduce(c, tensors, ne,
-            c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load(std::memory_order_relaxed) ? LP0077_MODE_MOE : LP0077_MODE_DENSE));
+        lp0091_allreduce(c, tensors, ne, lp0077_eff_mode(c));
         return;
     }
     for (int r = 0; r < 2; ++r) {
@@ -2097,7 +2108,7 @@ static void lp0077_allreduce(ggml_backend_cuda_comm_context * c, struct ggml_ten
         lp0077_allreduce_q8<<<c->lp0077_blocks, 256, 0, cuda_ctx->stream()>>>(
             (float *) tensors[r]->data, c->lp0077_qs[1 - r], c->lp0077_d[1 - r], c->lp0077_flag[1 - r],
             c->lp0077_qs[r], c->lp0077_d[r], c->lp0077_flag[r], c->lp0077_cnt[r], ne, c->lp0077_max,
-            c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load(std::memory_order_relaxed) ? LP0077_MODE_MOE : LP0077_MODE_DENSE), lp0199_err);   // 0077b
+            lp0077_eff_mode(c), lp0199_err);
         CUDA_CHECK(cudaGetLastError());
     }
 }
@@ -2485,8 +2496,7 @@ static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_ten
     if (dry) {
         return true;
     }
-    static const bool lp81 = [] { const char * e = getenv("GGML_CUDA_LP0081"); return !(e && atoi(e) == 0); }();
-    const bool vec4 = lp81 && ne % 4 == 0 && c->lp0029_max % 4 == 0 &&
+    const bool vec4 = lp0081_on() && ne % 4 == 0 && c->lp0029_max % 4 == 0 &&
         ((uintptr_t) tensors[0]->data & 15) == 0 && ((uintptr_t) tensors[1]->data & 15) == 0;
     const int r = rank;
     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;

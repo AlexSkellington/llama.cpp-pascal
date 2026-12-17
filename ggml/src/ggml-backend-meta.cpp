@@ -1370,7 +1370,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             } break;
             case GGML_OP_VIEW: {
                 split_state = handle_view(src_ss);
-                {   // local patch 0153 (see apply0153.py)
+                {   // local patch 0153
                     const ggml_tensor * vs = tensor->src[0];
                     bool trim = vs != nullptr && src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[0].n_segments == 1 &&
                         src_ss[0].nr[0] == 1 && tensor->view_offs == 0 && vs->view_src == nullptr && tensor->ne[0] < vs->ne[0] &&
