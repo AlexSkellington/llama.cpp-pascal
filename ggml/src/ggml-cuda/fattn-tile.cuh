@@ -2,6 +2,8 @@
 #include "common.cuh"
 #include "fattn-common.cuh"
 
+#include "pascal-attention-policy.h"
+
 #ifndef LP73_ON
 #define LP73_ON 1 // local patch 0073: K8T pre-pass for the 0027 prefill kernel
 #endif
@@ -3479,22 +3481,22 @@ static bool lp111_common(const ggml_tensor * dst, const int cc) {
         !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5];
 }
 // decode / MTP verify / short batches: 0031's gates (same environment knobs)
-static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
+static bool lp31_decode_shape(const ggml_tensor * Q, const ggml_tensor * K) {
     static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return !(e && atoi(e) == 0); }();
     static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
+    return on31 && lp27_enabled() && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
+}
+
+static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
-    const long long gate = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
-    return on31 && lp27_enabled() && Q->ne[1] <= max_q31 && Q->ne[1] < 128 && K->ne[1] >= gate && K->ne[1] >= 1024 &&
+    return lp31_decode_shape(Q, K) &&
         lp111_common(dst, cc);
 }
 // local patch 0162: 0031's DP4A decode / MTP-verify route (q8_0 K, q8_0 or q4_0 V, < 128 query tokens), as one predicate
 // for the launcher and the allocator: that route reads the quantized cache, so no F16 conversion is reserved for it.
 static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
-    static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return !(e && atoi(e) == 0); }();
-    static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
-    static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
@@ -3503,10 +3505,8 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
     float bias, softcap;
     memcpy(&bias, (const float *) dst->op_params + 1, sizeof(float));
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
-    const long long gate = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
-    return on31 && lp27_enabled() && cc == 610 &&
+    return lp31_decode_shape(Q, K) && cc == GGML_CUDA_CC_DP4A &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 && softcap == 0.0f &&
-        Q->ne[1] <= max_q31 && Q->ne[1] < 128 && K->ne[1] >= gate && K->ne[1] >= 1024 &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) && !alias && bias == 0.0f && !dst->src[4];
 }
@@ -3842,10 +3842,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 
     // LP_DP4A_PREFILL (local patch 0027): default ON, GGML_CUDA_LP0027=0 disables; decode/vision paths unchanged.
     if constexpr (DKQ == 256 && DV == 256 && !use_logit_softcap && ncols2 <= 8) {
-        const bool enabled = lp27_enabled();
-        const ggml_tensor *K=dst->src[1], *V=dst->src[2];
-        const bool alias=V->view_src && (V->view_src==K || (V->view_src==K->view_src && V->view_offs==K->view_offs));
-        float bias=0.0f; memcpy(&bias,(const float *)dst->op_params+1,sizeof(float));
+        const ggml_tensor * K = dst->src[1];
+        const ggml_tensor * V = dst->src[2];
         if (lp27_prefill_eligible(dst, cc)) {
             static thread_local unsigned logged=0;
             if (getenv("GGML_CUDA_LP0027_TRACE") && logged++<4) GGML_LOG_WARN("LP_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=q8 V=f16 Q=block32int8 softmax=f32\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
@@ -3886,9 +3884,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         const char * flag = getenv("GGML_CUDA_PASCAL_DUAL_KV_STAGING");
                         return !(flag && strcmp(flag, "0") == 0);
                     }();
-                    constexpr int group = ncols2 == 2 ? 6 : 8;
-                    if (enabled && cc == GGML_CUDA_CC_DP4A && Q->ne[1] == 1024 &&
-                            Q->ne[2] == group*K->ne[2] && K->ne[1] >= 32768 && K->ne[1] <= 262144 &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -3937,9 +3934,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         const char * flag = getenv("GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL");
                         return !flag || strcmp(flag, "0") != 0;
                     }();
-                    constexpr int group = ncols2 == 2 ? 6 : 8;
-                    if (enabled && cc == GGML_CUDA_CC_DP4A && Q->ne[1] == 1024 &&
-                            Q->ne[2] == group*K->ne[2] && K->ne[1] >= 32768 && K->ne[1] <= 262144 &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -3953,11 +3949,6 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         }
 #endif // LP73_ON
         // local patch 0031: DP4A Q.K for decode / MTP verify; V through the fused q8 loader, no F16 copies needed.
-        static const bool on31=[] { const char *e=getenv("GGML_CUDA_LP0031"); return !(e && atoi(e)==0); }();
-        static const long long min_kv31=[] { const char *e=getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
-        const long long kv_gate31 = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
-        static const long long max_q31=[] { const char *e=getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
-        GGML_UNUSED(on31); GGML_UNUSED(min_kv31); GGML_UNUSED(kv_gate31); GGML_UNUSED(max_q31); GGML_UNUSED(enabled);
         if (lp31_decode_eligible(dst, cc)) { // local patch 0162: same predicate as the allocator
             static thread_local unsigned logged31=0;
             if (getenv("GGML_CUDA_LP0027_TRACE") && logged31++<4) GGML_LOG_WARN("LP0031_DP4A_DECODE gpu=%d q=%lld kv=%lld group=%d\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
