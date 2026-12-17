@@ -3820,6 +3820,15 @@ static void lp111_v8t_launch(cudaStream_t st, const ggml_tensor * V, const int64
     CUDA_CHECK(cudaGetLastError());
 }
 
+// Staged-V prefill shape (PRs #32/#35/#37): GQA group 6 or 8, measured at nq == 1024 and 32768 <= n_kv <= 262144.
+// GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1 (opt-in, unmeasured) also stages nq >= 128 and n_kv above 262144; the
+// int32 head-stride guard of the prefill predicates still bounds n_kv.
+// GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1: stage any nq >= 128 and lift the 262144-row cap (opt-in, default off)
+static bool lp_staged_prefill_wide() {
+    static const bool wide = [] { const char * e = getenv("GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE"); return e && atoi(e) != 0; }();
+    return wide;
+}
+
 template <int DKQ, int DV, int ncols2, bool use_logit_softcap>
 static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * Q = dst->src[0];
@@ -3872,7 +3881,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         return !(flag && strcmp(flag, "0") == 0);
                     }();
                     if (enabled && cc == GGML_CUDA_CC_DP4A &&
-                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -3927,7 +3936,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         return !flag || strcmp(flag, "0") != 0;
                     }();
                     if (enabled && cc == GGML_CUDA_CC_DP4A &&
-                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }

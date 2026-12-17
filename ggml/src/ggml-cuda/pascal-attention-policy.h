@@ -12,8 +12,12 @@ inline bool decode_shape(int64_t queries, int64_t rows, int64_t min_rows, int64_
     return queries <= max_queries && queries < 128 && rows >= 1024 && rows >= min_rows;
 }
 
-inline bool staged_shape(int columns, int64_t queries, int64_t rows, int64_t q_heads, int64_t kv_heads) {
+// wide (GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE): any queries >= 128 and no 262144-row cap
+inline bool staged_shape(int columns, int64_t queries, int64_t rows, int64_t q_heads, int64_t kv_heads, bool wide = false) {
     const bool grouped = (columns == 2 && q_heads == 6*kv_heads) || (columns == 8 && q_heads == 8*kv_heads);
-    return grouped && queries == 1024 && rows >= 32768 && rows <= 262144;
+    if (!grouped || rows < 32768) {
+        return false;
+    }
+    return wide ? queries >= 128 : (queries == 1024 && rows <= 262144);
 }
 } // namespace pascal_attention
