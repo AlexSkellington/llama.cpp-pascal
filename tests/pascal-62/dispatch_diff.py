@@ -42,7 +42,7 @@ def main():
     ga, ara = load(args.a)
     gb, arb = load(args.b)
     if not ga or not gb:
-        print("FAIL: no DT lines (was GGML_CUDA_DISPATCH_TRACE set?)")
+        sys.stdout.write(("FAIL: no DT lines (was GGML_CUDA_DISPATCH_TRACE set?)") + "\n")
         return 2
 
     total = 0
@@ -63,22 +63,22 @@ def main():
                     continue
                 total += 1
                 if shown < args.max:
-                    print("dev=%d ev=%d  %s %s:" % (key[0], key[1], x["op"], x["name"]))
+                    sys.stdout.write(("dev=%d ev=%d  %s %s:" % (key[0], key[1], x["op"], x["name"])) + "\n")
                     for f in diff + [f for f in ("off", "al") if f not in diff]:
-                        print("    %-5s A=%s  B=%s" % (f, x[f], y[f]))
+                        sys.stdout.write(("    %-5s A=%s  B=%s" % (f, x[f], y[f])) + "\n")
                     shown += 1
         if only:
-            print("dev=%d ev=%d  nodes present in one run only:" % key)
+            sys.stdout.write(("dev=%d ev=%d  nodes present in one run only:" % key) + "\n")
             for tag, xa, xb in only[:args.max]:
-                print("    %s A=%s B=%s" % (tag, xa[:4], xb[:4]))
+                sys.stdout.write(("    %s A=%s B=%s" % (tag, xa[:4], xb[:4])) + "\n")
     if ara != arb:
         sm = difflib.SequenceMatcher(a=ara, b=arb, autojunk=False)
         for tag, a0, a1, b0, b1 in sm.get_opcodes():
             if tag != "equal":
                 total += 1
-                print("all-reduce %s: A=%s B=%s" % (tag, ara[a0:a1][:3], arb[b0:b1][:3]))
+                sys.stdout.write(("all-reduce %s: A=%s B=%s" % (tag, ara[a0:a1][:3], arb[b0:b1][:3])) + "\n")
                 break
-    print("RESULT: %s (%d dispatch differences)" % ("SAME" if total == 0 else "DIFFERENT", total))
+    sys.stdout.write(("RESULT: %s (%d dispatch differences)" % ("SAME" if total == 0 else "DIFFERENT", total)) + "\n")
     return 0 if total == 0 else 1
 
 
