@@ -1,0 +1,681 @@
+{
+ "GGML_ASSERT": [
+  "scripts/pascal-qwen-shapes-test.py:1487",
+  "scripts/pascal-qwen-shapes-test.py:1535",
+  "scripts/pascal-qwen-shapes-test.py:1544"
+ ],
+ "GGML_CUDA_GDN_FUSE": [
+  "ggml/src/ggml-cuda/fusion.cu:2031",
+  "scripts/pascal-qwen-shapes-test.py:126"
+ ],
+ "GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE": [
+  "ggml/src/ggml-cuda/fusion.cu:1920"
+ ],
+ "GGML_CUDA_KD_BCAST": [
+  "ggml/src/ggml-cuda/binbcast.cu:190"
+ ],
+ "GGML_CUDA_KD_FUSE_GLU": [
+  "ggml/src/ggml-cuda/fusion.cu:2965"
+ ],
+ "GGML_CUDA_KD_FUSE_NORM": [
+  "ggml/src/ggml-cuda/fusion.cu:2963"
+ ],
+ "GGML_CUDA_KD_FUSE_SHEXP": [
+  "ggml/src/ggml-cuda/fusion.cu:2964"
+ ],
+ "GGML_CUDA_KD_FUSE_SILU": [
+  "ggml/src/ggml-cuda/fusion.cu:2962"
+ ],
+ "GGML_CUDA_KD_HC": [
+  "ggml/src/ggml-cuda/dsv4-hc.cu:263"
+ ],
+ "GGML_CUDA_KD_KT": [
+  "ggml/src/ggml-cuda/mmvq.cu:1770"
+ ],
+ "GGML_CUDA_KD_MMVF": [
+  "ggml/src/ggml-cuda/mmvf.cu:768"
+ ],
+ "GGML_CUDA_KD_MMVF_R": [
+  "ggml/src/ggml-cuda/mmvf.cu:779"
+ ],
+ "GGML_CUDA_KD_MOE": [
+  "ggml/src/ggml-cuda/mmvq.cu:1532"
+ ],
+ "GGML_CUDA_KD_MOEWR": [
+  "ggml/src/ggml-cuda/moe-weighted-reduction.cu:54"
+ ],
+ "GGML_CUDA_KD_MOE_CFG": [
+  "ggml/src/ggml-cuda/mmvq.cu:1535",
+  "scripts/pascal-qwen-shapes-test.py:126"
+ ],
+ "GGML_CUDA_KD_USTRIDED": [
+  "ggml/src/ggml-cuda/unary.cu:187"
+ ],
+ "GGML_CUDA_KTP_CONCAT": [
+  "ggml/src/ggml-cuda/concat.cu:298"
+ ],
+ "GGML_CUDA_KTP_FUSE_HC": [
+  "ggml/src/ggml-cuda/fusion.cu:3303"
+ ],
+ "GGML_CUDA_KTP_FUSE_NORM": [
+  "ggml/src/ggml-cuda/fusion.cu:3262"
+ ],
+ "GGML_CUDA_KTP_GDN_NC": [
+  "ggml/src/ggml-cuda/gated_delta_net.cu:813"
+ ],
+ "GGML_CUDA_KTP_MMQ_Q5": [
+  "ggml/src/ggml-cuda/mmq.cu:339"
+ ],
+ "GGML_CUDA_KTP_MMQ_Q6": [
+  "ggml/src/ggml-cuda/mmq.cu:340"
+ ],
+ "GGML_CUDA_KTP_MMQ_Q8": [
+  "ggml/src/ggml-cuda/mmq.cu:338"
+ ],
+ "GGML_CUDA_KTP_MOE_PAIR": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:3651"
+ ],
+ "GGML_CUDA_KTP_QUANT": [
+  "ggml/src/ggml-cuda/quantize.cu:794"
+ ],
+ "GGML_CUDA_KTP_TOPK": [
+  "ggml/src/ggml-cuda/top-k.cu:324"
+ ],
+ "GGML_CUDA_KT_MMVQ": [
+  "ggml/src/ggml-cuda/mmvq.cu:1740"
+ ],
+ "GGML_CUDA_LAB_MMQ_PACK": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:4775"
+ ],
+ "GGML_CUDA_LAB_MMQ_PACK_TRACE": [
+  "ggml/src/ggml-cuda/mmq.cu:606"
+ ],
+ "GGML_CUDA_LAUNCH_COUNT": [
+  "ggml/src/ggml-backend-meta.cpp:4077",
+  "ggml/src/ggml-cuda/ggml-cuda.cu:197"
+ ],
+ "GGML_CUDA_LAUNCH_COUNT_EVERY": [
+  "ggml/src/ggml-backend-meta.cpp:4086",
+  "ggml/src/ggml-cuda/ggml-cuda.cu:201"
+ ],
+ "GGML_CUDA_LP0018": [
+  "ggml/src/ggml-cuda/fusion.cu:2628"
+ ],
+ "GGML_CUDA_LP0022": [
+  "ggml/src/ggml-cuda/fattn-common.cuh:1312"
+ ],
+ "GGML_CUDA_LP0023": [
+  "ggml/src/ggml-cuda/fusion.cu:3929"
+ ],
+ "GGML_CUDA_LP0023_Q8": [
+  "ggml/src/ggml-cuda/fusion.cu:3943"
+ ],
+ "GGML_CUDA_LP0023_SIG": [
+  "ggml/src/ggml-cuda/norm.cu:1168"
+ ],
+ "GGML_CUDA_LP0023_TRACE": [
+  "ggml/src/ggml-cuda/norm.cu:1207"
+ ],
+ "GGML_CUDA_LP0024": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3340",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3524"
+ ],
+ "GGML_CUDA_LP0024_MIN_KV": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3345"
+ ],
+ "GGML_CUDA_LP0024_TRACE": [
+  "ggml/src/ggml-cuda/fattn-common.cuh:1691",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3420"
+ ],
+ "GGML_CUDA_LP0025": [
+  "ggml/src/ggml-cuda/concat.cu:185"
+ ],
+ "GGML_CUDA_LP0025_TRACE": [
+  "ggml/src/ggml-cuda/concat.cu:281"
+ ],
+ "GGML_CUDA_LP0027": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3286"
+ ],
+ "GGML_CUDA_LP0027_TRACE": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3648",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3851",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3906",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3963",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:4107"
+ ],
+ "GGML_CUDA_LP0029": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1761"
+ ],
+ "GGML_CUDA_LP0029_BLOCKS": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1773"
+ ],
+ "GGML_CUDA_LP0029_MAX": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1772"
+ ],
+ "GGML_CUDA_LP0031": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3483",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3495",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3956"
+ ],
+ "GGML_CUDA_LP0031_MAX_TOKENS": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3485",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3497",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3959"
+ ],
+ "GGML_CUDA_LP0031_MIN_KV": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3484",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3496",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3957"
+ ],
+ "GGML_CUDA_LP0049": [
+  "ggml/src/ggml-cuda/gated_delta_net.cu:782"
+ ],
+ "GGML_CUDA_LP0067": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3525",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:4099"
+ ],
+ "GGML_CUDA_LP0068": [
+  "ggml/src/ggml-cuda/mmq.cu:324"
+ ],
+ "GGML_CUDA_LP0071": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3274"
+ ],
+ "GGML_CUDA_LP0077": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:2045"
+ ],
+ "GGML_CUDA_LP0077_BLOCKS": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:2052"
+ ],
+ "GGML_CUDA_LP0077_MAX": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:2051"
+ ],
+ "GGML_CUDA_LP0077_MODE": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:2055"
+ ],
+ "GGML_CUDA_LP0079": [
+  "ggml/src/ggml-cuda/fattn.cu:797"
+ ],
+ "GGML_CUDA_LP0080": [
+  "ggml/src/ggml-cuda/mmvf.cu:1302"
+ ],
+ "GGML_CUDA_LP0081": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1804",
+  "ggml/src/ggml-cuda/ggml-cuda.cu:2488"
+ ],
+ "GGML_CUDA_LP0091": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1989"
+ ],
+ "GGML_CUDA_LP0108": [
+  "ggml/src/ggml-cuda/fattn.cu:826"
+ ],
+ "GGML_CUDA_LP0111": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3447"
+ ],
+ "GGML_CUDA_LP0122": [
+  "ggml/src/ggml-cuda/gated_delta_net.cu:1080"
+ ],
+ "GGML_CUDA_LP0148_N1": [
+  "ggml/src/ggml-cuda/fusion.cu:2600"
+ ],
+ "GGML_CUDA_LP0158": [
+  "ggml/src/ggml-cuda/set-rows.cu:125"
+ ],
+ "GGML_CUDA_LP0186": [
+  "ggml/src/ggml-cuda/fattn-common.cuh:1517"
+ ],
+ "GGML_CUDA_LP0190": [
+  "ggml/src/ggml-cuda/fusion.cu:2996"
+ ],
+ "GGML_CUDA_LP0191": [
+  "ggml/src/ggml-cuda/fusion.cu:3117"
+ ],
+ "GGML_CUDA_LP0192": [
+  "ggml/src/ggml-cuda/mmvq.cu:2446"
+ ],
+ "GGML_CUDA_LP0192_LOG": [
+  "ggml/src/ggml-cuda/mmvq.cu:2480"
+ ],
+ "GGML_CUDA_LP0193": [
+  "ggml/src/ggml-cuda/fusion.cu:3194"
+ ],
+ "GGML_CUDA_LP0199": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1640"
+ ],
+ "GGML_CUDA_LP0199_TEST": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:1664"
+ ],
+ "GGML_CUDA_LP144": [
+  "ggml/src/ggml-cuda/inkling2.cu:273"
+ ],
+ "GGML_CUDA_LP145": [
+  "ggml/src/ggml-cuda/mmvq.cu:595"
+ ],
+ "GGML_CUDA_LP146": [
+  "ggml/src/ggml-cuda/pad.cu:69"
+ ],
+ "GGML_CUDA_LP152": [
+  "ggml/src/ggml-cuda/fusion.cu:1987"
+ ],
+ "GGML_CUDA_LP166_RPB": [
+  "ggml/src/ggml-cuda/mmvq.cu:1760"
+ ],
+ "GGML_CUDA_LP172": [
+  "ggml/src/ggml-cuda/fattn-common.cuh:1322"
+ ],
+ "GGML_CUDA_LP174": [
+  "ggml/src/ggml-cuda/lightning-indexer.cu:213"
+ ],
+ "GGML_CUDA_MMQ_ROW_INNERMOST": [
+  "ggml/src/ggml-cuda/mmq.cu:20"
+ ],
+ "GGML_CUDA_PASCAL_BF16_MMVF": [
+  "ggml/src/ggml-cuda/mmvf.cu:1147"
+ ],
+ "GGML_CUDA_PASCAL_DUAL_KV_STAGING": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3886"
+ ],
+ "GGML_CUDA_PASCAL_IQ4_MOE_MMVQ": [
+  "ggml/src/ggml-cuda/mmvq.cu:377"
+ ],
+ "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3937"
+ ],
+ "GGML_CUDA_PASCAL_Q8_SHORT_TILES": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3387",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3556"
+ ],
+ "GGML_CUDA_PASCAL_Q8_VERIFY_TILES": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3403",
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3560"
+ ],
+ "GGML_CUDA_PF_DENSE_RPB": [
+  "ggml/src/ggml-cuda/mmvq.cu:1749",
+  "scripts/pascal-qwen-shapes-test.py:126"
+ ],
+ "GGML_CUDA_PF_MOE_JWIDE": [
+  "ggml/src/ggml-cuda/mmq.cu:378",
+  "scripts/pascal-qwen-shapes-test.py:126"
+ ],
+ "GGML_CUDA_POOL_LOG": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:714",
+  "ggml/src/ggml-cuda/ggml-cuda.cu:875"
+ ],
+ "GGML_CUDA_SCHED": [
+  "ggml/src/ggml-cuda/ggml-cuda.cu:529"
+ ],
+ "GGML_CUDA_TILE_FUSED_Q8": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3313"
+ ],
+ "GGML_CUDA_TILE_FUSED_Q8_D512": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3325"
+ ],
+ "GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS": [
+  "ggml/src/ggml-cuda/fattn-tile.cuh:3320"
+ ],
+ "GGML_META_DEBUG": [
+  "ggml/src/ggml-backend-meta.cpp:3234"
+ ],
+ "GGML_META_LP169": [
+  "ggml/src/ggml-backend-meta.cpp:2041"
+ ],
+ "GGML_META_LP169_MAX": [
+  "ggml/src/ggml-backend-meta.cpp:2056"
+ ],
+ "GGML_META_LP170": [
+  "ggml/src/ggml-backend-meta.cpp:2800"
+ ],
+ "GGML_META_LP170_MAX_NE": [
+  "ggml/src/ggml-backend-meta.cpp:2808"
+ ],
+ "GGML_META_LP170_PURE_US": [
+  "ggml/src/ggml-backend-meta.cpp:2827"
+ ],
+ "GGML_META_LP170_SPIN_US": [
+  "ggml/src/ggml-backend-meta.cpp:2812"
+ ],
+ "GGML_META_LP170_YIELD": [
+  "ggml/src/ggml-backend-meta.cpp:2823"
+ ],
+ "GGML_META_PLAN_BY_GRAPH": [
+  "ggml/src/ggml-backend-meta.cpp:3241"
+ ],
+ "LLAMA_ARG_": [
+  "scripts/pascal-qwen-shapes-test.py:138"
+ ],
+ "LLAMA_ARG_CACHE_DISK_IDLE": [
+  "common/arg.cpp:1790"
+ ],
+ "LLAMA_ARG_CACHE_DISK_MIB": [
+  "common/arg.cpp:1783"
+ ],
+ "LLAMA_ARG_CACHE_DISK_MIN_TOKENS": [
+  "common/arg.cpp:1797"
+ ],
+ "LLAMA_ARG_CACHE_DISK_PATH": [
+  "common/arg.cpp:1775"
+ ],
+ "LLAMA_ARG_CHAT_INPUT_SPECIAL": [
+  "common/arg.cpp:3981"
+ ],
+ "LLAMA_ARG_FIT_LAZY": [
+  "common/arg.cpp:3021"
+ ],
+ "LLAMA_ARG_FIT_SLOTS": [
+  "common/arg.cpp:3010"
+ ],
+ "LLAMA_ARG_FIT_UTIL": [
+  "common/arg.cpp:3002"
+ ],
+ "LLAMA_ARG_KV_POOL_SCHED": [
+  "common/arg.cpp:1744"
+ ],
+ "LLAMA_ARG_KV_POOL_WATERMARK": [
+  "common/arg.cpp:1755"
+ ],
+ "LLAMA_ARG_LOG_VERBOSITY": [
+  "scripts/pascal-qwen-shapes-test.py:1181"
+ ],
+ "LLAMA_ARG_SPEC_DRAFT_N_ADAPT": [
+  "common/arg.cpp:4362"
+ ],
+ "LLAMA_ARG_SPEC_DRAFT_N_ADAPT_MIN": [
+  "common/arg.cpp:4372"
+ ],
+ "LLAMA_ARG_SPEC_DRAFT_N_ADAPT_STREAK": [
+  "common/arg.cpp:4382"
+ ],
+ "LLAMA_ARG_SPEC_SELECT": [
+  "common/arg.cpp:4520"
+ ],
+ "LLAMA_ARG_SPLIT_OVERLAP": [
+  "common/arg.cpp:1724"
+ ],
+ "LLAMA_ARG_UBATCH_RESERVE": [
+  "common/arg.cpp:1673"
+ ],
+ "LLAMA_BUF_GROW_LOG": [
+  "src/llama-context.cpp:3903"
+ ],
+ "LLAMA_CKPT_DEEP": [
+  "tools/server/server-context.cpp:5669"
+ ],
+ "LLAMA_CKPT_SKIP_RESTORED": [
+  "tools/server/server-context.cpp:3254"
+ ],
+ "LLAMA_CKPT_TIMING": [
+  "src/llama-context.cpp:5645"
+ ],
+ "LLAMA_CKPT_USER_MIN_GAP": [
+  "tools/server/server-context.cpp:5651"
+ ],
+ "LLAMA_CONV_REPLAY_TIME_MAJOR": [
+  "src/models/delta-net-base.cpp:186"
+ ],
+ "LLAMA_DRAFT_NMAX_LONG": [
+  "common/speculative.cpp:2301"
+ ],
+ "LLAMA_DRAFT_NMAX_LONG_CTX": [
+  "common/speculative.cpp:2304"
+ ],
+ "LLAMA_DRAFT_PIN": [
+  "common/speculative.cpp:4068"
+ ],
+ "LLAMA_GEN_PROMPT_BUDGET": [
+  "tools/server/server-context.cpp:5114"
+ ],
+ "LLAMA_GRAPH_REUSE_DEBUG": [
+  "src/llama-context.cpp:3820"
+ ],
+ "LLAMA_IDX_POOLED_COMPACT": [
+  "src/llama-memory-hybrid-idx.cpp:88"
+ ],
+ "LLAMA_KVU_POOL_FULL": [
+  "src/llama-memory-hybrid-idx.cpp:653"
+ ],
+ "LLAMA_KV_PAD_DECODE": [
+  "src/llama-kv-cache.cpp:1306"
+ ],
+ "LLAMA_KV_PAGED": [
+  "ggml/src/ggml-cuda/lightning-indexer.cu:901",
+  "scripts/pascal-qwen-shapes-test.py:127",
+  "scripts/pascal-qwen-shapes-test.py:1642",
+  "src/llama-kv-cache.cpp:1318"
+ ],
+ "LLAMA_KV_PAGED_MIN_RATIO": [
+  "src/models/qwen4exp.cpp:1066"
+ ],
+ "LLAMA_KV_UNIFIED_RES": [
+  "src/llama-context.cpp:450"
+ ],
+ "LLAMA_LOG": [
+  "scripts/pascal-qwen-shapes-test.py:1181"
+ ],
+ "LLAMA_LOG_": [
+  "scripts/pascal-qwen-shapes-test.py:138"
+ ],
+ "LLAMA_LP0085": [
+  "scripts/pascal-qwen-shapes-test.py:1250",
+  "src/llama-context.cpp:920"
+ ],
+ "LLAMA_LP0085_MAIN": [
+  "scripts/pascal-qwen-shapes-test.py:1254",
+  "src/llama-context.cpp:926",
+  "src/llama-context.cpp:938",
+  "src/llama-context.cpp:944"
+ ],
+ "LLAMA_LP0085_MTP_SLOTS": [
+  "src/llama-context.cpp:3774",
+  "src/llama-context.cpp:965"
+ ],
+ "LLAMA_LP0085_SLOTS": [
+  "src/llama-context.cpp:924"
+ ],
+ "LLAMA_LP0187": [
+  "scripts/pascal-qwen-shapes-test.py:1252",
+  "src/llama-context.cpp:1106"
+ ],
+ "LLAMA_LP0187E_LOG": [
+  "src/llama-context.cpp:5277"
+ ],
+ "LLAMA_LP0187_KEEP_MIB": [
+  "src/llama-context.cpp:1108"
+ ],
+ "LLAMA_LP0187_KV": [
+  "scripts/pascal-qwen-shapes-test.py:1277",
+  "src/llama-context.cpp:1163"
+ ],
+ "LLAMA_LP0187_LOG": [
+  "src/llama-context.cpp:1206"
+ ],
+ "LLAMA_LP0187_MIB": [
+  "src/llama-context.cpp:1107"
+ ],
+ "LLAMA_LP0188": [
+  "src/llama-context.cpp:1183"
+ ],
+ "LLAMA_LP131": [
+  "common/sampling.cpp:294"
+ ],
+ "LLAMA_LP131_CHECK": [
+  "common/sampling.cpp:352"
+ ],
+ "LLAMA_LP135": [
+  "src/llama-context.cpp:1983"
+ ],
+ "LLAMA_LP137": [
+  "common/speculative.cpp:1963",
+  "common/speculative.cpp:2225"
+ ],
+ "LLAMA_LP137_KEYMOD": [
+  "src/llama-context.cpp:3718"
+ ],
+ "LLAMA_LP140": [
+  "common/sampling.cpp:828",
+  "src/llama-context.cpp:2199"
+ ],
+ "LLAMA_LP140_CHECK": [
+  "common/sampling.cpp:833",
+  "src/llama-context.cpp:2209"
+ ],
+ "LLAMA_LP140_DEBUG": [
+  "src/llama-context.cpp:2290",
+  "src/llama-context.cpp:4575"
+ ],
+ "LLAMA_LP140_DRAFT": [
+  "src/llama-context.cpp:2204"
+ ],
+ "LLAMA_LP140_STATS": [
+  "common/sampling.cpp:843"
+ ],
+ "LLAMA_LP150": [
+  "src/llama-model.cpp:1148"
+ ],
+ "LLAMA_LP153": [
+  "src/llama-model.cpp:800"
+ ],
+ "LLAMA_LP155": [
+  "src/llama-graph.h:137"
+ ],
+ "LLAMA_LP164": [
+  "src/llama-context.cpp:1996"
+ ],
+ "LLAMA_LP167": [
+  "common/common.cpp:1299"
+ ],
+ "LLAMA_LP171": [
+  "src/llama-memory-hybrid-idx.cpp:845"
+ ],
+ "LLAMA_LP173": [
+  "src/llama-context.cpp:3728",
+  "src/models/qwen4exp.cpp:986"
+ ],
+ "LLAMA_LP173_DEP": [
+  "src/models/qwen4exp.cpp:991"
+ ],
+ "LLAMA_LP173_MTP": [
+  "src/llama-context.cpp:3728",
+  "src/models/qwen4exp.cpp:988"
+ ],
+ "LLAMA_LP66": [
+  "src/llama-context.cpp:1988"
+ ],
+ "LLAMA_LP66_CHECK": [
+  "src/llama-context.cpp:2175"
+ ],
+ "LLAMA_MMPROJ_SPLIT": [
+  "tools/mtmd/mtmd-model.cpp:48"
+ ],
+ "LLAMA_MTP_DRAFT_CTX_FIT": [
+  "common/speculative.cpp:4189"
+ ],
+ "LLAMA_MTP_DRAFT_KV_WINDOW": [
+  "common/speculative.cpp:2384",
+  "common/speculative.cpp:4188"
+ ],
+ "LLAMA_MTP_DRAFT_NO_PP": [
+  "scripts/pascal-qwen-shapes-test.py:127",
+  "src/llama-context.cpp:203"
+ ],
+ "LLAMA_MTP_DRAFT_VOCAB": [
+  "src/models/qwen35.cpp:694",
+  "src/models/qwen35moe.cpp:724",
+  "src/models/qwen4exp.cpp:733"
+ ],
+ "LLAMA_MTP_FOLD_MAX": [
+  "common/speculative.cpp:2028"
+ ],
+ "LLAMA_MTP_OPT_FOLD_CATCHUP": [
+  "common/speculative.cpp:2027"
+ ],
+ "LLAMA_MTP_OPT_INPUT_SYNC": [
+  "ggml/src/ggml-backend.cpp:2161"
+ ],
+ "LLAMA_MTP_OPT_PICK_FUSED": [
+  "src/llama-context.cpp:7335"
+ ],
+ "LLAMA_MTP_OPT_RESULTS_ASYNC": [
+  "common/speculative.cpp:2193",
+  "src/llama-context.cpp:7483"
+ ],
+ "LLAMA_MTP_OPT_SAMPLE_CACHE": [
+  "src/llama-context.cpp:7392"
+ ],
+ "LLAMA_MTP_STEP_TIMING": [
+  "common/speculative.cpp:1968",
+  "src/llama-context.cpp:7139"
+ ],
+ "LLAMA_QSA_CHUNK": [
+  "src/models/qwen4exp.cpp:1350"
+ ],
+ "LLAMA_QSA_CHUNK_KV": [
+  "src/models/qwen4exp.cpp:1354"
+ ],
+ "LLAMA_QSA_PREFIX_BYPASS": [
+  "scripts/pascal-qwen-shapes-test.py:127",
+  "src/models/qwen4exp.cpp:787"
+ ],
+ "LLAMA_QWEN4_IDX_UNMIRROR": [
+  "src/llama-context.cpp:3728",
+  "src/llama-model.cpp:692",
+  "src/models/qwen4exp.cpp:1016"
+ ],
+ "LLAMA_QWEN4_PLE_UVA": [
+  "scripts/pascal-qwen-shapes-test.py:1177",
+  "scripts/pascal-qwen-shapes-test.py:127",
+  "scripts/pascal-qwen-shapes-test.py:464",
+  "src/llama-model.cpp:2072"
+ ],
+ "LLAMA_QWEN4_SPLIT_SHEXP": [
+  "src/llama-model.cpp:499"
+ ],
+ "LLAMA_RESERVE_LOG": [
+  "src/llama-context.cpp:5252"
+ ],
+ "LLAMA_SPEC_N_ADAPT": [
+  "common/speculative.cpp:3052"
+ ],
+ "LLAMA_SPEC_SYNC_DFT": [
+  "common/speculative.cpp:2080",
+  "tools/server/server-context.cpp:5861"
+ ],
+ "LLAMA_SPEC_TEST_NODRAFT": [
+  "tools/server/server-context.cpp:4983"
+ ],
+ "LLAMA_SPLIT_FORCE": [
+  "src/llama-model.cpp:447"
+ ],
+ "LLAMA_SPLIT_REPORT": [
+  "src/llama-model.cpp:1236"
+ ],
+ "LLAMA_STATE_DEFER": [
+  "src/llama-context.cpp:5622"
+ ],
+ "LLAMA_STATE_MEMCPY_THREADS": [
+  "src/llama-context.cpp:5653"
+ ],
+ "LLAMA_STATE_PINNED": [
+  "src/llama-context.cpp:5570"
+ ],
+ "LLAMA_TEST_KVP_MODEL": [
+  "tools/server/tests/unit/test_kv_pool_sched.py:19"
+ ],
+ "LLAMA_UB_ADAPT": [
+  "src/llama-context.cpp:1640"
+ ],
+ "LLAMA_UB_KV_BUDGET": [
+  "src/llama-context.cpp:21"
+ ],
+ "LLAMA_UB_KV_LOG": [
+  "src/llama-context.cpp:4347",
+  "src/llama-context.cpp:4383"
+ ],
+ "LLAMA_UB_KV_MIN_CTX": [
+  "src/llama-context.cpp:25"
+ ],
+ "LLAMA_UB_RESERVE": [
+  "src/llama-context.cpp:402"
+ ],
+ "MTMD_LP165": [
+  "tools/mtmd/mtmd-subcontext.cpp:96"
+ ]
+}
