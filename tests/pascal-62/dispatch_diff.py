@@ -48,7 +48,7 @@ def main():
     total = 0
     for key in sorted(set(ga) ^ set(gb)):
         total += 1
-        print("dev=%d ev=%d graph only in %s" % (*key, "A" if key in ga else "B"))
+        sys.stdout.write("dev=%d ev=%d graph only in %s\n" % (*key, "A" if key in ga else "B"))
     for key in sorted(set(ga) & set(gb)):
         na, nb = ga[key], gb[key]
         ka = [(x["op"], x["name"]) for x in na]
