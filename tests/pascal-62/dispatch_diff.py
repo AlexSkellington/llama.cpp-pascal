@@ -6,8 +6,8 @@ import difflib
 import re
 import sys
 
-DT = re.compile(r"^DT dev=(\d+) ev=(\d+) i=(\d+) op=(\S+) name=(\S*) act=(\S+) n=(\d+) type=(\S+) ne=(\S+) off=(-?\d+) al=(\d+) inpl=(\d)")
-AR = re.compile(r"^DT-AR (.*)$")
+DT = re.compile(r"\bDT dev=(\d+) ev=(\d+) i=(\d+) op=(.*?) name=(.*?) act=(\S+) n=(\d+) type=(\S+) ne=(\S+) off=(-?\d+) al=(\d+) inpl=(\d)")
+AR = re.compile(r"\bDT-AR (.*)$")
 
 
 def load(path):
@@ -15,7 +15,7 @@ def load(path):
     ars = []
     with open(path, errors="replace") as f:
         for line in f:
-            m = DT.match(line)
+            m = DT.search(line)
             if m:
                 dev, ev = int(m.group(1)), int(m.group(2))
                 graphs.setdefault((dev, ev), []).append({
@@ -24,7 +24,7 @@ def load(path):
                     "al": int(m.group(11)), "inpl": int(m.group(12)),
                 })
                 continue
-            m = AR.match(line)
+            m = AR.search(line)
             if m:
                 ars.append(re.sub(r" al[01]=\d+", "", m.group(1)))
     return graphs, ars
@@ -46,6 +46,9 @@ def main():
         return 2
 
     total = 0
+    for key in sorted(set(ga) ^ set(gb)):
+        total += 1
+        print("dev=%d ev=%d graph only in %s" % (*key, "A" if key in ga else "B"))
     for key in sorted(set(ga) & set(gb)):
         na, nb = ga[key], gb[key]
         ka = [(x["op"], x["name"]) for x in na]
@@ -68,6 +71,7 @@ def main():
                         sys.stdout.write(("    %-5s A=%s  B=%s" % (f, x[f], y[f])) + "\n")
                     shown += 1
         if only:
+            total += len(only)
             sys.stdout.write(("dev=%d ev=%d  nodes present in one run only:" % key) + "\n")
             for tag, xa, xb in only[:args.max]:
                 sys.stdout.write(("    %s A=%s B=%s" % (tag, xa[:4], xb[:4])) + "\n")
