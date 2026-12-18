@@ -44,6 +44,7 @@ import re
 import shlex
 import subprocess
 import sys
+from typing import Any, TypedDict
 import time
 import urllib.error
 import urllib.request
@@ -63,7 +64,18 @@ MODELS = {k: os.environ.get(v, "") for k, v in (("Q4", "M_Q4"), ("Q36", "M_Q36")
 # except MAGIC, which is the branch default binary flags plus -DGGML_CUDA_MMQ_MAGIC_I2F.
 #   id_ubs:   ubatch sizes of the bit-identity check (1-4 = mat-vec widths, 512+ = MMQ)
 #   perf:     "tg" = llama-batched-bench decode at 1-4 sequences, "pp" = llama-bench prefill at ubatch 512/1024/2048
-ARMS = [
+
+class _Arm(TypedDict, total=False):
+    name: str
+    env: str
+    bin: str
+    models: list[str]
+    id_ubs: list[int]
+    perf: list[str]
+    kld_ok: bool
+
+
+ARMS: list[_Arm] = [
     # pf-rpb: dense IQ4_XS mat-vec rows per block at 1, 2 and 3 columns (0 = default)
     dict(name="rpb_c1_2",  env="GGML_CUDA_PF_DENSE_RPB=2,0,0", bin="BR", models=["Q38", "Q4"], id_ubs=[1],    perf=["tg"]),
     dict(name="rpb_c1_4",  env="GGML_CUDA_PF_DENSE_RPB=4,0,0", bin="BR", models=["Q38", "Q4"], id_ubs=[1],    perf=["tg"]),
@@ -111,7 +123,8 @@ GAIN_PCT = 1.0  # Alex's rule: a change counts only if it is > 1 % in both pairs
 
 
 def log(msg):
-    print(msg, flush=True)
+    sys.stdout.write(msg + "\n")
+    sys.stdout.flush()
     with open(os.path.join(OUT, "run.log"), "a") as f:
         f.write(msg + "\n")
 
@@ -204,7 +217,7 @@ def step_ops():
     for tag, b, env, ops in OPS:
         for op in ops:
             rc, out = run([tool(b, "test-backend-ops"), "test", "-b", "CUDA0", "-o", op], env, f"{tag}_{op}")
-            fails = [l for l in out.splitlines() if "FAIL" in l]
+            fails = [row for row in out.splitlines() if "FAIL" in row]
             npass = re.findall(r"(\d+)/(\d+) tests passed", out)
             ok = rc == 0 and not fails
             ok_all &= ok
@@ -479,7 +492,7 @@ def step_ple():
     PASS = both runs finish, engaged, and no GPU uses more than 64 MiB above D."""
     split = shlex.split(os.environ.get("SPLIT_PLE", "-sm tensor -ts 1,1"))
     table = ple_table_bytes(MODELS["Q4"]) if not DRY else None
-    res = {}
+    res: dict[str, dict[str, Any]] = {}
     for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1")):
         lfile = os.path.join(OUT, "logs", f"ple_mem_{arm}.logfile")
         cmd = [tool("BR", "llama-batched-bench"), "-m", MODELS["Q4"], "-c", "4096", "-b", "2048", "-ub", "512",
@@ -487,9 +500,9 @@ def step_ple():
                "-lv", LV_INFO, "--log-file", lfile] + split
         rc, out, gpu, rss = run_sampled(cmd, env, f"ple_mem_{arm}")
         text = out + ("\n" + open(lfile, errors="replace").read() if os.path.exists(lfile) else "")
-        line = next((l.strip() for l in text.splitlines() if PLE_LINE in l and "kept in" in l and not l.startswith("#")), "")
-        warn = next((l.strip() for l in text.splitlines()
-                     if PLE_LINE in l and not l.startswith("#") and any(w in l for w in PLE_FALLBACK)), "")
+        line = next((row.strip() for row in text.splitlines() if PLE_LINE in row and "kept in" in row and not row.startswith("#")), "")
+        warn = next((row.strip() for row in text.splitlines()
+                     if PLE_LINE in row and not row.startswith("#") and any(w in row for w in PLE_FALLBACK)), "")
         res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line, warn=warn, n_lines=len(out.splitlines()),
                         dispatched="mapped GET_ROWS dispatched for per_layer_token_embd" in text)
         log(f"ple {arm}: rc {rc}, {res[arm]['n_lines']} lines captured, peak GPU MiB {gpu}, peak RSS {rss} MiB, "
@@ -686,7 +699,7 @@ class Server:
         """Paths of the llama and ggml libraries the server process has loaded (to catch an LD_LIBRARY_PATH that
         points at another build)."""
         try:
-            paths = {l.split()[-1] for l in open(f"/proc/{self.p.pid}/maps") if "/lib" in l and ".so" in l}
+            paths = {row.split()[-1] for row in open(f"/proc/{self.p.pid}/maps") if "/lib" in row and ".so" in row}
         except OSError:
             return []
         return sorted(x for x in paths if re.search(r"lib(llama|ggml)[^/]*\.so", x))
@@ -715,7 +728,8 @@ class Server:
 
     def stop(self):
         try:
-            self.p.stdin.close()
+            if self.p.stdin is not None:
+                self.p.stdin.close()
         except Exception:  # noqa: BLE001
             pass
         self.p.terminate()
@@ -811,12 +825,12 @@ def step_ple_prod():
     extra = shlex.split(os.environ.get("PLE_EXTRA", ""))
     body = dict(prompt="Write a short story about a lighthouse keeper and a storm.", n_predict=150, temperature=0,
                 seed=1, ignore_eos=True, cache_prompt=False)
-    res = {}
+    res: dict[str, dict[str, Any]] = {}
     for arm in ("OFF1", "ON1", "ON2", "OFF2"):
         on = arm.startswith("ON")
         srv = Server(base + (extra if on else []), "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1" if on else "", f"ple_prod_{arm}", 8092)
         gs = GpuSampler()
-        r = dict(tps=[], ok=False)
+        r: dict[str, Any] = dict(tps=[], ok=False)
         try:
             if not srv.ready():
                 log(f"ple_prod {arm}: server did not start, see logs/ple_prod_{arm}.log")
@@ -835,7 +849,7 @@ def step_ple_prod():
             text = srv.text()
             srv.stop()
             peak = gs.stop()
-        r["line"] = next((l.strip() for l in text.splitlines() if PLE_LINE in l and not l.startswith("#")), "-")
+        r["line"] = next((row.strip() for row in text.splitlines() if PLE_LINE in row and not row.startswith("#")), "-")
         r["overlap"] = "split overlap (0090)" in text
         r["med"] = sorted(r["tps"])[len(r["tps"]) // 2] if r["tps"] else 0.0
         r["peak"] = " ".join(f"gpu{i}:{v}" for i, v in sorted(peak.items()))
@@ -1067,7 +1081,7 @@ def step_pool():
 
             def other(i):
                 others.append(srv.post("/completion", dict(prompt=prompt_of(srv, 2048, salt=900 + i), n_predict=1024,
-                                                          temperature=0, ignore_eos=True))[0])
+                                                           temperature=0, ignore_eos=True))[0])
             th = [threading.Thread(target=other, args=(i,)) for i in range(n_np - 1)]
             for t in th:
                 t.start()
@@ -1186,13 +1200,13 @@ def step_ple_engage():
     if ld:
         arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1", ld))
     srv_dir = os.path.realpath(os.environ.get("SERVER_BIN", BINS["BR"]))
-    res = {}
+    res: dict[str, dict[str, Any]] = {}
     for arm, env, ldp in arms:
         extra = dict(penv)
         if ldp:
             extra["LD_LIBRARY_PATH"] = ldp
         srv = Server(base, env, f"ple_engage_{arm}", 8095, lv=LV_INFO, env_extra=extra)
-        r = dict(up=False, ple={}, libs=[])
+        r: dict[str, Any] = dict(up=False, ple={}, libs=[])
         try:
             r["up"] = srv.ready()
             if r["up"]:
@@ -1201,7 +1215,7 @@ def step_ple_engage():
         finally:
             text = srv.text()
             srv.stop()
-        r["lines"] = [l.strip() for l in text.splitlines() if PLE_LINE in l and not l.startswith("#")]
+        r["lines"] = [row.strip() for row in text.splitlines() if PLE_LINE in row and not row.startswith("#")]
         r["load_info"] = "loading model tensors" in text
         r["foreign_libs"] = [x for x in r["libs"] if not os.path.realpath(x).startswith(srv_dir)]
         res[arm] = r
@@ -1292,7 +1306,7 @@ def step_lp0187_cap():
     passed = []
     for cap in caps:
         srv = Server(base, f"{penv} LLAMA_LP0187_KV={cap}".strip(), f"lp0187_cap_{cap}", 8096)
-        r = dict(up=False, kv={}, free={}, tps=[])
+        r: dict[str, Any] = dict(up=False, kv={}, free={}, tps=[])
         try:
             r["up"] = srv.ready()
             if r["up"]:
@@ -1473,7 +1487,7 @@ def step_pool_prod():
     over = {i: (peaks["U"].get(i, 0), peaks["D"].get(i, 0)) for i in peaks["U"]
             if peaks["U"].get(i, 0) > peaks["D"].get(i, 0) + 256}
     check("f: VRAM", not over, " ".join(f"gpu{i}: U {peaks['U'].get(i)} D {peaks['D'].get(i)} MiB"
-                                       for i in sorted(set(peaks["U"]) | set(peaks["D"]))) or "-")
+                                        for i in sorted(set(peaks["U"]) | set(peaks["D"]))) or "-")
     for r in rows:
         write_row("pool_prod.csv", r)
         log(f"pool_prod {r['check']}: {r['result']} - {r['detail']}")
@@ -1666,8 +1680,8 @@ def step_paged():
                 answers[arm] = (greedy(srv, 2000, 31), greedy(srv, n_match, 32))
             nb_prompt = prompt_of(srv, n_nb, salt=67)
             srv.post("/completion", dict(prompt=nb_prompt, n_predict=1, id_slot=0, cache_prompt=True))
-            res = []
-            th = threading.Thread(target=lambda: res.append(srv.post("/completion", dict(
+            replies = []
+            th = threading.Thread(target=lambda: replies.append(srv.post("/completion", dict(
                 prompt=nb_prompt, n_predict=200, temperature=0, ignore_eos=True, id_slot=0, cache_prompt=True))))
             t0 = time.time()
             th.start()
@@ -1676,7 +1690,7 @@ def step_paged():
             th.join()
             wall = time.time() - t0
             got = (j.get("tokens_predicted", 0) if st == 200 else 0) + sum(
-                r[1].get("tokens_predicted", 0) for r in res if r[0] == 200)
+                r[1].get("tokens_predicted", 0) for r in replies if r[0] == 200)
             # the long chat's own prefill is cached; its first step re-evaluates at most one token
             tot[i] = got / wall if wall > 0 else 0.0
         finally:
@@ -1709,7 +1723,7 @@ def step_paged():
     over = {i: (peaks["P"].get(i, 0), peaks["U"].get(i, 0)) for i in peaks["P"]
             if peaks["P"].get(i, 0) > peaks["U"].get(i, 0) + 256}
     check("f: VRAM", not over, " ".join(f"gpu{i}: P {peaks['P'].get(i)} U {peaks['U'].get(i)} MiB"
-                                       for i in sorted(set(peaks["P"]) | set(peaks["U"]))) or "-")
+                                        for i in sorted(set(peaks["P"]) | set(peaks["U"]))) or "-")
 
     # e, g on P
     srv = Server(uni, envs["P"], "paged_e_P", 8098)
