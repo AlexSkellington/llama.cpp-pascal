@@ -89,6 +89,10 @@ struct llama_model_loader {
     // the pinned buffer of the PLE table, created in create_tensor() before the lazy decision so that a failed
     // allocation can keep the default path; load_tensors() places the table in it
     ggml_backend_buffer_ptr ple_uva_buf;
+    // with mmap, the table is used in place: load_tensors() registers its file range as mapped memory through this
+    // CUDA function instead of copying it into ple_uva_buf (LLAMA_PLE_UVA_COPY=1 keeps the copy)
+    ggml_backend_buffer_t (*ple_uva_from_ptr)(void * ptr, size_t size) = nullptr;
+    bool ple_uva_in_place = false;
 
     // handle TENSOR_READ_LAZY
     // use case: keep PLE / engrams embd tensors on disk, read them on demand
