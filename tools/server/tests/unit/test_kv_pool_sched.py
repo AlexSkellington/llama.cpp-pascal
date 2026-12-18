@@ -91,12 +91,20 @@ def test_swap_out_and_resume_keep_the_output():
 
 def test_request_waits_until_its_prompt_fits():
     server.start()
-    # two long prompts: the second does not fit next to the first, it waits in the queue and starts when the first ends
-    prompts = [_prompt(110, 10 + i) for i in range(2)]
-    results = parallel_function_calls([(_complete, (p, 20)) for p in prompts])
-    for res in results:
-        assert res.status_code == 200, res.body
-        assert res.body["tokens_predicted"] == 20
+    # Submit both tasks together so the first cannot finish during HTTP setup on
+    # a fast CPU. Each prompt must use more than half the pool even without a draft.
+    prompts = [_prompt(POOL // 2 + 1, 10 + i) for i in range(2)]
+    res = server.make_request("POST", "/completion", data={
+        "prompt": prompts,
+        "n_predict": 20,
+        "ignore_eos": True,
+        "temperature": 0.0,
+        "cache_prompt": False,
+    })
+    assert res.status_code == 200, res.body
+    assert len(res.body) == len(prompts)
+    for result in res.body:
+        assert result["tokens_predicted"] == 20
     log = _log()
     assert "kv-pool: request" in log and "queued" in log
     assert "kv-pool: queued request" in log and "admitted" in log
