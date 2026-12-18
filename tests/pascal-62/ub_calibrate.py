@@ -20,14 +20,21 @@ def parse_rows(text):
     return [json.loads(line) for line in text.splitlines() if line.strip().startswith("{")]
 
 
-def gpu_key(rows):
-    names = []
+def gpu_key(rows, override=""):
+    # gpu_info lists visible devices, including those excluded with --device.
+    # Benchmark repetitions repeat the complete inventory, including duplicates.
+    inventories = set()
     for r in rows:
-        for n in str(r.get("gpu_info", "")).split(","):
-            n = n.strip().replace(" ", "_")   # table keys have no spaces; llama matches them the same way
-            if n and n not in names:
-                names.append(n)
-    return "+".join(names) if names else "*"
+        names = tuple(n.strip().replace(" ", "_") for n in str(r.get("gpu_info", "")).split(",") if n.strip())
+        inventories.add((r.get("devices", "auto"), names))
+    if len(inventories) != 1:
+        raise ValueError("expected a single device layout per calibration")
+    selection, names = inventories.pop()
+    if override:
+        return override.replace(" ", "_")
+    if selection != "auto" or not names:
+        raise ValueError("use --gpu with one name per selected GPU in device order")
+    return "+".join(names)
 
 
 def choose(rows, tol):
@@ -90,7 +97,10 @@ def main():
     if not picks:
         sys.stdout.write(("FAIL: no prefill rows in the llama-bench output") + "\n")
         return 1
-    key = (args.gpu or gpu_key(rows)).replace(" ", "_")
+    try:
+        key = gpu_key(rows, args.gpu)
+    except ValueError as error:
+        ap.error(str(error))
 
     lines = ["# %s  model=%s  tokens/test=%d  tol=%.3f" % (key, os.path.basename(args.model), n_p, args.tol)]
     for i, (d, best, res) in enumerate(picks):
@@ -99,7 +109,7 @@ def main():
         speeds = " ".join("%d:%.0f" % (u, res[u][0]) for u in sorted(res))
         lines.append("%s %s %d   # depth %d t/s %s" % (key, upto, best, d, speeds))
 
-    # keep other sections; sections with more GPU name parts first, since every part must match
+    # keep other sections and put the wildcard last
     kept = []
     if os.path.exists(args.out):
         with open(args.out) as f:
