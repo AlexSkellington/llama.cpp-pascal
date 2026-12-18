@@ -60,6 +60,88 @@ static uint32_t llama_ub_for_kv(uint32_t n_ubatch, uint64_t n_kv, uint64_t budge
     return ub;
 }
 
+// LLAMA_UB_SPEED_TABLE=<file>: the ubatch that measured fastest per GPU set and KV length, for any model. Lines
+// "<gpu> <kv_upto|any> <ubatch>"; <gpu> is * or '+'-joined name parts (spaces as _) that must all occur in the GPU names,
+// the first matching <gpu> in the file wins, its rows are taken by the smallest kv_upto >= the batch's KV end.
+// tests/pascal-62/ub_calibrate.py writes one. The ubatch used is the smaller of this and the one picked otherwise.
+struct llama_ub_speed_row {
+    uint64_t kv_upto;
+    uint32_t ub;
+};
+
+static std::vector<llama_ub_speed_row> llama_ub_speed_load() {
+    std::vector<llama_ub_speed_row> rows;
+    const char * path = getenv("LLAMA_UB_SPEED_TABLE");
+    if (!path || !*path) {
+        return rows;
+    }
+    FILE * f = fopen(path, "r");
+    if (!f) {
+        LLAMA_LOG_WARN("%s: cannot open LLAMA_UB_SPEED_TABLE %s, ignored\n", __func__, path);
+        return rows;
+    }
+    std::string gpus;
+    for (size_t i = 0; i < ggml_backend_dev_count(); ++i) {
+        ggml_backend_dev_t dev = ggml_backend_dev_get(i);
+        if (ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_GPU) {
+            std::string d = ggml_backend_dev_description(dev);
+            std::replace(d.begin(), d.end(), ' ', '_');   // table keys have no spaces
+            gpus += d + "+";
+        }
+    }
+    auto matches = [&](const std::string & key) {
+        if (key == "*") {
+            return true;
+        }
+        size_t a = 0;
+        while (a <= key.size()) {
+            const size_t b = std::min(key.find('+', a), key.size());
+            const std::string part = key.substr(a, b - a);
+            if (!part.empty() && gpus.find(part) == std::string::npos) {
+                return false;
+            }
+            a = b + 1;
+        }
+        return true;
+    };
+    std::string chosen;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char key[256];
+        char kv[64];
+        unsigned ub = 0;
+        if (line[0] == '#' || sscanf(line, "%255s %63s %u", key, kv, &ub) != 3 || ub == 0) {
+            continue;
+        }
+        if (chosen.empty() && matches(key)) {
+            chosen = key;
+        }
+        if (chosen.empty() || chosen != key) {
+            continue;
+        }
+        const uint64_t upto = strcmp(kv, "any") == 0 ? UINT64_MAX : (uint64_t) strtoull(kv, nullptr, 10);
+        rows.push_back({ upto, ub });
+    }
+    fclose(f);
+    std::sort(rows.begin(), rows.end(), [](const llama_ub_speed_row & x, const llama_ub_speed_row & y) {
+        return x.kv_upto < y.kv_upto;
+    });
+    LLAMA_LOG_INFO("%s: LLAMA_UB_SPEED_TABLE: %zu rows for '%s' (GPUs: %s)\n", __func__, rows.size(),
+            chosen.empty() ? "no match" : chosen.c_str(), gpus.c_str());
+    return rows;
+}
+
+// the fastest measured ubatch for a batch that ends at KV length kv_end, 0 = no table entry
+static uint32_t llama_ub_speed_cap(uint64_t kv_end) {
+    static const std::vector<llama_ub_speed_row> rows = llama_ub_speed_load();
+    for (const auto & r : rows) {
+        if (kv_end <= r.kv_upto) {
+            return r.ub;
+        }
+    }
+    return 0;
+}
+
 // LLAMA_UB_KV_LOG: log ubatch changes picked by the KV budget and by 0175
 static bool llama_ub_kv_log() {
     static const bool on = getenv("LLAMA_UB_KV_LOG") != nullptr;
@@ -4388,6 +4470,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     }
     const bool one_seq = n_seq_batch == 1 && !ub_table1.empty() && n_outputs_all <= 1;   // measured with one output
     const auto & ub_tab = one_seq ? ub_table1 : ub_table;
+    // LLAMA_UB_SPEED_TABLE: the fastest measured ubatch at the KV end of this batch caps the pick (causal decode only)
+    const uint32_t ub_speed = cparams.causal_attn && !embd_all ? llama_ub_speed_cap((uint64_t) p_end) : 0;
     if (!ub_tab.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
         // the KV length bound of the batch hardly depends on the split: take it from the n_ubatch_res split (kept as the
         // fallback), use the largest ubatch whose limit covers it, and check that split's own bound again (0175b)
@@ -4397,6 +4481,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             for (auto it = ub_tab.rbegin(); it != ub_tab.rend(); ++it) {
                 if (it->second != UINT32_MAX && (b == UINT32_MAX || b > it->second)) {
                     continue;
+                }
+                if (ub_speed != 0 && it->first > ub_speed) {
+                    continue;   // fits, but measured slower than a smaller ubatch at this KV length
                 }
                 llama_memory_context_ptr m = memory->init_batch(*balloc, it->first, embd_all);
                 if (m && m->get_status() == LLAMA_MEMORY_STATUS_SUCCESS && (it->second == UINT32_MAX || m->get_n_kv_bound() <= it->second)) {
@@ -4412,6 +4499,16 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         if (llama_ub_kv_log()) {
             LLAMA_LOG_WARN("%s: 0175 ubatch %u for %u tokens, kv end %d\n", __func__, n_ubatch_use, n_tokens_all, (int) p_end);
         }
+    }
+
+    // a smaller ubatch than the reserved one always fits, so the speed table may also go below n_ubatch_res
+    if (ub_speed != 0 && ub_speed < n_ubatch_use && n_tokens_all > ub_speed) {
+        if (llama_ub_kv_log()) {
+            LLAMA_LOG_WARN("%s: speed table ubatch %u (was %u) for %u tokens, kv end %d\n", __func__, ub_speed, n_ubatch_use,
+                    n_tokens_all, (int) p_end);
+        }
+        n_ubatch_use = ub_speed;
+        mctx.reset();
     }
 
     while (true) {
