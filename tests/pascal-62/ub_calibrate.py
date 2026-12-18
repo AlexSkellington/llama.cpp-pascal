@@ -76,10 +76,10 @@ def main():
         env = dict(os.environ)
         env.pop("LLAMA_UB_SPEED_TABLE", None)
         env["LLAMA_UB_ADAPT"] = "0"   # every -ub value is run as given
-        print("running:", " ".join(cmd), file=sys.stderr)
+        sys.stderr.write("running: " + " ".join(cmd) + "\n")
         p = subprocess.run(cmd, env=env, stdout=subprocess.PIPE, text=True)
         if p.returncode != 0:
-            print("FAIL: llama-bench exit code %d" % p.returncode)
+            sys.stdout.write(("FAIL: llama-bench exit code %d" % p.returncode) + "\n")
             return 1
         text = p.stdout
         with open(args.out + ".bench.json", "w") as f:
@@ -88,7 +88,7 @@ def main():
     rows = parse_rows(text)
     picks = choose(rows, args.tol)
     if not picks:
-        print("FAIL: no prefill rows in the llama-bench output")
+        sys.stdout.write(("FAIL: no prefill rows in the llama-bench output") + "\n")
         return 1
     key = (args.gpu or gpu_key(rows)).replace(" ", "_")
 
@@ -126,8 +126,8 @@ def main():
         for k in order:
             f.write("\n".join(sections[k]) + "\n")
     for line in lines:
-        print(line)
-    print("WROTE %s (%s)" % (args.out, key))
+        sys.stdout.write((line) + "\n")
+    sys.stdout.write(("WROTE %s (%s)" % (args.out, key)) + "\n")
     return 0
 
 
