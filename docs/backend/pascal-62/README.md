@@ -2,6 +2,21 @@
 
 **DO NOT MERGE / QWEN HARDWARE QUALIFICATION REQUIRED**
 
+## Collaboration
+
+Alex_C.T built this branch together. Alex_C.T wrote the 16 commits up to `e3824d1cc`, including the hardware results below. Alex_C.T then added 13 commits on top, plus the one that adds these notes, without rewriting the history. the commits are:
+
+- cleanups
+- two crash fixes
+- staged-V eval cases
+- the opt-in wide staged-V gate
+- the P6000 mixed-pair split
+- two opt-in fusions
+- a GCC 13 build fix
+- cheaper lookups inside the two Strata-derived kernels, with the same output and the MIT notice kept
+
+Where both had fixed the same thing, the version stays. [consolidation.md](consolidation.md) lists every patch by category, with its disposition and who classified it. [qualification.md](qualification.md) is the run-only plan for the commits. Run it after the gates in this README. None of the commits has run on a GPU yet.
+
 The shared pool fixes are candidates for further testing. Preserve the original tensor-split CPU gather for the mapped PLE table. GPU PLE reads remain experimental. All measurements below used isolated test instances. The production branch and presets are unchanged.
 
 ## Measured application results
