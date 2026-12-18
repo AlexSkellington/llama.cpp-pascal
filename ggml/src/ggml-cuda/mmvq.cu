@@ -897,6 +897,18 @@ static __global__ void mul_mat_vec_q(
 
     constexpr vec_dot_q_cuda_t vec_dot_q_cuda = get_vec_dot_q_cuda_dense(type); // 0036
 
+    // packed warp sum: all ncols_dst*rows_per_cuda_block sums in one pass with the same bits; value s ends in lane s*(warp_size/pk_slots)
+#if defined(GGML_CUDA_NO_PACKED_REDUCE) || defined(GGML_USE_HIP)
+    constexpr bool packed_reduce = false;
+#else
+    constexpr bool packed_reduce = kt_g == 1 && ncols_dst*rows_per_cuda_block > 1 && ncols_dst*rows_per_cuda_block <= warp_size;
+#endif // defined(GGML_CUDA_NO_PACKED_REDUCE) || defined(GGML_USE_HIP)
+    constexpr int pk_slots = warp_reduce_packed_slots(ncols_dst*rows_per_cuda_block);
+    // the first lane of each slot's lane group writes it; the other lanes get slot pk_slots, which no value has
+    const int pk_slot = !packed_reduce ? 0 : threadIdx.x % (warp_size/pk_slots) == 0 ? int(threadIdx.x) / (warp_size/pk_slots) : pk_slots;
+    const int pk_i    = pk_slot % rows_per_cuda_block;
+    const int pk_lane_row = packed_reduce ? pk_i : int(threadIdx.x); // the row whose bias this lane loads and writes
+
     // local patch kt: kt_g > 1 splits the (single) warp into kt_g lane groups of kt_w lanes, each on its own rows_per_cuda_block rows
     constexpr int kt_w = warp_size / kt_g;
     static_assert(kt_g == 1 || (nwarps == 1 && !has_fusion), "kt lane groups: one warp, no fusion");
@@ -984,20 +996,24 @@ static __global__ void mul_mat_vec_q(
         // 1. Hide latency by prefetching bias, gates and scales here
         // 2. load only on threads that won't die after partial sum calculation
         const uint32_t channel_bias = ids ? channel_x : channel_dst;
-        if (threadIdx.x < rows_per_cuda_block && threadIdx.y == 0 &&
-            (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_dst)) {
+        if ((packed_reduce ? pk_slot < ncols_dst*rows_per_cuda_block : threadIdx.x < rows_per_cuda_block) && threadIdx.y == 0 &&
+            (rows_per_cuda_block == 1 || uint32_t(row0 + pk_lane_row) < nrows_dst)) {
             if (use_bias) {
                 x_bias = x_bias + sample_dst * stride_sample_dst + channel_bias * stride_channel_dst + row0;
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
-                    x_biases[j] = x_bias[j * stride_col_dst + threadIdx.x];
+                    if (!packed_reduce || pk_slot / rows_per_cuda_block == j) {
+                        x_biases[j] = x_bias[j * stride_col_dst + pk_lane_row];
+                    }
                 }
             }
             if (use_gate_bias) {
                 gate_bias = gate_bias + sample_dst * stride_sample_dst + channel_bias * stride_channel_dst + row0;
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
-                    gate_biases[j] = gate_bias[j * stride_col_dst + threadIdx.x];
+                    if (!packed_reduce || pk_slot / rows_per_cuda_block == j) {
+                        gate_biases[j] = gate_bias[j * stride_col_dst + pk_lane_row];
+                    }
                 }
             }
             if constexpr (type == GGML_TYPE_NVFP4) {
@@ -1146,19 +1162,59 @@ static __global__ void mul_mat_vec_q(
                 }
             }
 
-            if constexpr (kt_g > 1) {
+            if constexpr (packed_reduce) {
+                // reduced below, once every value has its cross-warp partials
+            } else if constexpr (kt_g > 1) {
                 // the full-warp butterfly's first step(s) only add the zeros of the idle lanes; + 0.0f reproduces them bit for bit
                 tmp[j][i] = warp_reduce_sum<kt_w>(tmp[j][i] + 0.0f);
             } else {
             tmp[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp[j][i]) : warp_reduce_sum<warp_size>(tmp[j][i]);
             }
-            if constexpr (has_fusion) {
+            if constexpr (has_fusion && !packed_reduce) {
                 if (use_gate) {
                     tmp_gate[j][i] = i == 0 ? warp_reduce_sum<warp_size, true>(tmp_gate[j][i]) : warp_reduce_sum<warp_size>(tmp_gate[j][i]);
                 }
             }
+        }
+    }
 
-            if ((kt_g == 1 ? threadIdx.x == i : threadIdx.x % kt_w == i) &&
+    if constexpr (packed_reduce) {
+        float pk_in[ncols_dst*rows_per_cuda_block];
+#pragma unroll
+        for (int k = 0; k < ncols_dst*rows_per_cuda_block; ++k) {
+            pk_in[k] = tmp[k / rows_per_cuda_block][k % rows_per_cuda_block];
+        }
+        const float pk_sum = warp_reduce_sum_packed<warp_size>(pk_in);
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+#pragma unroll
+            for (int i = 0; i < rows_per_cuda_block; ++i) {
+                tmp[j][i] = pk_sum; // only read by the lane whose slot is j*rows_per_cuda_block + i
+            }
+        }
+        if constexpr (has_fusion) {
+            if (use_gate) {
+#pragma unroll
+                for (int k = 0; k < ncols_dst*rows_per_cuda_block; ++k) {
+                    pk_in[k] = tmp_gate[k / rows_per_cuda_block][k % rows_per_cuda_block];
+                }
+                const float pk_gate = warp_reduce_sum_packed<warp_size>(pk_in);
+#pragma unroll
+                for (int j = 0; j < ncols_dst; ++j) {
+#pragma unroll
+                    for (int i = 0; i < rows_per_cuda_block; ++i) {
+                        tmp_gate[j][i] = pk_gate;
+                    }
+                }
+            }
+        }
+    }
+
+#pragma unroll
+    for (int j = 0; j < ncols_dst; ++j) {
+#pragma unroll
+        for (int i = 0; i < rows_per_cuda_block; ++i) {
+            if ((packed_reduce ? pk_slot == j*rows_per_cuda_block + i : kt_g == 1 ? threadIdx.x == i : threadIdx.x % kt_w == i) &&
                     ((rows_per_cuda_block == 1 && kt_g == 1) || uint32_t(row0 + i) < nrows_dst)) {
                 float result = tmp[j][i];
                 if constexpr (has_fusion) {
@@ -1309,7 +1365,25 @@ static __global__ void mul_mat_vec_q_moe(
 
     ggml_cuda_pdl_lc();
 
-    // Warp-level reduction only - no shared memory needed
+    // Warp-level reduction only - no shared memory needed; packed: one pass for all rows, same bits, row r ends in lane r*(width/slots)
+#if defined(GGML_CUDA_NO_PACKED_REDUCE) || defined(GGML_USE_HIP)
+    constexpr bool packed_reduce = false;
+#else
+    constexpr bool packed_reduce = c_rows_per_block > 1 && c_rows_per_block <= warp_size/c_g;
+#endif // defined(GGML_CUDA_NO_PACKED_REDUCE) || defined(GGML_USE_HIP)
+    constexpr int pk_slots = warp_reduce_packed_slots(c_rows_per_block);
+    constexpr int pk_lanes = (warp_size/c_g)/pk_slots;
+    const int out_row = !packed_reduce ? lane : lane % pk_lanes == 0 ? lane / pk_lanes : c_rows_per_block; // the row this lane writes
+    float pk_sum  = 0.0f;
+    float pk_gate = 0.0f;
+    if constexpr (packed_reduce) {
+        pk_sum = warp_reduce_sum_packed<warp_size/c_g>(tmp);
+        if constexpr (has_fusion) {
+            if (use_gate) {
+                pk_gate = warp_reduce_sum_packed<warp_size/c_g>(tmp_gate);
+            }
+        }
+    } else {
 #pragma unroll
     for (int i = 0; i < c_rows_per_block; ++i) {
         tmp[i] = warp_reduce_sum<warp_size/c_g>(tmp[i]);
@@ -1319,12 +1393,14 @@ static __global__ void mul_mat_vec_q_moe(
             }
         }
     }
+    }
 
     // Write results
-    if (lane < c_rows_per_block && (c_rows_per_block*c_g == 1 || uint32_t(row0 + lane) < nrows_x)) {
-        float result = tmp[lane];
+    if (out_row < c_rows_per_block &&
+            (c_rows_per_block*c_g == 1 || uint32_t(row0 + out_row) < nrows_x)) {
+        float result = packed_reduce ? pk_sum : tmp[out_row];
         if constexpr (has_fusion) {
-            const uint32_t bias_idx = channel_x*stride_channel_dst + row0 + lane;
+            const uint32_t bias_idx = channel_x*stride_channel_dst + row0 + out_row;
 
             if constexpr (type == GGML_TYPE_NVFP4) {
                 if (x_scale) {
@@ -1335,7 +1411,7 @@ static __global__ void mul_mat_vec_q_moe(
                 result += x_bias[bias_idx];
             }
             if (use_gate) {
-                float gate_value = tmp_gate[lane];
+                float gate_value = packed_reduce ? pk_gate : tmp_gate[out_row];
                 if constexpr (type == GGML_TYPE_NVFP4) {
                     if (gate_scale) {
                         gate_value *= gate_scale[channel_x];
@@ -1363,7 +1439,7 @@ static __global__ void mul_mat_vec_q_moe(
                 }
             }
         }
-        dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + lane] = result;
+        dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + out_row] = result;
     }
 
     if constexpr (!has_fusion) {
