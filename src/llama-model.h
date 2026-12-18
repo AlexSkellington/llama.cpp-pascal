@@ -697,6 +697,7 @@ struct llama_device {
 struct llama_meta_device_get_split_state_userdata {
     size_t                     n_devices;
     const struct llama_model * model;
+    std::vector<ggml_backend_dev_t> split_devices; // selected physical devices in tensor-split order
     std::vector<float>         auto_split; // memory-weighted default split for unequal GPUs; empty = equal split
 };
 
