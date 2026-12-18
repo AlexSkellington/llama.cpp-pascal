@@ -1410,6 +1410,7 @@ void launch_fattn(
     size_t nb23 = V->nb[3];
 
     if (need_f16_K && K->type != GGML_TYPE_F16) {
+        ggml_cuda_trace_unpack("fattn_K_to_f16", KQV, K);
         const size_t bs = ggml_blck_size(K->type);
         const size_t ts = ggml_type_size(K->type);
 
@@ -1448,6 +1449,7 @@ void launch_fattn(
             const size_t ts = ggml_type_size(V->type);
 
             GGML_ASSERT(f16_extra.V != 0);
+            ggml_cuda_trace_unpack("fattn_V_to_f16", KQV, V);
             half * V_f16 = (half *) f16_extra.V;
             if (ggml_is_contiguously_allocated(V)) {
                 to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(V->type);
