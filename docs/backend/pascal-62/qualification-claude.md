@@ -245,6 +245,29 @@ The adaptive ubatch (0175) picks the largest ubatch that fits, not the fastest. 
 prompt batch's ubatch by the KV length that batch ends at, from a measured table. One table per model; sections per GPU
 set (`Quadro_P5000+Quadro_P5000`, `Quadro_P6000`, mixed, `*` for any), first match wins.
 
+Use one GPU name or name fragment per selected device in split order. Recalibrate any old file
+that collapsed repeated GPU names. A single-card key now applies only to a single GPU, and
+`*` is the explicit fallback. With no match the normal memory-based ubatch selection remains active.
+When using an explicit `-dev`, pass `--gpu` before the argument separator. The benchmark's
+`gpu_info` can include unselected devices. Keep different split ratios and model settings in separate files.
+
+For GP102 qualification, first run `test-ub-profile` and `python3 tests/pascal-62/test_ub_calibrate.py`.
+Then run step 10a separately for each installed layout. Use physical GPU UUIDs in
+`CUDA_VISIBLE_DEVICES` to exclude auxiliary cards. Verify the startup log against the selected GPUs.
+
+| Selected GPUs | Example section |
+| --- | --- |
+| Single P6000 | `Quadro_P6000` |
+| Two P6000s | `Quadro_P6000+Quadro_P6000` |
+| P5000 then P6000 | `Quadro_P5000+Quadro_P6000` |
+| Four P6000s | `Quadro_P6000+Quadro_P6000+Quadro_P6000+Quadro_P6000` |
+
+A four-card Linux tensor run must validate NCCL across all four ranks, including link topology,
+collective correctness and free memory on each rank. The direct peer paths gated by lp0029
+apply only to pairs. Check 1, 2 and 4 cards independently using the same model and prompts.
+Include step 5 KLD, MTP acceptance, maximum image size after long text, cancellation and slot reuse.
+The layout tests exercise selection only. GP102 timings and four-rank numerical parity require hardware.
+
 10a. **Measure** (per model, per GPU set; idle GPUs, production `-sm`, `-fa`, cache types):
 
 ```
