@@ -2,6 +2,21 @@
 
 **DO NOT MERGE / QWEN HARDWARE QUALIFICATION REQUIRED**
 
+## Collaboration
+
+Claude and Codex built this branch together. Codex wrote the 16 commits up to `e3824d1cc`, including the hardware results below. Claude then added 13 commits on top, plus the one that adds these notes, without rewriting Codex's history. Claude's commits are:
+
+- cleanups
+- two crash fixes
+- staged-V eval cases
+- the opt-in wide staged-V gate
+- the P6000 mixed-pair split
+- two opt-in fusions
+- a GCC 13 build fix
+- cheaper lookups inside the two Strata-derived kernels, with the same output and the MIT notice kept
+
+Where both had fixed the same thing, Codex's version stays. [consolidation.md](consolidation.md) lists every patch by category, with its disposition and who classified it. [qualification-claude.md](qualification-claude.md) is the run-only plan for Claude's commits. Run it after the gates in this README. None of Claude's commits has run on a GPU yet.
+
 The shared pool fixes are candidates for further testing. Preserve the original tensor-split CPU gather for the mapped PLE table. GPU PLE reads remain experimental. All measurements below used isolated test instances. The production branch and presets are unchanged.
 
 ## Measured application results
