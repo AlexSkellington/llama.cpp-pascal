@@ -327,3 +327,29 @@ tokens/s within 1 % of X (D A A D).
 
 Per step: PASS / FAIL / NOT RUN with the reason, raw logs, and the sha of each binary. If a family fails, say which
 commit to drop: each sha in the table is a rollback point, and the cleanup commits come before the fixes and the opt-ins.
+
+## Qwen-VL shared-pool image test
+
+In the dual P5000 test the Q8 projector warms up at 1472×1472. The largest
+image can reach 2048×2048. With 711680 pool cells a 689049-token four-image
+prompt reached 675874 text tokens, then failed during the first CUDA cuBLAS
+workspace allocation. The pool fit now allows for graph growth and transient
+FP32 workspace per GPU. This is a planning estimate, sensitive to model,
+batch, GPU and available memory. It leaves the image token limit unchanged.
+
+To qualify, use a fitted tensor-split Qwen3VL projector with GPU offload,
+unified KV and pool scheduling. Compare the estimated projector allocation
+and per-card margin with the ordinary fit. Verify the pool size from the
+server log before constructing the request. Put text first, then four solid
+color PNGs at 4032×3024, 3024×4032, 1920×1080 and 2048×1536. Ask for the
+color order, repeat in a follow-up and check another text completion.
+Disconnect two overlapping streams, then verify a new completion.
+Check CUDA logs and sample VRAM during image encoding as well as text prefill.
+
+On Qwen4 IQ4_XS, IQ4_NL K/V, MTP2, reserve ubatch 640 and base fit target
+1664 MiB, Hub's automatic fit added 512 MiB per GPU and yielded 607232 cells.
+The four-image case passed at 258969 input tokens. On TBS the unchanged
+binary with the same extra 512 MiB set manually yielded 613376 cells and
+passed at 590745 input tokens. Both passed color recall, post-image text
+and cancellation recovery. Do not add the manual 512 MiB again when using
+the new planner. Recheck after changing hardware or image caps.
