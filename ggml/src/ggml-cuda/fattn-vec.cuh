@@ -122,6 +122,14 @@ static __global__ void flash_attn_ext_vec(
     const int tid = WARP_SIZE*threadIdx.y + threadIdx.x;
     __builtin_assume(tid < nthreads);
 
+    // opt-in GGML_CUDA_FATTN_VEC_PACKED_KQ (build flag): packed warp sums for KQ, same bits, about 3x fewer shuffles but more
+    // registers for one column; each lane then owns one KQ value, so the max starts at offset 1
+#if defined(GGML_CUDA_FATTN_VEC_PACKED_KQ) && !defined(GGML_CUDA_NO_PACKED_REDUCE) && !defined(GGML_USE_HIP)
+    constexpr bool packed_KQ = nthreads_KQ > 1;
+#else
+    constexpr bool packed_KQ = false;
+#endif // defined(GGML_CUDA_FATTN_VEC_PACKED_KQ) && !defined(GGML_CUDA_NO_PACKED_REDUCE) && !defined(GGML_USE_HIP)
+
     constexpr int ne_KQ      = ncols*D;
     constexpr int ne_combine = nwarps*V_cols_per_iter*D;
 #ifdef V_DOT2_F32_F16_AVAILABLE
@@ -291,15 +299,21 @@ static __global__ void flash_attn_ext_vec(
             KQ_max_new[j] = KQ_max[j];
         }
 
+        if constexpr (packed_KQ) {
+            // one packed warp sum per column; lane tid gets K row tid with the same bits as nthreads_KQ separate sums
+            float KQ_part[ncols][nthreads_KQ];
 #pragma unroll
-        for (int i_KQ_0 = 0; i_KQ_0 < nthreads_KQ; ++i_KQ_0) {
-            const int i_KQ = threadIdx.y*WARP_SIZE + (nthreads_KQ == WARP_SIZE ? 0 : (threadIdx.x & ~(nthreads_KQ-1))) + i_KQ_0;
-            const char * K_row = use_kv_rows ? K + int64_t(max(rows[k_VKQ_0 + i_KQ], 0))*s11 : K + i_KQ*s11;
-
+            for (int i_KQ_0 = 0; i_KQ_0 < nthreads_KQ; ++i_KQ_0) {
+                const int i_KQ = threadIdx.y*WARP_SIZE + (nthreads_KQ == WARP_SIZE ? 0 : (threadIdx.x & ~(nthreads_KQ-1))) + i_KQ_0;
+                const char * K_row = use_kv_rows ? K + int64_t(max(rows[k_VKQ_0 + i_KQ], 0))*s11 : K + i_KQ*s11;
+#pragma unroll
+                for (int j = 0; j < ncols; ++j) {
+                    KQ_part[j][i_KQ_0] = vec_dot_KQ(K_row, Q_reg[j], Q_i32[j], Q_ds[j]);
+                }
+            }
 #pragma unroll
             for (int j = 0; j < ncols; ++j) {
-                float sum = vec_dot_KQ(K_row, Q_reg[j], Q_i32[j], Q_ds[j]);
-                sum = warp_reduce_sum<nthreads_KQ>(sum);
+                float sum = warp_reduce_sum_packed<nthreads_KQ>(KQ_part[j]);
 
                 if (use_logit_softcap) {
                     sum = logit_softcap*tanhf(sum);
@@ -307,14 +321,40 @@ static __global__ void flash_attn_ext_vec(
 
                 if constexpr (!indexed_bias) {
                     if (mask && (ncols == 1 || ic0 + j < int(ne01.z))) {
-                        sum += slope*__half2float(maskh[j*ne11 + i_KQ]);
+                        sum += slope*__half2float(maskh[j*ne11 + tid]);
                     }
 
                     KQ_max_new[j] = fmaxf(KQ_max_new[j], sum + FATTN_KQ_MAX_OFFSET);
                 }
 
-                if ((nthreads_KQ == WARP_SIZE ? threadIdx.x : threadIdx.x % nthreads_KQ) == uint32_t(i_KQ_0)) {
-                    KQ_reg[j] = sum;
+                KQ_reg[j] = sum;
+            }
+        } else {
+#pragma unroll
+            for (int i_KQ_0 = 0; i_KQ_0 < nthreads_KQ; ++i_KQ_0) {
+                const int i_KQ = threadIdx.y*WARP_SIZE + (nthreads_KQ == WARP_SIZE ? 0 : (threadIdx.x & ~(nthreads_KQ-1))) + i_KQ_0;
+                const char * K_row = use_kv_rows ? K + int64_t(max(rows[k_VKQ_0 + i_KQ], 0))*s11 : K + i_KQ*s11;
+
+#pragma unroll
+                for (int j = 0; j < ncols; ++j) {
+                    float sum = vec_dot_KQ(K_row, Q_reg[j], Q_i32[j], Q_ds[j]);
+                    sum = warp_reduce_sum<nthreads_KQ>(sum);
+
+                    if (use_logit_softcap) {
+                        sum = logit_softcap*tanhf(sum);
+                    }
+
+                    if constexpr (!indexed_bias) {
+                        if (mask && (ncols == 1 || ic0 + j < int(ne01.z))) {
+                            sum += slope*__half2float(maskh[j*ne11 + i_KQ]);
+                        }
+
+                        KQ_max_new[j] = fmaxf(KQ_max_new[j], sum + FATTN_KQ_MAX_OFFSET);
+                    }
+
+                    if ((nthreads_KQ == WARP_SIZE ? threadIdx.x : threadIdx.x % nthreads_KQ) == uint32_t(i_KQ_0)) {
+                        KQ_reg[j] = sum;
+                    }
                 }
             }
         }
@@ -328,7 +368,7 @@ static __global__ void flash_attn_ext_vec(
                 KQ_max_new[j] = fmaxf(KQ_max[j], KQ_reg[j] + FATTN_KQ_MAX_OFFSET);
             }
 #pragma unroll
-            for (int offset = indexed_bias ? 1 : nthreads_KQ; offset < WARP_SIZE; offset <<= 1) {
+            for (int offset = indexed_bias || packed_KQ ? 1 : nthreads_KQ; offset < WARP_SIZE; offset <<= 1) {
                 KQ_max_new[j] = fmaxf(KQ_max_new[j], ggml_cuda_shfl_xor(KQ_max_new[j], offset, WARP_SIZE));
             }
             const float KQ_max_scale = expf(KQ_max[j] - KQ_max_new[j]);
