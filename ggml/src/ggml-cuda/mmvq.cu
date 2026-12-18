@@ -572,21 +572,21 @@ static constexpr __host__ __device__ bool lp145_tiny(ggml_type type) {
 }
 static constexpr __host__ __device__ int lp145_nw(ggml_type type) {
 #ifdef LP145_NW
-    return type == type ? LP145_NW : 0;
+    return (void) type, LP145_NW;
 #else
     return type == GGML_TYPE_IQ4_NL ? 2 : 1;
 #endif
 }
 static constexpr __host__ __device__ int lp145_rpb(ggml_type type) {
 #ifdef LP145_RPB
-    return type == type ? LP145_RPB : 0;
+    return (void) type, LP145_RPB;
 #else
-    return type == type ? 4 : 0;
+    return (void) type, 4;
 #endif
 }
 static constexpr __host__ __device__ int lp145_maxpass(ggml_type type) {
 #ifdef LP145_MAXPASS
-    return type == type ? LP145_MAXPASS : 0;
+    return (void) type, LP145_MAXPASS;
 #else
     return type == GGML_TYPE_IQ4_XS ? 1 : 2; // 0145b: 1 pass for IQ4_XS (Qwen3.6 fused gate+up K=2048 regressed at 3)
 #endif
@@ -1542,6 +1542,7 @@ static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
     if (ovr.rpb > 0) {
         return ovr;
     }
+    (void) type; // Some tuning tables depend only on batch size.
     return KD_MOE_TABLE(type, ncols_dst);
 }
 
