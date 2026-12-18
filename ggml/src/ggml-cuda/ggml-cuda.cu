@@ -80,6 +80,9 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 #include <charconv>
 #include <cinttypes>
 #include <condition_variable>
@@ -180,6 +183,40 @@ static bool ggml_cuda_register_host_enabled() {
 static bool ggml_cuda_fusion_disabled() {
     static const bool disabled = ggml_cuda_env_flag("GGML_CUDA_DISABLE_FUSION");
     return disabled;
+}
+
+// GGML_CUDA_DISPATCH_TRACE=N prints how every node of the first N graph evaluations per device was dispatched (run, fused,
+// grouped, skipped) with its buffer offset and alignment; tests/pascal-62/dispatch_diff.py finds where two runs diverge.
+static int ggml_cuda_dispatch_trace_begin(int device) {
+    static const int budget = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e ? std::max(0, atoi(e)) : 0; }();
+    static std::atomic<int> evals[GGML_CUDA_MAX_DEVICES];
+    if (budget == 0 || device < 0 || device >= GGML_CUDA_MAX_DEVICES) {
+        return -1;
+    }
+    const int k = evals[device].fetch_add(1, std::memory_order_relaxed);
+    return k < budget ? k : -1;
+}
+
+static void ggml_cuda_dispatch_trace(int device, int ev, int i, const ggml_tensor * t, const char * act, int n = 0) {
+    if (ev < 0 || t == nullptr) {
+        return;
+    }
+    const void * base = t->buffer ? ggml_backend_buffer_get_base(t->buffer) : nullptr;
+    const long long off = base && t->data ? (long long) ((const char *) t->data - (const char *) base) : -1;
+    const uintptr_t p = (uintptr_t) t->data;
+    const int al = p == 0 ? 0 : (int) std::min<uintptr_t>(p & (~p + 1), 256);
+    const int inpl = t->src[0] && t->src[0]->data == t->data ? 1 : 0;
+    fprintf(stderr, "DT dev=%d ev=%d i=%d op=%s name=%s act=%s n=%d type=%s ne=%lld,%lld,%lld,%lld off=%lld al=%d inpl=%d\n",
+            device, ev, i, ggml_op_desc(t), t->name, act, n, ggml_type_name(t->type),
+            (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2], (long long) t->ne[3], off, al, inpl);
+}
+
+[[maybe_unused]] static void ggml_cuda_dispatch_trace_ar(const char * path, ggml_tensor * const * tensors, int64_t ne) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
+    if (on) {
+        fprintf(stderr, "DT-AR path=%s name=%s ne=%lld al0=%d al1=%d\n", path, tensors[0]->name, (long long) ne,
+                (int) ((uintptr_t) tensors[0]->data & 0xFF), (int) ((uintptr_t) tensors[1]->data & 0xFF));
+    }
 }
 
 static bool ggml_cuda_p2p_enabled() {
@@ -2147,9 +2184,11 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
         }
         if (comm_ctx->lp0029_ready && n_backends == 2 && ne <= comm_ctx->lp0029_max &&
                 tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32) {   // local patch 0029
+            ggml_cuda_dispatch_trace_ar("lp0029-fp32", tensors, ne);
             lp0029_allreduce(comm_ctx, tensors, ne);
             return true;
         }
+        ggml_cuda_dispatch_trace_ar("nccl-fp32", tensors, ne);
         NCCL_CHECK(ncclGroupStart());
         for (size_t i = 0; i < n_backends; ++i) {
             ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) comm_ctx->backends[i]->context;
@@ -2162,9 +2201,11 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
     if (comm_ctx->lp0077_ready && lp0077_arch_on(comm_ctx) && n_backends == 2 && ne <= comm_ctx->lp0077_max && ne % 512 == 0 &&
             tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
             ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
+        ggml_cuda_dispatch_trace_ar("lp0077-int8", tensors, ne);
         lp0077_allreduce(comm_ctx, tensors, ne);
         return true;
     }
+    ggml_cuda_dispatch_trace_ar("nccl-bf16", tensors, ne);
 
     // For large tensors it's faster to compress them to BF16 for the reduction:
     to_bf16_cuda_t to_bf16 = ggml_get_to_bf16_cuda(GGML_TYPE_F32);
@@ -2250,6 +2291,7 @@ static bool ggml_backend_cuda_comm_allreduce_internal(
         GGML_ASSERT((ggml_nbytes(tensors[i]) & 0xF) == 0);
     }
 
+    ggml_cuda_dispatch_trace_ar("internal", tensors, ne);
     return ggml_cuda_ar_allreduce(comm_ctx->ar_pipeline, comm_ctx->backends.data(), tensors);
 }
 
@@ -2654,18 +2696,8 @@ static bool ggml_backend_buft_is_cuda_host_mapped(ggml_backend_buffer_type_t buf
     return buft->iface.get_name == ggml_backend_cuda_host_mapped_buffer_type_name;
 }
 
-static ggml_backend_buffer_t ggml_backend_cuda_host_mapped_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
-    void * ptr = nullptr;
-    // portable: pinned for every device; mapped: every device may read it
-    cudaError_t err = cudaHostAlloc(&ptr, std::max<size_t>(size, 1), cudaHostAllocPortable | cudaHostAllocMapped);
-    if (err != cudaSuccess) {
-        (void)cudaGetLastError();
-        GGML_LOG_WARN("%s: failed to allocate %.2f MiB of mapped pinned memory (%s), using a CPU buffer instead\n",
-                __func__, size / 1024.0 / 1024.0, cudaGetErrorString(err));
-        return ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), size);
-    }
-
-    // the kernels take the host pointer as is, which needs UVA: the device pointer must equal the host pointer
+// true when every device reads the mapped host address ptr at that same address (UVA)
+static bool ggml_cuda_host_mapped_same_ptr(void * ptr) {
     int prev_device = 0;
     CUDA_CHECK(cudaGetDevice(&prev_device));
     bool same_ptr = true;
@@ -2680,7 +2712,31 @@ static ggml_backend_buffer_t ggml_backend_cuda_host_mapped_buffer_type_alloc_buf
         }
     }
     CUDA_CHECK(cudaSetDevice(prev_device));
-    if (!same_ptr) {
+    return same_ptr;
+}
+
+static size_t ggml_cuda_host_page_size() {
+#ifdef _WIN32
+    return 4096;
+#else
+    const long p = sysconf(_SC_PAGESIZE);
+    return p > 0 ? (size_t) p : 4096;
+#endif
+}
+
+static ggml_backend_buffer_t ggml_backend_cuda_host_mapped_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
+    void * ptr = nullptr;
+    // portable: pinned for every device; mapped: every device may read it
+    cudaError_t err = cudaHostAlloc(&ptr, std::max<size_t>(size, 1), cudaHostAllocPortable | cudaHostAllocMapped);
+    if (err != cudaSuccess) {
+        (void)cudaGetLastError();
+        GGML_LOG_WARN("%s: failed to allocate %.2f MiB of mapped pinned memory (%s), using a CPU buffer instead\n",
+                __func__, size / 1024.0 / 1024.0, cudaGetErrorString(err));
+        return ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), size);
+    }
+
+    // the kernels take the host pointer as is, which needs UVA: the device pointer must equal the host pointer
+    if (!ggml_cuda_host_mapped_same_ptr(ptr)) {
         CUDA_CHECK(cudaFreeHost(ptr));
         GGML_LOG_WARN("%s: a device cannot read mapped host memory at its host address (no UVA), using a CPU buffer instead\n",
                 __func__);
@@ -2712,6 +2768,43 @@ static ggml_backend_buffer_type_t ggml_backend_cuda_host_mapped_buffer_type() {
 
     return &ggml_backend_cuda_buffer_type_host_mapped;
 }
+
+static void ggml_backend_cuda_host_mapped_registered_free(ggml_backend_buffer_t buffer) {
+    const uintptr_t page = ggml_cuda_host_page_size();
+    void * base = (void *) ((uintptr_t) buffer->context & ~(page - 1));
+    if (cudaHostUnregister(base) != cudaSuccess) {
+        (void)cudaGetLastError();
+    }
+}
+
+// CUDA_Host_Mapped buffer over existing read-only host memory (e.g. the file mapping of a model), registered in place:
+// the same bytes as a pinned copy, without the copy. Returns nullptr when registration or the UVA check fails.
+static ggml_backend_buffer_t ggml_backend_cuda_host_mapped_buffer_from_ptr(void * ptr, size_t size) {
+    if (ptr == nullptr || size == 0 || (uintptr_t) ptr % TENSOR_ALIGNMENT != 0 || ggml_cuda_info().device_count == 0) {
+        return nullptr;
+    }
+    const uintptr_t page = ggml_cuda_host_page_size();
+    const uintptr_t beg  = (uintptr_t) ptr & ~(page - 1);
+    const uintptr_t end  = ((uintptr_t) ptr + size + page - 1) & ~(page - 1);
+    cudaError_t err = cudaHostRegister((void *) beg, end - beg,
+            cudaHostRegisterPortable | cudaHostRegisterMapped | cudaHostRegisterReadOnly);
+    if (err != cudaSuccess) {
+        (void)cudaGetLastError();
+        GGML_LOG_WARN("%s: cannot register %.2f MiB of host memory as mapped (%s)\n", __func__,
+                (end - beg) / 1024.0 / 1024.0, cudaGetErrorString(err));
+        return nullptr;
+    }
+    if (!ggml_cuda_host_mapped_same_ptr(ptr)) {
+        CUDA_CHECK(cudaHostUnregister((void *) beg));
+        GGML_LOG_WARN("%s: a device cannot read the registered memory at its host address (no UVA)\n", __func__);
+        return nullptr;
+    }
+    ggml_backend_buffer_t buffer = ggml_backend_cpu_buffer_from_ptr(ptr, size);
+    buffer->buft = ggml_backend_cuda_host_mapped_buffer_type();
+    buffer->iface.free_buffer = ggml_backend_cuda_host_mapped_registered_free;
+    return buffer;
+}
+
 
 //static bool ggml_backend_buffer_is_cuda_host(ggml_backend_buffer_t buffer) {
 //    return buffer->buft->iface.get_name == ggml_backend_cuda_host_buffer_type_name;
@@ -3540,6 +3633,7 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         && ggml_nbytes(src0) != ggml_backend_buffer_get_alloc_size(src0->buffer, src0) && src0->view_src;
     // MMVQ, MMQ and MMVF (BF16 and FP8 weights) also read a BF16 src1, MMF only an F32 src1
     if (bad_padding_clear || (src1->type != GGML_TYPE_F32 && src1->type != GGML_TYPE_BF16) || dst->type != GGML_TYPE_F32) {
+        ggml_cuda_trace_unpack(bad_padding_clear ? "mul_mat_cublas_padding" : "mul_mat_cublas_src1_type", dst, src0);
         ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);
         return false;
     }
@@ -3595,6 +3689,7 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
             return weight_scale != nullptr;
         }
     }
+    ggml_cuda_trace_unpack("mul_mat_cublas", dst, src0);
     ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);
     return false;
 }
@@ -4788,10 +4883,12 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
             lp0191_reset();      // local patch 0191: no HC_PRE activation held yet in this evaluation
             std::vector<bool> nodes_fused(cgraph->n_nodes, false);
+            const int dt_ev = ggml_cuda_dispatch_trace_begin(cuda_ctx->device);
             for (int i = 0; i < cgraph->n_nodes; i++) {
                 ggml_tensor * node = cgraph->nodes[i];
                 lp0191_check(cgraph, i); // local patch 0191: drop the held activation once its source is overwritten
                 if (nodes_fused[i]) {
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "fused-earlier");
                     continue;
                 }
 #ifdef USE_CUDA_GRAPH
@@ -4836,18 +4933,22 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                 prev_i = i;
 
                 if (ggml_cuda_is_view_or_noop(node)) {
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "view");
                     continue;
                 }
 
                 if ((node->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "not-compute");
                     continue;
                 }
 
                 // local patch 0018: computed early with its shared-activation group, or start a group here
                 if (!lp0018_done.empty() && lp0018_done.count(node)) {
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "group-member");
                     continue;
                 }
                 if (!ggml_cuda_fusion_disabled() && lp0018_try_group(cuda_ctx, cgraph, i)) {
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "group-head");
                     continue;
                 }
 
@@ -4855,7 +4956,14 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
                 if (nodes_fused[i]) {
                     // the node was handled by a fusion together with a future consumer
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "fused-ahead");
                     continue;
+                }
+                if (nodes_to_skip != 0 && dt_ev >= 0) {
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "fuse-head", nodes_to_skip);
+                    for (int k = 1; k <= nodes_to_skip && i + k < cgraph->n_nodes; ++k) {
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i + k, cgraph->nodes[i + k], "fuse-tail");
+                    }
                 }
                 if (nodes_to_skip != 0) {
 #ifdef GGML_CUDA_DEBUG
@@ -4903,6 +5011,8 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                             !lp0018_overlap(node, node->src[1]) && !lp0018_overlap(second, node->src[1]) &&
                             !lp0018_overlap(node, second->src[0]) && !lp0018_overlap(second, node->src[0]) &&
                             lab_mmq_prefill_pair(*cuda_ctx, node, second)) {
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "pack-pair");
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i + 1, second, "pack-pair-2");
                         ++i;
                         continue;
                     }
@@ -4950,6 +5060,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                         }
                     }
                     if (nodes_fused[i]) {
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "pack-pair-far");
                         continue;
                     }
                 }
@@ -4964,9 +5075,12 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     ) {
                     lp0077_moe_seen.store(1, std::memory_order_relaxed);   // local patch 0077, as in ggml_cuda_compute_forward
                     ktp_mmq_moe_pair(*cuda_ctx, node, cgraph->nodes[i + 1]);
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "moe-pair");
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i + 1, cgraph->nodes[i + 1], "moe-pair-2");
                     ++i;
                     continue;
                 }
+                ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "run");
                 bool ok = ggml_cuda_compute_forward(*cuda_ctx, node);
                 if (!ok) {
                     GGML_LOG_ERROR("%s: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
@@ -6431,6 +6545,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
 #endif // GGML_USE_NCCL
     if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_type") == 0) {   // LLAMA_QWEN4_PLE_UVA
         return (void *)ggml_backend_cuda_host_mapped_buffer_type;
+    }
+    if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_from_ptr") == 0) {   // LLAMA_PLE_UVA over the file mapping
+        return (void *)ggml_backend_cuda_host_mapped_buffer_from_ptr;
     }
     if (strcmp(name, "ggml_backend_register_host_buffer") == 0) {
         return (void *)ggml_backend_cuda_register_host_buffer;
