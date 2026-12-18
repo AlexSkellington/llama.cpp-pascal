@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
+import sys
 import time
 import urllib.request
 
@@ -15,6 +16,8 @@ def main():
     p.add_argument("--model", required=True)
     p.add_argument("--corpus", type=Path, required=True)
     p.add_argument("--depths", nargs="+", type=int, default=[4096, 32768])
+    p.add_argument("--predict", type=int, default=96)
+    p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--pool", action="store_true")
     p.add_argument("--log", type=Path, help="Fresh isolated server log for the small-prompt swap assertion")
     args = p.parse_args()
@@ -52,21 +55,23 @@ def main():
     corpus = args.corpus.read_text(errors="replace")
     complete("Warm up.", 1, 8)
     for d in args.depths:
-        prompt = tokens("Document " + str(d) + "\n" + corpus[:d*6])[:d-12]
+        prompt = tokens("Document " + str(d) + "\n" + corpus[:d * 6])[:d - 12]
         prompt += tokens("\nSummarize this article in detail.")
-        if abs(d-len(prompt)) > 16:
+        if abs(d - len(prompt)) > 16:
             raise ValueError("corpus too short for selected depth")
-        for rep in range(3):
-            r = complete(prompt, 42+rep, 96)
-            print(json.dumps(dict(depth=d, count=len(prompt), rep=rep, timings=r["timings"],
-                                  output=hashlib.sha256(r["content"].encode()).hexdigest()[:16])), flush=True)
+        for rep in range(args.repeats):
+            r = complete(prompt, 42 + rep, args.predict)
+            row = dict(depth=d, count=len(prompt), rep=rep, timings=r["timings"],
+                       output=hashlib.sha256(r["content"].encode()).hexdigest()[:16])
+            sys.stdout.write(json.dumps(row) + "\n")
+            sys.stdout.flush()
 
     if args.pool:
         offset = args.log.stat().st_size if args.log else 0
         with ThreadPoolExecutor(2) as workers:
             x, y = workers.map(stream, ["Explain chemistry", "Explain gravity"])
         overlap = min(x[-1], y[-1]) - max(x[0], y[0])
-        print(json.dumps(dict(overlap_seconds=overlap)))
+        sys.stdout.write(json.dumps(dict(overlap_seconds=overlap)) + "\n")
         time.sleep(1)
         complete("Post cancel.", 1, 8)
         if overlap <= 0:
