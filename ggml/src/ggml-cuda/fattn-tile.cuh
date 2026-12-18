@@ -3698,12 +3698,26 @@ static __global__ void lp111_k8t(const char * __restrict__ K, const int64_t KV, 
 }
 
 // local patch 0111: 0050's V8T tile (int8 per (32-key tile, dim) + 256 scales, 2304 words) for every supported V type
-template <int vt>
+// IQ4_NL element e of one block from one byte load and one table select (t = the 16-entry table); same value as lp111_elem
+static __device__ __forceinline__ float lp111_iq4_elem(const char * blk, const int e, const uint4 t) {
+    const int n = (__ldg((const unsigned char *) blk + 2 + (e & 15)) >> (4*(e >> 4))) & 15;
+    const float2 dm = lp111_dm<GGML_TYPE_IQ4_NL>(blk);
+    return dm.x*float(int8_t(__byte_perm(n & 8 ? t.z : t.x, n & 8 ? t.w : t.y, n & 7))) + dm.y;
+}
+
+// fast: IQ4_NL elements via lp111_iq4_elem (GGML_CUDA_PASCAL_PACK_PAIR only; the default V8T path is unchanged)
+template <int vt, bool fast = false>
 static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
         const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out) {
     constexpr int DV = 256, NKG = 8;
+    static_assert(!fast || vt == GGML_TYPE_IQ4_NL, "fast path is IQ4_NL only");
     const int64_t hs = blockIdx.y, seq = hs / nh, head = hs % nh;
     const char * const vh = V + seq*nb3 + head*nb2;
+    uint4 tab = make_uint4(0, 0, 0, 0);
+    if constexpr (fast) {
+        const uint32_t * t32 = (const uint32_t *) kvalues_iq4nl;
+        tab = make_uint4(t32[0], t32[1], t32[2], t32[3]);
+    }
     for (int64_t e = int64_t(blockIdx.x)*blockDim.x + threadIdx.x; e < ntiles*DV; e += int64_t(gridDim.x)*blockDim.x) {
         const int64_t tile = e / DV;
         const int dim = int(e % DV), b = dim / 32, w = dim % 32;
@@ -3712,7 +3726,12 @@ static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V,
 #pragma unroll
         for (int j = 0; j < 32; ++j) {
             const int64_t k = tile*32 + j;
-            x[j] = k < KV ? lp111_elem<vt>(vh + k*nb1 + int64_t(b)*lp111_bsz(vt), w) : 0.0f;
+            const char * const blk = vh + k*nb1 + int64_t(b)*lp111_bsz(vt);
+            if constexpr (fast) {
+                x[j] = k < KV ? lp111_iq4_elem(blk, w, tab) : 0.0f;
+            } else {
+                x[j] = k < KV ? lp111_elem<vt>(blk, w) : 0.0f;
+            }
             m = fmaxf(m, fabsf(x[j]));
         }
         const float inv = m > 0.0f ? 127.0f/m : 0.0f;
@@ -3760,7 +3779,7 @@ static __global__ void lp111_pack_iq4_pair(
         }
         dst[(64 + block)*32] = src ? __float_as_int(lp111_dm<GGML_TYPE_IQ4_NL>(src).x) : 0;
     }
-    lp111_pack_v<GGML_TYPE_IQ4_NL>(V, rows, tiles, heads, v1, v2, v3, values);
+    lp111_pack_v<GGML_TYPE_IQ4_NL, true>(V, rows, tiles, heads, v1, v2, v3, values);
 }
 
 static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * K, const ggml_tensor * V,

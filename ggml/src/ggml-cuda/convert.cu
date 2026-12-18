@@ -1,5 +1,6 @@
 #include "convert.cuh"
 #include "dequantize.cuh"
+#include "vecdotq.cuh"
 
 #include <cstdint>
 
@@ -248,11 +249,14 @@ static __global__ void dequantize_iq4_xs_wide(const block_iq4_xs * __restrict__ 
     const int ls = ((x[b].scales_l[group/2] >> (4*(group%2))) & 15) | (((x[b].scales_h >> (2*group)) & 3) << 4);
     const float scale = (float) x[b].d * (ls - 32);
     const uint2 qs = *reinterpret_cast<const uint2 *>(x[b].qs + group*16 + (piece%2)*8);
+    // This lane's 8 nibbles in one word, looked up with byte permutes instead of 8 indexed table loads (same values).
+    const int q4 = piece/2 ? int(((qs.x >> 4) & 0x0F0F0F0Fu) | (qs.y & 0xF0F0F0F0u))
+                           : int((qs.x & 0x0F0F0F0Fu) | ((qs.y & 0x0F0F0F0Fu) << 4));
+    const int2 v = get_int_from_table_16(q4, kvalues_iq4nl);
     alignas(16) dst_t out[8];
 #pragma unroll
     for (int j = 0; j < 8; ++j) {
-        const unsigned word = j < 4 ? qs.x : qs.y;
-        out[j] = ggml_cuda_cast<dst_t>(scale * kvalues_iq4nl[(word >> (8*(j%4) + 4*(piece/2))) & 15]);
+        out[j] = ggml_cuda_cast<dst_t>(scale * int8_t((j < 4 ? v.x : v.y) >> (8*(j%4))));
     }
     uint4 * dst = reinterpret_cast<uint4 *>(y + int64_t(b)*QK_K + group*32 + piece*8);
 #pragma unroll
