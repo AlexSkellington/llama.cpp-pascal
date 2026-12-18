@@ -3,19 +3,20 @@
  "upstream_merge_base": "115deee8e",
  "generated_for": "issue 62",
  "counts": {
-  "entries": 318,
-  "unique_ids": 311,
+  "entries": 321,
+  "unique_ids": 314,
   "families_total": 87,
   "active_families_before": 86,
   "active_families_after_this_branch": 86,
   "active_families_if_all_dispositions_applied": 83,
   "live_entries_before": 236,
-  "live_entries_if_all_dispositions_applied": 168,
+  "live_entries_after_this_branch": 239,
+  "live_entries_if_all_dispositions_applied": 171,
   "dispositions": {
    "KEEP": 131,
    "ARCHIVE": 80,
    "MERGE": 58,
-   "NEEDS HARDWARE": 23,
+   "NEEDS HARDWARE": 26,
    "REWORK": 16,
    "REMOVE AFTER PROOF": 5,
    "UPSTREAM REPLACED": 5
@@ -116,6 +117,13 @@
    "PR#35",
    "GGML_CUDA_PASCAL_DUAL_KV_STAGING",
    "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL"
+  ],
+  "6903268b9": [
+   "P6000-SPLIT"
+  ],
+  "825f0c88a": [
+   "FUSE-STRIDED-GATE",
+   "FUSE-VIEW-SUM"
   ]
  },
  "entries": [
@@ -5677,6 +5685,49 @@
    "branch_commits": []
   },
   {
+   "id": "FUSE-STRIDED-GATE",
+   "family": "fusion-gate",
+   "title": "opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate)",
+   "files": [
+    "ggml/src/ggml-cuda/fusion.cu",
+    "ggml/src/ggml-cuda/unary.cu",
+    "tests/test-backend-ops.cpp"
+   ],
+   "flags": [
+    "GGML_CUDA_FUSE_STRIDED_GATE"
+   ],
+   "live": "new",
+   "disposition": "NEEDS HARDWARE",
+   "evidence": "default off; same float expressions as the unfused kernels, expected bit-identical",
+   "depends_on": [],
+   "upstream": "",
+   "area": "fusion-meta",
+   "branch_commits": [
+    "825f0c88a"
+   ]
+  },
+  {
+   "id": "FUSE-VIEW-SUM",
+   "family": "fusion-kd",
+   "title": "opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices)",
+   "files": [
+    "ggml/src/ggml-cuda/fusion.cu",
+    "tests/test-backend-ops.cpp"
+   ],
+   "flags": [
+    "GGML_CUDA_FUSE_VIEW_SUM"
+   ],
+   "live": "new",
+   "disposition": "NEEDS HARDWARE",
+   "evidence": "default off; adds in graph order then scale*v + bias like scale_f32, expected bit-identical",
+   "depends_on": [],
+   "upstream": "",
+   "area": "fusion-meta",
+   "branch_commits": [
+    "825f0c88a"
+   ]
+  },
+  {
    "id": "GGML_CUDA_LAUNCH_COUNT",
    "family": "diagnostics",
    "title": "kernel-launch counter per graph compute (CUDA + per meta compute)",
@@ -6138,6 +6189,28 @@
    "upstream": "upstream #32033 (8ea3a8cca)",
    "area": "host",
    "branch_commits": []
+  },
+  {
+   "id": "P6000-SPLIT",
+   "family": "meta-split-state",
+   "title": "-sm tensor splits by total memory when the GPUs differ by more than 1/16 (P5000 + P6000); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides",
+   "files": [
+    "src/llama-model.cpp",
+    "src/llama-model.h",
+    "src/llama.cpp"
+   ],
+   "flags": [
+    "LLAMA_SPLIT_TENSOR_AUTO"
+   ],
+   "live": "new",
+   "disposition": "NEEDS HARDWARE",
+   "evidence": "equal pairs (P5000+P5000, P6000+P6000) get the old equal split; only a mixed pair changes",
+   "depends_on": [],
+   "upstream": "",
+   "area": "host",
+   "branch_commits": [
+    "6903268b9"
+   ]
   },
   {
    "id": "PLE-UVA",

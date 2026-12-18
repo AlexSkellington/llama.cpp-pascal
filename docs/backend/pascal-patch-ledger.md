@@ -9,16 +9,16 @@ Hardware plan: `pascal-consolidation-qualification.md`.
 | measure | before | after this branch | if every disposition below is applied |
 |---|---|---|---|
 | active families (labels with a live entry) | 86 | 86 | 83 |
-| live ledger entries | 236 | 236 | 168 |
+| live ledger entries | 236 | 239 | 171 |
 
-This branch removes only dead or duplicate code, so the active family count does not move. The last column counts what stays (KEEP, REWORK, NEEDS HARDWARE) once the MERGE, ARCHIVE, REMOVE AFTER PROOF and UPSTREAM REPLACED items are carried out; the families that drop out there (server, qwen4exp, mmq-lab) fold into other families rather than losing behaviour. Under 100 active families already holds.
+The consolidation commits remove only dead or duplicate code, so the active family count does not move. The three new entries (P6000 split, two fusion opt-ins) sit in existing families. The last column counts what stays (KEEP, REWORK, NEEDS HARDWARE) once the MERGE, ARCHIVE, REMOVE AFTER PROOF and UPSTREAM REPLACED items are carried out; the families that drop out there (server, qwen4exp, mmq-lab) fold into other families rather than losing behaviour. Under 100 active families already holds.
 
-Dispositions over all 318 entries (311 unique ids, numbers 0001-0200 with no trace are listed as ARCHIVE gaps):
+Dispositions over all 321 entries (314 unique ids, numbers 0001-0200 with no trace are listed as ARCHIVE gaps):
 
 - KEEP: 131
 - ARCHIVE: 80
 - MERGE: 58
-- NEEDS HARDWARE: 23
+- NEEDS HARDWARE: 26
 - REWORK: 16
 - REMOVE AFTER PROOF: 5
 - UPSTREAM REPLACED: 5
@@ -65,8 +65,10 @@ Dispositions over all 318 entries (311 unique ids, numbers 0001-0200 with no tra
 | `f05e65f33` | fix, behaviour change: MTP draft ctx fit follows the resolved KV window (CLI or env) | MTP-CTX-FIT |
 | `bc2e959b6` | tests: staged-V prefill eval cases | PR#32, PR#35, PR#37 |
 | `30e8f5eb6` | opt-in candidate: GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1 widens the staged-V prefill gate | PR#35, GGML_CUDA_PASCAL_DUAL_KV_STAGING, GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL |
+| `6903268b9` | P6000: -sm tensor splits by total memory on a mixed 16 + 24 GiB pair (equal pairs unchanged) | P6000-SPLIT |
+| `825f0c88a` | opt-in fusions: GGML_CUDA_FUSE_STRIDED_GATE=1 and GGML_CUDA_FUSE_VIEW_SUM=1, with test-backend-ops cases | FUSE-STRIDED-GATE, FUSE-VIEW-SUM |
 
-Every SHA above is a rollback point: build at that SHA to drop everything after it. Cleanup commits come first so the fixes and the opt-in can be judged on their own.
+Every commit is a rollback point. `git revert` of any single commit is clean on top of the ones before it.
 
 ## Not done on this branch
 
@@ -80,6 +82,21 @@ Carried as ledger dispositions, not applied, because each one either changes beh
 - pf-rpb, pf-moe-jwide and lab-mmq-pack removal (REMOVE AFTER PROOF).
 - Host env names still read in more than one place: LLAMA_MTP_DRAFT_VOCAB, LP140/LP140_CHECK and SPEC_SYNC_DFT (common vs src), KV_PAGED, LP173/LP173_MTP, LAUNCH_COUNT, META_DEBUG, LP0024_TRACE, MTP_STEP_TIMING, MTP_OPT_RESULTS_ASYNC, MTP_DRAFT_KV_WINDOW.
 - LLAMA_QWEN4_* renames are on claude/qwen-pascal-shapes and are not repeated here.
+
+## P6000 (GP102) audit
+
+- P6000 is cc 610 like P5000 (30 SMs vs 20, 24 GiB vs 16, 3 MiB L2 vs 2), so every sm_61 kernel, tile and DP4A path compiles and dispatches the same way on it.
+- All fork device code reads SM count, shared memory, cc and free memory per device at run time. No SM-count threshold, VRAM size, device name or process-wide cache of the values of one card was found.
+- kv-plan probes each device and takes the minimum; 0187e uses the minimum free memory. A mixed pair is therefore sized by the 16 GiB card unless -ts says otherwise.
+- The mmvq-kt launch tables pick by per-card row ranges and are identical on any sm_61 card, but their numbers were measured on P5000: re-sweep on P6000 with the env overrides (plan section P6000).
+- allreduce and the lp140 path need exactly two devices (unchanged). No NVLink on either card.
+- Gap fixed: with -sm tensor and no -ts the split was equal, leaving 8 GiB of a P6000 unused in a P5000 + P6000 pair. 6903268b9 splits by total memory when the cards differ by more than 1/16.
+- Longer contexts at 24 GiB: the int32 head-stride guard (bc1e74af9) covers the DP4A prefill pre-pass; the int32 mask index in fattn-tile is upstream and needs a mask of 4 GiB or more to overflow.
+
+## Fusion search
+
+Graphs of qwen35, qwen35moe and qwen4exp (decode 1, verify 4, prefill 64 tokens) were dumped and every unfused elementwise chain checked against the CUDA dispatcher. Already fused on this tree: scale + silu into the next MMVQ (GGML_CUDA_KD_FUSE_SILU), the hyper-connection gate (scale, sigmoid, scale, hc_post), the shared-expert gate tail (GGML_CUDA_KD_FUSE_SHEXP), the short-conv taps, and the MoE weighted sum. Added as opt-ins: the gated-attention output gate (CONT of a strided view, sigmoid, mul) and the sum or mean over strided slices (CONT, ADD chain, SCALE). Both are named by what they compute, not by model.
+
 
 ## Second whole-tree scan
 
@@ -384,6 +401,7 @@ Carried as ledger dispositions, not applied, because each one either changes beh
 | id | title | live | disposition | branch |
 |---|---|---|---|---|
 | 0193 | qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel | opt-in | NEEDS HARDWARE |  |
+| FUSE-STRIDED-GATE | opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate) | new | NEEDS HARDWARE | 825f0c88a |
 
 ### fusion-gated-norm
 
@@ -405,6 +423,7 @@ Carried as ledger dispositions, not applied, because each one either changes beh
 
 | id | title | live | disposition | branch |
 |---|---|---|---|---|
+| FUSE-VIEW-SUM | opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices) | new | NEEDS HARDWARE | 825f0c88a |
 | kd-fuse (fusion part) | sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matche | default-on | KEEP | 54eda2598 |
 
 ### fusion-norm
@@ -585,6 +604,7 @@ Carried as ledger dispositions, not applied, because each one either changes beh
 | 0153 | VIEW that trims the tail of an axis-0 split keeps exact per-device sizes | default-on | KEEP |  |
 | 0153c | per-device strides for exact padding-trim views | default-on | MERGE INTO 0153 |  |
 | 0188b | resolve split-state sources iteratively (no unbounded recursion after a cache clear) | default-on | KEEP |  |
+| P6000-SPLIT | -sm tensor splits by total memory when the GPUs differ by more than 1/16 (P5000 + P6000);  | new | NEEDS HARDWARE | 6903268b9 |
 
 ### mmq-ktp
 
