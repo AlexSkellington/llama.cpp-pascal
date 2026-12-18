@@ -1,3 +1,4 @@
+#include "mtmd-pool-reserve.h"
 #include "mtmd-subcontext.h"
 #include "mtmd-model.h" // local patch 0163
 #include "models/models.h"
@@ -5406,8 +5407,7 @@ static void stub_log_callback(enum ggml_log_level, const char *, void *) {
     // do nothing
 }
 
-mtmd_memory_usage mtmd_get_memory_usage(const char * mmproj_fname,
-                                        struct mtmd_context_params ctx_params) {
+static mtmd_memory_usage mtmd_estimate_memory(const char * mmproj_fname, mtmd_context_params ctx_params, bool pool) {
     mtmd::context_ptr ctx;
     auto saved_log_callback = g_logger_state.log_callback;
     auto saved_log_user_data = g_logger_state.log_callback_user_data;
@@ -5420,6 +5420,20 @@ mtmd_memory_usage mtmd_get_memory_usage(const char * mmproj_fname,
         mtmd_log_set(saved_log_callback, saved_log_user_data); // restore log callback
         // compute buffers are shared, weights are per model
         std::map<ggml_backend_dev_t, size_t> total_mem = ctx->backends->get_mem_compute();
+        // Qwen-VL warms up with at most 46x46 merged tokens. The first large
+        // image can grow that graph while a long text prefix still occupies KV.
+        // Estimate the incremental graph bytes separately from unchanged weights.
+        if (pool && ctx_params.use_gpu && ctx_params.n_split_devices > 1 && ctx->models.v &&
+                ctx->models.v->proj_type == PROJECTOR_TYPE_QWEN3VL) {
+            const auto & hp = ctx->models.v->hparams;
+            for (auto & entry : total_mem) {
+                if (ggml_backend_dev_type(entry.first) == GGML_BACKEND_DEVICE_TYPE_GPU &&
+                        strncmp(ggml_backend_dev_name(entry.first), "CUDA", 4) == 0) {
+                    entry.second += mtmd_pool_image_reserve(entry.second, hp.warmup_image_size,
+                            hp.image_max_pixels, hp.patch_size, hp.n_ff);
+                }
+            }
+        }
         for (const auto * m : { ctx->models.v.get(), ctx->models.a.get(), ctx->models.gen_a.get() }) {
             if (m) {
                 for (auto & [dev, size] : m->mem_weights) {
@@ -5437,6 +5451,14 @@ mtmd_memory_usage mtmd_get_memory_usage(const char * mmproj_fname,
         LOG_ERR("%s: error: %s\n", __func__, e.what());
         return {{}, -1, false};
     }
+}
+
+mtmd_memory_usage mtmd_get_memory_usage(const char * path, mtmd_context_params params) {
+    return mtmd_estimate_memory(path, params, false);
+}
+
+mtmd_memory_usage mtmd_get_pool_memory_usage(const char * path, mtmd_context_params params) {
+    return mtmd_estimate_memory(path, params, true);
 }
 
 //
