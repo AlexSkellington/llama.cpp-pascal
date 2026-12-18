@@ -84,7 +84,7 @@ ARMS = [
     # vLLM port: Qwen4 PLE table in mapped pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy).
     # The GPU dequantizes the rows instead of the CPU; for a K-quant table that may move the last bit, so this arm
     # alone is judged by KLD when its hash differs (kld_ok).
-    dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
+    dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
          kld_ok=True),
     # pascal 0362302c2: GGML_CUDA_MMQ_ROW_INNERMOST=0 goes back to the column-innermost MoE grid order (issue 54, 12-16 d).
     # The order only differs once an expert gets more tokens than one MMQ tile, so only big prefill ubatches can move;
@@ -124,7 +124,8 @@ def tool(bin_key, name):
 
 
 SWITCHES = ("GGML_CUDA_PF_DENSE_RPB", "GGML_CUDA_KD_MOE_CFG", "GGML_CUDA_PF_MOE_JWIDE", "GGML_CUDA_GDN_FUSE",
-            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_KV_PAGED")
+            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_KV_PAGED",
+            "GGML_CUDA_PLE_TENSOR_GATHER", "GGML_CUDA_PASCAL_PACK_PAIR", "GGML_CUDA_PASCAL_IQ4_WIDE")
 
 
 _ENV_DROPPED_LOGGED = False
@@ -479,7 +480,7 @@ def step_ple():
     split = shlex.split(os.environ.get("SPLIT_PLE", "-sm tensor -ts 1,1"))
     table = ple_table_bytes(MODELS["Q4"]) if not DRY else None
     res = {}
-    for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1")):
+    for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1")):
         lfile = os.path.join(OUT, "logs", f"ple_mem_{arm}.logfile")
         cmd = [tool("BR", "llama-batched-bench"), "-m", MODELS["Q4"], "-c", "4096", "-b", "2048", "-ub", "512",
                "-npp", "512", "-ntg", "128", "-npl", "1,2,3,4", "-ngl", "99", "--output-format", "jsonl",
@@ -813,7 +814,7 @@ def step_ple_prod():
     res = {}
     for arm in ("OFF1", "ON1", "ON2", "OFF2"):
         on = arm.startswith("ON")
-        srv = Server(base + (extra if on else []), "LLAMA_QWEN4_PLE_UVA=1" if on else "", f"ple_prod_{arm}", 8092)
+        srv = Server(base + (extra if on else []), "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1" if on else "", f"ple_prod_{arm}", 8092)
         gs = GpuSampler()
         r = dict(tps=[], ok=False)
         try:
@@ -1181,9 +1182,9 @@ def step_ple_engage():
     venv = {k: v for k, v in penv.items() if k.startswith("LLAMA_LOG") or k == "LLAMA_ARG_LOG_VERBOSITY"}
     log(f"ple_engage: production verbosity flags {vflags or 'none'} env {venv or 'none'} (library INFO lines need 4); "
         f"environment file: {len(penv)} variables, LD_LIBRARY_PATH {'set' if ld else 'not set'}")
-    arms = [("OFF", "", None), ("ON", "LLAMA_QWEN4_PLE_UVA=1", None)]
+    arms = [("OFF", "", None), ("ON", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1", None)]
     if ld:
-        arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1", ld))
+        arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1", ld))
     srv_dir = os.path.realpath(os.environ.get("SERVER_BIN", BINS["BR"]))
     res = {}
     for arm, env, ldp in arms:

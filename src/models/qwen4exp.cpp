@@ -496,9 +496,11 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
 
     // LLAMA_QWEN4_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
     // after the CPU token gather, at the head of the first GPU split, instead of beside the token gather.
-    // In tensor mode every GPU can gather the same rows from the portable mapping.
-    const bool ple_on_gpu = model.per_layer_tok_embd && model.per_layer_tok_embd->buffer &&
-        strcmp(ggml_backend_buft_name(ggml_backend_buffer_get_type(model.per_layer_tok_embd->buffer)), "CUDA_Host_Mapped") == 0;
+    // In tensor mode, keep the old order unless the split device can read the mapping.
+    const auto ple_buft = model.per_layer_tok_embd && model.per_layer_tok_embd->buffer
+        ? ggml_backend_buffer_get_type(model.per_layer_tok_embd->buffer) : nullptr;
+    const bool ple_on_gpu = ple_buft && strcmp(ggml_backend_buft_name(ple_buft), "CUDA_Host_Mapped") == 0 &&
+        (model.split_mode() != LLAMA_SPLIT_MODE_TENSOR || ggml_backend_dev_supports_buft(model.dev_output(), ple_buft));
 
     ggml_tensor * ple_emb = nullptr;
     if (hparams.ple_n_heads > 0) {
