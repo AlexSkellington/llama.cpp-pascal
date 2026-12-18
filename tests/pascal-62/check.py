@@ -25,8 +25,8 @@ def main():
     tile = (cuda / "fattn-tile.cuh").read_text()
     convert = (cuda / "convert.cu").read_text()
     kernels = {
-        "pair": section(tile, "// local patch 0111: low-bit KV on", "// any supported type ->") +
-                section(tile, "// local patch 0111: 0073's K8T", "static bool lp111_try_pair") + "\n#endif\n",
+        "pair": (section(tile, "// local patch 0111: low-bit KV on", "// any supported type ->")
+                 + section(tile, "// local patch 0111: 0073's K8T", "static bool lp111_try_pair") + "\n#endif\n"),
         "wide": section(convert, "// Adapted from Strata wide8", "template<typename dst_t>\nstatic __global__ void dequantize_block_mxfp4"),
     }
     with TemporaryDirectory() as tmp:
