@@ -4,21 +4,21 @@ Base: `80516adfd` (origin/pascal). Upstream merge base: `115deee8e`. Branch: `au
 
 ## Collaboration
 
-This branch is joint work. Codex (16 commits ending at `e3824d1cc`) built the hardware-qualified base: the shared-pool speculative reservation fix, the bounded-window MTP fit probe, the adaptive ubatch retry, one Pascal attention shape policy, two opt-in SM61 kernels (IQ4_NL pack pair, IQ4_XS wide conversion), the PLE mapping work, the per-number ledger and the measurements on two P5000s. Claude (13 commits on top, plus the docs commit) ported its separate consolidation branch onto Codex's: the dead-code and duplicate-reader cleanups, two crash fixes, staged-V eval cases, the opt-in wide staged-V gate (moved into Codex's policy header), the P6000 mixed-pair split, two opt-in fusions with test-backend-ops cases, a GCC 13 build fix, cheaper table lookups inside Codex's two Strata-derived kernels (same output, still opt-in, MIT notice kept), and this category ledger. Where both fixed the same thing (MTP window resolution, the 0190 launch counter link error, the mmvq warnings), Codex's version was kept and Claude's dropped. Conflicts were resolved toward Codex's code. Nothing in Claude's commits has run on a GPU yet.
+This branch is joint work. Codex (16 commits ending at `e3824d1cc`) built the hardware-qualified base: the shared-pool speculative reservation fix, the bounded-window MTP fit probe, the adaptive ubatch retry, one Pascal attention shape policy, two opt-in SM61 kernels (IQ4_NL pack pair, IQ4_XS wide conversion), the PLE mapping work, the per-number ledger and the measurements on two P5000s. Claude (13 commits on top, plus the docs commit, then 3 more: the dispatch trace and in-place PLE registration, the ubatch speed table, and packed warp sums) ported its separate consolidation branch onto Codex's: the dead-code and duplicate-reader cleanups, two crash fixes, staged-V eval cases, the opt-in wide staged-V gate (moved into Codex's policy header), the P6000 mixed-pair split, two opt-in fusions with test-backend-ops cases, a GCC 13 build fix, cheaper table lookups inside Codex's two Strata-derived kernels (same output, still opt-in, MIT notice kept), and this category ledger. Where both fixed the same thing (MTP window resolution, the 0190 launch counter link error, the mmvq warnings), Codex's version was kept and Claude's dropped. Conflicts were resolved toward Codex's code. Nothing in Claude's commits has run on a GPU yet.
 
 ## Counts
 
 | measure | before (pascal) | after this branch | if every disposition below is applied |
 |---|---|---|---|
 | active families (labels with a live entry) | 86 | 86 | 83 |
-| live ledger entries | 236 | 244 | 176 |
+| live ledger entries | 236 | 248 | 180 |
 
-The commits on this branch remove only dead or duplicate code or add opt-ins, so the family count does not move. New entries sit in existing families. The last column counts what stays (KEEP, REWORK, NEEDS HARDWARE) once the MERGE, ARCHIVE, REMOVE AFTER PROOF and UPSTREAM REPLACED items are carried out. Dispositions over all 326 entries:
+The commits on this branch remove only dead or duplicate code or add opt-ins, so the family count does not move. New entries sit in existing families. The last column counts what stays (KEEP, REWORK, NEEDS HARDWARE) once the MERGE, ARCHIVE, REMOVE AFTER PROOF and UPSTREAM REPLACED items are carried out. Dispositions over all 330 entries:
 
-- KEEP: 133
+- KEEP: 134
 - ARCHIVE: 80
 - MERGE: 58
-- NEEDS HARDWARE: 29
+- NEEDS HARDWARE: 32
 - REWORK: 16
 - REMOVE AFTER PROOF: 5
 - UPSTREAM REPLACED: 5
@@ -57,6 +57,9 @@ The commits on this branch remove only dead or duplicate code or add opt-ins, so
 | `3cd839df6` | opt-in fusions GGML_CUDA_FUSE_STRIDED_GATE and GGML_CUDA_FUSE_VIEW_SUM, with test-backend-ops cases | FUSE-STRIDED-GATE, FUSE-VIEW-SUM |
 | `f4ad30574` | build fix: GCC 13 false -Wstringop-overflow in common/chat.cpp (fails the CUDA CI job, already on pascal) | (build fix in common/chat.cpp, not a numbered patch) |
 | `a49604330` | Strata-derived opt-ins kept and improved: cheaper IQ4 lookups in GGML_CUDA_PASCAL_IQ4_WIDE and GGML_CUDA_PASCAL_PACK_PAIR, bit-identical | IQ4NL-PACK-PAIR, IQ4XS-WIDE |
+| `2039e2dc2` | dispatch trace (GGML_CUDA_DISPATCH_TRACE, dispatch_diff.py, DT-UNPACK notes); PLE table registered in place from the file mapping, no pinned copy | DISPATCH-TRACE, PLE-UVA |
+| `921f97079` | LLAMA_UB_SPEED_TABLE: fastest ubatch per context length from a per-GPU-set table (ub_calibrate.py) | UB-SPEED-TABLE, 0175 |
+| `e2522d468` | packed warp sums in mul_mat_vec_q (default, same bits) and, as a build opt-in, in FA vec | PACKED-WARP-SUM, FATTN-VEC-PACKED-KQ |
 
 Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e3824d1cc`) change no runtime code. Every code commit is a rollback point.
 
@@ -64,7 +67,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 
 ### Matrix multiply (MMVQ, MMQ, conversion)
 
-47 entries in 11 families. KEEP 22, REWORK 7, MERGE 5, NEEDS HARDWARE 5, ARCHIVE 3, REMOVE AFTER PROOF 3, UPSTREAM REPLACED 2.
+48 entries in 11 families. KEEP 22, REWORK 7, NEEDS HARDWARE 6, MERGE 5, ARCHIVE 3, REMOVE AFTER PROOF 3, UPSTREAM REPLACED 2.
 
 #### kscale
 
@@ -121,6 +124,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 |---|---|---|---|---|---|
 | 0062 | MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE c | default-on | KEEP | claude |  |
 | 0063 | Dense MMVQ ne11 cap for sm_61..6.x: Q4_1/Q2_K at 6 tokens | default-on | KEEP | claude |  |
+| PACKED-WARP-SUM | packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuf | new | NEEDS HARDWARE | claude | e2522d468 (Claude) |
 | pascal-iq4-moe-mmvq | PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ) | dead | ARCHIVE | claude | 7f986f9bd (Claude) |
 | up32159 | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | default-on | UPSTREAM REPLACED | claude |  |
 | up32239 | Disable quantized matvec fusion on all Pascal (cc < Volta) | default-on | UPSTREAM REPLACED | claude |  |
@@ -170,7 +174,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 
 ### Attention (DP4A flash attention, staged prefill, allocator)
 
-43 entries in 13 families. KEEP 21, MERGE 12, REWORK 6, NEEDS HARDWARE 3, ARCHIVE 1.
+44 entries in 13 families. KEEP 21, MERGE 12, REWORK 6, NEEDS HARDWARE 4, ARCHIVE 1.
 
 #### diagnostics
 
@@ -255,6 +259,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
 | 0079 | 1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when th | default-on | KEEP | claude |  |
+| FATTN-VEC-PACKED-KQ | build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers f | new | NEEDS HARDWARE | claude | e2522d468 (Claude) |
 
 #### fa-launch-common
 
@@ -282,7 +287,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 
 ### Fusion, meta backend and collectives
 
-64 entries in 29 families. KEEP 38, MERGE 17, NEEDS HARDWARE 7, REMOVE AFTER PROOF 1, ARCHIVE 1.
+65 entries in 29 families. KEEP 39, MERGE 17, NEEDS HARDWARE 7, REMOVE AFTER PROOF 1, ARCHIVE 1.
 
 #### alloc-arena
 
@@ -313,6 +318,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
 | 0181 | GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph | diagnostic-only | KEEP | claude |  |
+| DISPATCH-TRACE | GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT- | diagnostic-only | KEEP | claude | 2039e2dc2 (Claude) |
 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | diagnostic-only | KEEP | claude |  |
 | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | diagnostic-only | KEEP | claude | 1fd816f98 (Claude) |
 | GGML_META_DEBUG | meta debug: split-state dump (upstream) + per-compute plan hit/miss log (fork) | diagnostic-only | KEEP | claude |  |
@@ -495,7 +501,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 
 ### Host side (context, KV planning, MTP, sampling, server, placement)
 
-108 entries in 38 families. KEEP 52, MERGE 24, NEEDS HARDWARE 14, ARCHIVE 11, REWORK 3, UPSTREAM REPLACED 3, REMOVE AFTER PROOF 1.
+109 entries in 38 families. KEEP 52, MERGE 24, NEEDS HARDWARE 15, ARCHIVE 11, REWORK 3, UPSTREAM REPLACED 3, REMOVE AFTER PROOF 1.
 
 #### absent
 
@@ -517,11 +523,12 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
-| 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV  | opt-in | KEEP | claude | 0f8af7789 (Codex), d8bd7805f (Claude) |
+| 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV  | opt-in | KEEP | claude | 0f8af7789 (Codex), d8bd7805f (Claude), 921f97079 (Claude) |
 | 0175b | candidates in steps of res/2; batch bound taken once from the reserve split; table at WARN | opt-in | MERGE INTO 0175 | claude |  |
 | 0175c | single-sequence ubatch table (stream-capped measurement) for non-unified caches | opt-in | MERGE INTO 0175 | claude |  |
 | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) an | default-on | KEEP | claude |  |
 | UB-KV-BUDGET | LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget ( | opt-in | MERGE INTO 0175 | claude |  |
+| UB-SPEED-TABLE | LLAMA_UB_SPEED_TABLE: per-GPU-set table caps each prompt batch ubatch by its KV end, measu | new | NEEDS HARDWARE | claude | 921f97079 (Claude) |
 
 #### checkpoint-server
 
@@ -706,7 +713,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
 | PLE-TENSOR-GATHER | research switch: GPU reads of the mapped PLE table under -sm tensor | new | REWORK | codex | 6b41bbb52 (Codex), a8796731c (Codex), abca4e011 (Codex) |
-| PLE-UVA | Qwen4 PLE table in mapped pinned host memory, gathered on the GPU | opt-in | NEEDS HARDWARE | claude | 6b41bbb52 (Codex), abca4e011 (Codex) |
+| PLE-UVA | Qwen4 PLE table in mapped pinned host memory, gathered on the GPU | opt-in | NEEDS HARDWARE | claude | 6b41bbb52 (Codex), abca4e011 (Codex), 2039e2dc2 (Claude) |
 | QWEN4-IDX-UNMIRROR | indexer cache of a layer on one device (devices alternate by layer) | opt-in | NEEDS HARDWARE | claude |  |
 | QWEN4-SPLIT-SHEXP | see 0179 | default-on | MERGE INTO 0179 | claude |  |
 

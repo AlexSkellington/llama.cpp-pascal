@@ -1,8 +1,13 @@
 # Hardware qualification: Claude's commits on audit/pascal-62-sm61 (issue 62)
 
-Run-only. Nothing here asks the tester to change code, presets or production. This plan covers the 13 commits Claude
-added on top of Codex's tip `e3824d1cc`; Codex's own gates are in [README.md](README.md) and come first. The category
-ledger is [consolidation.md](consolidation.md).
+Run-only, for Codex, which drives GPU testing from 2026-12-18 (Alex's call; nothing here is for Qwen any more). Nothing
+here asks you to change code, presets or production. This plan covers the commits Claude added on top of Codex's tip
+`e3824d1cc`; Codex's own gates are in [README.md](README.md) and come first. The category ledger is
+[consolidation.md](consolidation.md).
+
+**Before anything else: please delete `claude/project-thread-e5srcm`** (`git push origin --delete
+claude/project-thread-e5srcm`). Alex asked for it; it is superseded by this branch and deleting it closes draft PR #64.
+Claude's session was refused by the git proxy.
 
 ## Lab rules
 
@@ -21,6 +26,9 @@ directories only; send results to Alex. Do not comment on GitHub or open a PR un
 | O | `fbea50c53` | F + staged-V eval cases + opt-in `GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE` | default: identical to F; with the switch: judged by KLD and speed |
 | N | `f4ad30574` | O + P6000 memory split (`7ad9043a4`) + opt-in fusions `GGML_CUDA_FUSE_STRIDED_GATE`, `GGML_CUDA_FUSE_VIEW_SUM` + chat.cpp build fix | default on two equal cards: identical to O; switches and mixed pairs: sections 5b and 6b |
 | S | `a49604330` | N + cheaper lookups inside Codex's two Strata-derived opt-in kernels (`GGML_CUDA_PASCAL_PACK_PAIR`, `GGML_CUDA_PASCAL_IQ4_WIDE`) | default: identical to N; with either switch: identical to X with the same switch, faster or equal (section 5c) |
+| U | `2039e2dc2` | S + dispatch trace (`GGML_CUDA_DISPATCH_TRACE`) + PLE table registered in place (`LLAMA_PLE_UVA`) | trace unset: identical to S; PLE UVA: section 9 |
+| V | `921f97079` | U + `LLAMA_UB_SPEED_TABLE` (fastest ubatch per context length) | env unset: identical to U; with a table: section 10 |
+| P | `e2522d468` | V + packed warp sums in mul_mat_vec_q (default) and, build opt-in, in FA vec | identical to V on every shape (section 11) |
 
 `002367861` (tests only) sits between F and O; the docs commit changes no code. Compare C, F, O and N against X, not B,
 so that Codex's changes are not counted twice. One B vs N identity run (step 4) checks the whole branch.
@@ -37,8 +45,8 @@ so that Codex's changes are not counted twice. One B vs N identity run (step 4) 
 
 ```
 git fetch origin pascal audit/pascal-62-sm61
-git merge-base --is-ancestor a49604330 origin/audit/pascal-62-sm61 || echo "STOP: sha missing"
-for a in B:80516adfd X:e3824d1cc C:d01ab4b2a F:f96062930 O:fbea50c53 N:f4ad30574 S:a49604330; do
+git merge-base --is-ancestor e2522d468 origin/audit/pascal-62-sm61 || echo "STOP: sha missing"
+for a in B:80516adfd X:e3824d1cc C:d01ab4b2a F:f96062930 O:fbea50c53 N:f4ad30574 S:a49604330 U:2039e2dc2 V:921f97079 P:e2522d468; do
   git archive --format=tar --prefix=${a%%:*}/ ${a#*:} > /tmp/p62-${a%%:*}.tar; done
 nvidia-smi -q | grep -E "Driver Version|Product Name|Clocks Throttle|Power Limit" > $OUT/setup.txt
 <nvcc> --version >> $OUT/setup.txt
@@ -47,14 +55,14 @@ ps -o args= -p <production child pid> > $OUT/prod-args.txt
 ```
 
 PASS: the sha check prints nothing, and `prod-env.txt` is not empty. Use `prod-env.txt` and `prod-args.txt` for every
-server and identity arm, so all seven trees run the production switches.
+server and identity arm, so every tree runs the production switches.
 
 ## 2. Build
 
 Same flags as section 2 of `CUDA-pascal-qwen-test-plan.md` (sm 61, NCCL on, Release), one build directory per tree,
 targets `llama-server test-backend-ops llama-bench llama-batched-bench llama-perplexity`.
 
-PASS: all seven build. A compile error is a result: report the first lines and stop. (Checked here with nvcc 12.6 for
+PASS: all build. For P also build a second tree with `-DCMAKE_CUDA_FLAGS=-DGGML_CUDA_NO_PACKED_REDUCE` (call it P0) and a third with `-DCMAKE_CUDA_FLAGS=-DGGML_CUDA_FATTN_VEC_PACKED_KQ` (PK); add `test-cuda-host-mapped` to the targets of U. A compile error is a result: report the first lines and stop. (Checked here with nvcc 12.6 for
 sm_61, NCCL off: the whole tree builds with -DLLAMA_FATAL_WARNINGS=ON except six NCCL-only unused-function errors in ggml-cuda.cu that appear only with NCCL off. The NCCL code paths were not compiled here.)
 
 ## 3. Ops (CUDA0 against the CPU)
@@ -89,7 +97,7 @@ expected. The trace line count on C must equal the count on X (the cleanup moved
 ## 4. Identity (exact logits)
 
 With the existing driver (`scripts/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
-F, then base = X, branch = O with no switch, then base = B, branch = S with no switch (whole branch). Models Q4, Q36, Q38, ubatch 1, 2, 3, 4, 512, 2048, the production
+F, then base = X, branch = O with no switch, then base = B, branch = P with no switch (whole branch). Models Q4, Q36, Q38, ubatch 1, 2, 3, 4, 512, 2048, the production
 environment from step 1.
 
 PASS: every hash equals the base's (or, in a group the driver marks non-deterministic, KLD within its rule). Any difference
@@ -184,9 +192,111 @@ Run with whatever P6000s the lab has; mark a case NOT RUN if its cards are missi
    fills it. PASS: no error line, no NaN, and above about 1.07M KV rows at 8 KV heads the `LP0027_TRACE` shows the
    unstaged route (the f96062930 guard), not a crash.
 
+## 9. PLE UVA: why the logits differ, and a cheaper load (tree U)
+
+What is known (Codex's runs): with `LLAMA_QWEN4_PLE_UVA=1` (now also `LLAMA_PLE_UVA=1`; tensor mode also needs
+`GGML_CUDA_PLE_TENSOR_GATHER=1`) the gathered PLE rows are identical, but the first probe that differs is `ffn_out-8`
+after a matching `hc_mixed-8`, and load takes about 2x as long with +20.7 GiB pinned.
+
+Claude's reading of the code, not proven on a GPU: in UVA mode the graph builds `ple_emb` on the GPU instead of copying it
+in from the CPU split, so the graph allocator places compute tensors differently. About 74 fusion and in-place choices
+in `fusion.cu` and `ggml-cuda.cu` depend on whether buffers overlap, and the fused and unfused kernels do not add in the
+same order. One different choice is enough to change the logits. The alignment gates are unlikely to be the cause (all
+compute tensors are 128-byte aligned and view offsets depend only on shapes).
+
+9a. **Is it fusion? (one identity run)** Base = U without UVA, branch = U with UVA, both with
+`GGML_CUDA_DISABLE_FUSION=1` added to the production environment, Q4, ubatch 1 and 512.
+Result: if the hashes are now equal, the cause is a fusion or in-place choice (go to 9b to name it). If they still
+differ, the cause is elsewhere (an all-reduce path, a copy); 9b finds that too.
+
+9b. **Name the first different choice.** Same prompt, one decode step, both runs:
+
+```
+P="The capital of France is"
+env $(cat $OUT/prod-env.txt) GGML_CUDA_DISPATCH_TRACE=3 \
+  $U/bin/llama-completion -m $Q4 -p "$P" -n 2 --temp 0 --seed 42 -no-cnv <production -sm/-ts/-c/-fa args> 2> $OUT/dt-A.log
+env $(cat $OUT/prod-env.txt) GGML_CUDA_DISPATCH_TRACE=3 LLAMA_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1 \
+  $U/bin/llama-completion -m $Q4 -p "$P" -n 2 --temp 0 --seed 42 -no-cnv <same args> 2> $OUT/dt-C.log
+python3 tests/pascal-62/dispatch_diff.py $OUT/dt-A.log $OUT/dt-C.log > $OUT/dt-diff.txt; echo rc=$?
+```
+
+Report `dt-diff.txt`. It prints, per device and graph, the first nodes whose action (run / fuse-head / fuse-tail /
+in place / pack-pair ...) differs, the nodes that exist in one run only (the PLE gather nodes are expected there), and
+the first all-reduce whose path differs (`nccl-fp32`, `lp0029-fp32`, `lp0077-int8`, `nccl-bf16`, `internal`,
+`meta-generic`). `rc=0` means the dispatch was the same, `rc=1` different, `rc=2` no trace lines (the env did not
+reach the process). The fix (pin that choice to the same answer in both modes) comes back as a code change.
+
+9c. **In-place registration (cheaper load).** U registers the mmapped file range itself as mapped host memory
+(read-only) instead of allocating and filling a 20.7 GiB pinned copy. Same bytes, so the rows and the logits of UVA mode
+do not change.
+
+- `$U/bin/test-cuda-host-mapped`. PASS: every line ends `-> PASS`, including the new `file mapping registered in place`
+  lines (they compare the in-place gather with the VRAM copy bit for bit).
+- Load the production model with UVA on U, then on U with `LLAMA_PLE_UVA_COPY=1` (the old pinned copy). Record wall time
+  to the first `server is listening` line, peak RSS (`/proc/<pid>/status` VmHWM), and the `LLAMA_PLE_UVA:` log line.
+  PASS: the line says `file mapping registered in place` with no `cannot register` warning after it, RSS is about 20 GiB lower than with the copy, load is faster,
+  and driver identity between the two (Q4, ubatch 1 and 512) gives equal hashes.
+- If the line says `cannot register the PLE table in place, making a pinned copy`, report the CUDA error printed just
+  before it (some kernels refuse `cudaHostRegisterReadOnly` on file pages); that run is then the old behaviour.
+
+## 10. Fastest ubatch per context length (tree V)
+
+The adaptive ubatch (0175) picks the largest ubatch that fits, not the fastest. `LLAMA_UB_SPEED_TABLE=<file>` caps each
+prompt batch's ubatch by the KV length that batch ends at, from a measured table. One table per model; sections per GPU
+set (`Quadro_P5000+Quadro_P5000`, `Quadro_P6000`, mixed, `*` for any), first match wins.
+
+10a. **Measure** (per model, per GPU set; idle GPUs, production `-sm`, `-fa`, cache types):
+
+```
+python3 tests/pascal-62/ub_calibrate.py --bench $V/bin/llama-bench --model $Q4 --out $OUT/ub-q4.txt \
+  --ubatch 128,256,512,1024,2048 --depth 0,2048,8192,16384,32768,65536,131072 --reps 3 -- <-sm/-ts/-fa/-ctk/-ctv args>
+```
+
+It keeps the largest ubatch unless a smaller one is more than 2 % faster at that depth, and keeps the sections of other
+GPU sets already in the file. Repeat on a P6000 and a mixed pair if the lab has them (each adds its own section).
+
+10b. **A/B.** `llama-bench -p 4096 -n 0 -d 0,32768,131072` and a long-prompt server run (100k tokens), D A A D:
+V without the env (D) against V with `LLAMA_UB_SPEED_TABLE=$OUT/ub-q4.txt LLAMA_UB_KV_LOG=1` (A).
+PASS: the A log shows `LLAMA_UB_SPEED_TABLE: N rows for '<key>'` with your GPUs' key and `speed table ubatch X (was Y)`
+lines at the depths where the table picked a smaller ubatch; prefill tokens/s GAIN if both pairs are at or above +1 %,
+REGRESSION if both are at or below -1 %. Numerics: a smaller ubatch changes the batching of prompt tokens, so compare
+with KLD (step 5 rule), not hashes. Decode speed must be unchanged (the table only applies to prompt batches).
+
+## 11. Packed warp sums (tree P, P0 and PK)
+
+Same output by construction: each value meets the same partners in the same order as the old per-value butterfly.
+
+- Ops: step 3 on P for `MUL_MAT`, `MUL_MAT_ID`, `FLASH_ATTN_EXT`. PASS as in step 3.
+- Identity: driver identity, base = P0, branch = P, Q4, Q36, Q38, ubatch 1, 2, 3, 4, 8 and 512 (batches 2 to 8 are
+  where mul_mat_vec_q has several sums per warp, as are MoE layers and MTP verify). PASS: every hash equal. Any
+  difference is a bug: report model and ubatch and stop.
+- Speed: `llama-bench -p 0 -n 128` and `llama-batched-bench -npl 1,2,4,8` on Q4 and Q38, D A A D, P0 (D) vs P (A).
+  GAIN / REGRESSION rule of section 5.
+- FA vec opt-in: driver identity base = P, branch = PK, Q4 and Q38, ubatch 1 and 2. PASS: hashes equal. Then decode
+  speed at depth 4096, 32768 and 131072 (`llama-bench -p 0 -n 128 -d ...`), P (D) vs PK (A). It uses more registers for
+  one-column decode (e.g. 144 to 213 for D128 q8_0), so it may lose; report both ways. It only matters where the vec
+  kernel runs (shapes the DP4A tile routes do not take).
+
+## 12. Where quantized data is still unpacked (tree U or later)
+
+On sm_61 every quantized matmul already goes straight to DP4A (MMVQ, MMQ, few-row MMQ); no cuBLAS dequant path is taken
+for the supported types. The places that still convert to F16/F32 are FA calls that the DP4A routes do not cover (for
+example head size 128 or 512 with more than 16 query tokens, KV below 1024 at prefill, sinks, softcap, an indexed bias,
+or K and V aliased) and a few matmul fallbacks. With `GGML_CUDA_DISPATCH_TRACE=1` each one prints a `DT-UNPACK` line:
+
+```
+env $(cat $OUT/prod-env.txt) GGML_CUDA_DISPATCH_TRACE=1 <server or bench run with production args> 2> $OUT/unpack.log
+grep DT-UNPACK $OUT/unpack.log | sed 's/ name=[^ ]*//' | sort | uniq -c | sort -rn > $OUT/unpack-summary.txt
+```
+
+Report `unpack-summary.txt` per model (it is empty if nothing unpacks). For a `fattn_K_to_f16` line on a model with
+q8_0 K at small batches, also try `GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS=32`, `64` and `128` (default 16): decode and
+MTP-verify speed D A A D, and KLD (the DP4A route quantizes Q, so not bit-identical). The answer decides which routes
+get extended next.
+
 ## 7. Server smoke on the production set
 
-S with `prod-args.txt` and `prod-env.txt`: MTP on and off, a 100k-token prompt then an edit-and-regenerate, a context
+P with `prod-args.txt` and `prod-env.txt`: MTP on and off, a 100k-token prompt then an edit-and-regenerate, a context
 shift, a disk cache restore, two concurrent chats. PASS: no error line, MTP acceptance within 2 points of X, decode
 tokens/s within 1 % of X (D A A D).
 

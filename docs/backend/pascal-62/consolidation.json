@@ -24,26 +24,29 @@
   "7ad9043a4": "claude",
   "3cd839df6": "claude",
   "f4ad30574": "claude",
-  "a49604330": "claude"
+  "a49604330": "claude",
+  "2039e2dc2": "claude",
+  "921f97079": "claude",
+  "e2522d468": "claude"
  },
  "base": "80516adfd (origin/pascal)",
  "upstream_merge_base": "115deee8e",
  "generated_for": "issue 62",
  "counts": {
-  "entries": 326,
-  "unique_ids": 319,
+  "entries": 330,
+  "unique_ids": 323,
   "families_total": 87,
   "active_families_before": 86,
   "active_families_after_this_branch": 86,
   "active_families_if_all_dispositions_applied": 83,
   "live_entries_before": 236,
-  "live_entries_after_this_branch": 244,
-  "live_entries_if_all_dispositions_applied": 176,
+  "live_entries_after_this_branch": 248,
+  "live_entries_if_all_dispositions_applied": 180,
   "dispositions": {
-   "KEEP": 133,
+   "KEEP": 134,
    "ARCHIVE": 80,
    "MERGE": 58,
-   "NEEDS HARDWARE": 29,
+   "NEEDS HARDWARE": 32,
    "REWORK": 16,
    "REMOVE AFTER PROOF": 5,
    "UPSTREAM REPLACED": 5
@@ -201,6 +204,18 @@
   "b423d0a84": [
    "0190",
    "0145"
+  ],
+  "2039e2dc2": [
+   "DISPATCH-TRACE",
+   "PLE-UVA"
+  ],
+  "921f97079": [
+   "UB-SPEED-TABLE",
+   "0175"
+  ],
+  "e2522d468": [
+   "PACKED-WARP-SUM",
+   "FATTN-VEC-PACKED-KQ"
   ]
  },
  "entries": [
@@ -4916,7 +4931,8 @@
    "by": "claude",
    "branch_commits": [
     "0f8af7789",
-    "d8bd7805f"
+    "d8bd7805f",
+    "921f97079"
    ]
   },
   {
@@ -6684,7 +6700,7 @@
    ],
    "live": "new",
    "disposition": "REWORK",
-   "evidence": "row gathers match exactly but logits diverge downstream (first at ffn_out-8); keep unset, root cause open",
+   "evidence": "row gathers match exactly but logits diverge downstream (first at ffn_out-8); keep unset, root cause open. Claude: likely cause is a different allocator layout changing overlap-dependent fusion/in-place choices; GGML_CUDA_DISABLE_FUSION A/B and GGML_CUDA_DISPATCH_TRACE + dispatch_diff.py in qualification-claude.md section 9",
    "depends_on": [
     "PLE-UVA"
    ],
@@ -6716,18 +6732,21 @@
      "name": "LLAMA_QWEN4_PLE_UVA",
      "default": "off",
      "read_at": "src/llama-model.cpp:2072"
-    }
+    },
+    "LLAMA_PLE_UVA (alias of LLAMA_QWEN4_PLE_UVA)",
+    "LLAMA_PLE_UVA_COPY"
    ],
    "live": "opt-in",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Off in production after the 12-15 rollback (test plan :29). 0eeeee0bd and fdbe1df33 share patch-id 9d098acf; one live copy. Gated on LLM_ARCH_QWEN4EXP (:2073) although the loader test is generic (LLM_TENSOR_PER_LAYER_TOKEN_EMBD); rename to LLAMA_PLE_UVA is on claude/qwen-pascal-shapes (not redone).",
+   "evidence": "Off in production after the 12-15 rollback (test plan :29). 0eeeee0bd and fdbe1df33 share patch-id 9d098acf; one live copy. Gated on LLM_ARCH_QWEN4EXP (:2073) although the loader test is generic (LLM_TENSOR_PER_LAYER_TOKEN_EMBD); rename to LLAMA_PLE_UVA is on claude/qwen-pascal-shapes (not redone).. Claude 2039e2dc2: with mmap the file range is registered in place (cudaHostRegister read-only, mapped) instead of a 20.7 GiB pinned copy, same bytes; LLAMA_PLE_UVA_COPY=1 keeps the copy; test-cuda-host-mapped checks the in-place gather bit for bit (not run on a GPU)",
    "depends_on": [],
    "upstream": "",
    "area": "host",
    "by": "claude",
    "branch_commits": [
     "6b41bbb52",
-    "abca4e011"
+    "abca4e011",
+    "2039e2dc2"
    ]
   },
   {
@@ -8006,6 +8025,98 @@
    "area": "attention",
    "by": "claude",
    "branch_commits": []
+  },
+  {
+   "id": "DISPATCH-TRACE",
+   "family": "diagnostics",
+   "title": "GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py",
+   "files": [
+    "ggml/src/ggml-cuda/ggml-cuda.cu",
+    "ggml/src/ggml-cuda/common.cuh",
+    "ggml/src/ggml-cuda/fattn-common.cuh",
+    "ggml/src/ggml-backend-meta.cpp",
+    "tests/pascal-62/dispatch_diff.py"
+   ],
+   "flags": [
+    "GGML_CUDA_DISPATCH_TRACE"
+   ],
+   "live": "diagnostic-only",
+   "disposition": "KEEP",
+   "evidence": "Claude 2039e2dc2: built to find the first decision that differs between PLE UVA and default runs; off when unset; compiled for sm_61 with NCCL headers; not run on a GPU",
+   "depends_on": [],
+   "upstream": "",
+   "area": "fusion-meta",
+   "by": "claude",
+   "branch_commits": [
+    "2039e2dc2"
+   ]
+  },
+  {
+   "id": "UB-SPEED-TABLE",
+   "family": "adaptive-ubatch",
+   "title": "LLAMA_UB_SPEED_TABLE: per-GPU-set table caps each prompt batch ubatch by its KV end, measured by ub_calibrate.py",
+   "files": [
+    "src/llama-context.cpp",
+    "tests/pascal-62/ub_calibrate.py"
+   ],
+   "flags": [
+    "LLAMA_UB_SPEED_TABLE"
+   ],
+   "live": "new",
+   "disposition": "NEEDS HARDWARE",
+   "evidence": "Claude 921f97079: selection checked on CPU with a tiny model (logs speed table ubatch 1024/256 at the expected KV ends); no GPU table measured yet",
+   "depends_on": [
+    "0175"
+   ],
+   "upstream": "",
+   "area": "host",
+   "by": "claude",
+   "branch_commits": [
+    "921f97079"
+   ]
+  },
+  {
+   "id": "PACKED-WARP-SUM",
+   "family": "mmvq-dispatch",
+   "title": "packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles",
+   "files": [
+    "ggml/src/ggml-cuda/common.cuh",
+    "ggml/src/ggml-cuda/mmvq.cu"
+   ],
+   "flags": [
+    "GGML_CUDA_NO_PACKED_REDUCE (build flag, turns it off)"
+   ],
+   "live": "new",
+   "disposition": "NEEDS HARDWARE",
+   "evidence": "Claude e2522d468: 32-lane CPU emulation 2.4M sums, 0 bit differences; sm_61 PTX 21489 -> 6281 shuffles, MoE local stores 1081 -> 0, spills 432 -> 0 bytes; not timed",
+   "depends_on": [],
+   "upstream": "",
+   "area": "matmul",
+   "by": "claude",
+   "branch_commits": [
+    "e2522d468"
+   ]
+  },
+  {
+   "id": "FATTN-VEC-PACKED-KQ",
+   "family": "fa-kernel-select",
+   "title": "build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers for one column",
+   "files": [
+    "ggml/src/ggml-cuda/fattn-vec.cuh"
+   ],
+   "flags": [
+    "GGML_CUDA_FATTN_VEC_PACKED_KQ (build flag)"
+   ],
+   "live": "new",
+   "disposition": "NEEDS HARDWARE",
+   "evidence": "Claude e2522d468: PTX shuffles 2976 -> 997 (q8_0) and 1536 -> 665 (f16); one-column registers up (e.g. 144 -> 213), two-column stack frames gone; not timed",
+   "depends_on": [],
+   "upstream": "",
+   "area": "attention",
+   "by": "claude",
+   "branch_commits": [
+    "e2522d468"
+   ]
   }
  ]
 }
