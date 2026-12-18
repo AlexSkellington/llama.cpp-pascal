@@ -120,7 +120,23 @@ int main() {
                 const bool mapped_used = name_m.find("Host_Mapped") != std::string::npos;
                 const bool same = !res_m.empty() && res_m.size() == res_v.size() &&
                     memcmp(res_m.data(), res_v.data(), res_m.size() * sizeof(float)) == 0;
-                const bool pass = mapped_used && same;
+                // Two identical CUDA results do not establish parity with the CPU
+                // gather used for Qwen4's Q8_0 table before tensor-split UVA.
+                bool cpu_ok = true;
+                if (same && type == GGML_TYPE_Q8_0) {
+                    const size_t stride = ggml_row_size(type, ne0);
+                    std::vector<float> row(ne0);
+                    for (size_t i = 0; i < idx_sets[s].size(); ++i) {
+                        const auto * ptr = data.data() + stride*idx_sets[s][i];
+                        ggml_get_type_traits(type)->to_float(ptr, row.data(), ne0);
+                        if (memcmp(row.data(), res_m.data() + i*ne0, ne0*sizeof(float)) != 0) {
+                            printf("FAIL: CPU reference differs at index %zu\n", i);
+                            cpu_ok = false;
+                            break;
+                        }
+                    }
+                }
+                const bool pass = mapped_used && same && cpu_ok;
                 ok &= pass;
                 printf("%s %-5s %5zu rows: table in %s, %s -> %s\n", ggml_backend_dev_name(dev), ggml_type_name(type),
                        idx_sets[s].size(), name_m.c_str(), same ? "bit-identical to the VRAM copy" : "DIFFERS from the VRAM copy",
