@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llama.h"
+#include "llama-ub-profile.h"
 #include "llama-ext.h"
 #include "llama-cparams.h"
 #include "llama-graph.h"
@@ -613,6 +614,7 @@ private:
     std::vector<size_t>                     backend_buf_exp_size; // expected buffer sizes
 
     // local patch 0175: (ubatch, largest n_kv bound it fits at; UINT32_MAX = any), ascending; empty = adaptive ubatch off
+    std::vector<llama_ub_speed_row> ub_speed_rows;
     std::vector<std::pair<uint32_t, uint32_t>> ub_table;
     std::vector<std::pair<uint32_t, uint32_t>> ub_table1;    // 0175c: batches of one sequence in a non-unified cache
     std::vector<size_t>                        ub_ref_size;  // the reserved compute buffer of each backend
