@@ -3845,6 +3845,20 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         //const auto t_start_us = ggml_time_us();
 
+        // After a cache edit, re-pooling old keys may grow the gather input without
+        // adding graph nodes. Reserve the actual edit shape on the active scheduler.
+        // Use a separate graph because scheduling can rewrite cross-backend inputs.
+        if (mctx && mctx->needs_edit_reserve()) {
+            auto * measure = gf_res_reserve.get();
+            measure->reset();
+            auto * edit = model.build_graph(graph_params(measure, ubatch, mctx, gtype));
+            if (!edit || !ggml_backend_sched_reserve(sched_cur(), edit)) {
+                LLAMA_LOG_ERROR("%s: failed to reserve cache edit graph\n", __func__);
+                ret = GGML_STATUS_ALLOC_FAILED;
+                return nullptr;
+            }
+        }
+
         gf = model.build_graph(gparams);
 
         //LLAMA_LOG_INFO("graph build time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
