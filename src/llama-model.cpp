@@ -2105,20 +2105,31 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     LLAMA_LOG_INFO("%s: loading model tensors, this can take a while... (load_mode = %s)\n",
         __func__, load_mode_name);
 
-    // opt-in (LLAMA_QWEN4_PLE_UVA=1): keep the Qwen4 PLE table in pinned host memory that the GPU reads in place
-    // (UVA, zero copy) and gather its rows on the GPU, instead of the CPU gather plus a copy of the rows
+    // opt-in (LLAMA_PLE_UVA=1, legacy name LLAMA_QWEN4_PLE_UVA=1): keep a per-layer token embedding (PLE) table in
+    // mapped host memory that the GPU reads in place (UVA, zero copy) and gather its rows on the GPU. With mmap the file
+    // range is registered in place; LLAMA_PLE_UVA_COPY=1 makes a pinned copy instead (the earlier behaviour).
     {
-        const char * env = getenv("LLAMA_QWEN4_PLE_UVA");
+        const char * env = getenv("LLAMA_PLE_UVA");
+        if (!env) {
+            env = getenv("LLAMA_QWEN4_PLE_UVA");
+        }
+        // only architectures whose graph gathers the PLE table on the GPU when it is mapped
         if (env && atoi(env) != 0 && arch == LLM_ARCH_QWEN4EXP) {
             ggml_backend_reg_t cuda_reg = ggml_backend_reg_by_name("CUDA");
             using buft_fn_t = ggml_backend_buffer_type_t (*)(void);
             auto * fn = cuda_reg ? (buft_fn_t) ggml_backend_reg_get_proc_address(cuda_reg, "ggml_backend_cuda_host_mapped_buffer_type") : nullptr;
             if (!fn || devices.empty()) {
-                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA needs the CUDA backend and a GPU, ignored\n", __func__);
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA needs the CUDA backend and a GPU, ignored\n", __func__);
             } else if (split_mode != LLAMA_SPLIT_MODE_LAYER && split_mode != LLAMA_SPLIT_MODE_NONE && split_mode != LLAMA_SPLIT_MODE_TENSOR) {
-                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
+                const char * copy = getenv("LLAMA_PLE_UVA_COPY");
+                if (!(copy && atoi(copy) != 0)) {
+                    using from_ptr_fn_t = ggml_backend_buffer_t (*)(void *, size_t);
+                    ml.ple_uva_from_ptr = (from_ptr_fn_t) ggml_backend_reg_get_proc_address(cuda_reg,
+                            "ggml_backend_cuda_host_mapped_buffer_from_ptr");
+                }
             }
         }
     }
@@ -2289,7 +2300,31 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         // a lazy context is mapped whatever the load mode, but the memory-fit pass maps nothing
         const bool is_lazy_mapped = ctx_key.lazy && !ml.no_alloc;
 
-        if ((ml.use_mmap || is_lazy_mapped) && use_mmap_buffer && buffer_from_host_ptr_supported && is_default_buft) {
+        // LLAMA_PLE_UVA with mmap: register the file range of the PLE table as mapped memory, used in place (no pinned
+        // copy, read once); on failure the table gets the pinned copy below
+        bool ple_in_place = false;
+        if (buft == ml.ple_uva_buft && ml.ple_uva_in_place && ml.ple_uva_from_ptr && !ml.no_alloc) {
+            ple_in_place = true;
+            for (uint32_t idx = 0; idx < ml.files.size() && ple_in_place; idx++) {
+                void * addr = ml.mappings.at(idx)->addr();
+                for (const auto & range : ml.get_mapping_ranges(idx, ctx)) {
+                    ggml_backend_buffer_t buf = ml.ple_uva_from_ptr((char *) addr + range.first, range.last - range.first);
+                    if (buf == nullptr) {
+                        ple_in_place = false;
+                        break;
+                    }
+                    bufs.emplace_back(buf);
+                }
+            }
+            if (!ple_in_place) {
+                bufs.clear();
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA: cannot register the PLE table in place, making a pinned copy\n", __func__);
+            }
+        }
+
+        if (ple_in_place) {
+            // the tensors are placed in these buffers by load_all_data(), at their file mapping address
+        } else if ((ml.use_mmap || is_lazy_mapped) && use_mmap_buffer && buffer_from_host_ptr_supported && is_default_buft) {
             GGML_ASSERT(!ml.no_alloc);
             const size_t max_size = ggml_get_max_tensor_size(ctx);
 

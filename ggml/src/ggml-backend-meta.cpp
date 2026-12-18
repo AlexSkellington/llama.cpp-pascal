@@ -4082,6 +4082,10 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
             }
 
             if (!backend_allreduce_success) {
+                static const bool dt = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
+                if (dt) {
+                    fprintf(stderr, "DT-AR path=meta-generic subgraph=%zu\n", i);
+                }
                 const ggml_status status = allreduce_fallback(i);
                 if (status != GGML_STATUS_SUCCESS) {
                     return status;
