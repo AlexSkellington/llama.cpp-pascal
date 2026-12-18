@@ -1438,7 +1438,9 @@ private:
         int64_t mmproj_usage_t_us = 0;
         if (has_mmproj) {
             int64_t t_start = ggml_time_us();
-            mmproj_usage = mtmd_get_memory_usage(mmproj_path.c_str(), mparams);
+            const bool pooled_fit = params_base.fit_params && params_base.kv_unified && params_base.kv_pool_sched;
+            mmproj_usage = pooled_fit ? mtmd_get_pool_memory_usage(mmproj_path.c_str(), mparams)
+                                      : mtmd_get_memory_usage(mmproj_path.c_str(), mparams);
             mmproj_usage_t_us = ggml_time_us() - t_start;
         }
 
