@@ -544,21 +544,25 @@ static constexpr __host__ __device__ bool lp145_tiny(ggml_type type) {
 }
 static constexpr __host__ __device__ int lp145_nw(ggml_type type) {
 #ifdef LP145_NW
-    return type == type ? LP145_NW : 0;
+    GGML_UNUSED(type);
+    return LP145_NW;
 #else
     return type == GGML_TYPE_IQ4_NL ? 2 : 1;
 #endif
 }
 static constexpr __host__ __device__ int lp145_rpb(ggml_type type) {
 #ifdef LP145_RPB
-    return type == type ? LP145_RPB : 0;
+    GGML_UNUSED(type);
+    return LP145_RPB;
 #else
-    return type == type ? 4 : 0;
+    GGML_UNUSED(type);
+    return 4;
 #endif
 }
 static constexpr __host__ __device__ int lp145_maxpass(ggml_type type) {
 #ifdef LP145_MAXPASS
-    return type == type ? LP145_MAXPASS : 0;
+    GGML_UNUSED(type);
+    return LP145_MAXPASS;
 #else
     return type == GGML_TYPE_IQ4_XS ? 1 : 2; // 0145b: 1 pass for IQ4_XS (Qwen3.6 fused gate+up K=2048 regressed at 3)
 #endif
@@ -1491,6 +1495,7 @@ static void mul_mat_vec_q_switch_fusion(
 // GGML_CUDA_KD_MOE_CFG=8,1,1,1 (IQ4_XS) or 8,1,0,1 (Q4_K). Same lanes, same order, same butterfly per row -> bit-identical.
 struct kd_moe_cfg { int rpb; int swap; int w8; int minb; };
 static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
+    GGML_UNUSED(type);
     static const int en = [] { const char * e = getenv("GGML_CUDA_KD_MOE"); return e ? atoi(e) : 1; }();
     static const kd_moe_cfg ovr = [] {
         kd_moe_cfg c = {0, 0, 0, 0};
