@@ -186,7 +186,13 @@ static bool ggml_backend_meta_device_supports_buft(ggml_backend_dev_t dev, ggml_
     ggml_backend_dev_t dev_buft = ggml_backend_buft_get_device(buft);
     const auto * meta_dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
     if (!ggml_backend_dev_is_meta(dev_buft)) {
-        return strcmp(ggml_backend_buft_name(buft), "CUDA_Host_Mapped") == 0 &&
+        // Pinning alone must preserve the established tensor-split CPU gather.
+        // Enable GPU reads separately until model-level parity is established.
+        static const bool mapped_gather = [] {
+            const char * flag = getenv("GGML_CUDA_PLE_TENSOR_GATHER");
+            return flag && strcmp(flag, "1") == 0;
+        }();
+        return mapped_gather && strcmp(ggml_backend_buft_name(buft), "CUDA_Host_Mapped") == 0 &&
             std::all_of(meta_dev_ctx->simple_devs.begin(), meta_dev_ctx->simple_devs.end(),
                 [buft](ggml_backend_dev_t d) { return ggml_backend_dev_supports_buft(d, buft); });
     }
