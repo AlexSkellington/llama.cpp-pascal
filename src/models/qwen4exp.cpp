@@ -1343,7 +1343,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     // indexer reads the same block input as q/k/v; no cache or no ratio means dense
     const bool qsa = inp_kpool != nullptr && hparams.dsv4_compress_ratios[il] > 0;
 
-    // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (default 256, 0 = off) selects and attends per chunk of
+    // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (0 = off, the default since 0176d) selects and attends per chunk of
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
     // 0176d: opt-in (default 0 = off). Chunked prefill gains +3.5..10 % at 16-32k KV but loses 1-2 % on cold prompts and
     // lowered sampled MTP acceptance by ~0.025 on both boxes (12 legs each); set LLAMA_QSA_CHUNK=256 to use it

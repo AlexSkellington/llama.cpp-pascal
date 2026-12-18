@@ -1637,7 +1637,7 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
     // Therefore the row tiles are innermost for MoE. The column-innermost order is kept for dense multiplication.
     const bool rows_innermost = args.ids_dst != nullptr;
 #else
-    // On Pascal (sm_61, 2 MiB L2), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
+    // On Pascal (sm_61; 2 MiB L2 on GP104, 3 MiB on GP102), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
     // Match the exact compiled device arch so host grid layout always agrees with mul_mat_q's __CUDA_ARCH__ check.
     // GGML_CUDA_MMQ_ROW_INNERMOST=0 keeps the column-innermost order of before a319373bc (for A/B tests).
     const bool rows_innermost = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_mmq_row_innermost_enabled() &&
