@@ -1,5 +1,6 @@
 #include "convert.cuh"
 #include "dequantize.cuh"
+#include "vecdotq.cuh"
 #include <vector>
 #include <random>
 #include <cstring>
