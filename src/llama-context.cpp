@@ -60,9 +60,11 @@ static uint32_t llama_ub_for_kv(uint32_t n_ubatch, uint64_t n_kv, uint64_t budge
     return ub;
 }
 
-// LLAMA_UB_SPEED_TABLE=<file>: the ubatch that measured fastest per GPU set and KV length, for any model. Lines
-// "<gpu> <kv_upto|any> <ubatch>"; <gpu> is * or '+'-joined name parts (spaces as _), one per GPU in device order,
-// the first matching <gpu> in the file wins, its rows are taken by the smallest kv_upto >= the batch's KV end.
+// LLAMA_UB_SPEED_TABLE=<file>: the ubatch that measured fastest per model, GPU set and KV length. Lines
+// "<model>|<gpu> <kv_upto|any> <ubatch>"; <model> is the GGUF general.name (or the model file's name) with spaces as _,
+// <gpu> is '+'-joined name parts (spaces as _), one per GPU in device order; either part may be *, and * alone matches
+// anything. The first matching key in the file wins, its rows are taken by the smallest kv_upto >= the batch's KV end.
+// No matching key: no cap (the ubatch picked by the memory fit, as without a table).
 // tests/pascal-62/ub_calibrate.py writes one. The ubatch used is the smaller of this and the one picked otherwise.
 static std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & model) {
     std::vector<llama_ub_speed_row> rows;
@@ -98,7 +100,9 @@ static std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & m
             append_gpu(device.dev);
         }
     }
+    const std::string mkey = llama_ub_profile_model(model.name, model.file_name);
     std::string chosen;
+    bool old_format = false;
     char line[512];
     while (fgets(line, sizeof(line), f)) {
         char key[256];
@@ -107,7 +111,8 @@ static std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & m
         if (line[0] == '#' || sscanf(line, "%255s %63s %u", key, kv, &ub) != 3 || ub == 0) {
             continue;
         }
-        if (chosen.empty() && llama_ub_profile_matches(key, devices)) {
+        old_format |= strcmp(key, "*") != 0 && strchr(key, '|') == nullptr;
+        if (chosen.empty() && llama_ub_profile_matches(key, mkey, devices)) {
             chosen = key;
         }
         if (chosen.empty() || chosen != key) {
@@ -120,8 +125,12 @@ static std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & m
     std::sort(rows.begin(), rows.end(), [](const llama_ub_speed_row & x, const llama_ub_speed_row & y) {
         return x.kv_upto < y.kv_upto;
     });
-    LLAMA_LOG_INFO("%s: LLAMA_UB_SPEED_TABLE: %zu rows for '%s' (GPUs: %s)\n", __func__, rows.size(),
-            chosen.empty() ? "no match" : chosen.c_str(), gpus.c_str());
+    if (chosen.empty() && old_format) {
+        LLAMA_LOG_WARN("%s: LLAMA_UB_SPEED_TABLE %s has keys without a model ('<gpu>' instead of '<model>|<gpu>'); they are "
+                "ignored, rerun tests/pascal-62/ub_calibrate.py for this model\n", __func__, path);
+    }
+    LLAMA_LOG_INFO("%s: LLAMA_UB_SPEED_TABLE: %zu rows for '%s' (model: %s, GPUs: %s)\n", __func__, rows.size(),
+            chosen.empty() ? "no match" : chosen.c_str(), mkey.c_str(), gpus.c_str());
     return rows;
 }
 

@@ -823,6 +823,7 @@ struct llama_model {
     llm_arch arch = LLM_ARCH_UNKNOWN;
 
     std::string name = "n/a";
+    std::string file_name; // the model file as loaded (first split), empty when loaded from a FILE or metadata
 
     llama_hparams hparams = {};
     llama_vocab   vocab;

@@ -10,9 +10,25 @@ struct llama_ub_speed_row {
     uint32_t ub;
 };
 
+// The model part of a table key: GGUF general.name, or the model file's name when the GGUF has none. Whitespace and '|'
+// become '_' so the key stays one field of the table line. tests/pascal-62/ub_calibrate.py applies the same rule.
+inline std::string llama_ub_profile_model(const std::string & general_name, const std::string & file_name) {
+    std::string m = general_name;
+    if (m.empty() || m == "n/a") {
+        const size_t slash = file_name.find_last_of("/\\");
+        m = slash == std::string::npos ? file_name : file_name.substr(slash + 1);
+    }
+    for (char & c : m) {
+        if (c == '|' || c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            c = '_';
+        }
+    }
+    return m;
+}
+
 // One name fragment per selected device in split order. A dual-card table
 // must never match a single card or a four-card run of the same GPU type.
-inline bool llama_ub_profile_matches(const std::string & key, const std::vector<std::string> & devices) {
+inline bool llama_ub_profile_gpus_match(const std::string & key, const std::vector<std::string> & devices) {
     if (key == "*") {
         return true;
     }
@@ -29,6 +45,25 @@ inline bool llama_ub_profile_matches(const std::string & key, const std::vector<
         begin = end + 1;
     }
     return false;
+}
+
+// A table key is "<model>|<gpu+gpu...>" (either part may be *), or * alone for any model on any GPUs. Speeds differ by
+// model as much as by GPU set (Qwen4 is fastest near 1920 at shallow depth where Qwen3.8 saturates at 1024), so a key
+// must name both: a key without '|' (the first table format) never matches, and the model part must equal the model.
+inline bool llama_ub_profile_matches(const std::string & key, const std::string & model,
+        const std::vector<std::string> & devices) {
+    if (key == "*") {
+        return true;
+    }
+    const size_t bar = key.find('|');
+    if (bar == std::string::npos) {
+        return false;
+    }
+    const std::string km = key.substr(0, bar);
+    if (km.empty() || (km != "*" && km != model)) {
+        return false;
+    }
+    return llama_ub_profile_gpus_match(key.substr(bar + 1), devices);
 }
 
 // The normal memory frontier samples every half-reserve. Probe calibrated
