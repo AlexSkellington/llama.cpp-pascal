@@ -78,6 +78,27 @@ int main() {
     CHECK(n_old > n_new);
     CHECK(gpu_free_at(n_old) < want_at(n_old) + margin);
 
+    // fit off (D4): production runs a fixed ctx-size of 819,200 cells with no auto-fit. The reservation is fixed by default
+    // there too, so the budget no longer drops it; LLAMA_LP0187_FIXED=0 restores the old rule
+    CHECK(llama_decode_reserve_fixed(true, "0"));
+    CHECK(llama_decode_reserve_fixed(false, nullptr));
+    CHECK(llama_decode_reserve_fixed(false, "1"));
+    CHECK(!llama_decode_reserve_fixed(false, "0"));
+    {
+        const uint64_t n = 819200;
+        const size_t want = want_at(n);
+        CHECK(want > budget);
+        // a GPU with room: the old rule reserved nothing, the fixed one reserves all, nothing is left for mid-session
+        const size_t roomy = want + keep + 512*MiB;
+        CHECK(!llama_decode_reserve_fits({ want }, { false }, budget, keep, roomy, llama_decode_reserve_fixed(false, "0")));
+        CHECK(llama_decode_reserve_fits({ want }, { false }, budget, keep, roomy, llama_decode_reserve_fixed(false, nullptr)));
+        CHECK(llama_decode_reserve_short_max(llama_decode_reserve_short({ want }, { want }), { false }) == 0);
+        // a GPU without room: nothing reserved, and the shortfall the load warning reports is the whole reservation
+        const size_t tight = want + keep - 1;
+        CHECK(!llama_decode_reserve_fits({ want }, { false }, budget, keep, tight, true));
+        CHECK(llama_decode_reserve_short_max(llama_decode_reserve_short({ want, 7*MiB }, { 0, 0 }), { false, true }) == want);
+    }
+
     // the rule itself: host backends and empty sizes never limit, keep and free memory always apply
     CHECK(llama_decode_reserve_fits({ 900*MiB, 1 }, { false, false }, budget, keep, 2048*MiB, true));
     CHECK(!llama_decode_reserve_fits({ 900*MiB }, { false }, budget, keep, 2048*MiB, false));

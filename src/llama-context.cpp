@@ -1065,7 +1065,9 @@ void llama_context::sched_reserve() {
 // The slots are now created here. Each is reserved for one batch size (its capacity) at the full context, small sizes
 // first; the size of a slot is measured before anything is allocated (a failed device allocation aborts under tensor
 // split), and slots are added while they stay inside LLAMA_LP0187_MIB per device buffer type (default 384) and leave
-// LLAMA_LP0187_KEEP_MIB free on every GPU (default 768). Decoding only hands out these slots: a shape takes a slot
+// LLAMA_LP0187_KEEP_MIB free on every GPU (default 768). Local patch 0187f: the budget no longer applies by default (the
+// auto-fit always, a fixed ctx-size unless LLAMA_LP0187_FIXED=0), and a slot that still does not fit is warned about at load
+// (LLAMA_LP0187_STRICT=1: context creation fails instead). Decoding only hands out these slots: a shape takes a slot
 // whose capacity holds it, else the batch runs on the main scheduler. LLAMA_LP0187=0 restores the lazy slots.
 // local patch 0198: a slot sized for the full context outgrows the budget at a large context (Qwen4 at 671k and more: 0 of
 // 14 slots), and then short chats lose the slots too. LLAMA_LP0187_KV=N reserves the slots for a KV length of at most N;
@@ -1261,14 +1263,15 @@ void llama_context::lp87_reserve() {
         }
     }
 
-    // local patch 0187f: with cparams.decode_slots_fixed (set by the auto-fit) the budget does not apply
+    // local patch 0187f: a fixed reservation ignores the budget: always with the auto-fit (cparams.decode_slots_fixed), and
+    // by default with a fixed ctx-size too (LLAMA_LP0187_FIXED=0 restores the budget rule there)
+    const bool fixed = llama_decode_reserve_fixed(cparams.decode_slots_fixed, getenv("LLAMA_LP0187_FIXED"));
     std::vector<bool> host(n_be, false);
     for (size_t i = 0; i < n_be; ++i) {
         host[i] = ggml_backend_buft_is_host(backend_buft[i]);
     }
     auto fits = [&](const std::vector<size_t> & sz) {
-        return llama_decode_reserve_fits(sz, host, budget, keep, model.no_alloc() ? SIZE_MAX : gpu_free,
-                cparams.decode_slots_fixed);
+        return llama_decode_reserve_fits(sz, host, budget, keep, model.no_alloc() ? SIZE_MAX : gpu_free, fixed);
     };
 
     std::vector<uint32_t> take;
@@ -1340,6 +1343,22 @@ void llama_context::lp87_reserve() {
     // 0187f: what is not reserved here is built on demand while decoding; the auto-fit counts it (lazy_slots_size)
     lp87_short   = llama_decode_reserve_short(want, used);
     lp87_missing = (int) (ladder.size() - take.size());
+    if (lp87_missing > 0 && !model.no_alloc()) {
+        // D4: without the auto-fit nothing shrinks the KV for them, so say it at load, loudly; LLAMA_LP0187_STRICT=1 makes
+        // the first reservation of a context fail instead (context creation then fails cleanly, before any request)
+        const size_t short_mib = llama_decode_reserve_short_max(lp87_short, host) >> 20;
+        const std::string msg = format("0187f: %d of %zu decode slots are not reserved (%s); up to %zu MiB per GPU will be "
+                "allocated while decoding and can run a GPU out of memory mid-session. Lower ctx-size, use --fit on, or "
+                "raise the free memory (LLAMA_LP0187_KEEP_MIB=%zu)", lp87_missing, ladder.size(),
+                fixed ? "they do not fit the free memory" : "over LLAMA_LP0187_MIB, LLAMA_LP0187_FIXED=0", short_mib,
+                keep >> 20);
+        static const bool strict = [] { const char * e = getenv("LLAMA_LP0187_STRICT"); return e && atoi(e) != 0; }();
+        if (strict && !lp87_init_done) {
+            throw std::runtime_error(msg + " (LLAMA_LP0187_STRICT=1)");
+        }
+        LLAMA_LOG_WARN("%s: %s\n", __func__, msg.c_str());
+    }
+    lp87_init_done = true;
 
     if (model.no_alloc()) {
         lp87_exp_size = used;   // sizing only: the breakdown reports what the slots will take
@@ -1420,12 +1439,12 @@ void llama_context::lp87_reserve() {
     if (lp88_arena) {
         LLAMA_LOG_WARN("%s: 0188: %d of %zu decode slots reserved in one shared arena of %zu MiB per device (batch sizes %s; budget %zu MiB%s, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
                 __func__, lp87_n, ladder.size(), arena_dev >> 20, caps.empty() ? "-" : caps.c_str(), budget >> 20,
-                cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : "", keep >> 20,
+                fixed ? (cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : " not applied: fixed") : "", keep >> 20,
                 gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
     } else {
         LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB%s, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
                 __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20,
-                cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : "", keep >> 20,
+                fixed ? (cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : " not applied: fixed") : "", keep >> 20,
                 gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
     }
 }
