@@ -8,6 +8,7 @@
 #include "../src/llama-ext.h"
 
 #include "fit.h"
+#include "kv-pool-fit.h"
 #include "log.h"
 #include "llama.h"
 #include "sampling.h"
@@ -1464,6 +1465,35 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     if (!verified) {
         LOG_WRN("kv-plan: could not verify a context size, keeping the default context size%s", "\n");
         return;
+    }
+    if (cparams.kv_unified && params.kv_pool_sched) {
+        const char * refine = getenv("LLAMA_KV_POOL_REFINE");
+        if (refine && atoi(refine) == 1) {
+            std::vector<int64_t> margin(nd);
+            for (size_t j = 0; j < nd; ++j) {
+                margin[j] = free0[j] - avail[j];
+            }
+            auto kept_lazy = lazy_last;
+            auto kept_shapes = lazy_shapes;
+            const auto before = n_ctx;
+            n_ctx = common_kv_refine_pool(uint32_t(n_ctx), n_cap, align, margin, slope, freeV,
+                [&](uint32_t n, std::vector<int64_t> & trial) {
+                    if (!probe(n, trial)) {
+                        return false;
+                    }
+                    for (size_t j = 0; j < nd; ++j) {
+                        if (trial[j] < margin[j]) {
+                            return false;
+                        }
+                    }
+                    kept_lazy = lazy_last;
+                    kept_shapes = lazy_shapes;
+                    return true;
+                });
+            lazy_last = kept_lazy;
+            lazy_shapes = kept_shapes;
+            LOG_INF("kv-plan: verified shared pool %" PRIu64 " -> %" PRIu64 " cells with unchanged margins\n", before, n_ctx);
+        }
     }
     cparams.n_ctx = uint32_t(n_ctx);
     params.n_ctx  = int32_t(n_ctx);
