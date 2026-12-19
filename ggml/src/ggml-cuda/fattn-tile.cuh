@@ -1,6 +1,8 @@
-// local patch 0071: K q8_0 + V q4_0 on the lab q8 routes (see apply0071.py)
+// local patch 0071: K q8_0 + V q4_0 on the lab q8 routes
 #include "common.cuh"
 #include "fattn-common.cuh"
+
+#include "pascal-attention-policy.h"
 
 #ifndef LP73_ON
 #define LP73_ON 1 // local patch 0073: K8T pre-pass for the 0027 prefill kernel
@@ -2361,7 +2363,7 @@ static __global__ void lpt_flash_attn_tile(
 #endif // FLASH_ATTN_AVAILABLE
 }
 
-// local patch 0123: raw K prefetch for the DP4A verify tile (see p0123.py)
+// local patch 0123: raw K prefetch for the DP4A verify tile (nibble K types only)
 #ifndef LP123_ON
 #define LP123_ON 1
 #endif
@@ -2370,21 +2372,22 @@ static constexpr __host__ __device__ bool lp123_on() {
     return LP123_ON && kv_q8 && !dual_staging && ncols2 == 8 && nbatch_fa == 32 && nwarps == 8 && DKQ == 256 &&
         (kt == GGML_TYPE_Q4_0 || kt == GGML_TYPE_IQ4_NL); // q8_0 K: +1-3% (register spills), not enabled
 }
-// items per thread: q8_0 = one 4-byte word per (row, word), nibble types = one 4-byte qs load per (row, word pair)
+// items per thread: one 4-byte qs load per (row, word pair)
 template <int kt, int nbatch_fa, int DKQ, int NT>
 static constexpr __host__ __device__ int lp123_n() {
-    return kt == GGML_TYPE_Q8_0 ? nbatch_fa*(DKQ/4)/NT : nbatch_fa*(DKQ/8)/NT;
+    return nbatch_fa*(DKQ/8)/NT;
 }
 // issue the raw 16-bit loads of tile k (no dependent instruction: the values are consumed one iteration later)
 template <int kt, int nbatch_fa, int DKQ, int NT>
 static __device__ __forceinline__ void lp123_issue(const void * __restrict__ K_h2, const int stride_K2, const int k,
         uint16_t * lo, uint16_t * hi, uint16_t * dh) {
+    static_assert(kt != GGML_TYPE_Q8_0, "lp123: nibble K types only");
     constexpr int N = lp123_n<kt, nbatch_fa, DKQ, NT>();
-    constexpr int per_row = kt == GGML_TYPE_Q8_0 ? DKQ/4 : DKQ/8;
+    constexpr int per_row = DKQ/8;
     const int tid = threadIdx.y*32 + threadIdx.x;
     const int item = tid % per_row;
-    const int block = kt == GGML_TYPE_Q8_0 ? item/8 : item/4;
-    const int off = kt == GGML_TYPE_Q8_0 ? 2 + 4*(item%8) : lp111_qs_off(kt) + 4*(item%4);
+    const int block = item/4;
+    const int off = lp111_qs_off(kt) + 4*(item%4);
 #pragma unroll
     for (int m = 0; m < N; ++m) {
         const int row = (tid + m*NT)/per_row;
@@ -2475,33 +2478,23 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         constexpr int NT = nwarps*warp_size;
         constexpr int N = lp123_n<kt, nbatch_fa, DKQ, NT>();
         const int tid = threadIdx.y*warp_size + threadIdx.x;
-        if constexpr (kt == GGML_TYPE_Q8_0) {
-            const int word = tid % words, block = word/8;
+        constexpr int halfw = words/2;
+        const int hw = tid % halfw, block = hw/4, j = hw%4, word = block*8+j;
 #pragma unroll
-            for (int m = 0; m < N; ++m) {
-                const int row = (tid + m*NT)/words;
-                packed_K[word*pitch+row] = int(uint32_t(pf_lo[m]) | (uint32_t(pf_hi[m]) << 16));
-                if (word%8 == 0) KV_tmp[(words+block)*pitch+row] = __half2float(__ushort_as_half(pf_d[m]));
+        for (int m = 0; m < N; ++m) {
+            const int row = (tid + m*NT)/halfw;
+            const uint32_t x = uint32_t(pf_lo[m]) | (uint32_t(pf_hi[m]) << 16);
+            int2 packed;
+            if constexpr (kt == GGML_TYPE_IQ4_NL) {
+                packed = get_int_from_table_16(int(x), kvalues_iq4nl);
+            } else {
+                const uint32_t c = uint32_t(lp111_center(kt))*0x01010101u;
+                packed = make_int2(int((((x & 0x0F0F0F0Fu) | 0x80808080u) - c) ^ 0x80808080u),
+                                   int(((((x >> 4) & 0x0F0F0F0Fu) | 0x80808080u) - c) ^ 0x80808080u));
             }
-        } else {
-            constexpr int halfw = words/2;
-            const int hw = tid % halfw, block = hw/4, j = hw%4, word = block*8+j;
-#pragma unroll
-            for (int m = 0; m < N; ++m) {
-                const int row = (tid + m*NT)/halfw;
-                const uint32_t x = uint32_t(pf_lo[m]) | (uint32_t(pf_hi[m]) << 16);
-                int2 packed;
-                if constexpr (kt == GGML_TYPE_IQ4_NL) {
-                    packed = get_int_from_table_16(int(x), kvalues_iq4nl);
-                } else {
-                    const uint32_t c = uint32_t(lp111_center(kt))*0x01010101u;
-                    packed = make_int2(int((((x & 0x0F0F0F0Fu) | 0x80808080u) - c) ^ 0x80808080u),
-                                       int(((((x >> 4) & 0x0F0F0F0Fu) | 0x80808080u) - c) ^ 0x80808080u));
-                }
-                packed_K[word*pitch+row]     = packed.x;
-                packed_K[(word+4)*pitch+row] = packed.y;
-                if (j == 0) KV_tmp[(words+block)*pitch+row] = __half2float(__ushort_as_half(pf_d[m]));
-            }
+            packed_K[word*pitch+row]     = packed.x;
+            packed_K[(word+4)*pitch+row] = packed.y;
+            if (j == 0) KV_tmp[(words+block)*pitch+row] = __half2float(__ushort_as_half(pf_d[m]));
         }
         if (k_next < k_VKQ_max) {
             lp123_issue<kt, nbatch_fa, DKQ, NT>(K_h2, stride_K2, k_next, pf_lo, pf_hi, pf_d);
@@ -2695,7 +2688,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
 
 
-    // local patch 0050: DP4A P.V with P from registers and the pre-pass V8T tile (see apply0050.py)
+    // local patch 0050: DP4A P.V with P from registers and the pre-pass V8T tile
     if constexpr (lp50) {
         constexpr int nkg = nbatch_fa/4;                 // 8 groups of 4 keys
         int4 * const V_tile = stage_values ? staged_V : (int4 *) KV_tmp;
@@ -3281,6 +3274,11 @@ static bool lp71_v_aligned(const ggml_tensor * V) {
     return V->nb[1] % (V->type == GGML_TYPE_Q4_0 ? sizeof(block_q4_0) : sizeof(block_q8_0)) == 0;
 }
 
+static bool lp27_trace() { // GGML_CUDA_LP0027_TRACE: log the first few DP4A route picks
+    static const bool t = getenv("GGML_CUDA_LP0027_TRACE") != nullptr;
+    return t;
+}
+
 static bool lp27_enabled() {
     static const bool enabled = [] {
         const char * e = getenv("GGML_CUDA_LP0027");
@@ -3479,22 +3477,22 @@ static bool lp111_common(const ggml_tensor * dst, const int cc) {
         !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5];
 }
 // decode / MTP verify / short batches: 0031's gates (same environment knobs)
-static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
+static bool lp31_decode_shape(const ggml_tensor * Q, const ggml_tensor * K) {
     static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return !(e && atoi(e) == 0); }();
     static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
+    return on31 && lp27_enabled() && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
+}
+
+static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
-    const long long gate = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
-    return on31 && lp27_enabled() && Q->ne[1] <= max_q31 && Q->ne[1] < 128 && K->ne[1] >= gate && K->ne[1] >= 1024 &&
+    return lp31_decode_shape(Q, K) &&
         lp111_common(dst, cc);
 }
 // local patch 0162: 0031's DP4A decode / MTP-verify route (q8_0 K, q8_0 or q4_0 V, < 128 query tokens), as one predicate
 // for the launcher and the allocator: that route reads the quantized cache, so no F16 conversion is reserved for it.
 static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
-    static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return !(e && atoi(e) == 0); }();
-    static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
-    static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
@@ -3503,10 +3501,8 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
     float bias, softcap;
     memcpy(&bias, (const float *) dst->op_params + 1, sizeof(float));
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
-    const long long gate = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
-    return on31 && lp27_enabled() && cc == 610 &&
+    return lp31_decode_shape(Q, K) && cc == GGML_CUDA_CC_DP4A &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 && softcap == 0.0f &&
-        Q->ne[1] <= max_q31 && Q->ne[1] < 128 && K->ne[1] >= gate && K->ne[1] >= 1024 &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) && !alias && bias == 0.0f && !dst->src[4];
 }
@@ -3645,7 +3641,7 @@ static void lp111_launch_decode_v(ggml_backend_cuda_context & ctx, ggml_tensor *
 
 static void lp111_launch_decode_any(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int ncols2, const bool fold) {
     static thread_local unsigned logged = 0;
-    if (getenv("GGML_CUDA_LP0027_TRACE") && logged++ < 4) {
+    if (lp27_trace() && logged++ < 4) {
         GGML_LOG_WARN("LP0111_DP4A_DECODE q=%lld kv=%lld ncols2=%d fold=%d K=%s V=%s\n", (long long) dst->src[0]->ne[1],
             (long long) dst->src[1]->ne[1], ncols2, int(fold), ggml_type_name(dst->src[1]->type), ggml_type_name(dst->src[2]->type));
     }
@@ -3661,33 +3657,6 @@ static void lp111_launch_decode_any(ggml_backend_cuda_context & ctx, ggml_tensor
     GGML_ABORT("lp111: unexpected K type %s", ggml_type_name(dst->src[1]->type));
 }
 
-
-// local patch 0073: per KV head and 32-key tile: K8T[word][key] (the q8_0 int8 values of 4 dims, unchanged) followed by
-// the q8_0 scales [block][key]; 2304 ints per tile = 0027's shared-memory K tile with pitch 32. Keys >= KV are zero.
-static __global__ void lp73_k8t(const char * __restrict__ K, const int64_t KV, const int64_t ntiles, const int64_t nh,
-        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out) {
-    constexpr int WORDS = 64, NB = 8;
-    const int64_t hs = blockIdx.y, seq = hs / nh, head = hs % nh;
-    const char * const kh = K + seq*nb3 + head*nb2;
-    for (int64_t e = int64_t(blockIdx.x)*blockDim.x + threadIdx.x; e < ntiles*(WORDS + NB)*32; e += int64_t(gridDim.x)*blockDim.x) {
-        const int64_t tile = e / ((WORDS + NB)*32);
-        const int r = int(e % ((WORDS + NB)*32)), word = r / 32, key = r % 32;
-        const int64_t k = tile*32 + key;
-        int v = 0;
-        if (k < KV) {
-            if (word < WORDS) {
-                const block_q8_0 * blk = (const block_q8_0 *) (kh + k*nb1) + word/8;
-                const uint16_t * q = (const uint16_t *) (blk->qs + 4*(word%8));
-                v = int(uint32_t(q[0]) | (uint32_t(q[1]) << 16));
-            } else {
-                const block_q8_0 * blk = (const block_q8_0 *) (kh + k*nb1) + (word - WORDS);
-                const float d = __half2float(blk->d);
-                v = __float_as_int(d);
-            }
-        }
-        out[(hs*ntiles + tile)*((WORDS + NB)*32) + r] = v;
-    }
-}
 
 // local patch 0201 (issue 62, D8): which keys of a 32-key tile the mask leaves visible to at least one query row of this
 // ubatch, one bit per key (bit j = key 32t+j), per mask stream. A key hidden from every row (-inf, the f16 pattern 0xFC00 as
@@ -3735,51 +3704,6 @@ static const uint32_t * alexct_kv_live32_launch(ggml_backend_cuda_context & ctx,
         int(mask->ne[2]), int64_t(mask->nb[1]/sizeof(half)), int64_t(mask->nb[2]/sizeof(half)), int64_t(mask->nb[3]/sizeof(half)));
     CUDA_CHECK(cudaGetLastError());
     return buf.get();
-}
-
-// local patch 0050: per KV head and 32-key tile: V8T[kg][dim] (int8 of keys 4kg..4kg+3, one scale per (tile, dim))
-// followed by the 256 per-dim scales; 2304 words per tile. Keys >= KV, and keys the mask hides from every row (0201), are zero.
-static __global__ void lp50_v8t(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
-        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out, const bool v_q4 /* local patch 0071 */,
-        const uint32_t * __restrict__ live = nullptr, const int64_t live_ns = 1 /* local patch 0201 */) {
-    constexpr int DV = 256, NKG = 8;
-    const int64_t hs = blockIdx.y, seq = hs / nh, head = hs % nh;
-    const char * const vh = V + seq*nb3 + head*nb2;
-    for (int64_t e = int64_t(blockIdx.x)*blockDim.x + threadIdx.x; e < ntiles*DV; e += int64_t(gridDim.x)*blockDim.x) {
-        const int64_t tile = e / DV;
-        const int dim = int(e % DV), b = dim / 32, w = dim % 32;
-        const uint32_t lw = live ? live[(seq % live_ns)*ntiles + tile] : 0xFFFFFFFFu;   // local patch 0201
-        float x[32];
-        float m = 0.0f;
-#pragma unroll
-        for (int j = 0; j < 32; ++j) {
-            const int64_t k = tile*32 + j;
-            x[j] = 0.0f;
-            if (k < KV && ((lw >> j) & 1u)) {
-                if (v_q4) { // local patch 0071
-                    const block_q4_0 * blk4 = (const block_q4_0 *) (vh + k*nb1) + b;
-                    const int nib = w < 16 ? (blk4->qs[w] & 0x0F) : (blk4->qs[w - 16] >> 4);
-                    x[j] = float(nib - 8)*__half2float(blk4->d);
-                } else {
-                    const block_q8_0 * blk = (const block_q8_0 *) (vh + k*nb1) + b;
-                    x[j] = float(blk->qs[w])*__half2float(blk->d);
-                }
-            }
-            m = fmaxf(m, fabsf(x[j]));
-        }
-        const float inv = m > 0.0f ? 127.0f/m : 0.0f;
-        int * const o = out + (hs*ntiles + tile)*(NKG*DV + DV);
-#pragma unroll
-        for (int kg = 0; kg < NKG; ++kg) {
-            int pkd = 0;
-#pragma unroll
-            for (int j = 0; j < 4; ++j) {
-                pkd |= (__float2int_rn(x[4*kg + j]*inv) & 0xFF) << (8*j);
-            }
-            o[kg*DV + dim] = pkd;
-        }
-        ((float *) o)[NKG*DV + dim] = m*(1.0f/127.0f);
-    }
 }
 
 // local patch 0111: 0073's K8T tile for every supported K type: [64 words][32 keys] signed int8 x4, [8 scales][32 keys]
@@ -3895,24 +3819,18 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 
     // LP_DP4A_PREFILL (local patch 0027): default ON, GGML_CUDA_LP0027=0 disables; decode/vision paths unchanged.
     if constexpr (DKQ == 256 && DV == 256 && !use_logit_softcap && ncols2 <= 8) {
-        const bool enabled = lp27_enabled();
-        const ggml_tensor *K=dst->src[1], *V=dst->src[2];
-        const bool alias=V->view_src && (V->view_src==K || (V->view_src==K->view_src && V->view_offs==K->view_offs));
-        float bias=0.0f; memcpy(&bias,(const float *)dst->op_params+1,sizeof(float));
+        const ggml_tensor * K = dst->src[1];
+        const ggml_tensor * V = dst->src[2];
         if (lp27_prefill_eligible(dst, cc)) {
             static thread_local unsigned logged=0;
-            if (getenv("GGML_CUDA_LP0027_TRACE") && logged++<4) GGML_LOG_WARN("LP_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=q8 V=f16 Q=block32int8 softmax=f32\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
+            if (lp27_trace() && logged++<4) GGML_LOG_WARN("LP_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=q8_0 V=%s Q=block32int8 softmax=f32\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2,ggml_type_name(V->type));
             { // local patch 0050: V re-quantized per (32-key tile, dim) and transposed once per call; P.V runs in DP4A
                 const int64_t KV = V->ne[1], ntiles = (KV + 31)/32, nh = V->ne[2], ns = V->ne[3];
                 ggml_cuda_pool_alloc<int> v8t(ctx.pool(), size_t(ns*nh*ntiles*2304));
-                const int64_t nwork = ntiles*256;
-                const dim3 cg(unsigned((nwork + 255)/256 < 1024 ? (nwork + 255)/256 : 1024), unsigned(ns*nh));
                 ggml_cuda_pool_alloc<uint32_t> live(ctx.pool());   // local patch 0201: masked keys do not set the V8T scale
                 int64_t live_ns = 1;
                 const uint32_t * live_p = alexct_kv_live32_launch(ctx, dst, KV, ntiles, live, &live_ns);
-                lp50_v8t<<<cg, 256, 0, ctx.stream()>>>((const char *) V->data, KV, ntiles, nh, V->nb[1], V->nb[2], V->nb[3], v8t.get(), V->type == GGML_TYPE_Q4_0,
-                    live_p, live_ns);
-                CUDA_CHECK(cudaGetLastError());
+                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get(), live_p, live_ns);
                 ggml_tensor Vt = *V;
                 Vt.data  = v8t.get();
                 Vt.nb[2] = size_t(ntiles*2304)*sizeof(int);
@@ -3924,12 +3842,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                 // local patch 0073: K repacked once per call into 0027's shared-memory tile layout
                 const int64_t nhk = K->ne[2], nsk = K->ne[3];
                 ggml_cuda_pool_alloc<int> k8t(ctx.pool(), size_t(nsk*nhk*ntiles*2304));
-                {
-                    const int64_t nworkk = ntiles*2304;
-                    const dim3 cgk(unsigned((nworkk + 255)/256 < 1024 ? (nworkk + 255)/256 : 1024), unsigned(nsk*nhk));
-                    lp73_k8t<<<cgk, 256, 0, ctx.stream()>>>((const char *) K->data, K->ne[1], ntiles, nhk, K->nb[1], K->nb[2], K->nb[3], k8t.get());
-                    CUDA_CHECK(cudaGetLastError());
-                }
+                lp111_k8t_launch(ctx.stream(), K, ntiles, k8t.get());
                 ggml_tensor Kt = *K;
                 Kt.data  = k8t.get();
                 Kt.nb[2] = size_t(ntiles*2304)*sizeof(int);
@@ -3943,9 +3856,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         const char * flag = getenv("GGML_CUDA_PASCAL_DUAL_KV_STAGING");
                         return !(flag && strcmp(flag, "0") == 0);
                     }();
-                    constexpr int group = ncols2 == 2 ? 6 : 8;
-                    if (enabled && cc == GGML_CUDA_CC_DP4A && Q->ne[1] == 1024 &&
-                            Q->ne[2] == group*K->ne[2] && K->ne[1] >= 32768 && K->ne[1] <= 262144 &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -3960,7 +3872,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 #if LP73_ON
         if (lp111_prefill_eligible(dst, cc)) { // local patch 0111: low-bit K/V through the same pre-pass tiles
             static thread_local unsigned logged111 = 0;
-            if (getenv("GGML_CUDA_LP0027_TRACE") && logged111++ < 4) {
+            if (lp27_trace() && logged111++ < 4) {
                 GGML_LOG_WARN("LP0111_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=%s V=%s\n", id, (long long) Q->ne[1],
                     (long long) K->ne[1], ncols2, ggml_type_name(K->type), ggml_type_name(V->type));
             }
@@ -3997,9 +3909,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         const char * flag = getenv("GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL");
                         return !flag || strcmp(flag, "0") != 0;
                     }();
-                    constexpr int group = ncols2 == 2 ? 6 : 8;
-                    if (enabled && cc == GGML_CUDA_CC_DP4A && Q->ne[1] == 1024 &&
-                            Q->ne[2] == group*K->ne[2] && K->ne[1] >= 32768 && K->ne[1] <= 262144 &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -4013,14 +3924,9 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         }
 #endif // LP73_ON
         // local patch 0031: DP4A Q.K for decode / MTP verify; V through the fused q8 loader, no F16 copies needed.
-        static const bool on31=[] { const char *e=getenv("GGML_CUDA_LP0031"); return !(e && atoi(e)==0); }();
-        static const long long min_kv31=[] { const char *e=getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
-        const long long kv_gate31 = min_kv31 >= 0 ? min_kv31 : (Q->ne[1] >= 16 ? 1024LL : Q->ne[1] >= 4 ? 2048LL : 4096LL);
-        static const long long max_q31=[] { const char *e=getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
-        GGML_UNUSED(on31); GGML_UNUSED(min_kv31); GGML_UNUSED(kv_gate31); GGML_UNUSED(max_q31); GGML_UNUSED(enabled);
         if (lp31_decode_eligible(dst, cc)) { // local patch 0162: same predicate as the allocator
             static thread_local unsigned logged31=0;
-            if (getenv("GGML_CUDA_LP0027_TRACE") && logged31++<4) GGML_LOG_WARN("LP0031_DP4A_DECODE gpu=%d q=%lld kv=%lld group=%d\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
+            if (lp27_trace() && logged31++<4) GGML_LOG_WARN("LP0031_DP4A_DECODE gpu=%d q=%lld kv=%lld group=%d\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
             if constexpr (ncols2 == 8) {
                 if (Q->ne[2] / K->ne[2] == 8 && ggml_cuda_fattn_pascal_q8_try_short<false>(ctx, dst, cc)) {
                     return;
@@ -4160,11 +4066,10 @@ static void lpt_launch_fattn_tile_switch_ncols2(ggml_backend_cuda_context & ctx,
             const ggml_tensor * V67 = dst->src[2];
             const bool alias67 = V67->view_src && (V67->view_src == K || (V67->view_src == K->view_src && V67->view_offs == K->view_offs));
             const long long gate67 = Q->ne[1] >= 4 ? 2048LL : 4096LL;   // 0031's decode gate
-            if (on67 && cc == 610 && Q->ne[1] <= 5 && K->ne[1] >= gate67 && K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V67) &&
-                    K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V67) && !alias67 && max_bias == 0.0f &&
-                    !dst->src[4]) {
+            // lp0024_eligible already holds cc 610, nq <= 3, q8_0 K, lp71 V, alignment, max_bias 0 and no sinks
+            if (on67 && K->ne[1] >= gate67 && !alias67) {
                 static thread_local unsigned logged67 = 0;
-                if (getenv("GGML_CUDA_LP0027_TRACE") && logged67++ < 4) {
+                if (lp27_trace() && logged67++ < 4) {
                     GGML_LOG_WARN("LP0067_DP4A_GQA6 q=%lld kv=%lld\n", (long long) Q->ne[1], (long long) K->ne[1]);
                 }
                 if (ggml_cuda_fattn_pascal_q8_try_short<true>(ctx, dst, cc)) {
