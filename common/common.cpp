@@ -1352,6 +1352,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         cp.n_ctx      = n_ctx;
         cp.samplers   = nullptr;
         cp.n_samplers = 0;
+        cp.decode_slots_fixed = true;   // local patch 0187f: every probe reserves the decode slots the chosen size will
         llama_context * ctx = llama_init_from_model(model, cp);
         if (ctx == nullptr) {
             return false;
@@ -1382,6 +1383,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
         read_free(fr, nullptr);
+        // local patch 0187f: the decode slots the probe could not reserve are built on demand while decoding; count
+        // them always (not only with --fit-lazy), so a larger pool shrinks the KV and never the decode reservation
+        std::vector<int64_t> main_short(nd, 0);
+        for (size_t j = 0; j < nd; ++j) {
+            main_short[j] = int64_t(llama_lazy_slots_size(ctx, devs[j], nullptr));
+            if (!params.fit_params_lazy) {
+                fr[j] -= main_short[j];
+            }
+        }
         if (params.fit_params_lazy) {
             // --fit-lazy: compute buffers created on the first decode of a shape are not allocated yet, count them here
             lazy_last.assign(nd, 0);
@@ -1497,6 +1507,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     }
     cparams.n_ctx = uint32_t(n_ctx);
     params.n_ctx  = int32_t(n_ctx);
+    cparams.decode_slots_fixed = true;   // local patch 0187f: the KV was sized with the decode slots reserved
 
     LOG_INF("kv-plan: context size from measured probe contexts (n_ctx %u and %u%s, K %s / V %s); projections, not live-workload measurements%s",
         nA, nB, model_sep ? " + separate draft model and context" : spec_mtp ? " + MTP context" : "", ggml_type_name(cparams.type_k), ggml_type_name(cparams.type_v), "\n");

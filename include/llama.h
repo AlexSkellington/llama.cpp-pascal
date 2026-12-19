@@ -431,6 +431,8 @@ extern "C" {
                           // ref: https://github.com/ggml-org/llama.cpp/pull/14363
         bool split_overlap; // local patch 0090: split mode tensor, alternate large ubatches between two schedulers so
                             // that the AllReduce of one overlaps with the compute of the other (own compute buffers)
+        bool decode_slots_fixed; // local patch 0187f: reserve every decode slot (0187, LLAMA_LP0085_MAIN) whatever
+                                 // LLAMA_LP0187_MIB says; the auto-fit sets it, since it sized the KV with them counted
 
         // [EXPERIMENTAL]
         // backend sampler chain configuration (make sure the caller keeps the sampler chains alive)
