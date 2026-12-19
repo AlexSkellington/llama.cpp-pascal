@@ -5255,7 +5255,7 @@ ggml_cgraph * llama_context::graph_reserve(
         } else {
             ggml_backend_sched_split_graph(sched.get(), gf);
         }
-    } else if (!lp87e_screen(sched.get(), gf, cparams.n_ctx) || !ggml_backend_sched_reserve(sched.get(), gf)) {
+    } else if (!lp87e_reserve(sched.get(), gf, cparams.n_ctx)) {
         GGML_ASSERT(!sizes);
         LLAMA_LOG_ERROR("%s: failed to allocate compute buffers\n", __func__);
         return nullptr;
@@ -5287,7 +5287,7 @@ ggml_cgraph * llama_context::graph_reserve(
 // Measure the plan first (the 0187b discipline) and refuse a buffer that the GPUs cannot hold, so that context creation
 // fails cleanly instead of trying it (the kv-plan probes of --fit on create contexts at extrapolated sizes and shrink
 // when one fails). Without a meta buffer type nothing is measured. LLAMA_LP0187E_LOG=1 logs every check.
-bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
+bool llama_context::lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
     static const bool log_all = [] { const char * e = getenv("LLAMA_LP0187E_LOG"); return e && atoi(e) != 0; }();
 
     const int n_be = ggml_backend_sched_get_n_backends(s);
@@ -5296,7 +5296,7 @@ bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint3
         any_meta = ggml_backend_meta_buft_min_free(ggml_backend_sched_get_buffer_type(s, ggml_backend_sched_get_backend(s, i))) != SIZE_MAX;
     }
     if (!any_meta) {
-        return true;
+        return ggml_backend_sched_reserve(s, gf);
     }
 
     // the plan of this graph; a buffer that has to grow is released here (ggml_backend_sched_reserve would release it
@@ -5332,8 +5332,8 @@ bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint3
         ggml_backend_sched_reset(s);
         return false;
     }
-    ggml_backend_sched_reset(s);   // ggml_backend_sched_reserve assigns and splits the graph again from scratch
-    return true;
+    // Splitting rewrites cross-backend sources in place. A second split can produce a different plan.
+    return ggml_backend_sched_reserve_measured(s);
 }
 
 llm_graph_params llama_context::graph_params(
