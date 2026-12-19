@@ -268,9 +268,9 @@ static __global__ void depth_mix_f32(
     }
 }
 
-// local patch 0144: decode depth mix split over the hidden dimension (see apply0144.py)
+// local patch 0144: decode depth mix split over the hidden dimension
 static bool lp144_enabled() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP144"); return !e || atoi(e) != 0; }();
+    static const bool on = kd_env_on("GGML_CUDA_LP144");
     return on;
 }
 
