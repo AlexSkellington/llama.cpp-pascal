@@ -54,6 +54,7 @@ concurrency:
 
 jobs:
   ui-build:
+    if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_EXTERNAL_CI == 'true' }}
     name: Build static output
     uses: ./.github/workflows/ui-build-self-hosted.yml
     permissions:
@@ -61,6 +62,7 @@ jobs:
       contents: read
 
   ui-checks:
+    if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_EXTERNAL_CI == 'true' }}
     name: Checks
     needs: ui-build
     runs-on: [self-hosted, PLAYWRIGHT]
@@ -104,6 +106,7 @@ jobs:
         working-directory: ui/apps/chat
 
   e2e-tests:
+    if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_EXTERNAL_CI == 'true' }}
     name: E2E Tests
     needs: ui-build
     runs-on: [self-hosted, PLAYWRIGHT]

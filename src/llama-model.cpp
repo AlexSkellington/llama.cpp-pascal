@@ -1171,7 +1171,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             const int64_t blck_size_perf = std::lcm(blck_size, 128);
             GGML_ASSERT(segments.size() == 1);
             // local patch 0150: prefer a granularity that splits the segment evenly (Inkling expert width 1152 = 9 x 128
-            // alternated 512 / 640 rows per GPU per layer), see apply0150.py
+            // alternated 512 / 640 rows per GPU per layer)
             static const bool lp150 = [] { const char * e = getenv("LLAMA_LP150"); return !e || atoi(e) != 0; }();
             if (lp150 && ud->n_devices > 1) {
                 const int64_t seg = segments[0].first;

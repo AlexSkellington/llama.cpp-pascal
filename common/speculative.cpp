@@ -1,4 +1,5 @@
 #include "speculative.h"
+#include "speculative-window.h"
 
 #include "common.h"
 #include "ggml.h"
@@ -2379,16 +2380,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         kv_win_skip.assign(n_seq, std::numeric_limits<llama_pos>::min());
         kv_win_lo.assign(n_seq, 0);
-        int32_t window = this->params.kv_window;
-        if (window < 0) {
-            if (const char * e = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW")) {
-                char * end = nullptr;
-                const long value = std::strtol(e, &end, 10);
-                if (end != e && *end == '\0' && value > 0 && value <= INT32_MAX / 2) {
-                    window = std::max<int32_t>(int32_t(value), 256);
-                }
-            }
-        }
+        const int32_t window = common_mtp_window(this->params.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
         if (window > 0 && !is_mem_shared && !chain_heads) {
             kv_win = window;
             LOG_INF("%s: draft-mtp draft KV window %d positions per sequence, trimmed at %d\n",
@@ -4176,7 +4168,7 @@ common_speculative_init_result::common_speculative_init_result(
     // the draft context holds as many tokens per sequence as the target context
     cparams.n_ctx = llama_n_ctx(ctx_tgt);
 
-    // LLAMA_MTP_DRAFT_CTX_FIT (default on when LLAMA_MTP_DRAFT_KV_WINDOW > 0, =0 disables): with a draft KV window the
+    // LLAMA_MTP_DRAFT_CTX_FIT (default on for an active draft window, =0 disables): with a draft KV window the
     // draft memory of a sequence never spans more than the window plus its trim headroom plus one target batch (it is
     // trimmed after every catch-up), so its cells (KV + indexer keys) and the compute buffers reserved at full memory
     // are sized for that instead of the target context. Cells and positions are independent in the KV cache (a cell
@@ -4185,13 +4177,12 @@ common_speculative_init_result::common_speculative_init_result(
     // memory is ever full (see kv_fit_retry). Not for chained heads or shared memory (no window there).
     const uint32_t n_ctx_full = cparams.n_ctx;
     if (spec_mtp) {
-        const char * e_win = std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW");
+        const int32_t w = common_mtp_window(params.speculative.draft.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
         const char * e_fit = std::getenv("LLAMA_MTP_DRAFT_CTX_FIT");
-        const int32_t w = e_win ? atoi(e_win) : 0;
         const bool fit = w > 0 && !(e_fit && atoi(e_fit) == 0);
         // a separate draft model is checked once its context is made (draft_ctx_fit_check)
         if (fit && (has_draft || llama_model_n_layer_nextn(model_tgt) <= 1)) {
-            const uint32_t win     = (uint32_t) std::max<int32_t>(w, 256);   // as in common_speculative_impl_draft_mtp
+            const uint32_t win     = (uint32_t) w;
             const uint32_t n_seq   = std::max<uint32_t>(1, llama_n_seq_max(ctx_tgt));
             const uint32_t n_batch = llama_n_batch(ctx_tgt);
             // window + trim headroom (win/4) + one target batch + draft steps, folded rows and spare
