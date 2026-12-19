@@ -52,11 +52,6 @@ static __device__ __forceinline__ float kd_opaque(float v) {
     return v;
 }
 
-static inline bool kd_env_on(const char * name) {
-    const char * e = getenv(name);
-    return !(e && atoi(e) == 0);
-}
-
 // unary.cu: scale (x*scale + bias) of a [ne0, nt] tensor, then silu of its first n_lo values per column, then the
 // Q8_1 activation of the silu output ([padded, nt]); writes all three.
 void kd_scale_silu_q8_1_cuda(const float * x, float * sc, float * si, void * q, int ne0, int n_lo, int64_t sx1, int64_t ssc1,
@@ -69,9 +64,6 @@ bool kd_swiglu_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * glu, void * q
 // of the MUL output (flat layout, the consumer's ne10 must be a multiple of MATRIX_ROW_PADDING).
 bool kd_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
 
-// norm.cu, local patch 0190: the gated hyper-connection combine (DSV4_HC_POST fused with its SIGMOID -> SCALE gate, as
-// kd_hc_post_f32) computed inside kd_rms_norm_mul_q8_1_k for the RMS_NORM that reads it; writes the HC_POST output,
-// the MUL output and the Q8_1 activation. Returns false (and launches nothing) when a precondition does not hold.
 // unary.cu, local patch 0193: the linear-attention gate chain (alpha + dt -> softplus -> * a, optional sigmoid(beta)).
 void lp0193_gdn_gate(ggml_backend_cuda_context & ctx, const float * alpha, const float * dt, const float * a, float * g_out,
         const float * beta, float * b_out, int H, int n, int sa1, int sb1);
@@ -87,6 +79,9 @@ const void * lp0191_cached_q8(const ggml_tensor * src1);
 void lp0191_check(const ggml_cgraph * g, int i);
 void lp0191_reset();
 
+// norm.cu, local patch 0190: the gated hyper-connection combine (DSV4_HC_POST fused with its SIGMOID -> SCALE gate, as
+// kd_hc_post_f32) computed in lp0190_hc_post_rms_norm_mul_q8_1_k (as kd_rms_norm_mul_q8_1_k) for the RMS_NORM that reads it; writes the HC_POST output,
+// the MUL output and the Q8_1 activation. Returns false (and launches nothing) when a precondition does not hold.
 bool lp0190_hc_post_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * hc, const ggml_tensor * post,
         float gate_in, float gate_out, ggml_tensor * rms_norm, ggml_tensor * mul, void * q);
 
