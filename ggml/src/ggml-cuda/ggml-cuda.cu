@@ -6518,6 +6518,25 @@ static void ggml_backend_cuda_comm_set_exact(void * comm_ctx_v, bool exact) {
     }
 }
 
+// Gather directly into an existing mirrored input copy. Keep the temporary
+// indices outside the graph allocator so the compute graph and its fusions
+// are unchanged. The caller retains the pinned host IDs until stream sync.
+static void ggml_backend_cuda_gather_mapped(ggml_backend_t backend, const ggml_tensor * rows,
+        const void * indices, ggml_tensor * dst) {
+    auto & ctx = *static_cast<ggml_backend_cuda_context *>(backend->context);
+    ggml_cuda_set_device(ctx.device);
+    ggml_tensor ids = *rows->src[1];
+    ggml_cuda_pool_alloc<int32_t> temp(ctx.pool(), ggml_nelements(&ids));
+    CUDA_CHECK(cudaMemcpyAsync(temp.ptr, indices, ggml_nbytes(&ids), cudaMemcpyHostToDevice, ctx.stream()));
+    ids.data = temp.ptr;
+    ggml_tensor result = *rows;
+    result.src[1] = &ids;
+    result.buffer = dst->buffer;
+    result.data = dst->data;
+    ggml_cuda_op_get_rows(ctx, &result);
+    CUDA_CHECK(cudaGetLastError());
+}
+
 static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
     GGML_UNUSED(reg);
     if (strcmp(name, "ggml_backend_comm_set_exact") == 0) {   // local patch 0165
@@ -6543,6 +6562,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
         return (void *)ggml_backend_cuda_comm_init_rank;
     }
 #endif // GGML_USE_NCCL
+    if (strcmp(name, "ggml_backend_cuda_gather_mapped") == 0) {
+        return (void *) ggml_backend_cuda_gather_mapped;
+    }
     if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_type") == 0) {   // LLAMA_QWEN4_PLE_UVA
         return (void *)ggml_backend_cuda_host_mapped_buffer_type;
     }
