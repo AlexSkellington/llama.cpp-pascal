@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 
 def check_log(log, enabled):
@@ -46,7 +47,7 @@ def main():
     b = probe(args.probe.resolve(), args.model, True)
     if a != b:
         raise SystemExit("mapped PLE changed the output")
-    print(json.dumps({"groups": a[0], "sha256": hashlib.sha256(a[1]).hexdigest()}))
+    sys.stdout.write(json.dumps({"groups": a[0], "sha256": hashlib.sha256(a[1]).hexdigest()}) + "\n")
 
 
 if __name__ == "__main__":
