@@ -1,14 +1,73 @@
 #!/usr/bin/env python3
-# Measure prefill speed per ubatch and KV depth with llama-bench and write a LLAMA_UB_SPEED_TABLE file (any model).
-# Run once per model and GPU set; sections for other GPU sets in the same file are kept.
+# Measure prefill speed per ubatch and KV depth with llama-bench and write a LLAMA_UB_SPEED_TABLE file.
+# Run once per model and GPU set. Each run writes one section keyed "<model>|<gpus>" (model = the GGUF general.name, or
+# the file name when it has none) and replaces only that section; sections of other models and GPU sets are kept.
 #
 #   python3 ub_calibrate.py --bench build/bin/llama-bench --model M.gguf --out ub-speed.txt -- -sm tensor -fa 1
 #   LLAMA_UB_SPEED_TABLE=ub-speed.txt llama-server ...
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def norm_model(name):
+    """The same rule as llama_ub_profile_model() in src/llama-ub-profile.h: whitespace and '|' become '_'."""
+    return re.sub(r"[|\s]", "_", name)
+
+
+def model_key(path, override=""):
+    """The model part of the table key: --model-name, else the GGUF general.name, else the file name."""
+    if override:
+        return norm_model(override)
+    name = ""
+    try:
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "gguf-py"))
+        from gguf import GGUFReader  # noqa: E402
+        field = GGUFReader(path).get_field("general.name")
+        name = str(field.contents()) if field is not None else ""
+    except Exception as error:  # noqa: BLE001
+        raise ValueError("cannot read general.name from %s (%s); give --model-name" % (path, error))
+    if not name or name == "n/a":
+        name = os.path.basename(path)
+    return norm_model(name)
+
+
+def section_order(key):
+    """Write order = match order (the first matching key wins): named models before '*|...', more GPUs first, '*' last."""
+    if key == "*":
+        return (2, 0)
+    model, _, gpus = key.partition("|")
+    return (1 if model == "*" else 0, -len(gpus.split("+")))
+
+
+def merge_table(old_lines, key, new_lines):
+    """old_lines with the section of key replaced by new_lines, sections sorted by section_order."""
+    kept = []
+    for line in old_lines:
+        tok = line.split()
+        if tok and not line.startswith("#") and tok[0] == key:
+            continue
+        if line.startswith("# " + key + "  "):
+            continue
+        kept.append(line.rstrip("\n"))
+    sections = {}
+    order = []
+    for line in kept + new_lines:
+        tok = line.split()
+        k = tok[1] if line.startswith("# ") and len(tok) > 1 else (tok[0] if tok else None)
+        if k is None:
+            continue
+        if k not in sections:
+            sections[k] = []
+            order.append(k)
+        sections[k].append(line)
+    order.sort(key=section_order)
+    return [line for k in order for line in sections[k]]
 
 
 def parse_rows(text):
@@ -66,7 +125,9 @@ def main():
     ap.add_argument("--prompt", type=int, default=0, help="tokens per test (default: the largest ubatch)")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--tol", type=float, default=0.02, help="a smaller ubatch must be this much faster to be picked")
-    ap.add_argument("--gpu", default="", help="table key (default: the GPU names llama-bench reports, joined by +)")
+    ap.add_argument("--gpu", default="", help="GPU part of the key (default: the GPU names llama-bench reports, joined by +)")
+    ap.add_argument("--model-name", default="", help="model part of the key (default: the GGUF general.name, else the "
+                    "file name; must match what llama-server reads from the same file)")
     ap.add_argument("--json-in", default="", help="reuse a saved llama-bench JSON instead of running it")
     ap.add_argument("extra", nargs=argparse.REMAINDER, help="after --: more llama-bench arguments (-sm, -fa, -ctk ...)")
     args = ap.parse_args()
@@ -98,7 +159,7 @@ def main():
         sys.stdout.write(("FAIL: no prefill rows in the llama-bench output") + "\n")
         return 1
     try:
-        key = gpu_key(rows, args.gpu)
+        key = model_key(args.model, args.model_name) + "|" + gpu_key(rows, args.gpu)
     except ValueError as error:
         ap.error(str(error))
 
@@ -109,32 +170,14 @@ def main():
         speeds = " ".join("%d:%.0f" % (u, res[u][0]) for u in sorted(res))
         lines.append("%s %s %d   # depth %d t/s %s" % (key, upto, best, d, speeds))
 
-    # keep other sections and put the wildcard last
-    kept = []
+    # replace only this model's section for this GPU set; keep the others
+    old = []
     if os.path.exists(args.out):
         with open(args.out) as f:
-            for line in f:
-                tok = line.split()
-                if tok and not line.startswith("#") and tok[0] == key:
-                    continue
-                if line.startswith("# " + key + "  "):
-                    continue
-                kept.append(line.rstrip("\n"))
-    sections = {}
-    order = []
-    for line in kept + lines:
-        tok = line.split()
-        k = tok[1] if line.startswith("# ") and len(tok) > 1 else (tok[0] if tok else None)
-        if k is None:
-            continue
-        if k not in sections:
-            sections[k] = []
-            order.append(k)
-        sections[k].append(line)
-    order.sort(key=lambda k: -len(k.split("+")) if k != "*" else 1)
+            old = f.readlines()
+    merged = merge_table(old, key, lines)
     with open(args.out, "w") as f:
-        for k in order:
-            f.write("\n".join(sections[k]) + "\n")
+        f.write("\n".join(merged) + "\n")
     for line in lines:
         sys.stdout.write((line) + "\n")
     sys.stdout.write(("WROTE %s (%s)" % (args.out, key)) + "\n")

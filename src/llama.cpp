@@ -346,6 +346,7 @@ static std::pair<int, llama_model *> llama_model_load(struct gguf_context * meta
         model->t_start_us = tm.t_start_us;
 
         model->hparams.vocab_only = params.vocab_only;
+        model->file_name = fname;   // the ubatch speed table falls back to it when the GGUF has no general.name
 
         try {
             model->load_hparams(ml);
