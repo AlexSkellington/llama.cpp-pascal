@@ -56,7 +56,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The GB10 suite below also needs its private cache of target and draft models.
+  speculative-cpu:
+    if: ${{ github.repository == 'AlexSkellington/llama.cpp-pascal' && vars.LLAMA_ENABLE_EXTERNAL_CI != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check speculative sampling, compute reservation and pool sizing
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_SERVER=OFF
+          cmake --build build -j 4 --target test-llama-archs test-speculative-rejection-sampling test-alloc
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^test-(speculative-rejection-sampling|alloc)$'
+
   server-speculative:
+    if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_EXTERNAL_CI == 'true' }}
     runs-on: [self-hosted, Linux, gb10, perf]
     container: "nvidia/cuda:13.4.3-devel-ubuntu26.04"
     timeout-minutes: 60
