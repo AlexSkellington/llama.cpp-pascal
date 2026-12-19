@@ -674,6 +674,7 @@ private:
     std::vector<size_t>    lp87_exp_size;    // per backend: total of the reserved slots (also the model.no_alloc() sizing)
     std::vector<size_t>    lp87_short;       // local patch 0187f: per backend, the part of the full reservation not reserved
     int                    lp87_missing = 0; // local patch 0187f: slots of the ladder not reserved (built on demand)
+    bool                   lp87_init_done = false; // local patch 0187f: the first reservation of this context ran
     void                   lp87_reserve();
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
                                       ggml_gallocr_t arena = nullptr);
