@@ -64,9 +64,9 @@ static __global__ void pad_f32(const float * src, size_t s00, size_t s01, size_t
 }
 
 
-// local patch 0146: narrow rows -> one thread per dst element over the flattened dst (see apply0146.py)
+// local patch 0146: narrow rows -> one thread per dst element over the flattened dst
 static bool lp146_on() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP146"); return !e || atoi(e) != 0; }();
+    static const bool on = kd_env_on("GGML_CUDA_LP146");
     return on;
 }
 

@@ -300,6 +300,7 @@ set_tests_properties(test-llama-context PROPERTIES
 
 llama_build(test-fusion.cpp)
 llama_build(test-cuda-host-mapped.cpp) # LLAMA_QWEN4_PLE_UVA: gather from mapped pinned host memory
+llama_build(test-fattn-v8t-masked.cpp) # local patch 0201: hidden keys never change the DP4A prefill output
 
 llama_build_and_test(test-chat-peg-parser.cpp peg-parser/simple-tokenize.cpp  LABEL behavior)
 llama_build_and_test(test-jinja.cpp  LABEL behavior)

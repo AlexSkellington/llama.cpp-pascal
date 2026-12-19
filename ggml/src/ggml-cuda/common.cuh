@@ -1102,6 +1102,12 @@ static const uint3 init_fastdiv_values(uint64_t d_64) {
     return make_uint3(mp, L, d);
 }
 
+// default-on kill switch: unset or any non-zero integer means on, "0" (atoi) means off
+static inline bool kd_env_on(const char * name) {
+    const char * e = getenv(name);
+    return !(e && atoi(e) == 0);
+}
+
 static __device__ __forceinline__ uint32_t fastdiv(uint32_t n, const uint3 fastdiv_values) {
     // expects fastdiv_values to contain <mp, L, divisor> in <x, y, z>
     // fastdiv_values.z is unused and optimized away by the compiler.

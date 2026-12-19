@@ -644,7 +644,7 @@ private:
     const uint32_t   lanes_min_tokens = 64; // smaller ubatches stay on lane 0
     ggml_backend_ptr backend_lane1;         // the meta backend of lane 1
 
-    // local patch 0085: per-shape schedulers for the MTP draft context (see apply0085.py)
+    // local patch 0085: per-shape schedulers for the MTP draft context
     struct lp85_slot {
         uint32_t n_tokens  = 0;
         uint32_t n_outputs = 0;
