@@ -13,6 +13,24 @@
 #include "llama-mmap.h"
 #include "llama-model.h"
 
+#include "llama-moe-cache.h"
+#include "llama-ext.h"
+#include "llama-sampler.h"
+#include "llama-lp140.h" // local patch 0140
+#include "llama.h"
+
+#include <algorithm>
+#include <atomic> // local patch 0066
+#include <thread> // local patch 0124
+#include <unordered_set>
+#include <cinttypes>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
 // LLAMA_UB_KV_BUDGET=N: halve n_ubatch (down to 64) until n_ubatch * n_kv <= N, so the indexer and attention buffers
 // that grow with n_ubatch * n_kv fit at long context while short prompts keep the full ubatch.
 // Applies only to models with a sparse-attention indexer and to n_ctx >= LLAMA_UB_KV_MIN_CTX. Unset or 0 = off.
@@ -41,23 +59,83 @@ static uint32_t llama_ub_for_kv(uint32_t n_ubatch, uint64_t n_kv, uint64_t budge
     }
     return ub;
 }
-#include "llama-moe-cache.h"
-#include "llama-ext.h"
-#include "llama-sampler.h"
-#include "llama-lp140.h" // local patch 0140
-#include "llama.h"
 
-#include <algorithm>
-#include <atomic> // local patch 0066
-#include <thread> // local patch 0124
-#include <unordered_set>
-#include <cinttypes>
-#include <cmath>
-#include <cstring>
-#include <limits>
-#include <stdexcept>
-#include <string>
-#include <unordered_map>
+// LLAMA_UB_SPEED_TABLE=<file>: the ubatch that measured fastest per GPU set and KV length, for any model. Lines
+// "<gpu> <kv_upto|any> <ubatch>"; <gpu> is * or '+'-joined name parts (spaces as _), one per GPU in device order,
+// the first matching <gpu> in the file wins, its rows are taken by the smallest kv_upto >= the batch's KV end.
+// tests/pascal-62/ub_calibrate.py writes one. The ubatch used is the smaller of this and the one picked otherwise.
+static std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & model) {
+    std::vector<llama_ub_speed_row> rows;
+    const char * path = getenv("LLAMA_UB_SPEED_TABLE");
+    if (!path || !*path) {
+        return rows;
+    }
+    FILE * f = fopen(path, "r");
+    if (!f) {
+        LLAMA_LOG_WARN("%s: cannot open LLAMA_UB_SPEED_TABLE %s, ignored\n", __func__, path);
+        return rows;
+    }
+    std::vector<std::string> devices;
+    std::string gpus;
+    auto append_gpu = [&](ggml_backend_dev_t dev) {
+        const auto type = ggml_backend_dev_type(dev);
+        if (type == GGML_BACKEND_DEVICE_TYPE_GPU || type == GGML_BACKEND_DEVICE_TYPE_IGPU) {
+            std::string d = ggml_backend_dev_description(dev);
+            std::replace(d.begin(), d.end(), ' ', '_');
+            if (!devices.empty()) {
+                gpus += "+";
+            }
+            gpus += d;
+            devices.push_back(d);
+        }
+    };
+    for (const auto & device : model.devices) {
+        if (device.is_meta) {
+            for (auto * dev : model.get_split_state_ud.split_devices) {
+                append_gpu(dev);
+            }
+        } else {
+            append_gpu(device.dev);
+        }
+    }
+    std::string chosen;
+    char line[512];
+    while (fgets(line, sizeof(line), f)) {
+        char key[256];
+        char kv[64];
+        unsigned ub = 0;
+        if (line[0] == '#' || sscanf(line, "%255s %63s %u", key, kv, &ub) != 3 || ub == 0) {
+            continue;
+        }
+        if (chosen.empty() && llama_ub_profile_matches(key, devices)) {
+            chosen = key;
+        }
+        if (chosen.empty() || chosen != key) {
+            continue;
+        }
+        const uint64_t upto = strcmp(kv, "any") == 0 ? UINT64_MAX : (uint64_t) strtoull(kv, nullptr, 10);
+        rows.push_back({ upto, ub });
+    }
+    fclose(f);
+    std::sort(rows.begin(), rows.end(), [](const llama_ub_speed_row & x, const llama_ub_speed_row & y) {
+        return x.kv_upto < y.kv_upto;
+    });
+    LLAMA_LOG_INFO("%s: LLAMA_UB_SPEED_TABLE: %zu rows for '%s' (GPUs: %s)\n", __func__, rows.size(),
+            chosen.empty() ? "no match" : chosen.c_str(), gpus.c_str());
+    return rows;
+}
+
+// LLAMA_UB_KV_LOG: log ubatch changes picked by the KV budget and by 0175
+static bool llama_ub_kv_log() {
+    static const bool on = getenv("LLAMA_UB_KV_LOG") != nullptr;
+    return on;
+}
+
+// LLAMA_LP140_DEBUG=1: device-list (0140/0149/0164) decision traces
+static bool llama_lp140_debug() {
+    static const bool on = [] { const char * e = getenv("LLAMA_LP140_DEBUG"); return e && atoi(e) != 0; }();
+    return on;
+}
 
 //
 // llama_context
@@ -217,6 +295,7 @@ llama_context::llama_context(
     //     may need to be backend-dependent
     LLAMA_LOG_INFO("%s: constructing llama_context\n", __func__);
 
+    ub_speed_rows = llama_ub_speed_load(model);
     t_start_us = model.t_start_us;
     t_load_us  = model.t_load_us;
 
@@ -915,6 +994,12 @@ void llama_context::lp85_invalidate() {   // local patch 0085 (per-shape MTP sch
     }
 }
 
+// LLAMA_LP0085_MAIN: 0 = off, 1 = main-decoder slots for 2..4 tokens, >= 2 = 0185 (1..8 tokens, 16 slots)
+static int lp85_main_mode() {
+    static const int m = [] { const char * e = getenv("LLAMA_LP0085_MAIN"); return e ? atoi(e) : 0; }();
+    return m;
+}
+
 static int lp85_slots() {   // local patch 0085: 0 = off
     static const int n = [] {
         const char * on = getenv("LLAMA_LP0085");
@@ -923,8 +1008,7 @@ static int lp85_slots() {   // local patch 0085: 0 = off
         }
         const char * sl = getenv("LLAMA_LP0085_SLOTS");
         // local patch 0137: 4 -> 8 (chained draft steps use two more shapes); 0185: 16 with LLAMA_LP0085_MAIN=2
-        const char * mn = getenv("LLAMA_LP0085_MAIN");
-        const int def = (mn && atoi(mn) >= 2) ? 16 : 8;
+        const int def = lp85_main_mode() >= 2 ? 16 : 8;
         const int v = sl ? atoi(sl) : def;
         return v < 0 ? 0 : (v > 16 ? 16 : v);
     }();
@@ -935,14 +1019,18 @@ static int lp85_slots() {   // local patch 0085: 0 = off
 // (--spec-draft-p-min) then reuses a ready graph per width instead of rebuilding the single main graph on every change.
 // LLAMA_LP0085_MAIN=1 enables it.
 static bool lp85_main() {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP0085_MAIN"); return e && atoi(e) != 0; }();
-    return on;
+    return lp85_main_mode() != 0;
 }
 // local patch 0185: LLAMA_LP0085_MAIN=2 gives every decode-sized main batch (1..8 tokens, any output count) its own slot,
 // so a request's prompt batches no longer evict the decode / verify graphs of the main scheduler
 static bool lp85_main_all() {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP0085_MAIN"); return e && atoi(e) >= 2; }();
-    return on;
+    return lp85_main_mode() >= 2;
+}
+
+// LLAMA_LP0085_MTP_SLOTS=N: at most N lazy slots in an MTP draft context; 0 = lp85_slots()
+static int lp85_mtp_slots() {
+    static const int n = [] { const char * e = getenv("LLAMA_LP0085_MTP_SLOTS"); return e ? std::max(1, atoi(e)) : 0; }();
+    return n;
 }
 
 // --fit-lazy: what the lazy 0085 slots of this context can take per device (see lazy_slots_size() in llama-context.h).
@@ -962,7 +1050,7 @@ size_t llama_context::lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots)
     if (!mtp && !lazy_main) {
         return 0;
     }
-    static const int mtp_slots = [] { const char * e = getenv("LLAMA_LP0085_MTP_SLOTS"); return e ? std::max(1, atoi(e)) : 0; }();
+    const int mtp_slots = lp85_mtp_slots();
     const int n_max = (mtp && mtp_slots > 0) ? std::min(mtp_slots, lp85_slots()) : lp85_slots();
     const uint32_t tok_min = mtp ? 1u : (lp85_main_all() ? 1u : 2u);
     const uint32_t tok_max = std::min<uint32_t>(mtp ? 32u : (lp85_main_all() ? 8u : 4u), cparams.n_ctx);
@@ -1687,12 +1775,7 @@ void llama_context::ub_table_build() {
 
     // candidates in steps of res/2 (at least 64) up to n_ubatch; the KV limit only shrinks as the ubatch grows, so each
     // search starts below the smallest length the previous candidate did not fit (0175b)
-    const uint32_t g = std::max(64u, res/2);
-    std::vector<uint32_t> cands;
-    for (uint32_t ub = res + g; ub < cparams.n_ubatch; ub += g) {
-        cands.push_back(ub);
-    }
-    cands.push_back(cparams.n_ubatch);
+    const auto cands = llama_ub_candidates(res, cparams.n_ubatch, ub_speed_rows);
 
     auto build = [&](std::vector<std::pair<uint32_t, uint32_t>> & table, uint32_t n_seq_meas, uint32_t stream_cap) {
         std::string desc;
@@ -1727,32 +1810,39 @@ void llama_context::ub_table_build() {
         return desc;
     };
 
-    std::string desc = build(ub_table, n_seqs, 0);
-    // 0175c: in a non-unified cache a batch of one sequence touches one stream (half the pools, masks of one stream):
-    // its own table, usually far deeper
+    std::string desc;
     std::string desc1;
-    const uint32_t n_stream_kv = cparams.kv_unified ? 1 : n_seqs;
-    if (n_stream_kv > 1) {
-        desc1 = build(ub_table1, 1, 1);
-    }
+    // Fit probes can leave a different capacity from the final reserved
+    // graph (0175d). Re-measure once against the settled sizes. A second
+    // change invalidates both tables, even if only a single stream fit.
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        desc = build(ub_table, n_seqs, 0);
+        if (!cparams.kv_unified && n_seqs > 1) {
+            desc1 = build(ub_table1, 1, 1);
+        }
 
-    // put the scheduler back on the reserved graph so that the first decode does not re-plan the buffers (a measured
-    // graph larger than the buffers freed them; the --kv-unified floor graph comes first so they come back at its size)
-    {
+        // Oversize probes may free the buffers. Restore the floor first.
         kvu_floor_reserve(false, nullptr);
         llama_memory_context_ptr mctx = memory->init_full();
-        if (!mctx || !graph_reserve(std::min(cparams.n_ctx, res), n_seqs, std::min(std::min(cparams.n_ctx, res), cparams.n_outputs_max), mctx.get())) {
+        const uint32_t tokens = std::min(cparams.n_ctx, res);
+        if (!mctx || !graph_reserve(tokens, n_seqs, std::min(tokens, cparams.n_outputs_max), mctx.get())) {
             LLAMA_LOG_WARN("%s: could not restore the reserved graph, adaptive ubatch off\n", __func__);
             ub_table.clear();
             ub_table1.clear();
+            break;
         }
-    }
-    for (size_t i = 0; i < nb && !ub_table.empty(); ++i) {
-        if (ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]) != ub_ref_size[i]) {
-            LLAMA_LOG_WARN("%s: the compute buffer changed while measuring, adaptive ubatch off\n", __func__);
-            ub_table.clear();
-            ub_table1.clear();
+
+        for (size_t i = 0; i < nb; ++i) {
+            sz[i] = ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]);
         }
+        if (sz == ub_ref_size) {
+            break;
+        }
+        ub_table.clear();
+        ub_table1.clear();
+        ub_ref_size = sz;
+        LLAMA_LOG_WARN("%s: compute buffers changed during measurement, %s\n", __func__,
+                attempt == 0 ? "rebuilding adaptive ubatch tables" : "adaptive ubatch off");
     }
 
     LLAMA_LOG_WARN("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s%s%s (%d graphs, %.1f ms)\n",
@@ -2287,7 +2377,7 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
         lp140.pending.clear();
     }
     auto bail = [&](int line) {
-        static const bool dbg = [] { const char * e = getenv("LLAMA_LP140_DEBUG"); return e && atoi(e) != 0; }();
+        const bool dbg = llama_lp140_debug();
         static std::set<int> seen;   // lp149_dbg
         if (dbg && seen.insert(line).second) {
             const ggml_backend_meta_split_state ss = (be && ggml_backend_is_meta(be)) ? ggml_backend_meta_tensor_split_state(t)
@@ -3771,7 +3861,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         if (slot == nullptr && !lp87_take) {
             // LLAMA_LP0085_MTP_SLOTS=N: at most N lazy slots in an MTP draft context (each holds compute buffers of its
             // own, created on the first decode of its shape); default lp85_slots() as before (16 with LLAMA_LP0085_MAIN=2)
-            static const int mtp_slots = [] { const char * e = getenv("LLAMA_LP0085_MTP_SLOTS"); return e ? std::max(1, atoi(e)) : 0; }();
+            const int mtp_slots = lp85_mtp_slots();
             const int n_slots_max = (mtp_slots > 0 && cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP) ? std::min(mtp_slots, lp85_slots()) : lp85_slots();
             if ((int) lp85_pool.size() < n_slots_max) {
                 lp85_pool.emplace_back();
@@ -3844,6 +3934,20 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         ggml_backend_sched_set_eval_callback(sched_cur(), cparams.cb_eval, cparams.cb_eval_user_data);
 
         //const auto t_start_us = ggml_time_us();
+
+        // After a cache edit, re-pooling old keys may grow the gather input without
+        // adding graph nodes. Reserve the actual edit shape on the active scheduler.
+        // Use a separate graph because scheduling can rewrite cross-backend inputs.
+        if (mctx && mctx->needs_edit_reserve()) {
+            auto * measure = gf_res_reserve.get();
+            measure->reset();
+            auto * edit = model.build_graph(graph_params(measure, ubatch, mctx, gtype));
+            if (!edit || !ggml_backend_sched_reserve(sched_cur(), edit)) {
+                LLAMA_LOG_ERROR("%s: failed to reserve cache edit graph\n", __func__);
+                ret = GGML_STATUS_ALLOC_FAILED;
+                return nullptr;
+            }
+        }
 
         gf = model.build_graph(gparams);
 
@@ -4344,7 +4448,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     const uint32_t n_ubatch_kv = llama_ub_for_kv(cparams.n_ubatch, (uint64_t) p_end, llama_ub_kv_budget(model, cparams));
     {
         static uint32_t ub_last = 0;
-        if (n_ubatch_kv != ub_last && getenv("LLAMA_UB_KV_LOG")) {
+        if (n_ubatch_kv != ub_last && llama_ub_kv_log()) {
             LLAMA_LOG_WARN("%s: ubatch %u for kv end %d (n_tokens_all %u)\n", __func__, n_ubatch_kv, (int) p_end, n_tokens_all);
             ub_last = n_ubatch_kv;
         }
@@ -4359,15 +4463,24 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     }
     const bool one_seq = n_seq_batch == 1 && !ub_table1.empty() && n_outputs_all <= 1;   // measured with one output
     const auto & ub_tab = one_seq ? ub_table1 : ub_table;
+    // LLAMA_UB_SPEED_TABLE: the fastest measured ubatch at the KV end of this batch caps the pick (causal decode only)
+    const bool calibrated = !ub_speed_rows.empty() && cparams.causal_attn && !embd_all;
+    uint32_t ub_speed = calibrated ? llama_ub_speed_cap(ub_speed_rows, (uint64_t) p_end) : 0;
     if (!ub_tab.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
         // the KV length bound of the batch hardly depends on the split: take it from the n_ubatch_res split (kept as the
         // fallback), use the largest ubatch whose limit covers it, and check that split's own bound again (0175b)
         mctx = memory->init_batch(*balloc, cparams.n_ubatch_res, embd_all);
         if (mctx && mctx->get_status() == LLAMA_MEMORY_STATUS_SUCCESS) {
             const uint32_t b = mctx->get_n_kv_bound();
+            if (calibrated && cparams.kv_unified) {
+                ub_speed = llama_ub_speed_cap(ub_speed_rows, (uint64_t) p_end, b);
+            }
             for (auto it = ub_tab.rbegin(); it != ub_tab.rend(); ++it) {
                 if (it->second != UINT32_MAX && (b == UINT32_MAX || b > it->second)) {
                     continue;
+                }
+                if (ub_speed != 0 && it->first > ub_speed) {
+                    continue;   // fits, but measured slower than a smaller ubatch at this KV length
                 }
                 llama_memory_context_ptr m = memory->init_batch(*balloc, it->first, embd_all);
                 if (m && m->get_status() == LLAMA_MEMORY_STATUS_SUCCESS && (it->second == UINT32_MAX || m->get_n_kv_bound() <= it->second)) {
@@ -4380,10 +4493,19 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         if (n_ubatch_use == cparams.n_ubatch_res) {
             mctx.reset();   // re-split below: an earlier init_batch of a larger ubatch left the batch allocator elsewhere
         }
-        static const bool ub_log = getenv("LLAMA_UB_KV_LOG") != nullptr;
-        if (ub_log) {
+        if (llama_ub_kv_log()) {
             LLAMA_LOG_WARN("%s: 0175 ubatch %u for %u tokens, kv end %d\n", __func__, n_ubatch_use, n_tokens_all, (int) p_end);
         }
+    }
+
+    // a smaller ubatch than the reserved one always fits, so the speed table may also go below n_ubatch_res
+    if (ub_speed != 0 && ub_speed < n_ubatch_use && n_tokens_all > ub_speed) {
+        if (llama_ub_kv_log()) {
+            LLAMA_LOG_WARN("%s: speed table ubatch %u (was %u) for %u tokens, kv end %d\n", __func__, ub_speed, n_ubatch_use,
+                    n_tokens_all, (int) p_end);
+        }
+        n_ubatch_use = ub_speed;
+        mctx.reset();
     }
 
     while (true) {
@@ -4572,7 +4694,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         }
 
         {   // local patch 0164 debug: why a decode does / does not build device lists (LLAMA_LP140_DEBUG=1, once per context)
-            static const bool dbg164 = [] { const char * e = getenv("LLAMA_LP140_DEBUG"); return e && atoi(e) != 0; }();
+            const bool dbg164 = llama_lp140_debug();
             if (dbg164 && !lp164_dbg_done && t_logits && n_outputs > 0) {
                 lp164_dbg_done = true;
                 ggml_backend_t br = ggml_backend_sched_get_tensor_backend(sched_cur(), t_logits);
@@ -5241,7 +5363,7 @@ ggml_cgraph * llama_context::graph_reserve(
         } else {
             ggml_backend_sched_split_graph(sched.get(), gf);
         }
-    } else if (!lp87e_screen(sched.get(), gf, cparams.n_ctx) || !ggml_backend_sched_reserve(sched.get(), gf)) {
+    } else if (!lp87e_reserve(sched.get(), gf, cparams.n_ctx)) {
         GGML_ASSERT(!sizes);
         LLAMA_LOG_ERROR("%s: failed to allocate compute buffers\n", __func__);
         return nullptr;
@@ -5273,7 +5395,7 @@ ggml_cgraph * llama_context::graph_reserve(
 // Measure the plan first (the 0187b discipline) and refuse a buffer that the GPUs cannot hold, so that context creation
 // fails cleanly instead of trying it (the kv-plan probes of --fit on create contexts at extrapolated sizes and shrink
 // when one fails). Without a meta buffer type nothing is measured. LLAMA_LP0187E_LOG=1 logs every check.
-bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
+bool llama_context::lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
     static const bool log_all = [] { const char * e = getenv("LLAMA_LP0187E_LOG"); return e && atoi(e) != 0; }();
 
     const int n_be = ggml_backend_sched_get_n_backends(s);
@@ -5282,7 +5404,7 @@ bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint3
         any_meta = ggml_backend_meta_buft_min_free(ggml_backend_sched_get_buffer_type(s, ggml_backend_sched_get_backend(s, i))) != SIZE_MAX;
     }
     if (!any_meta) {
-        return true;
+        return ggml_backend_sched_reserve(s, gf);
     }
 
     // the plan of this graph; a buffer that has to grow is released here (ggml_backend_sched_reserve would release it
@@ -5318,8 +5440,8 @@ bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint3
         ggml_backend_sched_reset(s);
         return false;
     }
-    ggml_backend_sched_reset(s);   // ggml_backend_sched_reserve assigns and splits the graph again from scratch
-    return true;
+    // Splitting rewrites cross-backend sources in place. A second split can produce a different plan.
+    return ggml_backend_sched_reserve_measured(s);
 }
 
 llm_graph_params llama_context::graph_params(

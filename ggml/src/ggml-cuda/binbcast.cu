@@ -187,7 +187,7 @@ static __global__ void kd_bin_small(const src0_t * src0, const src1_t * src1, ds
 }
 
 static bool kd_bcast_on() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_KD_BCAST"); return !(e && atoi(e) == 0); }();
+    static const bool on = kd_env_on("GGML_CUDA_KD_BCAST");
     return on && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A;
 }
 

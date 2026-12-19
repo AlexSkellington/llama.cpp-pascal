@@ -1984,7 +1984,7 @@ static __global__ void lp152_rel_table_f32(const float * W, const float * R, con
 }
 
 static int ggml_cuda_try_fuse_rel_table(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP152"); return !e || atoi(e) != 0; }();
+    static const bool on = kd_env_on("GGML_CUDA_LP152");
     if (!on || i + 2 >= cgraph->n_nodes) {
         return 0;
     }
@@ -2595,7 +2595,7 @@ bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b) {
     return a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
 }
 
-// local patch 0148: single-column groups (see apply0148.py)
+// local patch 0148: single-column groups
 static int lp0148_min_ncols() {
     static const int m = [] { const char * e = getenv("GGML_CUDA_LP0148_N1"); return (!e || atoi(e) != 0) ? 1 : 2; }();
     return m;
@@ -2624,10 +2624,7 @@ static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int
 
 // returns true when node i was computed (together with the other group members)
 bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int i) {
-    static const bool enabled = [] {
-        const char * e = getenv("GGML_CUDA_LP0018");
-        return !e || atoi(e) != 0;
-    }();
+    static const bool enabled = kd_env_on("GGML_CUDA_LP0018");
     if (!enabled || !ctx->stream_context().concurrent_events.empty()) {
         return false;
     }
@@ -3359,8 +3356,183 @@ static int ktp_fuse_hc_pre(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int
     return k - i;
 }
 
+// generic opt-in fusions (default off, any CUDA device). A row-uniform f32 tensor is read as rows of ne[0]
+// contiguous floats spaced by one stride; returns that stride in floats, or -1.
+static int64_t fuse_row_stride_f32(const ggml_tensor * t) {
+    if (t->type != GGML_TYPE_F32 || t->nb[0] != sizeof(float)) {
+        return -1;
+    }
+    size_t s = 0;
+    int64_t rows = 1;
+    for (int d = 1; d < GGML_MAX_DIMS; ++d) {
+        if (t->ne[d] == 1) {
+            continue;
+        }
+        if (s == 0) {
+            s = t->nb[d];
+        } else if (t->nb[d] != s*rows) {
+            return -1;
+        }
+        rows *= t->ne[d];
+    }
+    if (s == 0) {
+        s = t->ne[0]*sizeof(float);
+    }
+    return s % sizeof(float) == 0 ? (int64_t) (s/sizeof(float)) : -1;
+}
+
+// GGML_CUDA_FUSE_STRIDED_GATE=1: CONT(strided view) -> UNARY silu/sigmoid/softplus -> MUL(other) in one launch
+// (the gated-attention output gate taken from an interleaved projection). 3 launches -> 1, no copy of the view.
+static int fuse_strided_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = kd_env_on("GGML_CUDA_FUSE_STRIDED_GATE");
+    if (!on || i + 2 >= g->n_nodes || g->nodes[i]->op != GGML_OP_CONT || !ctx->stream_context().concurrent_events.empty()) {
+        return 0;
+    }
+    ggml_tensor * ct = g->nodes[i];
+    ggml_tensor * un = g->nodes[i + 1];
+    ggml_tensor * mu = g->nodes[i + 2];
+    const ggml_tensor * x = ct->src[0];
+    if (un->op != GGML_OP_UNARY || un->src[0] != ct || mu->op != GGML_OP_MUL || (mu->src[0] != un && mu->src[1] != un)) {
+        return 0;
+    }
+    const ggml_unary_op uop = ggml_get_unary_op(un);
+    if (uop != GGML_UNARY_OP_SILU && uop != GGML_UNARY_OP_SIGMOID && uop != GGML_UNARY_OP_SOFTPLUS) {
+        return 0;
+    }
+    const ggml_tensor * other = mu->src[0] == un ? mu->src[1] : mu->src[0];
+    const int64_t xs = fuse_row_stride_f32(x);
+    if (xs < 0 || ct->type != GGML_TYPE_F32 || un->type != GGML_TYPE_F32 || mu->type != GGML_TYPE_F32 ||
+            other->type != GGML_TYPE_F32 || other == ct || other == un || !ggml_is_contiguous(ct) || !ggml_is_contiguous(un) ||
+            !ggml_is_contiguous(other) || !ggml_is_contiguous(mu) || !ggml_are_same_shape(un, other) ||
+            !ggml_are_same_shape(un, mu) || ggml_nelements(x) != ggml_nelements(mu) || x->ne[0] <= 0) {
+        return 0;
+    }
+    if (!ggml_can_fuse_subgraph(g, i, { GGML_OP_CONT, GGML_OP_UNARY, GGML_OP_MUL }, { i + 2 })) {
+        return 0;
+    }
+    int out_nodes[] = { i + 2 };
+    if (!ggml_cuda_check_fusion_memory_ranges(g, i, 3, out_nodes, 1)) {
+        return 0;
+    }
+    ggml_cuda_op_cont_unary_mul(*ctx, x, xs, un, mu);
+    return 2;
+}
+
+#define FUSE_VIEW_SUM_MAX 8
+
+struct fuse_view_sum_args {
+    const float * src[FUSE_VIEW_SUM_MAX];
+    int64_t       stride[FUSE_VIEW_SUM_MAX];
+};
+
+// v = ((x0 + x1) + x2) + ... in graph order, then scale*v + bias as in scale_f32: bit-identical to the unfused chain
+static __global__ void fuse_view_sum_scale_k(const fuse_view_sum_args a, const int n_src, float * dst, const int64_t k,
+        const int64_t n0, const float scale, const float bias, const int has_scale) {
+    const int64_t i = int64_t(blockDim.x)*blockIdx.x + threadIdx.x;
+    if (i >= k) {
+        return;
+    }
+    const int64_t r = i / n0;
+    const int64_t c = i - r*n0;
+    float v = a.src[0][r*a.stride[0] + c];
+    for (int t = 1; t < n_src; ++t) {
+        v = v + a.src[t][r*a.stride[t] + c];
+    }
+    if (has_scale) {
+        v = scale * v + bias;
+    }
+    dst[i] = v;
+}
+
+// GGML_CUDA_FUSE_VIEW_SUM=1: CONT(x0) -> [VIEW] ADD(x1) -> [VIEW] ADD(x2) ... [-> SCALE] in one launch, for a
+// sum (or mean) over row-strided slices of one tensor. 1 + n_add (+ 1) launches -> 1.
+static int fuse_view_sum(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const bool on = kd_env_on("GGML_CUDA_FUSE_VIEW_SUM");
+    if (!on || g->nodes[i]->op != GGML_OP_CONT || !ctx->stream_context().concurrent_events.empty()) {
+        return 0;
+    }
+    const ggml_tensor * ct = g->nodes[i];
+    if (ct->type != GGML_TYPE_F32 || !ggml_is_contiguous(ct) || ct->ne[0] <= 0) {
+        return 0;
+    }
+    fuse_view_sum_args a = {};
+    a.src[0]    = (const float *) ct->src[0]->data;
+    a.stride[0] = fuse_row_stride_f32(ct->src[0]);
+    if (a.stride[0] < 0 || ggml_nelements(ct->src[0]) != ggml_nelements(ct) || ct->src[0]->ne[0] != ct->ne[0]) {
+        return 0;
+    }
+    int idx[FUSE_VIEW_SUM_MAX + 1];
+    ggml_op ops[FUSE_VIEW_SUM_MAX + 1];
+    int n_idx = 0;
+    idx[n_idx] = i;
+    ops[n_idx++] = GGML_OP_CONT;
+    int n_src = 1;
+    const ggml_tensor * prev = ct;
+    int j = i + 1;
+    for (; j < g->n_nodes && n_src < FUSE_VIEW_SUM_MAX; ++j) {
+        const ggml_tensor * n = g->nodes[j];
+        if (n->op == GGML_OP_VIEW) {
+            continue;
+        }
+        if (n->op != GGML_OP_ADD || n->src[0] != prev) {
+            break;
+        }
+        const ggml_tensor * x = n->src[1];
+        const int64_t xs = fuse_row_stride_f32(x);
+        bool x_fused = false;
+        for (int q = 0; q < n_idx; ++q) {
+            x_fused = x_fused || g->nodes[idx[q]] == x;
+        }
+        if (xs < 0 || x_fused || n->type != GGML_TYPE_F32 || !ggml_is_contiguous(n) || !ggml_are_same_shape(n, ct) ||
+                !ggml_are_same_shape(x, ct)) {
+            break;
+        }
+        a.src[n_src]    = (const float *) x->data;
+        a.stride[n_src] = xs;
+        ++n_src;
+        idx[n_idx] = j;
+        ops[n_idx++] = GGML_OP_ADD;
+        prev = n;
+    }
+    if (n_src < 2) {
+        return 0;
+    }
+    float scale = 1.0f;
+    float bias  = 0.0f;
+    int has_scale = 0;
+    if (j < g->n_nodes && g->nodes[j]->op == GGML_OP_SCALE && g->nodes[j]->src[0] == prev &&
+            g->nodes[j]->type == GGML_TYPE_F32 && ggml_is_contiguous(g->nodes[j])) {
+        memcpy(&scale, (const float *) g->nodes[j]->op_params + 0, sizeof(float));
+        memcpy(&bias,  (const float *) g->nodes[j]->op_params + 1, sizeof(float));
+        has_scale = 1;
+        idx[n_idx] = j;
+        ops[n_idx++] = GGML_OP_SCALE;
+    }
+    const int out = idx[n_idx - 1];
+    if (!ggml_can_fuse_subgraph_ext(g, idx, n_idx, ops, &out, 1)) {
+        return 0;
+    }
+    // the output may not overlap any read (the whole span is checked, views included, which is conservative)
+    int out_nodes[] = { out };
+    if (!ggml_cuda_check_fusion_memory_ranges(g, i, out - i + 1, out_nodes, 1)) {
+        return 0;
+    }
+    ggml_tensor * dst = g->nodes[out];
+    const int64_t k = ggml_nelements(dst);
+    const int64_t nb = (k + 255) / 256;
+    fuse_view_sum_scale_k<<<nb, 256, 0, ctx->stream()>>>(a, n_src, (float *) dst->data, k, ct->ne[0], scale, bias, has_scale);
+    CUDA_CHECK(cudaGetLastError());
+    return out - i;
+}
+
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
+    if (const int n = fuse_strided_gate(cuda_ctx, cgraph, i)) {
+        return n;
+    }
+    if (const int n = fuse_view_sum(cuda_ctx, cgraph, i)) {
+        return n;
+    }
     if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
         return n;
     }
@@ -3926,7 +4098,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     }
 
     // local patch 0023 v3: early kill switch keeps disabled A/B legs on the original matcher path.
-    static const bool lp0023_enabled=[] { const char *e=getenv("GGML_CUDA_LP0023"); return !e || atoi(e)!=0; }();
+    static const bool lp0023_enabled=kd_env_on("GGML_CUDA_LP0023");
     // Cross only operations that have no remaining GPU work.
     if (lp0023_enabled && node->op==GGML_OP_RMS_NORM && i+3<cgraph->n_nodes &&
         cgraph->nodes[i+1]->op==GGML_OP_MUL && cuda_ctx->stream_context().concurrent_events.empty()) {

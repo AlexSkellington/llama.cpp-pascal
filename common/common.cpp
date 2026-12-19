@@ -8,10 +8,12 @@
 #include "../src/llama-ext.h"
 
 #include "fit.h"
+#include "kv-pool-fit.h"
 #include "log.h"
 #include "llama.h"
 #include "sampling.h"
 #include "speculative.h"
+#include "speculative-window.h"
 #include "unicode.h"
 
 #include <algorithm>
@@ -1251,7 +1253,7 @@ llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode
     return m;
 }
 
-// local patch 0112: measured KV capacity planning (see apply0112.py). Returns true if it chose cparams.n_ctx.
+// local patch 0112: measured KV capacity planning. Returns true if it chose cparams.n_ctx.
 static bool common_kv_plan_active(const common_params & params, const llama_model_params & mparams, const llama_context_params & cparams) {
     return cparams.n_ctx == 0 && params.fit_params && (mparams.split_mode == LLAMA_SPLIT_MODE_TENSOR || params.fit_params_util > 0.0f);
 }
@@ -1365,7 +1367,19 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         } else if (spec_mtp) {
             llama_context_params cpd = cparams_dft;
             cpd.n_ctx = n_ctx;
+            if (cparams.kv_unified && params.kv_pool_sched && !params.speculative.has_dft() &&
+                    llama_model_n_layer_nextn(model) <= 1) {
+                cpd.ctx_other = ctx;
+                const int32_t w = common_mtp_window(params.speculative.draft.kv_window, getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
+                cpd.n_ctx = common_mtp_fit_cells(n_ctx, w, llama_n_seq_max(ctx), llama_n_batch(ctx),
+                        getenv("LLAMA_MTP_DRAFT_CTX_FIT"));
+            }
             ctx_dft = llama_init_from_model(model, cpd);
+            if (ctx_dft && cpd.n_ctx < n_ctx && llama_get_ctx_other(ctx_dft) == ctx) {
+                llama_free(ctx_dft);
+                cpd.n_ctx = n_ctx;
+                ctx_dft = llama_init_from_model(model, cpd);
+            }
         }
         read_free(fr, nullptr);
         if (params.fit_params_lazy) {
@@ -1452,6 +1466,35 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         LOG_WRN("kv-plan: could not verify a context size, keeping the default context size%s", "\n");
         return;
     }
+    if (cparams.kv_unified && params.kv_pool_sched) {
+        const char * refine = getenv("LLAMA_KV_POOL_REFINE");
+        if (refine && atoi(refine) == 1) {
+            std::vector<int64_t> margin(nd);
+            for (size_t j = 0; j < nd; ++j) {
+                margin[j] = free0[j] - avail[j];
+            }
+            auto kept_lazy = lazy_last;
+            auto kept_shapes = lazy_shapes;
+            const auto before = n_ctx;
+            n_ctx = common_kv_refine_pool(uint32_t(n_ctx), n_cap, align, margin, slope, freeV,
+                [&](uint32_t n, std::vector<int64_t> & trial) {
+                    if (!probe(n, trial)) {
+                        return false;
+                    }
+                    for (size_t j = 0; j < nd; ++j) {
+                        if (trial[j] < margin[j]) {
+                            return false;
+                        }
+                    }
+                    kept_lazy = lazy_last;
+                    kept_shapes = lazy_shapes;
+                    return true;
+                });
+            lazy_last = kept_lazy;
+            lazy_shapes = kept_shapes;
+            LOG_INF("kv-plan: verified shared pool %" PRIu64 " -> %" PRIu64 " cells with unchanged margins\n", before, n_ctx);
+        }
+    }
     cparams.n_ctx = uint32_t(n_ctx);
     params.n_ctx  = int32_t(n_ctx);
 
@@ -1476,12 +1519,13 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         LOG_INF("kv-plan: --kv-pool-sched: one shared pool of %" PRIu64 " cells for %u slot(s), any slot up to %u cells%s",
             n_ctx, std::max<uint32_t>(1, cparams.n_seq_max), (uint32_t) std::min<uint64_t>(n_ctx, n_train), "\n");
     }
-    LOG_INF("kv-plan: physical KV capacity %" PRIu64 " cells; model trained context %u x %u stream(s) = %" PRIu64 "; chosen n_ctx %" PRIu64
+    LOG_INF("kv-plan: projected KV capacity %" PRIu64 " cells; model trained context %u x %u slot(s) = %" PRIu64 "; chosen n_ctx %" PRIu64
         " -> %" PRIu64 " cells per sequence (%u stream(s))%s",
-        n_best, n_train, n_streams, n_cap, n_ctx, n_ctx / n_streams, n_streams, "\n");
+        n_best, n_train, cparams.kv_unified && params.kv_pool_sched ? std::max<uint32_t>(1, cparams.n_seq_max) : n_streams,
+        n_cap, n_ctx, n_ctx / n_streams, n_streams, "\n");
 }
 
-// local patch 0113: add slots while every slot keeps >= 90 % of the trained context (see apply0113.py)
+// local patch 0113: add slots while every slot keeps >= 90 % of the trained context
 static void common_kv_plan_slots(common_params & params, llama_model * model, llama_context_params & cparams, const uint64_t capacity) {
     if (params.fit_params_slots == 0 || cparams.kv_unified || cparams.embeddings || cparams.n_ctx == 0 || capacity == 0) {
         return;

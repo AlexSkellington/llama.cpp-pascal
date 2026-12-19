@@ -697,7 +697,13 @@ struct llama_device {
 struct llama_meta_device_get_split_state_userdata {
     size_t                     n_devices;
     const struct llama_model * model;
+    std::vector<ggml_backend_dev_t> split_devices; // selected physical devices in tensor-split order
+    std::vector<float>         auto_split; // memory-weighted default split for unequal GPUs; empty = equal split
 };
+
+// Default -sm tensor split when no tensor split is given: by total memory if the GPUs differ (e.g. 16 and 24 GiB cards),
+// otherwise empty (equal split, unchanged). LLAMA_SPLIT_TENSOR_AUTO=0 keeps the equal split.
+std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t n_devs);
 
 struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const struct ggml_tensor * tensor, void * userdata);
 void llama_meta_split_report(const struct llama_model & model); // local patch 0180

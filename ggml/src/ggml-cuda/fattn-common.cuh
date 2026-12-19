@@ -1307,7 +1307,7 @@ static __global__ void flash_attn_combine_results(
     dst[tid] = fattn_normalize(VKQ_numerator, VKQ_denominator);
 }
 
-// lp0022: GGML_CUDA_LP0022=0 disables the F16-KV parallel_blocks=1 start (see apply0022.py)
+// lp0022: GGML_CUDA_LP0022=0 disables the F16-KV parallel_blocks=1 start
 static bool lp0022_enabled() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0022"); return !(e && e[0] == '0'); }();
     return on;
@@ -1410,6 +1410,7 @@ void launch_fattn(
     size_t nb23 = V->nb[3];
 
     if (need_f16_K && K->type != GGML_TYPE_F16) {
+        ggml_cuda_trace_unpack("fattn_K_to_f16", KQV, K);
         const size_t bs = ggml_blck_size(K->type);
         const size_t ts = ggml_type_size(K->type);
 
@@ -1448,6 +1449,7 @@ void launch_fattn(
             const size_t ts = ggml_type_size(V->type);
 
             GGML_ASSERT(f16_extra.V != 0);
+            ggml_cuda_trace_unpack("fattn_V_to_f16", KQV, V);
             half * V_f16 = (half *) f16_extra.V;
             if (ggml_is_contiguously_allocated(V)) {
                 to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(V->type);
@@ -1512,12 +1514,14 @@ void launch_fattn(
     // masked KV tile (not just the tail); the dense KV_max scan below used to win for prompt ubatches of >= 1024 rows and
     // switched the live tiles off, so a big prefill ubatch attended densely (Qwen4 at 100k: FA tile 1.3 s -> 4.9 s).
     // GGML_CUDA_LP0186=0 restores the old precedence.
+    bool lp172_ok   = false; // 0172 live tiles apply to this launch (sparse mask, layout and grid limits)
     bool lp172_want = false;
     if constexpr (std::is_same<T_K_stride, char>::value && !fold_gqa) {
         static const bool lp186 = [] { const char * e = getenv("GGML_CUDA_LP0186"); return e == nullptr || atoi(e) != 0; }();
-        lp172_want = lp186 && lp172_enabled() && !kv_rows && !stream_k && !use_sparse && mask && mask->ne[2] == 1 &&
+        lp172_ok = lp172_enabled() && !kv_rows && !stream_k && !use_sparse && mask && mask->ne[2] == 1 &&
             ggml_get_op_params_i32(KQV, 4) > 0 && n_kv_cols % 32 == 0 && mask->nb[1] % 16 == 0 &&
             (uintptr_t) mask->data % 16 == 0 && mask->ne[1] >= Q->ne[1] && ntiles_x <= 65535 && Q->ne[3] <= 65535;
+        lp172_want = lp186 && lp172_ok;
     }
     const bool scan_mask = !lp172_want && !fold_gqa && !has_bias && !use_sparse && mask && mask->ne[2] == 1 && mask->ne[1]/ncols1 >= ntiles_x &&
         n_kv_cols % FATTN_KQ_STRIDE == 0 && (Q->ne[1] >= 1024 || Q->ne[3] > 1 || kv_rows);
@@ -1541,9 +1545,7 @@ void launch_fattn(
     // local patch 0172: live-tile flags for the lab kernels, passed in the KV_rows slot they never read otherwise
     const int * KV_rows_arg = kv_rows ? (const int *) kv_rows->data : nullptr;
     if constexpr (std::is_same<T_K_stride, char>::value && !fold_gqa) {
-        if (lp172_enabled() && !kv_rows && !stream_k && !use_sparse && !scan_mask && mask && mask->ne[2] == 1 &&
-                ggml_get_op_params_i32(KQV, 4) > 0 && n_kv_cols % 32 == 0 && mask->nb[1] % 16 == 0 &&
-                (uintptr_t) mask->data % 16 == 0 && mask->ne[1] >= Q->ne[1] && ntiles_x <= 65535 && Q->ne[3] <= 65535) {
+        if (lp172_ok && !scan_mask) {
             const int n32 = int(n_kv_cols / 32);
             lp172_live.alloc(size_t(n32) * ntiles_x * Q->ne[3]);
             const dim3 grid_live((n32 + 127)/128, ntiles_x, Q->ne[3]);

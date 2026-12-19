@@ -359,6 +359,9 @@ extern "C" {
     GGML_API void                 ggml_backend_sched_reserve_size(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph, size_t * sizes);
     GGML_API bool                 ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph); // returns success
 
+    // Allocate the split just measured by ggml_backend_sched_reserve_size, with no intervening graph or scheduler changes.
+    GGML_API bool                 ggml_backend_sched_reserve_measured(ggml_backend_sched_t sched);
+
     // local patch 0188: schedulers whose graphs never compute at the same time can share one set of compute buffers (an
     // arena, see ggml_gallocr_set_arena); each keeps its own graph and allocation plan
     // ggml_backend_sched_arena_fit:     grow the arena plan to hold the last ggml_backend_sched_reserve_size of sched

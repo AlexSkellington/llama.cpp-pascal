@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llama.h"
+#include "llama-ub-profile.h"
 #include "llama-ext.h"
 #include "llama-cparams.h"
 #include "llama-graph.h"
@@ -613,6 +614,7 @@ private:
     std::vector<size_t>                     backend_buf_exp_size; // expected buffer sizes
 
     // local patch 0175: (ubatch, largest n_kv bound it fits at; UINT32_MAX = any), ascending; empty = adaptive ubatch off
+    std::vector<llama_ub_speed_row> ub_speed_rows;
     std::vector<std::pair<uint32_t, uint32_t>> ub_table;
     std::vector<std::pair<uint32_t, uint32_t>> ub_table1;    // 0175c: batches of one sequence in a non-unified cache
     std::vector<size_t>                        ub_ref_size;  // the reserved compute buffer of each backend
@@ -642,7 +644,7 @@ private:
     const uint32_t   lanes_min_tokens = 64; // smaller ubatches stay on lane 0
     ggml_backend_ptr backend_lane1;         // the meta backend of lane 1
 
-    // local patch 0085: per-shape schedulers for the MTP draft context (see apply0085.py)
+    // local patch 0085: per-shape schedulers for the MTP draft context
     struct lp85_slot {
         uint32_t n_tokens  = 0;
         uint32_t n_outputs = 0;
@@ -675,8 +677,8 @@ private:
     void                   lp87_reserve();
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
                                       ggml_gallocr_t arena = nullptr);
-    // local patch 0187e: false if the compute buffers of gf would not fit on the GPUs of a tensor split (measured, not tried)
-    static bool            lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
+    // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
+    static bool            lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

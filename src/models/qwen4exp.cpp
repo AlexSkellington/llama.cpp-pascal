@@ -496,11 +496,11 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
 
     // LLAMA_QWEN4_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
     // after the CPU token gather, at the head of the first GPU split, instead of beside the token gather.
-    // Under -sm tensor the split backend cannot read that buffer, so the scheduler runs the gather on the CPU:
-    // keep the default order there, or the CPU gather lands between two GPU parts and adds a graph split.
-    const bool ple_on_gpu = model.per_layer_tok_embd && model.per_layer_tok_embd->buffer &&
-        model.split_mode() != LLAMA_SPLIT_MODE_TENSOR &&
-        strcmp(ggml_backend_buft_name(ggml_backend_buffer_get_type(model.per_layer_tok_embd->buffer)), "CUDA_Host_Mapped") == 0;
+    // In tensor mode, keep the old order unless the split device can read the mapping.
+    const auto ple_buft = model.per_layer_tok_embd && model.per_layer_tok_embd->buffer
+        ? ggml_backend_buffer_get_type(model.per_layer_tok_embd->buffer) : nullptr;
+    const bool ple_on_gpu = ple_buft && strcmp(ggml_backend_buft_name(ple_buft), "CUDA_Host_Mapped") == 0 &&
+        (model.split_mode() != LLAMA_SPLIT_MODE_TENSOR || ggml_backend_dev_supports_buft(model.dev_output(), ple_buft));
 
     ggml_tensor * ple_emb = nullptr;
     if (hparams.ple_n_heads > 0) {
@@ -1343,7 +1343,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     // indexer reads the same block input as q/k/v; no cache or no ratio means dense
     const bool qsa = inp_kpool != nullptr && hparams.dsv4_compress_ratios[il] > 0;
 
-    // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (default 256, 0 = off) selects and attends per chunk of
+    // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (0 = off, the default since 0176d) selects and attends per chunk of
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
     // 0176d: opt-in (default 0 = off). Chunked prefill gains +3.5..10 % at 16-32k KV but loses 1-2 % on cold prompts and
     // lowered sampled MTP acceptance by ~0.025 on both boxes (12 legs each); set LLAMA_QSA_CHUNK=256 to use it

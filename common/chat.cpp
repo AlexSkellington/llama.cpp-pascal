@@ -1812,13 +1812,15 @@ static void chat_mark_continuation(common_chat_prompt & prompt, const std::strin
         }
         const size_t pos = generation_prompt.rfind(text, end - text.size());
         if (pos != std::string::npos) {
-            spans.insert(spans.begin(), { pos, text.size() });
+            spans.push_back({ pos, text.size() });
             end = pos;
         }
     }
     if (spans.empty()) {
         return;
     }
+    // found back to front; push_back + reverse avoids a GCC 13 -O3 false -Wstringop-overflow on insert at begin()
+    std::reverse(spans.begin(), spans.end());
 
     last.text.resize(last.text.size() - generation_prompt.size());
     if (last.text.empty()) {

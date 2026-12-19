@@ -175,10 +175,12 @@ static bool ggml_backend_meta_device_supports_op(ggml_backend_dev_t dev, const g
 static bool ggml_backend_meta_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
     GGML_ASSERT(ggml_backend_dev_is_meta(dev));
     ggml_backend_dev_t dev_buft = ggml_backend_buft_get_device(buft);
+    const auto * meta_dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
     if (!ggml_backend_dev_is_meta(dev_buft)) {
+        // Keep mapped GET_ROWS on the host in the allocation graph. The
+        // scheduler can gather directly into its existing mirrored copy.
         return false;
     }
-    const ggml_backend_meta_device_context * meta_dev_ctx      = (const ggml_backend_meta_device_context *) dev->context;
     const ggml_backend_meta_device_context * meta_buft_dev_ctx = (const ggml_backend_meta_device_context *) dev_buft->context;
     if (meta_dev_ctx->simple_devs.size() != meta_buft_dev_ctx->simple_devs.size()) {
         return false;
@@ -1370,7 +1372,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             } break;
             case GGML_OP_VIEW: {
                 split_state = handle_view(src_ss);
-                {   // local patch 0153 (see apply0153.py)
+                {   // local patch 0153
                     const ggml_tensor * vs = tensor->src[0];
                     bool trim = vs != nullptr && src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[0].n_segments == 1 &&
                         src_ss[0].nr[0] == 1 && tensor->view_offs == 0 && vs->view_src == nullptr && tensor->ne[0] < vs->ne[0] &&
@@ -4059,6 +4061,10 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
             }
 
             if (!backend_allreduce_success) {
+                static const bool dt = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
+                if (dt) {
+                    fprintf(stderr, "DT-AR path=meta-generic subgraph=%zu\n", i);
+                }
                 const ggml_status status = allreduce_fallback(i);
                 if (status != GGML_STATUS_SUCCESS) {
                     return status;
@@ -4079,10 +4085,14 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
         return ggml_backend_meta_graph_compute_impl(backend, cgraph);
     }
     typedef uint64_t (*lc_fn_t)(int, int);
-    static const lc_fn_t lc_fn = [] {
-        ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
-        return reg ? (lc_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp_launch_count") : (lc_fn_t) nullptr;
-    }();
+    // ggml-base cannot link against the higher-level global backend registry.
+    // Resolve the optional hook from this graph's own backend (also works with plugins).
+    ggml_backend_reg_t reg = nullptr;
+    if (ggml_backend_meta_n_backends(backend) > 0) {
+        ggml_backend_t first = ggml_backend_meta_simple_backend(backend, 0);
+        reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(first));
+    }
+    const lc_fn_t lc_fn = reg ? (lc_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp_launch_count") : nullptr;
     static const int64_t every = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT_EVERY"); const long long v = e ? atoll(e) : 0; return (int64_t) (v > 0 ? v : 1000); }();
     const int n = (int) std::min<size_t>(ggml_backend_meta_n_backends(backend), 16);
     uint64_t k0[16] = {}, l0[16] = {}, d0[16] = {};
