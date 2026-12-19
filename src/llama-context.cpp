@@ -125,16 +125,6 @@ static std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & m
     return rows;
 }
 
-// the fastest measured ubatch for a batch that ends at KV length kv_end, 0 = no table entry
-static uint32_t llama_ub_speed_cap(const std::vector<llama_ub_speed_row> & rows, uint64_t kv_end) {
-    for (const auto & r : rows) {
-        if (kv_end <= r.kv_upto) {
-            return r.ub;
-        }
-    }
-    return 0;
-}
-
 // LLAMA_UB_KV_LOG: log ubatch changes picked by the KV budget and by 0175
 static bool llama_ub_kv_log() {
     static const bool on = getenv("LLAMA_UB_KV_LOG") != nullptr;
@@ -1785,12 +1775,7 @@ void llama_context::ub_table_build() {
 
     // candidates in steps of res/2 (at least 64) up to n_ubatch; the KV limit only shrinks as the ubatch grows, so each
     // search starts below the smallest length the previous candidate did not fit (0175b)
-    const uint32_t g = std::max(64u, res/2);
-    std::vector<uint32_t> cands;
-    for (uint32_t ub = res + g; ub < cparams.n_ubatch; ub += g) {
-        cands.push_back(ub);
-    }
-    cands.push_back(cparams.n_ubatch);
+    const auto cands = llama_ub_candidates(res, cparams.n_ubatch, ub_speed_rows);
 
     auto build = [&](std::vector<std::pair<uint32_t, uint32_t>> & table, uint32_t n_seq_meas, uint32_t stream_cap) {
         std::string desc;
@@ -4479,13 +4464,17 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     const bool one_seq = n_seq_batch == 1 && !ub_table1.empty() && n_outputs_all <= 1;   // measured with one output
     const auto & ub_tab = one_seq ? ub_table1 : ub_table;
     // LLAMA_UB_SPEED_TABLE: the fastest measured ubatch at the KV end of this batch caps the pick (causal decode only)
-    const uint32_t ub_speed = cparams.causal_attn && !embd_all ? llama_ub_speed_cap(ub_speed_rows, (uint64_t) p_end) : 0;
+    const bool calibrated = !ub_speed_rows.empty() && cparams.causal_attn && !embd_all;
+    uint32_t ub_speed = calibrated ? llama_ub_speed_cap(ub_speed_rows, (uint64_t) p_end) : 0;
     if (!ub_tab.empty() && n_tokens_all > cparams.n_ubatch_res && n_outputs_all <= ub_n_outputs && !embd_all) {
         // the KV length bound of the batch hardly depends on the split: take it from the n_ubatch_res split (kept as the
         // fallback), use the largest ubatch whose limit covers it, and check that split's own bound again (0175b)
         mctx = memory->init_batch(*balloc, cparams.n_ubatch_res, embd_all);
         if (mctx && mctx->get_status() == LLAMA_MEMORY_STATUS_SUCCESS) {
             const uint32_t b = mctx->get_n_kv_bound();
+            if (calibrated && cparams.kv_unified) {
+                ub_speed = llama_ub_speed_cap(ub_speed_rows, (uint64_t) p_end, b);
+            }
             for (auto it = ub_tab.rbegin(); it != ub_tab.rend(); ++it) {
                 if (it->second != UINT32_MAX && (b == UINT32_MAX || b > it->second)) {
                     continue;
