@@ -3670,6 +3670,54 @@ static void lp111_launch_decode_any(ggml_backend_cuda_context & ctx, ggml_tensor
 }
 
 
+// local patch 0201 (issue 62, D8): which keys of a 32-key tile the mask leaves visible to at least one query row of this
+// ubatch, one bit per key (bit j = key 32t+j), per mask stream. A key hidden from every row (-inf, the f16 pattern 0xFC00 as
+// in 0172) is dead: the previous request's cells left by seq_rm, the padding tail, rejected draft cells, other sequences'
+// cells in a unified stream. The V8T pre-passes below give dead keys the value 0, so they no longer set the per-(tile, dim)
+// scale of the live keys (G2: a reused slot leaked the previous request into prefill through that scale). Keys >= KV are
+// dead. Grid (ntiles, mask streams), one warp: the 32 lanes read 64 contiguous bytes of each mask row.
+static __global__ void alexct_kv_live32(const half * __restrict__ mask, uint32_t * __restrict__ live, const int64_t KV,
+        const int64_t ntiles, const int nrows, const int ne32, const int64_t s31, const int64_t s32, const int64_t s33) {
+    const int64_t t = blockIdx.x;
+    const int     s = blockIdx.y;
+    const int     j = threadIdx.x;
+    const int64_t k = t*32 + j;
+    bool any = false;
+    if (k < KV) {
+        const unsigned short * m = (const unsigned short *) (mask + int64_t(s)*s33) + k;
+        for (int i2 = 0; i2 < ne32 && !any; ++i2) {
+            for (int r = 0; r < nrows && !any; ++r) {
+                any = m[int64_t(i2)*s32 + int64_t(r)*s31] != 0xFC00u;
+            }
+        }
+    }
+    const uint32_t w = __ballot_sync(0xFFFFFFFFu, any);
+    if (j == 0) {
+        live[int64_t(s)*ntiles + t] = w;
+    }
+}
+
+// local patch 0201: the liveness words of this FA call's mask (nullptr = every key in the view is live: no f16 mask, or
+// GGML_CUDA_LP0201=0 for an A/B against the old pre-pass). *live_ns = the number of mask streams (a V stream seq reads
+// stream seq % *live_ns, as flash_attn_mask_to_KV_max does).
+static const uint32_t * alexct_kv_live32_launch(ggml_backend_cuda_context & ctx, const ggml_tensor * dst, const int64_t KV,
+        const int64_t ntiles, ggml_cuda_pool_alloc<uint32_t> & buf, int64_t * live_ns) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0201"); return !(e && atoi(e) == 0); }();
+    const ggml_tensor * mask = dst->src[3];
+    *live_ns = 1;
+    if (!on || mask == nullptr || mask->type != GGML_TYPE_F16 || mask->ne[0] < KV || ntiles <= 0 || mask->ne[3] > 65535) {
+        return nullptr;
+    }
+    const int64_t nrows = std::min<int64_t>(mask->ne[1], dst->src[0]->ne[1]);   // the padded rows past Q are -inf anyway
+    *live_ns = mask->ne[3];
+    buf.alloc(size_t(mask->ne[3]*ntiles));
+    const dim3 grid(unsigned(ntiles), unsigned(mask->ne[3]));
+    alexct_kv_live32<<<grid, 32, 0, ctx.stream()>>>((const half *) mask->data, buf.get(), KV, ntiles, int(nrows),
+        int(mask->ne[2]), int64_t(mask->nb[1]/sizeof(half)), int64_t(mask->nb[2]/sizeof(half)), int64_t(mask->nb[3]/sizeof(half)));
+    CUDA_CHECK(cudaGetLastError());
+    return buf.get();
+}
+
 // local patch 0111: 0073's K8T tile for every supported K type: [64 words][32 keys] signed int8 x4, [8 scales][32 keys]
 // and, for q4_1 / q5_1, [8 offsets m'][32 keys] (2560 ints per tile). Keys >= KV are zero.
 template <int kt>
@@ -3708,7 +3756,8 @@ static __device__ __forceinline__ float lp111_iq4_elem(const char * blk, const i
 // fast: IQ4_NL elements via lp111_iq4_elem (GGML_CUDA_PASCAL_PACK_PAIR only; the default V8T path is unchanged)
 template <int vt, bool fast = false>
 static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
-        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out) {
+        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out,
+        const uint32_t * __restrict__ live, const int64_t live_ns /* local patch 0201: dead keys are zero */) {
     constexpr int DV = 256, NKG = 8;
     static_assert(!fast || vt == GGML_TYPE_IQ4_NL, "fast path is IQ4_NL only");
     const int64_t hs = blockIdx.y, seq = hs / nh, head = hs % nh;
@@ -3721,16 +3770,18 @@ static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V,
     for (int64_t e = int64_t(blockIdx.x)*blockDim.x + threadIdx.x; e < ntiles*DV; e += int64_t(gridDim.x)*blockDim.x) {
         const int64_t tile = e / DV;
         const int dim = int(e % DV), b = dim / 32, w = dim % 32;
+        const uint32_t lw = live ? live[(seq % live_ns)*ntiles + tile] : 0xFFFFFFFFu;   // local patch 0201
         float x[32];
         float m = 0.0f;
 #pragma unroll
         for (int j = 0; j < 32; ++j) {
             const int64_t k = tile*32 + j;
             const char * const blk = vh + k*nb1 + int64_t(b)*lp111_bsz(vt);
+            const bool alive = k < KV && ((lw >> j) & 1u);   // local patch 0201
             if constexpr (fast) {
-                x[j] = k < KV ? lp111_iq4_elem(blk, w, tab) : 0.0f;
+                x[j] = alive ? lp111_iq4_elem(blk, w, tab) : 0.0f;
             } else {
-                x[j] = k < KV ? lp111_elem<vt>(blk, w) : 0.0f;
+                x[j] = alive ? lp111_elem<vt>(blk, w) : 0.0f;
             }
             m = fmaxf(m, fabsf(x[j]));
         }
@@ -3751,8 +3802,9 @@ static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V,
 
 template <int vt>
 static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
-        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out) {
-    lp111_pack_v<vt>(V, KV, ntiles, nh, nb1, nb2, nb3, out);
+        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out,
+        const uint32_t * __restrict__ live, const int64_t live_ns) {
+    lp111_pack_v<vt>(V, KV, ntiles, nh, nb1, nb2, nb3, out, live, live_ns);
 }
 
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
@@ -3762,7 +3814,7 @@ static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, 
 static __global__ void lp111_pack_iq4_pair(
         const char * K, const char * V, int64_t rows, int64_t tiles, int64_t heads,
         int64_t k1, int64_t k2, int64_t k3, int64_t v1, int64_t v2, int64_t v3,
-        int * keys, int * values) {
+        int * keys, int * values, const uint32_t * live, int64_t live_ns) {
     const int64_t hs = blockIdx.y;
     const char * base = K + (hs / heads)*k3 + (hs % heads)*k2;
     const int block = threadIdx.x / 32;
@@ -3779,11 +3831,11 @@ static __global__ void lp111_pack_iq4_pair(
         }
         dst[(64 + block)*32] = src ? __float_as_int(lp111_dm<GGML_TYPE_IQ4_NL>(src).x) : 0;
     }
-    lp111_pack_v<GGML_TYPE_IQ4_NL, true>(V, rows, tiles, heads, v1, v2, v3, values);
+    lp111_pack_v<GGML_TYPE_IQ4_NL, true>(V, rows, tiles, heads, v1, v2, v3, values, live, live_ns);
 }
 
 static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * K, const ggml_tensor * V,
-                           int64_t tiles, int * keys, int * values) {
+                           int64_t tiles, int * keys, int * values, const uint32_t * live, int64_t live_ns) {
     static const bool enabled = [] {
         const char * flag = getenv("GGML_CUDA_PASCAL_PACK_PAIR");
         return flag && strcmp(flag, "1") == 0;
@@ -3800,7 +3852,7 @@ static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * 
     const dim3 grid(unsigned(std::min<int64_t>(tiles, 32*device.nsm)), unsigned(K->ne[2]*K->ne[3]));
     lp111_pack_iq4_pair<<<grid, 256, 0, ctx.stream()>>>(
         (const char *) K->data, (const char *) V->data, K->ne[1], tiles, K->ne[2],
-        K->nb[1], K->nb[2], K->nb[3], V->nb[1], V->nb[2], V->nb[3], keys, values);
+        K->nb[1], K->nb[2], K->nb[3], V->nb[1], V->nb[2], V->nb[3], keys, values, live, live_ns);
     CUDA_CHECK(cudaGetLastError());
     return true;
 }
@@ -3822,18 +3874,19 @@ static void lp111_k8t_launch(cudaStream_t st, const ggml_tensor * K, const int64
     }
     CUDA_CHECK(cudaGetLastError());
 }
-static void lp111_v8t_launch(cudaStream_t st, const ggml_tensor * V, const int64_t ntiles, int * out) {
+static void lp111_v8t_launch(cudaStream_t st, const ggml_tensor * V, const int64_t ntiles, int * out,
+        const uint32_t * live, const int64_t live_ns) {
     const int64_t nh = V->ne[2], ns = V->ne[3];
     const int64_t nwork = ntiles*256;
     const dim3 cg(unsigned((nwork + 255)/256 < 1024 ? (nwork + 255)/256 : 1024), unsigned(ns*nh));
     const char * src = (const char *) V->data;
     switch (V->type) {
-        case GGML_TYPE_Q8_0:   lp111_v8t<GGML_TYPE_Q8_0  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out); break;
-        case GGML_TYPE_Q4_0:   lp111_v8t<GGML_TYPE_Q4_0  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out); break;
-        case GGML_TYPE_Q4_1:   lp111_v8t<GGML_TYPE_Q4_1  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out); break;
-        case GGML_TYPE_Q5_0:   lp111_v8t<GGML_TYPE_Q5_0  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out); break;
-        case GGML_TYPE_Q5_1:   lp111_v8t<GGML_TYPE_Q5_1  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out); break;
-        case GGML_TYPE_IQ4_NL: lp111_v8t<GGML_TYPE_IQ4_NL><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out); break;
+        case GGML_TYPE_Q8_0:   lp111_v8t<GGML_TYPE_Q8_0  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out, live, live_ns); break;
+        case GGML_TYPE_Q4_0:   lp111_v8t<GGML_TYPE_Q4_0  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out, live, live_ns); break;
+        case GGML_TYPE_Q4_1:   lp111_v8t<GGML_TYPE_Q4_1  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out, live, live_ns); break;
+        case GGML_TYPE_Q5_0:   lp111_v8t<GGML_TYPE_Q5_0  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out, live, live_ns); break;
+        case GGML_TYPE_Q5_1:   lp111_v8t<GGML_TYPE_Q5_1  ><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out, live, live_ns); break;
+        case GGML_TYPE_IQ4_NL: lp111_v8t<GGML_TYPE_IQ4_NL><<<cg, 256, 0, st>>>(src, V->ne[1], ntiles, nh, V->nb[1], V->nb[2], V->nb[3], out, live, live_ns); break;
         default: GGML_ABORT("lp111: V type %s", ggml_type_name(V->type));
     }
     CUDA_CHECK(cudaGetLastError());
@@ -3873,7 +3926,10 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             { // local patch 0050: V re-quantized per (32-key tile, dim) and transposed once per call; P.V runs in DP4A
                 const int64_t KV = V->ne[1], ntiles = (KV + 31)/32, nh = V->ne[2], ns = V->ne[3];
                 ggml_cuda_pool_alloc<int> v8t(ctx.pool(), size_t(ns*nh*ntiles*2304));
-                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get());
+                ggml_cuda_pool_alloc<uint32_t> live(ctx.pool());   // local patch 0201: masked keys do not set the V8T scale
+                int64_t live_ns = 1;
+                const uint32_t * live_p = alexct_kv_live32_launch(ctx, dst, KV, ntiles, live, &live_ns);
+                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get(), live_p, live_ns);
                 ggml_tensor Vt = *V;
                 Vt.data  = v8t.get();
                 Vt.nb[2] = size_t(ntiles*2304)*sizeof(int);
@@ -3921,6 +3977,9 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             }
             const int64_t KV = V->ne[1], ntiles = (KV + 31)/32, nh = V->ne[2], ns = V->ne[3];
             ggml_cuda_pool_alloc<int> v8t(ctx.pool(), size_t(ns*nh*ntiles*2304));
+            ggml_cuda_pool_alloc<uint32_t> live(ctx.pool());   // local patch 0201: masked keys do not set the V8T scale
+            int64_t live_ns = 1;
+            const uint32_t * live_p = alexct_kv_live32_launch(ctx, dst, KV, ntiles, live, &live_ns);
             ggml_tensor Vt = *V;
             Vt.data  = v8t.get();
             Vt.nb[2] = size_t(ntiles*2304)*sizeof(int);
@@ -3929,10 +3988,10 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             const int64_t kti = k_aff ? 2560 : 2304, nhk = K->ne[2], nsk = K->ne[3];
             ggml_cuda_pool_alloc<int> k8t(ctx.pool(), size_t(nsk*nhk*ntiles*kti));
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
-            if (!lp111_try_pair(ctx, K, V, ntiles, k8t.get(), v8t.get()))
+            if (!lp111_try_pair(ctx, K, V, ntiles, k8t.get(), v8t.get(), live_p, live_ns))
 #endif
             {
-                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get());
+                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get(), live_p, live_ns);
                 lp111_k8t_launch(ctx.stream(), K, ntiles, k8t.get());
             }
             ggml_tensor Kt = *K;
