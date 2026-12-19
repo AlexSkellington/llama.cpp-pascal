@@ -33,5 +33,19 @@ int main() {
     check("+P6000", {q, q}, false);
     check("", {q}, false);
     check(quad, {}, false);
+    const std::vector<llama_ub_speed_row> widths = {
+        {4096, 2048}, {8192, 1024}, {16384, 1024}, {32768, 960}, {65536, 256}, {131072, 4096}
+    };
+    const auto choices = llama_ub_candidates(320, 2048, widths);
+    const std::vector<uint32_t> expected = {480, 640, 800, 960, 1024, 1120, 1280, 1440, 1600, 1760, 1920, 2048};
+    if (choices != expected || llama_ub_candidates(256, 512, {}) != std::vector<uint32_t>{384, 512} ||
+            llama_ub_candidates(320, 448, {}) != std::vector<uint32_t>{448} ||
+            llama_ub_speed_cap(widths, 4096) != 2048 || llama_ub_speed_cap(widths, 4097) != 1024 ||
+            llama_ub_speed_cap(widths, 4096, 24000) != 960 || llama_ub_speed_cap(widths, 4096, 34000) != 256 ||
+            llama_ub_speed_cap(widths, 4096, UINT32_MAX) != 2048 || llama_ub_speed_cap(widths, 140000) != 0 ||
+            llama_ub_speed_cap({}, 1024) != 0) {
+        fprintf(stderr, "incorrect calibrated ubatch selection\n");
+        ++failures;
+    }
     return failures != 0;
 }
