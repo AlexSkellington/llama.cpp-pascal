@@ -4079,10 +4079,14 @@ static enum ggml_status ggml_backend_meta_graph_compute(ggml_backend_t backend, 
         return ggml_backend_meta_graph_compute_impl(backend, cgraph);
     }
     typedef uint64_t (*lc_fn_t)(int, int);
-    static const lc_fn_t lc_fn = [] {
-        ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
-        return reg ? (lc_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp_launch_count") : (lc_fn_t) nullptr;
-    }();
+    // ggml-base cannot link against the higher-level global backend registry.
+    // Resolve the optional hook from this graph's own backend (also works with plugins).
+    ggml_backend_reg_t reg = nullptr;
+    if (ggml_backend_meta_n_backends(backend) > 0) {
+        ggml_backend_t first = ggml_backend_meta_simple_backend(backend, 0);
+        reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(first));
+    }
+    const lc_fn_t lc_fn = reg ? (lc_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp_launch_count") : nullptr;
     static const int64_t every = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT_EVERY"); const long long v = e ? atoll(e) : 0; return (int64_t) (v > 0 ? v : 1000); }();
     const int n = (int) std::min<size_t>(ggml_backend_meta_n_backends(backend), 16);
     uint64_t k0[16] = {}, l0[16] = {}, d0[16] = {};
