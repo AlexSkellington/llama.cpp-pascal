@@ -975,7 +975,7 @@ static void rms_norm_launch_typed(ggml_tensor * dst, const F & launch) {
     }
 }
 
-// local patch 0017: fused residual add + rms_norm + mul (see apply0017.py)
+// local patch 0017: fused residual add + rms_norm + mul
 #include <climits>
 template <int block_size, int vpt>
 static __global__ void lp0017_add_rms_norm_mul_f32(const float * a, const float * b, float * sum, const float * w,
@@ -1165,7 +1165,7 @@ static __global__ void lp0023_rms_norm_silu_mul_f32(
 bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,
         ggml_tensor * rms, ggml_tensor * weighted, ggml_tensor * silu, ggml_tensor * out, void * q) {
     // 0023b: the sigmoid-gated norm too (Qwen4); GGML_CUDA_LP0023_SIG=0 keeps it on the unfused path
-    static const bool lp0023_sig=[] {const char *e=getenv("GGML_CUDA_LP0023_SIG");return !e || atoi(e)!=0;}();
+    static const bool lp0023_sig=kd_env_on("GGML_CUDA_LP0023_SIG");
     const bool sig=ggml_get_unary_op(silu)==GGML_UNARY_OP_SIGMOID;
     if (ggml_get_unary_op(silu)!=GGML_UNARY_OP_SILU && !(sig && lp0023_sig)) return false;
     const ggml_tensor *x=rms->src[0], *gate=silu->src[0];

@@ -49,7 +49,8 @@ env:
 
 jobs:
   ubuntu-webgpu:
-    runs-on: [self-hosted, Linux, gb10]
+    # The WebGPU cross-build needs the toolchain in the container, no physical GPU.
+    runs-on: ${{ fromJSON(github.repository == 'AlexSkellington/llama.cpp-pascal' && vars.LLAMA_ENABLE_EXTERNAL_CI != 'true' && '["ubuntu-24.04"]' || '["self-hosted","Linux","gb10"]') }}
     container: "ubuntu:26.04"
 
     steps:
