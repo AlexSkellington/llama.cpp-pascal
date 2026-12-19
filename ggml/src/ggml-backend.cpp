@@ -1268,6 +1268,7 @@ struct ggml_backend_sched {
     bool input_synced; // LLAMA_MTP_OPT_INPUT_SYNC: the split backend was synchronized for this split's user inputs
     struct ggml_tensor * prefetched[GGML_SCHED_MAX_SPLIT_INPUTS];
     int n_prefetched;
+    ggml_tensor * mapped_input;
     int prefetch_split;     // the split that reads the prefetched inputs
     int prefetch_backend_id; // the backend that copies them
 };
@@ -1492,6 +1493,108 @@ static void ggml_backend_sched_set_if_supported(ggml_backend_sched_t sched, stru
         *node_backend_id = cur_backend_id;
         SET_CAUSE(node, "2.sup");
     }
+}
+
+// A mapped gather may cross a CPU -> mirrored GPU boundary. Keep the CPU
+// nodes in the allocation graph: moving them into the device graph changes
+// tensor lifetimes, which can change fusion and rounding downstream.
+using mapped_gather_fn = void (*)(ggml_backend_t, const ggml_tensor *, const void *, ggml_tensor *);
+
+static ggml_tensor * ggml_backend_sched_mapped_input(ggml_backend_sched_t sched, ggml_cgraph * graph) {
+    static const bool enabled = [] {
+        const char * flag = getenv("GGML_CUDA_PLE_TENSOR_GATHER");
+        return flag && strcmp(flag, "1") == 0;
+    }();
+    if (!enabled || sched->n_splits != 2 || sched->n_copies != 1) {
+        return nullptr;
+    }
+
+    const auto & cpu = sched->splits[0];
+    const auto & gpu = sched->splits[1];
+    if (cpu.n_inputs || cpu.graph.n_nodes <= 2 ||
+            ggml_backend_dev_type(sched->backends[cpu.backend_id]->device) != GGML_BACKEND_DEVICE_TYPE_CPU ||
+            !ggml_backend_is_meta(sched->backends[gpu.backend_id])) {
+        return nullptr;
+    }
+
+    ggml_tensor * rows = cpu.graph.nodes[0];
+    ggml_tensor * view = cpu.graph.nodes[1];
+    if (rows->op != GGML_OP_GET_ROWS || view->op != GGML_OP_RESHAPE || view->view_src != rows ||
+            !(rows->flags & GGML_TENSOR_FLAG_COMPUTE) || ((rows->flags | view->flags) & GGML_TENSOR_FLAG_OUTPUT) ||
+            rows->view_src || view->view_offs || rows->type != GGML_TYPE_F32 || !ggml_is_contiguous(rows) ||
+            !ggml_is_contiguous(view) || ggml_nbytes(rows) != ggml_nbytes(view) ||
+            graph->use_counts[ggml_hash_find(&graph->visited_hash_set, rows)] != 1) {
+        return nullptr;
+    }
+    const ggml_tensor * table = rows->src[0];
+    const ggml_tensor * ids = rows->src[1];
+    if (!table->buffer || table->op != GGML_OP_NONE || !ggml_backend_buffer_is_host(table->buffer) ||
+            ggml_backend_buffer_get_usage(table->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS ||
+            strcmp(ggml_backend_buft_name(table->buffer->buft), "CUDA_Host_Mapped") != 0 ||
+            table->type != GGML_TYPE_Q8_0 || !ggml_is_matrix(table) || !ggml_is_contiguous(table) ||
+            !(ids->flags & GGML_TENSOR_FLAG_INPUT) || ids->op != GGML_OP_NONE || ids->type != GGML_TYPE_I32 ||
+            !ggml_is_vector(ids) || !ggml_is_contiguous(ids) || ggml_is_empty(ids) ||
+            ggml_nbytes(ids) > ggml_nbytes(rows)) {
+        return nullptr;
+    }
+    for (int i = 2; i < cpu.graph.n_nodes; ++i) {
+        const auto * t = cpu.graph.nodes[i];
+        for (auto * src : t->src) {
+            if (src == view || src == rows) {
+                return nullptr;
+            }
+        }
+    }
+    for (int i = 0; i < gpu.n_inputs; ++i) {
+        if (gpu.inputs[i] == view && sched->hv_tensor_requires_copy[hash_id(view)]) {
+            return view;
+        }
+    }
+    return nullptr;
+}
+
+// Verify every participant before eliding the CPU operation. The dead CPU
+// result is large enough to hold a snapshot of the IDs until the copy.
+static mapped_gather_fn ggml_backend_sched_prepare_gather(ggml_backend_sched_t sched) {
+    ggml_tensor * input = sched->mapped_input;
+    if (!input || sched->callback_eval) {
+        return nullptr;
+    }
+    const int b = sched->splits[1].backend_id;
+    ggml_backend_t backend = sched->backends[b];
+    ggml_tensor * dst = tensor_copy(input, b, sched->cur_copy);
+    const ggml_tensor * ids = input->view_src->src[1];
+    if (!input->data || !ids->data || !dst || !dst->buffer || !ggml_backend_buffer_is_meta(dst->buffer) ||
+            ggml_backend_meta_tensor_split_state(dst).axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED ||
+            !ids->buffer || !ggml_backend_buffer_is_host(ids->buffer) || !ggml_is_contiguous(dst)) {
+        return nullptr;
+    }
+
+    mapped_gather_fn fn = nullptr;
+    for (size_t i = 0; i < ggml_backend_meta_n_backends(backend); ++i) {
+        const auto * part = ggml_backend_meta_tensor_part(dst, i);
+        ggml_backend_t device = ggml_backend_meta_simple_backend(backend, i);
+        auto reg = ggml_backend_dev_backend_reg(device->device);
+        auto proc = (mapped_gather_fn) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_gather_mapped");
+        if (!proc || (fn && fn != proc) || !part || !ggml_is_contiguous(part) ||
+                ggml_nbytes(part) != ggml_nbytes(input)) {
+            return nullptr;
+        }
+        fn = proc;
+    }
+    if (fn) {
+        // An invalid token ID must never turn into an out-of-bounds UVA read.
+        // Preserve the CPU operator's error handling for malformed inputs.
+        const int64_t n_rows = input->view_src->src[0]->ne[1];
+        const auto * idx = static_cast<const int32_t *>(ids->data);
+        for (int64_t i = 0; i < ids->ne[0]; ++i) {
+            if (idx[i] < 0 || idx[i] >= n_rows) {
+                return nullptr;
+            }
+        }
+        memmove(input->data, ids->data, ggml_nbytes(ids));
+    }
+    return fn;
 }
 
 // assigns backends to ops and splits the graph into subgraphs that can be computed on the same backend
@@ -1936,6 +2039,7 @@ void ggml_backend_sched_split_graph(ggml_backend_sched_t sched, struct ggml_cgra
         ggml_backend_graph_optimize(sched->backends[split->backend_id], &split->graph, &opt_params);
     }
 
+    sched->mapped_input = ggml_backend_sched_mapped_input(sched, graph);
     const auto & alloc_deps = opt_state.alloc_deps;
 
     // each dep is added to graph_copy as a GGML_OP_NONE node with the kept tensors as srcs
@@ -2294,6 +2398,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
     GGML_ASSERT(sched);
     struct ggml_backend_sched_split * splits = sched->splits;
 
+    const auto gather = ggml_backend_sched_prepare_gather(sched);
     int prev_backend_id = -1;
 
     for (int split_id = 0; split_id < sched->n_splits; split_id++) {
@@ -2318,7 +2423,16 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
             struct ggml_tensor * input = split->inputs[input_id];
             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
-                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
+                if (gather && input == sched->mapped_input) {
+                    auto * dst = tensor_copy(input, split_backend_id, sched->cur_copy);
+                    for (size_t i = 0; i < ggml_backend_meta_n_backends(split_backend); ++i) {
+                        gather(ggml_backend_meta_simple_backend(split_backend, i), input->view_src, input->data,
+                               ggml_backend_meta_tensor_part(dst, i));
+                    }
+                    host_read_pending = true;
+                } else {
+                    host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
+                }
             }
         }
         // the host data of async copies can be overwritten by later splits or by the user after this function returns
@@ -2335,7 +2449,13 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
             }
         }
 
-        if (!sched->callback_eval) {
+        if (gather && split_id == 0) {
+            auto tail = ggml_graph_view(&split->graph, 2, split->graph.n_nodes);
+            enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &tail);
+            if (ec != GGML_STATUS_SUCCESS) {
+                return ec;
+            }
+        } else if (!sched->callback_eval) {
             enum ggml_status ec = ggml_backend_graph_compute_async(split_backend, &split->graph);
             if (ec != GGML_STATUS_SUCCESS) {
                 return ec;
