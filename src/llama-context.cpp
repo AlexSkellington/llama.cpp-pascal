@@ -1,5 +1,6 @@
 #include <set>
 #include "llama-context.h"
+#include "llama-decode-reserve.h" // local patch 0187f
 
 #include "ggml.h"
 #include "ggml-alloc.h" // local patch 0066
@@ -254,6 +255,7 @@ llama_context::llama_context(
     cparams.offload_kqv             = params.offload_kqv;
     cparams.no_perf                 = params.no_perf;
     cparams.split_overlap           = params.split_overlap;   // local patch 0090
+    cparams.decode_slots_fixed      = params.decode_slots_fixed;   // local patch 0187f
 
     // +1: id n_layer() taps the output of the last layer ("input" of the head)
     cparams.embeddings_layer_inp.resize(hparams.n_layer() + 1, false);
@@ -958,6 +960,19 @@ size_t llama_context::lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots)
     }
     const auto gt  = ctx_type_to_graph_type(cparams.ctx_type);
     const bool mtp = gt == LLM_GRAPH_TYPE_DECODER_MTP;
+    if (!mtp && lp87_on) {
+        // local patch 0187f: the reserved slots are in the free memory already; the rest of the ladder is built on demand
+        size_t total = 0;
+        for (size_t i = 0; i < backend_ptrs.size() && i < lp87_short.size(); ++i) {
+            if (!ggml_backend_buft_is_host(backend_buft[i]) && ggml_backend_get_device(backend_ptrs[i]) == dev) {
+                total += lp87_short[i];
+            }
+        }
+        if (n_slots) {
+            *n_slots = total > 0 ? lp87_missing : 0;
+        }
+        return total;
+    }
     const bool lazy_main = !mtp && lp85_main() && !lp87_on && (gt == LLM_GRAPH_TYPE_DEFAULT || gt == LLM_GRAPH_TYPE_DECODER);
     if (!mtp && !lazy_main) {
         return 0;
@@ -1130,6 +1145,8 @@ void llama_context::lp87_reserve() {
     lp87_n  = 0;
     lp87_kv = 0;
     lp87_exp_size.assign(backend_ptrs.size(), 0);
+    lp87_short.assign(backend_ptrs.size(), 0);
+    lp87_missing = 0;
 
     if (!active) {
         return;
@@ -1244,25 +1261,25 @@ void llama_context::lp87_reserve() {
         }
     }
 
+    // local patch 0187f: with cparams.decode_slots_fixed (set by the auto-fit) the budget does not apply
+    std::vector<bool> host(n_be, false);
+    for (size_t i = 0; i < n_be; ++i) {
+        host[i] = ggml_backend_buft_is_host(backend_buft[i]);
+    }
     auto fits = [&](const std::vector<size_t> & sz) {
-        for (size_t i = 0; i < n_be; ++i) {
-            if (ggml_backend_buft_is_host(backend_buft[i]) || sz[i] <= 1) {
-                continue;
-            }
-            if (sz[i] > budget || (!model.no_alloc() && gpu_free != SIZE_MAX && sz[i] + keep > gpu_free)) {
-                return false;
-            }
-        }
-        return true;
+        return llama_decode_reserve_fits(sz, host, budget, keep, model.no_alloc() ? SIZE_MAX : gpu_free,
+                cparams.decode_slots_fixed);
     };
 
     std::vector<uint32_t> take;
     std::vector<size_t>   used(n_be, 0);
     std::vector<size_t>   own(n_be, 0);   // 0188: what the taken slots would need with buffers of their own
+    std::vector<size_t>   want(n_be, 0);  // 0187f: what the whole ladder needs (the arena of all of them, or their sum)
     if (arena) {
         // one arena for all capacities; if it does not fit, one for the capacities that fit alone
         std::vector<size_t> asize(n_be, 0);
         ggml_gallocr_arena_size(arena.get(), asize.data());
+        want = asize;
         std::vector<uint32_t> caps_ok;
         for (const auto & it : need) {
             caps_ok.push_back(it.first);
@@ -1302,6 +1319,11 @@ void llama_context::lp87_reserve() {
         }
     } else {
         for (uint32_t n : ladder) {
+            for (size_t i = 0; i < n_be; ++i) {
+                want[i] += need[n][i];
+            }
+        }
+        for (uint32_t n : ladder) {
             std::vector<size_t> tot(n_be, 0);
             for (size_t i = 0; i < n_be; ++i) {
                 tot[i] = used[i] + need[n][i];
@@ -1314,6 +1336,10 @@ void llama_context::lp87_reserve() {
         }
     }
     probe.reset();
+
+    // 0187f: what is not reserved here is built on demand while decoding; the auto-fit counts it (lazy_slots_size)
+    lp87_short   = llama_decode_reserve_short(want, used);
+    lp87_missing = (int) (ladder.size() - take.size());
 
     if (model.no_alloc()) {
         lp87_exp_size = used;   // sizing only: the breakdown reports what the slots will take
@@ -1331,6 +1357,8 @@ void llama_context::lp87_reserve() {
     if (arena && !take.empty()) {
         if (!ggml_gallocr_arena_alloc(arena.get())) {
             LLAMA_LOG_WARN("%s: 0188: allocating the shared decode slot arena failed, no decode slots\n", __func__);
+            lp87_short   = want;   // 0187f: every shape is built on demand
+            lp87_missing = (int) ladder.size();
             return;
         }
         lp88_arena = std::move(arena);
@@ -1390,12 +1418,14 @@ void llama_context::lp87_reserve() {
     }
     // a warning so that it shows at the default server verbosity, like the 0175 table
     if (lp88_arena) {
-        LLAMA_LOG_WARN("%s: 0188: %d of %zu decode slots reserved in one shared arena of %zu MiB per device (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
-                __func__, lp87_n, ladder.size(), arena_dev >> 20, caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+        LLAMA_LOG_WARN("%s: 0188: %d of %zu decode slots reserved in one shared arena of %zu MiB per device (batch sizes %s; budget %zu MiB%s, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+                __func__, lp87_n, ladder.size(), arena_dev >> 20, caps.empty() ? "-" : caps.c_str(), budget >> 20,
+                cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : "", keep >> 20,
                 gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
     } else {
-        LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
-                __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+        LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB%s, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+                __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20,
+                cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : "", keep >> 20,
                 gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
     }
 }
@@ -6909,6 +6939,7 @@ llama_context_params llama_context_default_params() {
         /*.swa_full                    =*/ true,
         /*.kv_unified                  =*/ false,
         /*.split_overlap               =*/ false,   // local patch 0090
+        /*.decode_slots_fixed          =*/ false,   // local patch 0187f
         /*.sampler                     =*/ nullptr,
         /*.n_sampler                   =*/ 0,
         /*.ctx_other                   =*/ nullptr,
