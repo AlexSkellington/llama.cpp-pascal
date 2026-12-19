@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -28,4 +29,41 @@ inline bool llama_ub_profile_matches(const std::string & key, const std::vector<
         begin = end + 1;
     }
     return false;
+}
+
+// The normal memory frontier samples every half-reserve. Probe calibrated
+// widths too, since e.g. 1024 is absent from a 320 + 160*k ladder.
+inline std::vector<uint32_t> llama_ub_candidates(uint32_t reserve, uint32_t limit,
+        const std::vector<llama_ub_speed_row> & rows) {
+    const uint32_t step = std::max(64u, reserve / 2);
+    std::vector<uint32_t> result;
+    for (uint64_t ub = uint64_t(reserve) + step; ub < limit; ub += step) {
+        result.push_back(uint32_t(ub));
+    }
+    result.push_back(limit);
+    for (const auto & row : rows) {
+        if (row.ub > reserve && row.ub < limit) {
+            result.push_back(row.ub);
+        }
+    }
+    if (!rows.empty()) {
+        std::sort(result.begin(), result.end());
+        result.erase(std::unique(result.begin(), result.end()), result.end());
+    }
+    return result;
+}
+
+// The position of the caller can be much shorter than the live unified
+// cache. An unknown physical bound does not identify a calibrated depth.
+inline uint32_t llama_ub_speed_cap(const std::vector<llama_ub_speed_row> & rows, uint64_t kv_end,
+        uint32_t shared_bound = 0) {
+    if (shared_bound != UINT32_MAX) {
+        kv_end = std::max(kv_end, uint64_t(shared_bound));
+    }
+    for (const auto & row : rows) {
+        if (kv_end <= row.kv_upto) {
+            return row.ub;
+        }
+    }
+    return 0;
 }
