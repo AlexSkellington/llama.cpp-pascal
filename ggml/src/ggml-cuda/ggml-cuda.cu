@@ -34,6 +34,7 @@
 #include "ggml-cuda/pascal/fattn/sol-attn.cuh"
 #include "ggml-cuda/fusion.cuh"
 #include "ggml-cuda/fwht.cuh"
+#include "pascal/mtmd/alexct-had32.cuh" // Alex_C.T
 #include "ggml-cuda/getrows.cuh"
 #include "ggml-cuda/im2col.cuh"
 #include "ggml-cuda/mmf.cuh"
@@ -2943,6 +2944,19 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
 
     if (ggml_cuda_op_mul_mat_use_fwht(dst) && ggml_cuda_op_fwht(ctx, src1, dst)) {
         return false;
+    }
+
+    // Alex_C.T: weights rotated in 32-value Hadamard blocks -> rotate src1 the same way, then the usual (DP4A) path
+    if (ggml_get_op_params_i32(dst, 1) == GGML_HINT_ALEXCT_SRC1_HAD32) {
+        GGML_ASSERT(src1->type == GGML_TYPE_F32 && ggml_is_contiguous(src1) && ne10 % 32 == 0 && ne00 == ne10);
+        ggml_cuda_pool_alloc<float> rot(ctx.pool(), ggml_nelements(src1));
+        alexct_had32_f32_cuda((const float *) src1->data, rot.get(), ggml_nelements(src1) / 32, ctx.stream());
+        ggml_tensor src1_rot = *src1;
+        src1_rot.data = rot.get();
+        ggml_set_op_params_i32(dst, 1, GGML_HINT_NONE); // restored below; the inner call must not rotate again
+        const bool folded = ggml_cuda_mul_mat(ctx, src0, &src1_rot, dst);
+        ggml_set_op_params_i32(dst, 1, GGML_HINT_ALEXCT_SRC1_HAD32);
+        return folded;
     }
 
     // mmvq and mmq can fold the weight scale (src[2]) into their epilogue for NVFP4 per-tensor scales

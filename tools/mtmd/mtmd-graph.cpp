@@ -364,6 +364,9 @@ ggml_tensor * mtmd_graph::build_patch_conv(ggml_tensor * kernel, ggml_tensor * i
     t = ggml_reshape_4d(ctx0, t, p * p, ow, oh, C);
     t = ggml_cont(ctx0, ggml_permute(ctx0, t, 0, 2, 3, 1));                       // [kw*kh, c, ow, oh]
     t = ggml_mul_mat(ctx0, kernel, ggml_reshape_2d(ctx0, t, p * p * C, ow * oh)); // [OC, ow*oh]
+    if (hparams.alexct_had32 & 2) {
+        ggml_mul_mat_set_hint(t, GGML_HINT_ALEXCT_SRC1_HAD32);
+    }
     t = ggml_reshape_3d(ctx0, t, kernel->ne[1], ow, oh);
     return ggml_cont(ctx0, ggml_permute(ctx0, t, 2, 0, 1, 3));                    // [ow, oh, OC]
 }
@@ -515,6 +518,9 @@ ggml_tensor * mtmd_graph::build_ffn(
 
     if (down) {
         cur = build_mm(down, cur);
+        if ((hparams.alexct_had32 & 1) && il >= 0 && (size_t) il < model.layers.size() && down == model.layers[il].ff_down_w) {
+            ggml_mul_mat_set_hint(cur, GGML_HINT_ALEXCT_SRC1_HAD32); // Alex_C.T
+        }
     }
 
     if (down_b) {

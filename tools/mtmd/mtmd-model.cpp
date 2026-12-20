@@ -371,6 +371,7 @@ struct mtmd_model_loader {
             get_u32(mtmd_format(KEY_N_HEAD,         prefix), hparams.n_head);
             get_u32(mtmd_format(KEY_N_EMBD_HEAD,    prefix), hparams.n_embd_head, false);
             get_u32(mtmd_format(KEY_N_FF,           prefix), hparams.n_ff);
+            get_u32(mtmd_format("clip.%s.alexct_had32", prefix), hparams.alexct_had32, false); // Alex_C.T
             get_u32(mtmd_format(KEY_N_BLOCK,        prefix), hparams.n_layer);
             get_u32(mtmd_format(KEY_PROJ_DIM,       prefix), hparams.projection_dim);
             get_f32(mtmd_format(KEY_LAYER_NORM_EPS, prefix), hparams.eps);

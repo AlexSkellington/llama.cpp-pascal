@@ -74,6 +74,7 @@ struct mtmd_hparams {
     int32_t patch_size = 0;
     int32_t n_embd = 0;
     int32_t n_ff = 0;
+    int32_t alexct_had32 = 0; // Alex_C.T: rows rotated in 32-value Hadamard blocks, bit 1 ffn_down, bit 2 patch kernel
     int32_t projection_dim = 0;
     int32_t n_head = 0;
     int32_t n_head_kv = 0;
