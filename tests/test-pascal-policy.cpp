@@ -6,6 +6,12 @@
 #include <initializer_list>
 
 int main() {
+    assert(common_mtp_fit_cells(705280, 16384, 2, 4096, nullptr) == 51200);
+    assert(common_mtp_fit_cells(705280, 16384, 2, 4096, "0") == 705280);
+    assert(common_mtp_fit_cells(16384, 16384, 2, 4096, nullptr) == 16384);
+    assert(common_mtp_fit_cells(705280, 0, 2, 4096, nullptr) == 705280);
+    assert(common_mtp_fit_cells(705280, 16385, 2, 4096, nullptr) == 51456);
+    assert(common_mtp_fit_cells(UINT32_MAX, INT32_MAX, UINT32_MAX, UINT32_MAX, nullptr) == UINT32_MAX);
     assert(common_mtp_window(0, "16384") == 0);
     assert(common_mtp_window(32768, "16384") == 32768);
     assert(common_mtp_window(16384, nullptr) == 16384);
