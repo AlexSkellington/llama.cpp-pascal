@@ -8,9 +8,14 @@ the #91 head. Build both with the production CMake args, in their own build dirs
 
 What changed on L, in short:
 
-- `LLAMA_SPLIT_LADDER=layer` is the default under `-sm tensor` with two or more devices. Today the only tensors that take
-  the layer rung are the qwen4exp indexer caches, which production already puts there with `LLAMA_QWEN4_IDX_UNMIRROR=1`.
-  `LLAMA_SPLIT_LADDER=mirror` (or `LLAMA_QWEN4_IDX_UNMIRROR=0`) keeps the old mirrored placement.
+- `LLAMA_SPLIT_LADDER=layer` is the default under `-sm tensor` with two or more devices, and the rule is the same for
+  every model: a per-layer cache the split rules mirror goes to one device per layer, then the context probes that
+  placement on its own decode, small-batch and prefill graphs (allocated, not computed). Every cache group whose
+  one-device data meets data split over the devices goes back to mirrored, and the memory is made again. The load logs
+  `split ladder: one device per layer: ...` and, if any, `split ladder: mirrored (the graph needs them on every device): ...`.
+  On Qwen4 the indexer caches should pass the probe, which is production's placement with `LLAMA_QWEN4_IDX_UNMIRROR=1`.
+  `LLAMA_SPLIT_LADDER=mirror` (or `LLAMA_QWEN4_IDX_UNMIRROR=0`) keeps the old mirrored placement. Weights keep the rules'
+  placement (they are placed before any graph exists).
 - A split tensor times (or plus) a mirrored tensor of the same extent on the split axis no longer aborts at
   `ggml-backend-meta.cpp:843`: each device reads its own slice of the mirrored operand.
 - A split buffer part that does not fit no longer aborts at the `bufs[i]` assert: the load fails with
@@ -34,8 +39,12 @@ Load each model on L with the production args and `LLAMA_SPLIT_REPORT=2`, no `LL
 
 PASS:
 - the `split report (0180): split ... layer ... MIRRORED ...` totals line shows at the default log level (WARN);
+- Q4: `split ladder: one device per layer: cache_idx_k_l*` (and the other `cache_idx_*` groups), no
+  `split ladder: mirrored ...` line naming an indexer cache. Report every group the two lines name, for all 3 models;
 - Q4: every `cache cache_idx_*_lN [NONE]` line says `layer on device d`, and d alternates with N; no indexer cache says `mirrored`;
-- Q36 and Q38: no group or cache says `layer` (nothing in those models takes that rung yet), so their placement is P's;
+- Q36 and Q38: if a `split ladder: one device per layer` line names a group, those caches now sit on one device per
+  layer where P mirrors them; report the group and check it in step 1 (hashes) and step 3 (VRAM). With no such line
+  their placement is P's;
 - with `LLAMA_SPLIT_LADDER=mirror`, Q4's indexer caches say `mirrored`.
 
 ## 3. Fit and VRAM (both P5000 boxes)
@@ -66,5 +75,12 @@ code is non-zero.
 
 Run the ladder scripts on L, all arms, KLD against `-sm layer`, Q4 and Q38. PASS: each arm within the KLD rule it has on
 P; arms that aborted on P (arm M) now finish.
+
+## 7. The probe's cost and its fallback
+
+Time from process start to `server is listening` on P and on L (Q4 and Q38, production args, twice each). PASS: L
+within 2 s of P (the probe allocates three graphs once per context). Then load Q4 on L with `GGML_META_DEBUG=0` and an
+MTP draft context, if production uses one: PASS: both contexts print their `split ladder:` lines and the draft's
+indexer caches follow the same rule.
 
 Report the hashes, the report logs, the memory table and the KLD table under #91.

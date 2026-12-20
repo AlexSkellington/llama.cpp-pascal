@@ -495,6 +495,17 @@ struct ggml_backend_meta_simple_tensor_container {
 // re-check their node fingerprints when it moves
 static std::atomic<uint64_t> g_meta_alloc_epoch{1};
 
+// split ladder probe (ggml_backend_meta_probe_begin/end): while on, a tensor computed on one device (split state NONE)
+// that meets a source split over the devices, or one on another device, does not abort. The probe records the names of
+// the statically allocated one-device tensors it came from and goes on with a MIRRORED placeholder, so a caller can try
+// a placement and learn which one-device tensors the graph cannot keep on one device. Its end clears the split-state
+// cache and graph shadows of every compute buffer (g_meta_probe_epoch), so nothing the placeholders produced outlives it.
+static std::atomic<bool>     g_meta_probe_on{false};
+static std::atomic<uint64_t> g_meta_probe_epoch{0};
+static std::mutex            g_meta_probe_mtx;
+static std::set<std::string> g_meta_probe_hits;
+static std::vector<std::string> g_meta_probe_result;
+
 struct ggml_backend_meta_buffer_context {
     // Most tensors are stored statically in their own buffer. Graph tensors and
     // external views get per-graph shadow containers keyed by cgraph uid: a
@@ -576,6 +587,21 @@ struct ggml_backend_meta_buffer_context {
         split_state_cache;
 
     int debug;
+
+    uint64_t probe_epoch = g_meta_probe_epoch.load(std::memory_order_relaxed);   // split ladder probe
+
+    // a probe ended since this buffer last resolved a split state: drop what the probe's placeholders produced
+    void check_probe_epoch() {
+        const uint64_t e = g_meta_probe_epoch.load(std::memory_order_relaxed);
+        if (e != probe_epoch) {
+            probe_epoch = e;
+            split_state_cache.clear();
+            for (auto & g : stc_graphs) {
+                g.second->reset();
+            }
+            stc_active = nullptr;
+        }
+    }
 
     ggml_backend_meta_buffer_context(
             ggml_backend_meta_simple_tensor_container & stc_static,
@@ -791,6 +817,38 @@ static void lp188_ss_prewarm(ggml_backend_meta_simple_tensor_container & stc, co
     }
 }
 
+// split ladder probe: the names of the statically allocated (weight / cache) one-device tensors that src feeds from
+static void ggml_backend_meta_probe_record(const ggml_tensor * src) {
+    std::vector<const ggml_tensor *> st = {src};
+    std::unordered_set<const ggml_tensor *> seen;
+    std::vector<std::string> found;
+    while (!st.empty()) {
+        const ggml_tensor * t = st.back();
+        st.pop_back();
+        if (t == nullptr || !seen.insert(t).second) {
+            continue;
+        }
+        const bool is_static = t->buffer != nullptr && ggml_backend_buffer_is_meta(t->buffer) &&
+            ggml_backend_buffer_get_usage(t->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE && t->view_src == nullptr;
+        if (is_static) {
+            if (ggml_backend_meta_get_split_state(t, /*assume_sync =*/ true).axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                found.emplace_back(t->name);
+            }
+            continue;
+        }
+        for (int i = 0; i < GGML_MAX_SRC; i++) {
+            if (t->src[i] != t) {
+                st.push_back(t->src[i]);
+            }
+        }
+        st.push_back(t->view_src);
+    }
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    for (auto & n : found) {
+        g_meta_probe_hits.insert(std::move(n));
+    }
+}
+
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor, bool assume_sync) {
     // FIXME Currently this function preserves/erases the information in n_segments and nr in an inconsistent way.
@@ -798,6 +856,11 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     // However, in a broader ggml context with arbitrary ggml graphs this can lead to unexpected results.
     const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(tensor->buffer);
     ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) tensor->buffer->context;
+    if (ggml_backend_buffer_get_usage(tensor->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+        // only compute buffers can hold what a probe's placeholders produced; a weight or cache keeps the split state
+        // it was allocated with (its callback is not asked again)
+        buf_ctx->check_probe_epoch();
+    }
 
     auto split_states_equal = [&](const ggml_backend_meta_split_state & a, const ggml_backend_meta_split_state & b) -> bool {
         if (a.axis != b.axis) {
@@ -852,6 +915,15 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
         if (scalar_only && ret.axis >= 0 && ret.axis < GGML_MAX_DIMS) {
             ret = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
+        }
+        if (ret.axis == GGML_BACKEND_SPLIT_AXIS_UNKNOWN && g_meta_probe_on.load(std::memory_order_relaxed)) {
+            // probe: a one-device source that met a split one is named; the placeholder is dropped at the probe's end
+            for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                if (tensor->src[i] != nullptr && tensor->src[i] != tensor && src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                    ggml_backend_meta_probe_record(tensor->src[i]);
+                }
+            }
+            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
         }
         if (ret.axis == GGML_BACKEND_SPLIT_AXIS_UNKNOWN) {   // debug (0153 bring-up): name the op before aborting
             GGML_LOG_ERROR("meta split UNKNOWN: op %s name %s scalar_only %d\n", ggml_op_name(tensor->op), tensor->name, (int) scalar_only);
@@ -1275,6 +1347,39 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 src_ss[i] = {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
             }
             GGML_ASSERT(src_ss[i].axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
+        }
+
+        // split ladder probe: the rule the NONE check below applies, over every source (the check stops at the first
+        // split source, so a one-device source after it would reach the op's own rule): a one-device source may meet
+        // only MIRRORED sources and sources on the same device. Strict on purpose: a tensor the probe names stays
+        // mirrored, which is the placement without the ladder.
+        if (g_meta_probe_on.load(std::memory_order_relaxed)) {
+            bool any_none = false;
+            bool clash    = false;
+            ggml_backend_meta_split_state ref = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
+            for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                if (tensor->src[i] == nullptr || tensor->src[i] == tensor) {
+                    continue;
+                }
+                if (src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                    if (!any_none) {
+                        ref = src_ss[i];
+                        any_none = true;
+                    } else if (!split_states_equal(src_ss[i], ref)) {
+                        clash = true;
+                    }
+                } else if (src_ss[i].axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+                    clash = true;
+                }
+            }
+            if (any_none && clash) {
+                for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                    if (tensor->src[i] != nullptr && tensor->src[i] != tensor && src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                        ggml_backend_meta_probe_record(tensor->src[i]);
+                    }
+                }
+                return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};   // placeholder, dropped at the probe's end
+            }
         }
 
         bool has_none_axis = false;
@@ -4307,4 +4412,25 @@ ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, siz
     GGML_ASSERT(ggml_backend_is_meta(meta_backend));
     const ggml_backend_meta_context * backend_ctx = (const ggml_backend_meta_context *) meta_backend->context;
     return backend_ctx->backend_configs[index].backend;
+}
+
+void ggml_backend_meta_probe_begin(void) {
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    g_meta_probe_hits.clear();
+    g_meta_probe_on.store(true, std::memory_order_relaxed);
+}
+
+size_t ggml_backend_meta_probe_end(void) {
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    g_meta_probe_on.store(false, std::memory_order_relaxed);
+    g_meta_probe_result.assign(g_meta_probe_hits.begin(), g_meta_probe_hits.end());
+    g_meta_probe_hits.clear();
+    g_meta_probe_epoch.fetch_add(1, std::memory_order_relaxed);
+    g_meta_alloc_epoch.fetch_add(1, std::memory_order_relaxed);   // cached plans re-check their nodes
+    return g_meta_probe_result.size();
+}
+
+const char * ggml_backend_meta_probe_name(size_t i) {
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    return i < g_meta_probe_result.size() ? g_meta_probe_result[i].c_str() : nullptr;
 }

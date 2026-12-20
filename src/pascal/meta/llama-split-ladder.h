@@ -1,4 +1,4 @@
-// Placement ladder: per-layer placement of tensors the graph can read from one device (LLAMA_SPLIT_LADDER).
+// Placement ladder: per-layer placement of caches the graph can keep on one device (LLAMA_SPLIT_LADDER).
 // Alex_C.T Pascal fork, D5 category "meta". Fragment of src/llama-model.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/meta.md.
 bool llama_split_prefer_layer() {
     static const bool v = [] {
@@ -26,22 +26,21 @@ bool llama_split_prefer_layer() {
     return v;
 }
 
-bool llama_model::graph_reads_one_device(const std::string & name) const {
-    // a model is listed here when its graph copies what it derives from these tensors to every device
-    static const std::regex idx_cache("cache_idx_(k|v|kp)_l\\d*");
-    switch (arch) {
-        case LLM_ARCH_QWEN4EXP:
-            // the QSA lightning indexer: the device that holds a layer's indexer cache scores and picks, the pick list is
-            // copied to the other devices and liveness comes from the pool mask (qwen4exp.cpp, build_indexer)
-            return std::regex_match(name, idx_cache);
-        default:
-            return false;
+std::string llama_model::split_ladder_group(const std::string & name) {
+    // the name without its layer number: "cache_idx_k_l12" -> "cache_idx_k_l"
+    size_t end = name.size();
+    while (end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9') {
+        end--;
     }
+    return name.substr(0, end);
 }
 
 bool llama_model::tensor_on_one_device(const std::string & name) const {
-    // only a tensor split over more than one device has a per-layer rung; with one device or -sm layer the graph keeps
-    // its plain path (so the default changes nothing there)
-    return split_mode() == LLAMA_SPLIT_MODE_TENSOR && get_split_state_ud.n_devices > 1 &&
-        llama_split_prefer_layer() && graph_reads_one_device(name);
+    // what the placement decided for this tensor (llama_meta_device_get_split_state records it when the cache is
+    // allocated); with one device or -sm layer nothing is recorded, so the graph keeps its plain path
+    if (split_mode() != LLAMA_SPLIT_MODE_TENSOR || get_split_state_ud.n_devices < 2) {
+        return false;
+    }
+    std::lock_guard<std::mutex> lock(split_ladder->mtx);
+    return split_ladder->layer.count(name) != 0;
 }
