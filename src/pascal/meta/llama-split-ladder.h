@@ -7,19 +7,21 @@ bool llama_split_prefer_layer() {
             if (strcmp(e, "layer") == 0) {
                 return true;
             }
-            if (strcmp(e, "mirror") != 0) {
-                LLAMA_LOG_WARN("%s: LLAMA_SPLIT_LADDER='%s' is not layer or mirror, using mirror\n", "llama_split_prefer_layer", e);
+            if (strcmp(e, "mirror") == 0) {
+                return false;
             }
-            return false;
-        }
-        // old name: LLAMA_QWEN4_IDX_UNMIRROR=1 is LLAMA_SPLIT_LADDER=layer
-        const char * old = getenv("LLAMA_QWEN4_IDX_UNMIRROR");
-        if (old != nullptr && atoi(old) != 0) {
-            LLAMA_LOG_WARN("%s: LLAMA_QWEN4_IDX_UNMIRROR=1 is the old name of LLAMA_SPLIT_LADDER=layer and still works; "
-                    "use LLAMA_SPLIT_LADDER=layer\n", "llama_split_prefer_layer");
+            LLAMA_LOG_WARN("%s: LLAMA_SPLIT_LADDER='%s' is not layer or mirror, using layer (the default)\n", "llama_split_prefer_layer", e);
             return true;
         }
-        return false;
+        // old name: LLAMA_QWEN4_IDX_UNMIRROR=1 is LLAMA_SPLIT_LADDER=layer (the default now), =0 is LLAMA_SPLIT_LADDER=mirror
+        const char * old = getenv("LLAMA_QWEN4_IDX_UNMIRROR");
+        if (old != nullptr) {
+            const bool layer = atoi(old) != 0;
+            LLAMA_LOG_WARN("%s: LLAMA_QWEN4_IDX_UNMIRROR=%s is the old name of LLAMA_SPLIT_LADDER=%s and still works; "
+                    "use LLAMA_SPLIT_LADDER\n", "llama_split_prefer_layer", old, layer ? "layer" : "mirror");
+            return layer;
+        }
+        return true;   // the ladder order is the default: split, else one device per layer, else mirrored
     }();
     return v;
 }
@@ -38,5 +40,8 @@ bool llama_model::graph_reads_one_device(const std::string & name) const {
 }
 
 bool llama_model::tensor_on_one_device(const std::string & name) const {
-    return llama_split_prefer_layer() && graph_reads_one_device(name);
+    // only a tensor split over more than one device has a per-layer rung; with one device or -sm layer the graph keeps
+    // its plain path (so the default changes nothing there)
+    return split_mode() == LLAMA_SPLIT_MODE_TENSOR && get_split_state_ud.n_devices > 1 &&
+        llama_split_prefer_layer() && graph_reads_one_device(name);
 }

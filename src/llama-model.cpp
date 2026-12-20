@@ -1216,8 +1216,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             std::lock_guard<std::mutex> lock(mtx);
             if (seen.insert(tensor_name).second) {
                 const int dev = tc.axis == GGML_BACKEND_SPLIT_AXIS_NONE ? (tc.dev >= 0 ? tc.dev : int(tc.rotation % ud->n_devices)) : -1;
-                LLAMA_LOG_INFO("%s: split report (0180): cache %s [%s]%s%s\n", __func__, tensor_name.c_str(),
-                        ggml_backend_meta_split_axis_name(tc.axis), dev >= 0 ? " on device " : "",
+                const char * rung = tc.axis >= 0 && tc.axis < GGML_MAX_DIMS ? "split" :
+                    tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED ? "mirrored" :
+                    tc.axis == GGML_BACKEND_SPLIT_AXIS_NONE ? (tc.dev >= 0 ? "pinned" : "layer") : "other";
+                LLAMA_LOG_WARN("%s: split report (0180): cache %s [%s] %s%s%s\n", __func__, tensor_name.c_str(),
+                        ggml_backend_meta_split_axis_name(tc.axis), rung, dev >= 0 ? " on device " : "",
                         dev >= 0 ? std::to_string(dev).c_str() : "");
             }
         }
@@ -1305,9 +1308,12 @@ void llama_meta_split_report(const llama_model & model) {
     if (ud.n_devices < 2 || ud.model != &model) {
         return;
     }
-    struct group { size_t n = 0; size_t bytes = 0; std::string state; };
+    // every group names its rung of the placement ladder: split (over all devices), layer (whole tensor on one device,
+    // the devices taking turns by layer), mirrored (a copy on every device), pinned dN (whole tensor on device N in every
+    // layer, LLAMA_SPLIT_FORCE "regex=dN"), host (system memory), other (e.g. a partial sum)
+    struct group { size_t n = 0; size_t bytes = 0; std::string kind; std::set<int> devs; };
     std::map<std::string, group> groups;
-    size_t b_split = 0, b_mirr = 0, b_host = 0, b_other = 0, n_split = 0, n_mirr = 0;
+    size_t b_split = 0, b_layer = 0, b_mirr = 0, b_host = 0, b_other = 0, n_split = 0, n_layer = 0, n_mirr = 0;
     static const std::regex blk_re("blk\\.\\d+\\.");
     for (const auto & it : model.tensors_by_name) {
         const ggml_tensor * t = it.second;
@@ -1315,40 +1321,61 @@ void llama_meta_split_report(const llama_model & model) {
             continue;
         }
         const size_t nb = ggml_nbytes(t);
-        std::string state;
+        std::string kind;
+        int dev = -1;
         if (t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
             b_host += nb;
-            state = "host";
+            kind = "host";
         } else {
             const ggml_backend_meta_split_state st = llama_meta_device_get_split_state(t, &ud);
             if (st.axis >= 0 && st.axis < GGML_MAX_DIMS) {
                 b_split += nb; n_split++;
+                kind = "split";
             } else if (st.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
                 b_mirr += nb; n_mirr++;
+                kind = "mirrored";
+            } else if (st.axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                b_layer += nb; n_layer++;
+                kind = "one";
+                for (size_t j = 0; j < ud.n_devices; j++) {
+                    if (st.ne[j] != 0) {
+                        dev = int(j);
+                    }
+                }
             } else {
                 b_other += nb;
+                kind = "other";
             }
-            state = ggml_backend_meta_split_axis_name(st.axis);
         }
-        group & g = groups[std::regex_replace(it.first, blk_re, "blk.N.") + " [" + state + "]"];
+        group & g = groups[std::regex_replace(it.first, blk_re, "blk.N.") + "|" + kind];
         g.n++;
         g.bytes += nb;
-        g.state = state;
+        g.kind = kind;
+        if (dev >= 0) {
+            g.devs.insert(dev);
+        }
     }
     const double MiB = 1024.0*1024.0;
-    LLAMA_LOG_INFO("%s: split report (0180): split %.1f MiB in %zu tensors (%.1f MiB per device), MIRRORED %.1f MiB in %zu tensors "
-        "(%.1f MiB on EVERY device), other %.1f MiB, host %.1f MiB\n", __func__, b_split/MiB, n_split, b_split/MiB/ud.n_devices,
-        b_mirr/MiB, n_mirr, b_mirr/MiB, b_other/MiB, b_host/MiB);
+    // WARN, not INFO: llama-perplexity and the router children filter INFO out, and a mirrored weight should never go unseen
+    LLAMA_LOG_WARN("%s: split report (0180): split %.1f MiB in %zu tensors (%.1f MiB per device), layer %.1f MiB in %zu tensors "
+        "(one device each), MIRRORED %.1f MiB in %zu tensors (%.1f MiB on EVERY device), other %.1f MiB, host %.1f MiB\n",
+        __func__, b_split/MiB, n_split, b_split/MiB/ud.n_devices, b_layer/MiB, n_layer, b_mirr/MiB, n_mirr, b_mirr/MiB,
+        b_other/MiB, b_host/MiB);
     std::vector<std::pair<std::string, group>> v(groups.begin(), groups.end());
     std::sort(v.begin(), v.end(), [](const auto & a, const auto & b) { return a.second.bytes > b.second.bytes; });
     int shown = 0;
     for (const auto & g : v) {
-        const bool mirr = g.second.state == ggml_backend_meta_split_axis_name(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        const bool mirr = g.second.kind == "mirrored";
         if (level < 2 && (!mirr || shown >= 8 || g.second.bytes < 1024*1024)) {
             continue;
         }
         shown++;
-        LLAMA_LOG_INFO("%s:   %-48s x%-4zu %9.1f MiB\n", __func__, g.first.c_str(), g.second.n, g.second.bytes/MiB);
+        std::string rung = g.second.kind;
+        if (rung == "one") {
+            rung = g.second.devs.size() > 1 ? "layer" : "pinned d" + std::to_string(g.second.devs.empty() ? 0 : *g.second.devs.begin());
+        }
+        const std::string name = g.first.substr(0, g.first.rfind('|'));
+        LLAMA_LOG_WARN("%s:   %-48s x%-4zu %9.1f MiB  %s\n", __func__, name.c_str(), g.second.n, g.second.bytes/MiB, rung.c_str());
     }
 }
 

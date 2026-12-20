@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 7241a41c6",
+  "tree": "pascal 69a251567",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1272,7 +1272,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2827"
+    "ggml/src/ggml-backend-meta.cpp:2918"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1285,7 +1285,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2823"
+    "ggml/src/ggml-backend-meta.cpp:2914"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1652,7 +1652,7 @@
    "patch": "0169, 0169b",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2041"
+    "ggml/src/ggml-backend-meta.cpp:2101"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1665,7 +1665,7 @@
    "patch": "0169, 0169e",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2056"
+    "ggml/src/ggml-backend-meta.cpp:2116"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1678,7 +1678,7 @@
    "patch": "0170, 0170b",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2800"
+    "ggml/src/ggml-backend-meta.cpp:2891"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1691,7 +1691,7 @@
    "patch": "0170e",
    "meaning": "launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2808"
+    "ggml/src/ggml-backend-meta.cpp:2899"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1704,7 +1704,7 @@
    "patch": "0170",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2812"
+    "ggml/src/ggml-backend-meta.cpp:2903"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1717,7 +1717,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3241"
+    "ggml/src/ggml-backend-meta.cpp:3332"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1780,9 +1780,9 @@
    "default": "off",
    "category": "meta",
    "patch": "QWEN4-IDX-UNMIRROR",
-   "meaning": "old name: =1 is LLAMA_SPLIT_LADDER=layer (still works, warns)",
+   "meaning": "old name: =1 is LLAMA_SPLIT_LADDER=layer, =0 is =mirror (still works, warns)",
    "read_at": [
-    "src/pascal/meta/llama-split-ladder.h:16"
+    "src/pascal/meta/llama-split-ladder.h:17"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1795,7 +1795,7 @@
    "patch": "PLE-UVA",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2136"
+    "src/llama-model.cpp:2163"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1832,10 +1832,10 @@
    "default": "1",
    "category": "meta",
    "patch": "0180",
-   "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
+   "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
     "src/llama-model.cpp:1212",
-    "src/llama-model.cpp:1299"
+    "src/llama-model.cpp:1302"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2187,7 +2187,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:3574"
+    "src/llama-context.cpp:3575"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2675,7 +2675,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:3944"
+    "src/llama-context.cpp:3945"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2688,7 +2688,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:3975"
+    "src/llama-context.cpp:3976"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2701,7 +2701,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:3892"
+    "src/llama-context.cpp:3893"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2753,7 +2753,7 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:4077",
+    "ggml/src/ggml-backend-meta.cpp:4168",
     "ggml/src/ggml-cuda/ggml-cuda.cu:199"
    ],
    "origin": "pascal",
@@ -2767,7 +2767,7 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:4090",
+    "ggml/src/ggml-backend-meta.cpp:4181",
     "ggml/src/ggml-cuda/ggml-cuda.cu:203"
    ],
    "origin": "pascal",
@@ -2847,7 +2847,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2207"
+    "src/llama-context.cpp:2208"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2860,7 +2860,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:3967"
+    "src/llama-context.cpp:3968"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2873,7 +2873,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2110"
+    "src/llama-context.cpp:2111"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2886,7 +2886,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:3599"
+    "src/llama-context.cpp:3600"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3000,10 +3000,10 @@
   {
    "name": "LLAMA_SPLIT_LADDER",
    "kind": "env",
-   "default": "mirror",
+   "default": "layer",
    "category": "meta",
    "patch": "QWEN4-IDX-UNMIRROR",
-   "meaning": "placement ladder: layer = tensors the model's graph reads from one device (indexer caches) go one device per layer; mirror keeps them mirrored",
+   "meaning": "placement ladder under -sm tensor: layer (default) = tensors the model's graph reads from one device go one device per layer; mirror keeps them mirrored",
    "read_at": [
     "src/pascal/meta/llama-split-ladder.h:5"
    ],
@@ -3031,7 +3031,7 @@
    "patch": "PLE-UVA",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2136"
+    "src/llama-model.cpp:2163"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
