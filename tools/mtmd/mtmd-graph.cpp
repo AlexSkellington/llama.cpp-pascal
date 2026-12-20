@@ -341,7 +341,7 @@ ggml_tensor * mtmd_graph::build_vit(
 // returns tensor with shape [n_embd, n_patches]
 ggml_tensor * mtmd_graph::build_inp() {
     ggml_tensor * inp_raw = build_inp_raw();
-    ggml_tensor * inp = ggml_conv_2d(ctx0, model.patch_embeddings_0, inp_raw, patch_size, patch_size, 0, 0, 1, 1);
+    ggml_tensor * inp = build_patch_conv(model.patch_embeddings_0, inp_raw);
     inp = ggml_reshape_3d(ctx0, inp, n_patches, n_embd, n_batch);
     inp = ggml_cont(ctx0, ggml_transpose(ctx0, inp));
     if (model.patch_bias) {
@@ -349,6 +349,23 @@ ggml_tensor * mtmd_graph::build_inp() {
         cb(inp, "patch_bias", -1);
     }
     return inp;
+}
+
+// Alex_C.T (Pascal projector rule): stride == kernel, so the conv is a patch gather (input-sized copies) and one mul_mat
+ggml_tensor * mtmd_graph::build_patch_conv(ggml_tensor * kernel, ggml_tensor * inp) const {
+    if (!ggml_is_quantized(kernel->type)) {
+        return ggml_conv_2d(ctx0, kernel, inp, patch_size, patch_size, 0, 0, 1, 1);
+    }
+    const int64_t p = patch_size, C = inp->ne[2], ow = inp->ne[0] / p, oh = inp->ne[1] / p;
+    GGML_ASSERT(ggml_n_dims(kernel) == 2 && kernel->ne[0] == p * p * C);
+    GGML_ASSERT(inp->ne[0] % p == 0 && inp->ne[1] % p == 0 && inp->ne[3] == 1);
+    ggml_tensor * t = ggml_reshape_4d(ctx0, ggml_cont(ctx0, inp), p, ow, p, oh * C); // [kw, ow, kh, oh + oh*c]
+    t = ggml_cont(ctx0, ggml_permute(ctx0, t, 0, 2, 1, 3));                       // [kw, kh, ow, oh + oh*c]
+    t = ggml_reshape_4d(ctx0, t, p * p, ow, oh, C);
+    t = ggml_cont(ctx0, ggml_permute(ctx0, t, 0, 2, 3, 1));                       // [kw*kh, c, ow, oh]
+    t = ggml_mul_mat(ctx0, kernel, ggml_reshape_2d(ctx0, t, p * p * C, ow * oh)); // [OC, ow*oh]
+    t = ggml_reshape_3d(ctx0, t, kernel->ne[1], ow, oh);
+    return ggml_cont(ctx0, ggml_permute(ctx0, t, 2, 0, 1, 3));                    // [ow, oh, OC]
 }
 
 ggml_tensor * mtmd_graph::build_inp_raw(int channels) {
@@ -371,8 +388,8 @@ ggml_tensor * mtmd_graph::build_inp_temporal_merge() {
     if (n_batch == 1) {
         // still image input
         return ggml_add(ctx0,
-            ggml_conv_2d(ctx0, model.patch_embeddings_0, inp_raw, patch_size, patch_size, 0, 0, 1, 1),
-            ggml_conv_2d(ctx0, model.patch_embeddings_1, inp_raw, patch_size, patch_size, 0, 0, 1, 1));
+            build_patch_conv(model.patch_embeddings_0, inp_raw),
+            build_patch_conv(model.patch_embeddings_1, inp_raw));
     } else if (n_batch == 2) {
         // 2 frames input (video input)
         ggml_tensor * inp_0 = ggml_view_3d(ctx0, inp_raw,
@@ -381,8 +398,8 @@ ggml_tensor * mtmd_graph::build_inp_temporal_merge() {
                                     img.nx(), img.ny(), 3, nb1, nb2,
                                     nb2 * 3); // move to the second frame
         return ggml_add(ctx0,
-            ggml_conv_2d(ctx0, model.patch_embeddings_0, inp_0, patch_size, patch_size, 0, 0, 1, 1),
-            ggml_conv_2d(ctx0, model.patch_embeddings_1, inp_1, patch_size, patch_size, 0, 0, 1, 1));
+            build_patch_conv(model.patch_embeddings_0, inp_0),
+            build_patch_conv(model.patch_embeddings_1, inp_1));
     } else {
         GGML_ASSERT(false && "n_batch > 2 is not supported");
     }
