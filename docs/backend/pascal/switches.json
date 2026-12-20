@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal b931159be",
+  "tree": "pascal ef8b22890",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2993,7 +2993,7 @@
    "patch": "chat-tool-injection",
    "meaning": "test-chat-tool-injection: print each injected tool block",
    "read_at": [
-    "tests/test-chat-tool-injection.cpp:343"
+    "tests/pascal/server/test-chat-tool-injection.cpp:343"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"

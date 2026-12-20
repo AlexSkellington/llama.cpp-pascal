@@ -1,4 +1,4 @@
-#include "../common/kv-pool-fit.h"
+#include "../../../common/pascal/fit/kv-pool-fit.h"
 
 int main() {
     const std::vector<int64_t> margin = {100, 200};

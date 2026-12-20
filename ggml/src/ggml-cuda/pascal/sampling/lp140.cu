@@ -21,7 +21,7 @@
 //   F: ops floats at 3*op (f0, f1, f2), then the bias values; D: the draw u of every row
 // Outputs (one blob): ints per row OI[row*(5+OUTC) ..] = status, n, selected, sorted, draws, ids[OUTC]; then floats per row
 // OF[row*2*OUTC ..] = logits[OUTC], p[OUTC]. Reduced draft heads (local patch 0135): map turns list ids into token ids.
-#include "common.cuh"
+#include "../../common.cuh"
 #include "sampling-device.cuh"
 #include "ggml-cuda.h"
 #include "ggml-backend-impl.h"

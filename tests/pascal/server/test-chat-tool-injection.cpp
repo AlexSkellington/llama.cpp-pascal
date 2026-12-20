@@ -17,7 +17,7 @@
 #include "llama.h"
 #include "log.h"
 #include "peg-parser.h"
-#include "../tools/server/server-common.h"
+#include "../../../tools/server/server-common.h"
 
 #include <cstdio>
 #include <cstdlib>

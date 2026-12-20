@@ -2,7 +2,7 @@
 // local patch kd-fuse (2026-12-05, Pascal sm_61 / P5000, Qwen4-35B-A3B decode): producers that also write the Q8_1
 // activation of the MMVQ that consumes their output, plus the shared-expert tail in one kernel. Every fused kernel keeps
 // the per-value float expressions of the kernels it replaces, so all outputs are bit-identical (checked with kd-bench).
-#include "common.cuh"
+#include "../../common.cuh"
 
 // The per-value math of quantize_q8_1 (quantize.cu) for one value per lane, 32 lanes = one Q8_1 block (lane == iqs).
 static __device__ __forceinline__ void kd_q8_1_one(const float xi, block_q8_1 * y, const int64_t ib, const int iqs) {
