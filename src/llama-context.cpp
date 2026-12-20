@@ -723,9 +723,11 @@ llama_context::llama_context(
             moe_cache = std::make_unique<llama_moe_cache>(model, model.no_alloc(), backend_ptrs, backend_buft, cparams.moe_cache_size, cparams.moe_cache_cpu_share);
         }
 
-        split_ladder_probe(params);   // placement ladder: keep on one device only the caches the graphs can keep there
-
         sched_reserve();
+
+        // placement ladder: keep on one device only the caches the graphs can keep there. After the first reserve:
+        // the probe needs the scheduler, and it asks for a fresh reserve with the final placement.
+        split_ladder_probe(params);
 
         if (!cparams.flash_attn) {
             if (ggml_is_quantized(params.type_v)) {
