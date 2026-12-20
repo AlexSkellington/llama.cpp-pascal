@@ -6,7 +6,8 @@
 #include <cstdlib>
 #include <vector>
 
-// --spec-draft-n-adapt-goodput: per sequence, the draft length with the most tokens per time.
+// --spec-draft-n-adapt-goodput: per sequence, the draft length with the most tokens per time, chosen again after every
+// verified draft.
 //   tokens of a round of length L: E(L) = 1 + sum_{i<L} prod_{k<=i} a_k, a_k = acceptance of draft position k given
 //   that the positions before it were accepted (decayed hit and try counts, so a long draft with one late miss counts
 //   one miss and not a miss rate of the averaging weight)
@@ -20,7 +21,7 @@
 // left after a bad patch is tried again once the earlier positions look good.
 struct common_draft_n_goodput {
     struct config {
-        float decay = 0.90f; // per learned round, on the counts of every position
+        float decay = 0.85f; // per learned round, on the counts of every position
         float hyst  = 0.03f; // a new length must win by this fraction of tokens per time
         float cost  = 0.40f; // prior time of one draft token / time of a round without draft
         float prior = 0.70f; // prior acceptance of the first draft position
