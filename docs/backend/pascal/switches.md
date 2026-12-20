@@ -131,8 +131,8 @@ Peer-to-peer all-reduce and host waits between the two GPUs. Page: [allreduce.md
 | `GGML_CUDA_LP0199` | env | on (=0 unlimited wait) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33` | pascal | ledger |
 | `GGML_CUDA_LP0199_TEST` | env | 0 (test hook: drop rank 1 kernel of the N-th all-reduce) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:57` | pascal | ledger |
 | `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:531` | pascal | ledger |
-| `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2827` | pascal | ledger |
-| `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2823` | pascal | ledger |
+| `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/pascal/meta/meta-launch.h:45` | pascal | ledger |
+| `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/pascal/meta/meta-launch.h:41` | pascal | ledger |
 
 ## sampling
 
@@ -195,12 +195,12 @@ Tensor-split meta backend: placement, split rules, staging, launch, plan cache. 
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_META_LP169` | env | 2 (0 off, 1 async copy per input, 2 scatter kernel; any other value acts as 1) | 0169, 0169b | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/ggml-backend-meta.cpp:2041` | pascal | ledger |
-| `GGML_META_LP169_MAX` | env | 262144 bytes | 0169, 0169e | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/ggml-backend-meta.cpp:2056` | pascal | ledger |
-| `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/ggml-backend-meta.cpp:2800` | pascal | ledger |
-| `GGML_META_LP170_MAX_NE` | env | 65536 | 0170e | launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE) | `ggml/src/ggml-backend-meta.cpp:2808` | pascal | ledger |
-| `GGML_META_LP170_SPIN_US` | env | 20000 | 0170 | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/ggml-backend-meta.cpp:2812` | pascal | ledger |
-| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:3241` | pascal | ledger |
+| `GGML_META_LP169` | env | 2 (0 off, 1 async copy per input, 2 scatter kernel; any other value acts as 1) | 0169, 0169b | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/pascal/meta/meta-input-staging.h:47` | pascal | ledger |
+| `GGML_META_LP169_MAX` | env | 262144 bytes | 0169, 0169e | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/pascal/meta/meta-input-staging.h:62` | pascal | ledger |
+| `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:18` | pascal | ledger |
+| `GGML_META_LP170_MAX_NE` | env | 65536 | 0170e | launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE) | `ggml/src/pascal/meta/meta-launch.h:26` | pascal | ledger |
+| `GGML_META_LP170_SPIN_US` | env | 20000 | 0170 | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:30` | pascal | ledger |
+| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:2653` | pascal | ledger |
 | `LLAMA_ARG_SPLIT_OVERLAP` | CLI env alias | as --split-overlap |  | env form of --split-overlap / --no-split-overlap: split mode tensor: alternate ubatches of at least 64 tokens between two schedulers, so that the AllReduce of... | `common/arg.cpp:1724` | pascal | code (arg help) |
 | `LLAMA_LP0188` | env | on | 0188 | shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part) | `src/pascal/fit/llama-fit.cpp:177` | pascal | ledger |
 | `LLAMA_LP150` | env | on | 0150 | split granularity that splits a segment evenly (Inkling 1152 = 9x128) | `src/llama-model.cpp:1175` | pascal | ledger |
@@ -321,8 +321,8 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:606` | pascal | ledger |
-| `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4077`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:199` | pascal | ledger |
-| `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4090`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:203` | pascal | ledger |
+| `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/ggml-cuda.cu:199`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
+| `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/ggml-cuda.cu:203`<br>`ggml/src/pascal/diag/meta-launch-count.h:21` | pascal | ledger |
 | `GGML_CUDA_LP0023_TRACE` | env | off (=1 traces) | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233` | pascal | ledger |
 | `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1691`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2168` | pascal | ledger |
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:281` | pascal | ledger |
