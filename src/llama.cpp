@@ -172,6 +172,7 @@ static bool llama_prepare_model_devices(const llama_model_params & params, llama
                 LLAMA_LOG_INFO("%s: - device %zu: %s\n", __func__, i, ggml_backend_dev_name(params.devices[i]));
             }
             model->get_split_state_ud.n_devices = n_devs;
+            model->get_split_state_ud.split_devices.assign(params.devices, params.devices + n_devs);
             model->get_split_state_ud.model = model;
             model->get_split_state_ud.auto_split = llama_meta_auto_split(params.devices, n_devs);
             model->devices.push_back({
@@ -214,6 +215,7 @@ static bool llama_prepare_model_devices(const llama_model_params & params, llama
 
             GGML_ASSERT(!devs.empty());
             model->get_split_state_ud.n_devices = devs.size();
+            model->get_split_state_ud.split_devices = devs;
             model->get_split_state_ud.model     = model;
             model->get_split_state_ud.auto_split = llama_meta_auto_split(devs.data(), devs.size());
             gpus.push_back({
@@ -344,6 +346,7 @@ static std::pair<int, llama_model *> llama_model_load(struct gguf_context * meta
         model->t_start_us = tm.t_start_us;
 
         model->hparams.vocab_only = params.vocab_only;
+        model->file_name = fname;   // the ubatch speed table falls back to it when the GGUF has no general.name
 
         try {
             model->load_hparams(ml);
