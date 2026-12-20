@@ -6366,8 +6366,8 @@ private:
         return std::min(res, llama_model_n_ctx_train(model_tgt));
     }
 
-    // GET /props "layout": where the Qwen4 PLE table lives and the KV layout, so that a test sees whether
-    // LLAMA_QWEN4_PLE_UVA, --kv-unified and LLAMA_LP0187_KV took effect without reading logs or memory use
+    // GET /props "layout": where the PLE table lives and the KV layout, so that a test sees whether
+    // LLAMA_PLE_UVA, --kv-unified and LLAMA_LP0187_KV took effect without reading logs or memory use
     json get_layout() const {
         json res = json::object();
         size_t ple_bytes = 0;

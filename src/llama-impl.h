@@ -102,6 +102,12 @@ void replace_all(std::string & s, const std::string & search, const std::string 
 LLAMA_ATTRIBUTE_FORMAT(1, 2)
 std::string format(const char * fmt, ...);
 
+// reads a switch by its model-agnostic name; old_name, when given, is an older name that still works (it logs once that
+// it is deprecated). Returns nullptr when neither is set.
+const char * llama_env_get(const char * name, const char * old_name = nullptr);
+// the switch as a bool: unset -> def, "0" -> false, any other number -> true
+bool llama_env_flag(const char * name, const char * old_name, bool def);
+
 std::string llama_format_tensor_shape(const std::vector<int64_t> & ne);
 std::string llama_format_tensor_shape(const struct ggml_tensor * t);
 

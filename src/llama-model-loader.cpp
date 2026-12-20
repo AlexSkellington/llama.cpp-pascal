@@ -1507,7 +1507,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
         return NULL;
     }
 
-    // LLAMA_QWEN4_PLE_UVA: the whole PLE table goes to mapped pinned host memory, so it is not read lazily;
+    // LLAMA_PLE_UVA: the whole PLE table goes to mapped pinned host memory, so it is not read lazily;
     // a type the GPU cannot gather keeps the default path
     if (ple_uva_buft && tn.tensor == LLM_TENSOR_PER_LAYER_TOKEN_EMBD && tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0) {
         ggml_tensor probe = *cur;
@@ -1527,17 +1527,17 @@ struct ggml_tensor * llama_model_loader::create_tensor(
                     ggml_backend_buffer_free(buf);
                 }
                 is_ple_uva = false;
-                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA: no mapped pinned buffer for %s, keeping the default path\n", __func__,
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA: no mapped pinned buffer for %s, keeping the default path\n", __func__,
                         tn.str().c_str());
             } else {
                 ple_uva_buf.reset(buf);
             }
         }
         if (is_ple_uva) {
-            LLAMA_LOG_INFO("%s: LLAMA_QWEN4_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows read in place (by a GPU under -sm layer or none, by the CPU under -sm tensor)\n", __func__,
+            LLAMA_LOG_INFO("%s: LLAMA_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows read in place (by a GPU under -sm layer or none, by the CPU under -sm tensor)\n", __func__,
                     tn.str().c_str(), ggml_type_name(cur->type), ggml_nbytes(cur)/1024.0/1024.0, ggml_backend_buft_name(ple_uva_buft));
         } else if (!type_ok) {
-            LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA: the GPU cannot gather %s rows (%s), keeping the default path\n", __func__,
+            LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA: the GPU cannot gather %s rows (%s), keeping the default path\n", __func__,
                     tn.str().c_str(), ggml_type_name(cur->type));
         }
     }

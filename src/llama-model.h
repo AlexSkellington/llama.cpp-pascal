@@ -708,6 +708,14 @@ std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t
 struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const struct ggml_tensor * tensor, void * userdata);
 void llama_meta_split_report(const struct llama_model & model); // local patch 0180
 
+// placement ladder under -sm tensor, the same for every model: a tensor is split along an axis when the split rules can
+// split it; a tensor they cannot split goes, in this order, to one device per layer (the devices take turns by layer),
+// mirrored on every device, or pinned to one device (LLAMA_SPLIT_FORCE "regex=dN"). The step down from split to
+// per-layer is taken only for tensors the model's graph can read from one device (llama_model::graph_reads_one_device).
+// LLAMA_SPLIT_LADDER=layer takes that step; =mirror (the default for now) keeps them mirrored. LLAMA_QWEN4_IDX_UNMIRROR=1
+// is the old name of =layer and still works.
+bool llama_split_prefer_layer();
+
 struct llama_prec_policy {
     // the key is the weight tensor `res->src[0]`, stores the recommended accumulation type of the op
     std::unordered_map<const ggml_tensor *, ggml_prec> prec_acc;
@@ -1040,6 +1048,12 @@ struct llama_model {
 
     uint32_t n_gpu_layers() const;
     llama_split_mode split_mode() const;
+
+    // the cache or weight tensors (by name) that this model's graph can read when they sit on one device of a tensor
+    // split: the graph copies what it derives from them to the other devices (GGML_TENSOR_FLAG_BCAST)
+    bool graph_reads_one_device(const std::string & name) const;
+    // true when the placement ladder puts this tensor on one device per layer (see llama_split_prefer_layer)
+    bool tensor_on_one_device(const std::string & name) const;
     bool no_alloc() const;
 
     std::map<ggml_backend_buffer_type_t, size_t> memory_breakdown() const;
