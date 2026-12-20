@@ -1,7 +1,7 @@
 # Pascal fork layout (D5): move plan and category pages
 
-Docs only. Nothing here changes code. This is the groundwork the issue 62 review asked for before the moves:
-the switch table, one page per category, and where each file goes.
+The layout plan the issue 62 review asked for: the switch table, one page per category, and where each file goes.
+The moves are under way (D5 batches 1 to 3); each one is behaviour-neutral.
 
 ## Status
 
@@ -13,6 +13,9 @@ the switch table, one page per category, and where each file goes.
   - `--update` refreshes the read locations after a move; `--list [CATEGORY]` prints name, default and meaning.
 - Call sites keep their own `getenv` for now; each category PR moves its readers together with its code.
 - `ple` lists no switches: #71 (PLE UVA research) stays a draft.
+- **Moves:** batches 1 and 2 moved the fork-only files; batch 3 moves fork-only blocks of 40+ lines out of upstream
+  files into `pascal/<category>/` fragments, each included at its old position and moved verbatim. The `tests/pascal-62`
+  tools and the qwen shapes driver now live in `tests/pascal/` and `scripts/pascal/`.
 
 ## Target layout
 
