@@ -24,8 +24,12 @@ The SERVER_ARGS_FILE draft length flags are dropped; each arm sets its own.
   rate:    --spec-draft-n-adapt --spec-draft-n-adapt-min SPEC_MIN --spec-draft-n-max SPEC_MAX (the existing rule)
   goodput: --spec-draft-n-adapt-goodput --spec-draft-n-adapt-min SPEC_MIN --spec-draft-n-max SPEC_MAX
 Each server answers the same requests: three text kinds (prose, code, copy) x SPEC_TEMPS, one warm-up first.
+A last load, goodput_trace, runs the goodput rule with LLAMA_SPEC_N_ADAPT_TRACE=1 (one log line per verified draft) on
+the three kinds plus a mixed request (prose, then a copied paragraph) at temperature 0, and writes the length of every
+draft to spec_adapt_trace.csv.
 
-Output: spec_adapt.csv (one row per arm, kind, temperature), spec_adapt_verdict.csv (the pass rules below).
+Output: spec_adapt.csv (one row per arm, kind, temperature), spec_adapt_trace.csv (one row per draft of the trace
+load), spec_adapt_verdict.csv (the pass rules in the plan).
 """
 
 import importlib.util
@@ -76,6 +80,7 @@ def arms():
     rate = ["--spec-draft-n-adapt", "--spec-draft-n-adapt-min", str(N_MIN), "--spec-draft-n-max", str(N_MAX)]
     good = ["--spec-draft-n-adapt-goodput", "--spec-draft-n-adapt-min", str(N_MIN), "--spec-draft-n-max", str(N_MAX)]
     out += [("rate", rate), ("goodput", good), ("goodput", good), ("rate", rate)]  # D A A D
+    out += [("goodput_trace", good)]
     return out
 
 
@@ -84,13 +89,48 @@ def prod_env():
     return " ".join(kv)
 
 
+def mixed_prompt():
+    para = copy_prompt().split("\n\n")[1]
+    return ("Write two paragraphs about the history of lighthouses. Then write out this paragraph again, word for "
+            "word:\n\n" + para + "\n\nFirst paragraph:\n\n")
+
+
+def trace(kind, log_text):
+    """One row per verified draft of this request (LLAMA_SPEC_N_ADAPT_TRACE lines), then the d_dynamic verdict."""
+    rounds = [tuple(int(x) for x in m) for m in
+              re.findall(r"goodput trace: seq \d+ drafted (\d+) accepted (\d+) next (\d+)", log_text)]
+    for i, (drafted, accepted, nxt) in enumerate(rounds):
+        qps.write_row("spec_adapt_trace.csv", dict(kind=kind, round=i + 1, drafted=drafted, accepted=accepted, next=nxt))
+    lens = [r[0] for r in rounds]
+    changes = sum(1 for a, b in zip(lens, lens[1:]) if a != b)
+    hist = " ".join(f"{n}={lens.count(n)}" for n in sorted(set(lens)))
+    if not lens:
+        res = "FAIL: no trace lines (LLAMA_SPEC_N_ADAPT_TRACE not seen)"
+    elif kind == "copy":
+        first = next((i + 1 for i, n in enumerate(lens) if n >= 4), 0)
+        res = (f"PASS: length 4+ from draft {first}" if 0 < first <= 20 else
+               f"CHECK: length 4+ {'from draft ' + str(first) if first else 'never'} (expected within 20 drafts)")
+    else:
+        res = "INFO"
+    half = len(lens) // 2
+    if kind == "mixed" and lens:
+        res += (f" (mean length first half {sum(lens[:half]) / max(half, 1):.2f},"
+                f" second half {sum(lens[half:]) / max(len(lens) - half, 1):.2f})")
+    qps.write_row("spec_adapt_verdict.csv", dict(check="d_dynamic", arm="goodput_trace", rep=1, kind=kind, temp=0.0,
+                                                 result=f"{res}; {len(lens)} drafts, {changes} length changes, {hist}"))
+
+
+mixed: list[tuple[str, str]] = []
+
+
 def run_arm(name, extra, base_args, prompts, rep):
     args = qps.strip_args(base_args, SPEC_LEN_FLAGS)
     if CTX:
         args = qps.strip_args(args, {"-c": 1, "--ctx-size": 1}) + ["-c", CTX]
     if name == "nospec":
         args = qps.strip_args(args, {"--spec-type": 1})
-    srv = qps.Server(args + extra, prod_env(), f"spec_adapt_{name}_{rep}", PORT)
+    env = prod_env() + (" LLAMA_SPEC_N_ADAPT_TRACE=1" if name == "goodput_trace" else "")
+    srv = qps.Server(args + extra, env.strip(), f"spec_adapt_{name}_{rep}", PORT)
     rows: list[dict[str, Any]] = []
     try:
         if not qps.DRY and not srv.ready():
@@ -100,8 +140,8 @@ def run_arm(name, extra, base_args, prompts, rep):
         if name == "goodput" and not qps.DRY and "goodput rule" not in log_text:
             qps.log(f"FAIL: {name}: no 'goodput rule' line in {srv.logf}")
         srv.post("/completion", dict(prompt=PROSE, n_predict=32, temperature=0, cache_prompt=False))  # warm-up
-        for kind, prompt in prompts:
-            for temp in TEMPS:
+        for kind, prompt in prompts + (mixed if name == "goodput_trace" else []):
+            for temp in (TEMPS if name != "goodput_trace" else [0.0]):
                 n0 = len(srv.text()) if not qps.DRY else 0
                 t0 = time.time()
                 st, j = srv.post("/completion", dict(prompt=prompt, n_predict=TOKENS, temperature=temp, seed=1234,
@@ -117,6 +157,8 @@ def run_arm(name, extra, base_args, prompts, rep):
                         break
                     time.sleep(0.5)
                 dn, da = tim.get("draft_n", 0), tim.get("draft_n_accepted", 0)
+                if name == "goodput_trace":
+                    trace(kind, srv.text()[n0:] if not qps.DRY else "")
                 rows.append(dict(arm=name, rep=rep, kind=kind, temp=temp, status=st,
                                  tok_s=round(tim.get("predicted_per_second", 0.0), 2), wall_s=round(wall, 2),
                                  draft_n=dn, draft_accepted=da, accept=round(da / dn, 4) if dn else "",
@@ -140,6 +182,7 @@ def main():
     qps.make_text()
     base_args = qps.args_from_file("SERVER_ARGS_FILE")
     prompts = [("prose", PROSE), ("code", CODE), ("copy", copy_prompt())]
+    mixed.append(("mixed", mixed_prompt()))
     qps.log(f"=== spec_adapt {time.strftime('%Y-%m-%d %H:%M:%S')} fixed {FIXED} adaptive {N_MIN}..{N_MAX} temps {TEMPS}")
     qps.step_idle()
     allrows: list[dict[str, Any]] = []

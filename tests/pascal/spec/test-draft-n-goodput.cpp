@@ -1,6 +1,7 @@
 // --spec-draft-n-adapt-goodput: the draft length rule on simulated rounds. No model or GPU needed.
 #include "../../../common/pascal/spec/draft-n-goodput.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -154,6 +155,38 @@ int main() {
         run(gp, prose, 30, rng);
         printf("copy -> prose, after 30 rounds: length %d\n", gp.seqs[0].n);
         CHECK(gp.seqs[0].n <= 3);
+    }
+
+    // the acceptance changes mid-response: rounds until the length is within 3 % of the best fixed length of the new
+    // text (median and 90th percentile over 100 runs, after 300 rounds of the old text)
+    {
+        const text_kind * kinds[3] = { &prose, &code, &copy };
+        for (int a = 0; a < 3; ++a) {
+            for (int b = 0; b < 3; ++b) {
+                if (a == b) {
+                    continue;
+                }
+                std::vector<int> n_rounds;
+                for (int seed = 0; seed < 100; ++seed) {
+                    std::mt19937 rng(seed);
+                    common_draft_n_goodput gp;
+                    gp.init(1, 2, 5, cfg);
+                    run(gp, *kinds[a], 300, rng);
+                    const float best = best_fixed_rate(*kinds[b], 2, 5);
+                    int i = 0;
+                    while (i < 200 && expected_rate(*kinds[b], gp.seqs[0].n) < 0.97f * best) {
+                        run(gp, *kinds[b], 1, rng);
+                        ++i;
+                    }
+                    n_rounds.push_back(i);
+                }
+                std::sort(n_rounds.begin(), n_rounds.end());
+                printf("%-5s -> %-5s: right length after %2d rounds (median), %2d (90th percentile)\n", kinds[a]->name,
+                       kinds[b]->name, n_rounds[50], n_rounds[90]);
+                CHECK(n_rounds[50] <= 12);
+                CHECK(n_rounds[90] <= 20);
+            }
+        }
     }
 
     // phases of 200 rounds: no worse than 90 % of the best fixed length of each phase, together

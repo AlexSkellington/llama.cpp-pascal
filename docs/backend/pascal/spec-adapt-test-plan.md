@@ -35,7 +35,7 @@ cd br && cmake -B build-61 $CF && nice -n 19 cmake --build build-61 -j 8 --targe
 ./build-61/bin/test-draft-n-goodput
 ```
 
-PASS: the last line is `all checks passed` (simulated rounds: prose, code and copied text, three draft costs, text kind switches).
+PASS: the last line is `all checks passed` (simulated rounds: prose, code and copied text, three draft costs, a change of text in the middle of a response: the length must be right within 12 rounds median, 20 at the 90th percentile).
 
 ## 3. Server runs (one guard window)
 
@@ -46,7 +46,7 @@ PRODENV="..."   # every KEY=VALUE of the production child except LD_LIBRARY_PATH
 python3 $G spec-adapt env PROD_ENV="$PRODENV" python3 scripts/pascal/spec-adapt-test.py
 ```
 
-The script loads the server 9 times on port 8104 with production's arguments and environment, each time with its own draft length setting (the file's draft length flags are dropped): `nospec` (`--spec-type none`), `fixed2`..`fixed5` (`--spec-draft-n-max N`), then `rate`, `goodput`, `goodput`, `rate` (D A A D, both with min 2 and max 5). Each load answers the same 6 requests: prose, code and a copy-with-edit text, at temperature 0 and 1.0 (seed 1234), 384 tokens each, after one warm-up.
+The script loads the server 10 times on port 8104 with production's arguments and environment, each time with its own draft length setting (the file's draft length flags are dropped): `nospec` (`--spec-type none`), `fixed2`..`fixed5` (`--spec-draft-n-max N`), then `rate`, `goodput`, `goodput`, `rate` (D A A D, both with min 2 and max 5). Each load answers the same 6 requests: prose, code and a copy-with-edit text, at temperature 0 and 1.0 (seed 1234), 384 tokens each, after one warm-up. The 10th load, `goodput_trace`, runs the goodput rule with `LLAMA_SPEC_N_ADAPT_TRACE=1` (one log line per verified draft: drafted length, accepted tokens, next length) on the three texts plus a mixed request (two paragraphs of prose, then a paragraph copied word for word) at temperature 0, and writes every draft's length to `spec_adapt_trace.csv`.
 
 If the window is too short: `SPEC_CTX=65536` loads every arm with a 65536-token context (faster loads, same draft paths), and `SPEC_TEMPS=0` halves the requests. Say in the report if you used either.
 
@@ -56,8 +56,12 @@ If the window is too short: `SPEC_CTX=65536` loads every arm with a 65536-token 
 - **b_vs_best_fixed** (per text kind and temperature): PASS = the goodput rule's mean tok/s is at most 3 % below the best fixed draft length for that text kind. This is the main check: one setting that is about as fast as the best fixed length on every kind of text.
 - **c_goodput_vs_rate** (per text kind and temperature): GAIN / NEUTRAL / REGRESSION of the goodput rule against the existing accept-rate rule, by the both-pairs rule.
 
+- **d_dynamic** (goodput_trace, per text): shows that the length moves during a response. copy: PASS = the length reaches 4 or more within the first 20 drafts (CHECK = later or never: report it with the trace). prose, code: INFO with the number of drafts at each length and the number of length changes. mixed: INFO with the mean length of the first and second half of the response (expected higher in the second, copied half).
+
+`spec_adapt_trace.csv` has one row per draft of the trace load (text, draft number, drafted length, accepted tokens, next length), so the length can be plotted against the draft number.
+
 `spec_adapt.csv` has one row per load, text kind and temperature: tok/s, draft tokens, accepted tokens, acceptance, and `draft_lengths` (how many drafts of each length the chat used, from the server's `draft n:` line), so it shows whether the rule moved the length (for example mostly 2 on prose, mostly 4-5 on the copy text).
 
 ## Report to Alex
 
-Branch sha, the build result, the unit test's last line, `spec_adapt.csv`, `spec_adapt_verdict.csv`, `run.log`. `$OUT/logs/` has every server log. Turning the rule on in production stays Alex's call.
+Branch sha, the build result, the unit test's output (it prints how many rounds the length takes to follow a change of text), `spec_adapt.csv`, `spec_adapt_trace.csv`, `spec_adapt_verdict.csv`, `run.log`. `$OUT/logs/` has every server log. Turning the rule on in production stays Alex's call.

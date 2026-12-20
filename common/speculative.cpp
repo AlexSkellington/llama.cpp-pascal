@@ -2286,6 +2286,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int32_t gp_len   = 0;
     bool    gp_clean = false;
     bool    gp_rejected = false;
+    bool    gp_trace    = false; // LLAMA_SPEC_N_ADAPT_TRACE=1: one log line per verified draft
 
     // LLAMA_MTP_DRAFT_KV_WINDOW=N: the draft context keeps (and its block attends over) only the last ~N positions of
     // each sequence. Its QSA indexer, top-k, masks and the host-side pool inputs follow the draft context's n_kv, so
@@ -2389,6 +2390,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n_adapt_rate.assign(n_seq, 0.0f);
             gp_on = this->params.n_adapt_goodput;
             if (gp_on) {
+                const char * tr = getenv("LLAMA_SPEC_N_ADAPT_TRACE");
+                gp_trace = tr && atoi(tr) != 0;
                 gp.init(n_seq, n_adapt_min, this->params.n_max, common_draft_n_goodput::config_from_env(getenv("LLAMA_SPEC_N_ADAPT_GP")));
             }
             LOG_INF("%s: draft-mtp adaptive draft length %d..%d, %s\n", __func__, n_adapt_min, this->params.n_max,
@@ -3094,7 +3097,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
             const int32_t n_old = n;
             n = gp.learn(seq_id, n_draft, n_accepted);
-            if (n != n_old) {
+            if (gp_trace) {
+                SPC_INF("goodput trace: seq %d drafted %d accepted %d next %d\n", seq_id, n_draft, (int) n_accepted, n);
+            } else if (n != n_old) {
                 SPC_DBG("goodput: seq %d, length %d -> %d (tokens/us %.4g -> %.4g)\n", seq_id, n_old, n,
                         gp.goodput(gp.seqs[seq_id], n_old), gp.goodput(gp.seqs[seq_id], n));
             }
