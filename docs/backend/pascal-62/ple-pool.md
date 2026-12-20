@@ -29,7 +29,7 @@ The runner launches independent processes. It requires dispatch messages for bot
 ```sh
 cmake --build build --target test-ub-profile test-kv-pool-fit
 ctest --test-dir build -R 'test-(ub-profile|kv-pool-fit)$' --output-on-failure
-python3 tests/pascal-62/test_ub_calibrate.py
+python3 tests/pascal/ubatch/test_ub_calibrate.py
 ```
 
 For rollback unset the listed switches, remove any experimental profile, and use the previous release binary. None of these changes requires new model files, changes to a system driver or new GPU clock settings.
