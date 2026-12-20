@@ -781,10 +781,10 @@ ggml_tensor * llama_model_qwen4exp::graph::build_norm_gated(
     return ggml_mul(ctx0, normalized, gated);
 }
 
-// upstream PR #33873, opt-in here: LLAMA_QSA_PREFIX_BYPASS=1 replaces the QSA indexer of every layer by a causal mask
+// upstream PR #33873, on here since 2026-12-20 (LLAMA_QSA_PREFIX_BYPASS=0 off): replaces the QSA indexer of every layer by a causal mask
 // in cell order while all live pools fit in indexer_top_k (the selection then keeps every causal cell anyway)
 static bool qsa_prefix_bypass() {
-    static const bool on = [] { const char * e = getenv("LLAMA_QSA_PREFIX_BYPASS"); return e && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_QSA_PREFIX_BYPASS"); return !e || atoi(e) != 0; }();
     return on;
 }
 
@@ -974,7 +974,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // the older pools come from the rows earlier ubatches wrote
     ggml_tensor * scattered = kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep);
     ggml_build_forward_expand(gf, scattered);
-    // upstream PR #33873, opt-in here (LLAMA_QSA_PREFIX_BYPASS=1, see build_inp_kpool): while every live pool fits in
+    // upstream PR #33873, on by default here (LLAMA_QSA_PREFIX_BYPASS=0 off, see build_inp_kpool): while every live pool fits in
     // indexer_top_k the selection keeps every causal cell, so the raw and pooled keys are still written (later
     // ubatches past indexer_top_k stay exact) but the indexer Q projection, scoring, top-k and mask scatter are skipped
     if (inp_kpool->prefix_mask) {
