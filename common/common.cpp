@@ -8,12 +8,12 @@
 #include "../src/llama-ext.h"
 
 #include "fit.h"
-#include "kv-pool-fit.h"
+#include "pascal/fit/kv-pool-fit.h"
 #include "log.h"
 #include "llama.h"
 #include "sampling.h"
 #include "speculative.h"
-#include "speculative-window.h"
+#include "pascal/spec/speculative-window.h"
 #include "unicode.h"
 
 #include <algorithm>

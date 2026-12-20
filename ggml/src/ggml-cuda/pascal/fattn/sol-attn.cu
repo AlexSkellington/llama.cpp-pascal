@@ -5,7 +5,7 @@
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDACC_VER_MAJOR__ >= 12
 
 #include <climits>
-#include "mma.cuh"
+#include "../../mma.cuh"
 
 static constexpr int SOL_DIM   = 128;
 static constexpr int SOL_BLOCK = 64;

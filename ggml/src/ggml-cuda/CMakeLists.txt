@@ -112,10 +112,10 @@ if (CUDAToolkit_FOUND)
     endif()
     message(STATUS "Using CMAKE_CUDA_ARCHITECTURES=${CMAKE_CUDA_ARCHITECTURES} CMAKE_CUDA_ARCHITECTURES_NATIVE=${CMAKE_CUDA_ARCHITECTURES_NATIVE}")
 
-    file(GLOB   GGML_HEADERS_CUDA "*.cuh")
+    file(GLOB   GGML_HEADERS_CUDA "*.cuh" "pascal/*/*.cuh")   # pascal/<category>/: Alex_C.T fork code (docs/backend/pascal)
     list(APPEND GGML_HEADERS_CUDA "../../include/ggml-cuda.h")
 
-    file(GLOB   GGML_SOURCES_CUDA "*.cu")
+    file(GLOB   GGML_SOURCES_CUDA "*.cu" "pascal/*/*.cu")
     file(GLOB   SRCS "template-instances/mmq*.cu")
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
     file(GLOB   SRCS "template-instances/mmf*.cu")
@@ -124,7 +124,7 @@ if (CUDAToolkit_FOUND)
     ggml_cuda_fattn_instances(${CMAKE_CURRENT_SOURCE_DIR} SRCS)
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
     # local patch 0111: Pascal DP4A low-bit KV FA decode kernels (one TU per K type)
-    file(GLOB   SRCS "template-instances/fattn-tile-lp111-*.cu")
+    file(GLOB   SRCS "pascal/fattn/instances/fattn-tile-lp111-*.cu")
     list(APPEND GGML_SOURCES_CUDA ${SRCS})
 
     ggml_add_backend_library(ggml-cuda

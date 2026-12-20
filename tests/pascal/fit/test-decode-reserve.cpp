@@ -1,5 +1,5 @@
 // local patch 0187f: the decode slot reservation and the auto-fit (issue 62 review, D3). No GPU needed.
-#include "../src/llama-decode-reserve.h"
+#include "../../../src/pascal/fit/llama-decode-reserve.h"
 
 #include <cstdint>
 #include <cstdio>

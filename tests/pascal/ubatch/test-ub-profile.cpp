@@ -1,4 +1,4 @@
-#include "../src/llama-ub-profile.h"
+#include "../../../src/pascal/ubatch/llama-ub-profile.h"
 
 #include <cstdio>
 

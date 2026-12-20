@@ -1,6 +1,6 @@
 #include "common.cuh"
 #include "dsv4-hc.cuh"
-#include "kd-fuse.cuh" // local patch 0191
+#include "pascal/fusion/kd-fuse.cuh" // local patch 0191
 
 
 static constexpr int DSV4_HC = 4;

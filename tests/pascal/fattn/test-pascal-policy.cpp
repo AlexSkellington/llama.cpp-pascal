@@ -1,6 +1,6 @@
 // Standalone host test. The dispatch boundaries must also be tested with CUDA.
-#include "../common/speculative-window.h"
-#include "../ggml/src/ggml-cuda/pascal-attention-policy.h"
+#include "../../../common/pascal/spec/speculative-window.h"
+#include "../../../ggml/src/ggml-cuda/pascal/fattn/pascal-attention-policy.h"
 
 #include <cassert>
 #include <initializer_list>
