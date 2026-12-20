@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal ef8b22890",
+  "tree": "pascal 05439c58f",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -33,7 +33,7 @@
    "patch": "kd-kt",
    "meaning": "IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1794"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:91"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -46,7 +46,7 @@
    "patch": "kd-mmvf",
    "meaning": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:768"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:99"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -59,7 +59,7 @@
    "patch": "kd-mmvf",
    "meaning": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:779"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:110"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -72,7 +72,7 @@
    "patch": "kd-moe",
    "meaning": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1570"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:13"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -85,7 +85,7 @@
    "patch": "kd-moe, pf-moe-rpb8",
    "meaning": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1573"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:16"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -111,7 +111,7 @@
    "patch": "kt, sam-qwen4-shapes",
    "meaning": "kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1764"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:61"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -124,7 +124,7 @@
    "patch": "0080",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1302"
+    "ggml/src/ggml-cuda/mmvf.cu:1015"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -137,7 +137,7 @@
    "patch": "0145",
    "meaning": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:567"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:53"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -150,7 +150,7 @@
    "patch": "0166",
    "meaning": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1784"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:81"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -176,7 +176,7 @@
    "patch": "pascal-bf16-mmvf",
    "meaning": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1147"
+    "ggml/src/ggml-cuda/mmvf.cu:860"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -189,7 +189,7 @@
    "patch": "pf-rpb",
    "meaning": "pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1773"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:70"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -371,7 +371,7 @@
    "patch": "",
    "meaning": "kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3661"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3091"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -397,7 +397,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4785"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:4215"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -514,8 +514,8 @@
    "patch": "0024",
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3349",
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3532"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2088",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2271"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -528,7 +528,7 @@
    "patch": "0024",
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3354"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2093"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -541,7 +541,7 @@
    "patch": "0027",
    "meaning": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3284"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2023"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -554,7 +554,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3492"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2231"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -567,7 +567,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3494"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2233"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -580,7 +580,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3493"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2232"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -593,8 +593,8 @@
    "patch": "0067",
    "meaning": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3533",
-    "ggml/src/ggml-cuda/fattn-tile.cuh:4169"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2272",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2908"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -607,7 +607,7 @@
    "patch": "0071",
    "meaning": "q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3267"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2006"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -646,7 +646,7 @@
    "patch": "0111",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3456"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2195"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -659,7 +659,7 @@
    "patch": "0201",
    "meaning": "hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3705"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2444"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -672,7 +672,7 @@
    "patch": "GGML_CUDA_PASCAL_DUAL_KV_STAGING, PR#32",
    "meaning": "opt-out for #32/#34/#35 staged Q8 prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3955"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2694"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -685,7 +685,7 @@
    "patch": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL, PR#37",
    "meaning": "opt-out for #37 staged IQ4_NL-V prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:4013"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2752"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -698,7 +698,7 @@
    "patch": "0111",
    "meaning": "opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3840"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2579"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -711,8 +711,8 @@
    "patch": "0111, GGML_CUDA_PASCAL_Q8_SHORT_TILES, PR#30",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3396",
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3564"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2135",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2303"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -725,8 +725,8 @@
    "patch": "0111, GGML_CUDA_PASCAL_Q8_VERIFY_TILES, PR#31",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3412",
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3568"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2151",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2307"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -739,7 +739,7 @@
    "patch": "PR#32",
    "meaning": "opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3900"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2639"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -752,7 +752,7 @@
    "patch": "fused-q8",
    "meaning": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3322"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2061"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -765,7 +765,7 @@
    "patch": "0051, fused-q8",
    "meaning": "head 512 on the fused q8_0 FP32 tile (Gemma task models)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3334"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2073"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -778,7 +778,7 @@
    "patch": "fused-q8",
    "meaning": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3329"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2068"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -791,7 +791,7 @@
    "patch": "",
    "meaning": "CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:3387"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:840"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -804,7 +804,7 @@
    "patch": "",
    "meaning": "CONT -> ADD chain over row-strided slices (-> SCALE) in one launch",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:3450"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:903"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -843,7 +843,7 @@
    "patch": "",
    "meaning": "kd graph fusion: GLU step",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2962"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:415"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -856,7 +856,7 @@
    "patch": "",
    "meaning": "kd graph fusion: norm step",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2960"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:413"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -869,7 +869,7 @@
    "patch": "",
    "meaning": "kd graph fusion: shared-expert step",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2961"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:414"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -882,7 +882,7 @@
    "patch": "",
    "meaning": "kd graph fusion: SILU step",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2959"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:412"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -934,7 +934,7 @@
    "patch": "",
    "meaning": "kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:3259"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:712"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -947,7 +947,7 @@
    "patch": "0018",
    "meaning": "one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2627"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:80"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -960,7 +960,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:4101"
+    "ggml/src/ggml-cuda/fusion.cu:2562"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -973,7 +973,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:4115"
+    "ggml/src/ggml-cuda/fusion.cu:2576"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -986,7 +986,7 @@
    "patch": "0023b",
    "meaning": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
    "read_at": [
-    "ggml/src/ggml-cuda/norm.cu:1168"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:194"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1012,7 +1012,7 @@
    "patch": "0148",
    "meaning": "0018 groups also for single-column (decode) consumers",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2600"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:53"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1038,7 +1038,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2442"
+    "ggml/src/ggml-cuda/mmvq.cu:2209"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1051,7 +1051,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2476"
+    "ggml/src/ggml-cuda/mmvq.cu:2243"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1064,7 +1064,7 @@
    "patch": "0193",
    "meaning": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:3191"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:644"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1103,7 +1103,7 @@
    "patch": "0152",
    "meaning": "PAD -> MUL_MAT -> SUB relative-position bias table in one kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:1987"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:30"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1116,7 +1116,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1764"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:154"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1129,7 +1129,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1776"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:166"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1142,7 +1142,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1775"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:165"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1155,7 +1155,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2052"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:442"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1168,7 +1168,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2059"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:449"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1181,7 +1181,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2058"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:448"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1194,7 +1194,7 @@
    "patch": "0077, 0077b",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2062"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:452"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1207,7 +1207,7 @@
    "patch": "0081",
    "meaning": "16-byte (float4) P2P payload in the 0029 kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1807"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:197"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1220,7 +1220,7 @@
    "patch": "0091",
    "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1996"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:386"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1233,7 +1233,7 @@
    "patch": "0199",
    "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1643"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1246,7 +1246,7 @@
    "patch": "0199",
    "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1667"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:57"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1259,7 +1259,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:529"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:530"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1324,7 +1324,7 @@
    "patch": "0135",
    "meaning": "GPU top-k also for reduced-vocab MTP draft heads (lists map draft rows to ids)",
    "read_at": [
-    "src/llama-context.cpp:2131"
+    "src/pascal/sampling/llama-sampling.cpp:101"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1338,7 +1338,7 @@
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
     "common/sampling.cpp:828",
-    "src/llama-context.cpp:2347"
+    "src/pascal/sampling/llama-sampling.cpp:317"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1351,7 +1351,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "src/llama-context.cpp:2352"
+    "src/pascal/sampling/llama-sampling.cpp:322"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1377,7 +1377,7 @@
    "patch": "0164",
    "meaning": "device sampling on one non-meta CUDA backend (separate drafts, -sm none/layer)",
    "read_at": [
-    "src/llama-context.cpp:2144"
+    "src/pascal/sampling/llama-sampling.cpp:114"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1390,7 +1390,7 @@
    "patch": "0066",
    "meaning": "GPU top-k candidate lists under tensor split + lazy full-logits fetch",
    "read_at": [
-    "src/llama-context.cpp:2136"
+    "src/pascal/sampling/llama-sampling.cpp:106"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1429,7 +1429,7 @@
    "patch": "0174",
    "meaning": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:213"
+    "ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1468,7 +1468,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:3876",
+    "src/llama-context.cpp:2017",
     "src/models/qwen4exp.cpp:986"
    ],
    "origin": "pascal",
@@ -1482,7 +1482,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:3876",
+    "src/llama-context.cpp:2017",
     "src/models/qwen4exp.cpp:988"
    ],
    "origin": "pascal",
@@ -1535,7 +1535,7 @@
    "patch": "upstream-33868",
    "meaning": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2031"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:74"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1548,7 +1548,7 @@
    "patch": "",
    "meaning": "kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %)",
    "read_at": [
-    "ggml/src/ggml-cuda/gated_delta_net.cu:813"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:423"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1561,7 +1561,7 @@
    "patch": "0049",
    "meaning": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
    "read_at": [
-    "ggml/src/ggml-cuda/gated_delta_net.cu:782"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:392"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1574,7 +1574,7 @@
    "patch": "0122",
    "meaning": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
    "read_at": [
-    "ggml/src/ggml-cuda/gated_delta_net.cu:1080"
+    "ggml/src/ggml-cuda/gated_delta_net.cu:634"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1600,7 +1600,7 @@
    "patch": "",
    "meaning": "kd: DSV4 hyper-connection kernels",
    "read_at": [
-    "ggml/src/ggml-cuda/dsv4-hc.cu:263"
+    "ggml/src/ggml-cuda/pascal/hc/hc-kd.cuh:60"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1613,7 +1613,7 @@
    "patch": "",
    "meaning": "kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:3300"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:753"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1621,12 +1621,12 @@
   {
    "name": "GGML_CUDA_LP0190",
    "kind": "env",
-   "default": "off (=1 on)",
+   "default": "on (=0 off)",
    "category": "hc",
    "patch": "0190",
    "meaning": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2993"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:446"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1634,12 +1634,12 @@
   {
    "name": "GGML_CUDA_LP0191",
    "kind": "env",
-   "default": "off (=1 on)",
+   "default": "on (=0 off)",
    "category": "hc",
    "patch": "0191",
    "meaning": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:3114"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:567"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1743,7 +1743,7 @@
    "patch": "0188",
    "meaning": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
    "read_at": [
-    "src/llama-context.cpp:1299"
+    "src/pascal/fit/llama-fit.cpp:177"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1782,7 +1782,7 @@
    "patch": "QWEN4-IDX-UNMIRROR",
    "meaning": "indexer cache of a layer on one device (devices alternate by layer)",
    "read_at": [
-    "src/llama-context.cpp:3876",
+    "src/llama-context.cpp:2017",
     "src/llama-model.cpp:719",
     "src/models/qwen4exp.cpp:1016"
    ],
@@ -1940,7 +1940,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:901",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:721",
     "src/llama-kv-cache.cpp:1318"
    ],
    "origin": "pascal",
@@ -1980,7 +1980,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1016"
+    "src/llama-context.cpp:911"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1993,7 +1993,7 @@
    "patch": "0085, 0185",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1010"
+    "src/llama-context.cpp:905"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2006,7 +2006,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1043"
+    "src/llama-context.cpp:938"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2019,7 +2019,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1020"
+    "src/llama-context.cpp:915"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2032,7 +2032,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1220"
+    "src/pascal/fit/llama-fit.cpp:98"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2045,7 +2045,7 @@
    "patch": "0187",
    "meaning": "decode slots: the reservation is fixed even with a fixed ctx-size, not limited by LLAMA_LP0187_MIB (D4)",
    "read_at": [
-    "src/llama-context.cpp:1365"
+    "src/pascal/fit/llama-fit.cpp:243"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2058,7 +2058,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1222"
+    "src/pascal/fit/llama-fit.cpp:100"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2071,7 +2071,7 @@
    "patch": "0198",
    "meaning": "LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props",
    "read_at": [
-    "src/llama-context.cpp:1279"
+    "src/pascal/fit/llama-fit.cpp:157"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2084,7 +2084,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1322"
+    "src/pascal/fit/llama-fit.cpp:200"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2097,7 +2097,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1221"
+    "src/pascal/fit/llama-fit.cpp:99"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2110,7 +2110,7 @@
    "patch": "0187",
    "meaning": "decode slots: fail the first reservation instead of warning when slots are left unreserved (D4)",
    "read_at": [
-    "src/llama-context.cpp:1452"
+    "src/pascal/fit/llama-fit.cpp:330"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2123,7 +2123,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:3866"
+    "src/llama-context.cpp:2007"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2175,7 +2175,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:540"
+    "src/llama-context.cpp:435"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2188,7 +2188,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:5432"
+    "src/llama-context.cpp:3573"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2201,7 +2201,7 @@
    "patch": "0175",
    "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "read_at": [
-    "src/llama-context.cpp:1786"
+    "src/pascal/ubatch/llama-ubatch.cpp:143"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2214,7 +2214,7 @@
    "patch": "UB-KV-BUDGET",
    "meaning": "LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models)",
    "read_at": [
-    "src/llama-context.cpp:40"
+    "src/pascal/ubatch/llama-ubatch.cpp:23"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2227,7 +2227,7 @@
    "patch": "UB-KV-BUDGET",
    "meaning": "LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models)",
    "read_at": [
-    "src/llama-context.cpp:44"
+    "src/pascal/ubatch/llama-ubatch.cpp:27"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2240,7 +2240,7 @@
    "patch": "0175",
    "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "read_at": [
-    "src/llama-context.cpp:492"
+    "src/llama-context.cpp:387"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2253,7 +2253,7 @@
    "patch": "",
    "meaning": "file of the fastest ubatch per model, GPU set and KV length (key <model>|<gpus>, D1); ub_calibrate.py writes it",
    "read_at": [
-    "src/llama-context.cpp:72"
+    "src/pascal/ubatch/llama-ubatch.cpp:55"
    ],
    "origin": "#68",
    "source": "code (read by eye)"
@@ -2412,7 +2412,7 @@
    "patch": "UP-33767",
    "meaning": "opt-in: no pipeline parallelism for the MTP draft context",
    "read_at": [
-    "src/llama-context.cpp:291"
+    "src/llama-context.cpp:186"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2479,7 +2479,7 @@
    "patch": "0137b, MTP-OPT",
    "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "read_at": [
-    "src/llama-context.cpp:7516"
+    "src/pascal/spec/llama-spec.cpp:235"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2493,7 +2493,7 @@
    "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "read_at": [
     "common/speculative.cpp:2199",
-    "src/llama-context.cpp:7664"
+    "src/pascal/spec/llama-spec.cpp:383"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2506,7 +2506,7 @@
    "patch": "0137b, MTP-OPT",
    "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "read_at": [
-    "src/llama-context.cpp:7573"
+    "src/pascal/spec/llama-spec.cpp:292"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2676,7 +2676,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:5802"
+    "src/llama-context.cpp:3943"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2689,7 +2689,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:5833"
+    "src/llama-context.cpp:3974"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2702,7 +2702,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:5750"
+    "src/llama-context.cpp:3891"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2755,7 +2755,7 @@
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:4077",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:197"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:198"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2769,7 +2769,7 @@
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:4090",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:201"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:202"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2782,7 +2782,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/norm.cu:1207"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2796,7 +2796,7 @@
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
     "ggml/src/ggml-cuda/fattn-common.cuh:1691",
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3429"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2168"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2822,7 +2822,7 @@
    "patch": "0027, 0111, fa-trace-flags",
    "meaning": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-tile.cuh:3278"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2017"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2835,7 +2835,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:605"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:606"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2848,7 +2848,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:4065"
+    "src/llama-context.cpp:2206"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2861,7 +2861,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:5825"
+    "src/llama-context.cpp:3966"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2874,7 +2874,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:3968"
+    "src/llama-context.cpp:2109"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2887,7 +2887,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:5457"
+    "src/llama-context.cpp:3598"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2914,7 +2914,7 @@
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
     "common/sampling.cpp:833",
-    "src/llama-context.cpp:2357"
+    "src/pascal/sampling/llama-sampling.cpp:327"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2927,7 +2927,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "src/llama-context.cpp:146"
+    "src/llama-context.cpp:41"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2953,7 +2953,7 @@
    "patch": "0066",
    "meaning": "GPU top-k candidate lists under tensor split + lazy full-logits fetch",
    "read_at": [
-    "src/llama-context.cpp:2323"
+    "src/pascal/sampling/llama-sampling.cpp:293"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2967,7 +2967,7 @@
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
     "common/speculative.cpp:1974",
-    "src/llama-context.cpp:7320"
+    "src/pascal/spec/llama-spec.cpp:39"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2980,7 +2980,7 @@
    "patch": "0175, UB-KV-BUDGET",
    "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "read_at": [
-    "src/llama-context.cpp:140"
+    "src/pascal/ubatch/llama-ubatch.cpp:123"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2993,7 +2993,7 @@
    "patch": "chat-tool-injection",
    "meaning": "test-chat-tool-injection: print each injected tool block",
    "read_at": [
-    "tests/test-chat-tool-injection.cpp:343"
+    "tests/pascal/server/test-chat-tool-injection.cpp:343"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
