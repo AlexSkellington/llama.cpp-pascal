@@ -284,6 +284,8 @@ extern "C" {
     enum ggml_op_hint {
         GGML_HINT_NONE             = 0,
         GGML_HINT_SRC0_IS_HADAMARD = 1,
+        GGML_HINT_ALEXCT_SRC1_HAD32 = 64, // Alex_C.T (Pascal fork): src0 rows were rotated in 32-value Hadamard blocks
+                                          // offline, so src1 is rotated the same way before the matmul (CUDA only)
     };
 
     // model file types
