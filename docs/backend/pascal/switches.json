@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d8bed4cf0",
+  "tree": "pascal 7241a41c6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2533,7 +2533,7 @@
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
     "common/speculative.cpp:2086",
-    "tools/server/server-context.cpp:5872"
+    "tools/server/server-context.cpp:4983"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2546,7 +2546,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4994"
+    "tools/server/server-context.cpp:4105"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2624,7 +2624,7 @@
    "patch": "0121",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:5680"
+    "tools/server/server-context.cpp:4791"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2637,7 +2637,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:3265"
+    "tools/server/server-context.cpp:2914"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2650,7 +2650,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:5662"
+    "tools/server/server-context.cpp:4773"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2663,7 +2663,7 @@
    "patch": "0136",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:5125"
+    "tools/server/server-context.cpp:4236"
    ],
    "origin": "pascal",
    "source": "ledger"
