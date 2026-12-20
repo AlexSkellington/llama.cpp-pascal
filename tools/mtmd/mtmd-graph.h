@@ -109,6 +109,10 @@ struct mtmd_graph {
     // precision (deepseek OCR) and puts activations in F16, which Pascal has no fast path for
     ggml_tensor * build_conv_2d_f32(ggml_tensor * a, ggml_tensor * b, int s0, int s1, int p0, int p1, int d0, int d1) const;
 
+    // Alex_C.T patch embedding: an F16/F32 kernel runs build_conv_2d_f32; a quantized 2D kernel [KW*KH*IC, OC] (pix8)
+    // runs as a patch gather + one DP4A matmul on exact int8 pixels (u - 128 from alexct_pix_scale / _shift)
+    ggml_tensor * build_patch_conv(ggml_tensor * kernel, ggml_tensor * inp) const;
+
     // f16 if flash attn is enabled, set it with set_input_attn_mask()
     // idx is only needed when the graph has more than one mask
     ggml_tensor * build_inp_attn_mask(int64_t n_kv, int64_t n_q, int idx = 0);
