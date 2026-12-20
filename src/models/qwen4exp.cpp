@@ -1010,8 +1010,8 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // flash attention requires an f16 mask
     const ggml_type type_mask = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
 
-    // when the placement ladder puts this layer's indexer cache on one device (LLAMA_SPLIT_LADDER=layer, see
-    // llama_split_prefer_layer and llama_model::graph_reads_one_device): that device scores and picks, the pick list is
+    // when the placement ladder put this layer's indexer cache on one device (llama_model::tensor_on_one_device, see
+    // llama_split_prefer_layer): that device scores and picks, the pick list is
     // copied to the other devices, and every device builds the mask. The other devices do not have the scores: a pick is
     // live when its pool is visible, which is what pool_mask holds.
     const bool idx_unmirror = model.tensor_on_one_device("cache_idx_k_l" + std::to_string(il));

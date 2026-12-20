@@ -668,8 +668,9 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             }
         }
         if (ud->model->arch == LLM_ARCH_HRM_TEXT || ud->model->arch == LLM_ARCH_METIS16) {
-            // aliased cache slots cannot satisfy the meta-split invariants, so replicate all tensors
-            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0, -1};
+            // aliased cache slots cannot satisfy the meta-split invariants, so replicate all tensors (and keep them
+            // off the placement ladder: forced)
+            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0, -1, true};
         }
         if (is_dsv4) {
             if (std::regex_match(tensor_name, pattern_kv_cache) ||
@@ -1200,12 +1201,24 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     ggml_backend_meta_split_state split_state;
     memset(&split_state, 0, sizeof(split_state));
     tensor_config tc = get_tensor_config();
-    // placement ladder: a tensor the rules mirror because it cannot be split goes to one device per layer instead when
-    // the model's graph can read it from one device and LLAMA_SPLIT_LADDER=layer (the devices take turns by layer)
-    if (!tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && llama_split_prefer_layer() &&
-            ud->model->graph_reads_one_device(tensor_name)) {
-        tc.axis = GGML_BACKEND_SPLIT_AXIS_NONE;
-        tc.dev  = -1;
+    // placement ladder, the same rule for every model: a per-layer cache the rules mirror because it cannot be split goes
+    // to one device per layer instead (the devices take turns by layer), unless the context's probe found that the graph
+    // needs that group of caches on every device (llama_context: the probe tries this placement on the model's own
+    // decode and prefill graphs, and names each cache whose one-device data meets data split over the devices).
+    // Weights are placed before any graph exists and keep the rules' placement.
+    if (tensor_name.compare(0, 6, "cache_") == 0) {
+        const std::string group = llama_model::split_ladder_group(tensor_name);
+        auto & lad = *ud->model->split_ladder;
+        std::lock_guard<std::mutex> lock(lad.mtx);
+        const bool layer = !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
+            llama_split_prefer_layer() && lad.denied.count(group) == 0;
+        if (layer) {
+            tc.axis = GGML_BACKEND_SPLIT_AXIS_NONE;
+            tc.dev  = -1;
+            lad.layer.insert(tensor_name);
+        } else {
+            lad.layer.erase(tensor_name);
+        }
     }
     // LLAMA_SPLIT_REPORT=2 also names where every cache tensor goes (the weights are in llama_meta_split_report), once
     if (tensor_name.compare(0, 6, "cache_") == 0) {
