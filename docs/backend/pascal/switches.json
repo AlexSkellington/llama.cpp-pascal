@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal b931159be",
+  "tree": "pascal ef8b22890",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1517,7 +1517,7 @@
   {
    "name": "LLAMA_QSA_PREFIX_BYPASS",
    "kind": "env",
-   "default": "off",
+   "default": "on (=0 off)",
    "category": "indexer",
    "patch": "QSA-PREFIX-BYPASS",
    "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
