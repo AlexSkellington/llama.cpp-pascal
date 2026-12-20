@@ -639,6 +639,10 @@ struct mtmd_memory_usage {
     int image_max_tokens;
     bool use_non_causal;
 };
+// Include transient vision scratch when planning a shared KV pool.
+MTMD_API struct mtmd_memory_usage mtmd_get_pool_memory_usage(
+    const char * mmproj_fname,
+    struct mtmd_context_params ctx_params);
 MTMD_API struct mtmd_memory_usage mtmd_get_memory_usage(
     const char * mmproj_fname,
     struct mtmd_context_params ctx_params);

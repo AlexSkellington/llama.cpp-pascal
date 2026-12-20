@@ -486,6 +486,7 @@ struct llama_memory_hybrid_idx_context::kpool_state {
     uint32_t pool_pad    = 64; // local patch 0184: pad of the scored pool list (coarser for decode-sized batches)
     uint32_t pool_cap    = 0;  // 0184: never pad past the pool count the full-cache reserve was sized for
     uint32_t n_new       = 0;
+    bool edit_reserve = false;
     uint32_t n_new_g     = 1; // graph size of the new pool list, stable across decode steps
 };
 
@@ -962,6 +963,8 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
     // as the count moves; reserve sizes the list for every pool the cache can hold, so never pad past n_pool_max
     const uint32_t n_pool_max = kv_size / kpool * idx->get_n_seq_max();
     const uint32_t bound = ubatch.n_tokens/kpool + ubatch.n_seqs_unq;
+    // A fragmented restore can invalidate old blocks even for one new token.
+    st.edit_reserve = st.n_new > bound;
     // LLAMA_IDX_POOLED_COMPACT: each padded entry needs a store row no pool owns, there are at least the spare rows
     const uint32_t n_free = compact ? mem->get_pooled_rows() - st.n_pool_real : UINT32_MAX;
     GGML_ASSERT(!compact || mem->get_pooled_rows() > st.n_pool_real);
@@ -1008,6 +1011,10 @@ void llama_memory_hybrid_idx_context::set_input_kpool_prefix_mask(ggml_tensor * 
     } else {
         fill(static_cast<float *>(mask->data));
     }
+}
+
+bool llama_memory_hybrid_idx_context::needs_edit_reserve() const {
+    return kpool_st && kpool_cur().edit_reserve;
 }
 
 uint32_t llama_memory_hybrid_idx_context::get_n_kpool_new() const {

@@ -40,8 +40,8 @@ def _log() -> str:
         return f.read()
 
 
-def _prompt(n_tokens: int, seed: int) -> str:
-    # grow a prompt until it tokenizes to about n_tokens
+def _prompt(n_tokens: int, seed: int) -> list[int]:
+    # Use exactly n_tokens so a different tokenizer cannot exhaust a short per-slot context.
     words = []
     k = 0
     while True:
@@ -49,11 +49,12 @@ def _prompt(n_tokens: int, seed: int) -> str:
         k += 1
         if k % 8 == 0:
             res = server.make_request("POST", "/tokenize", data={"content": " ".join(words)})
+            assert res.status_code == 200, res.body
             if len(res.body["tokens"]) >= n_tokens:
-                return " ".join(words)
+                return res.body["tokens"][:n_tokens]
 
 
-def _complete(prompt: str, n_predict: int = N_PREDICT):
+def _complete(prompt: list[int] | list[list[int]], n_predict: int = N_PREDICT):
     return server.make_request("POST", "/completion", data={
         "prompt": prompt,
         "n_predict": n_predict,
@@ -75,14 +76,21 @@ def test_every_slot_gets_the_whole_pool():
 def test_swap_out_and_resume_keep_the_output():
     server.start()
     prompts = [_prompt(12, i) for i in range(N_SLOTS)]
-    # alone, one request at a time
-    alone = [_complete(p).body["content"] for p in prompts]
-    # all at once: the pool fills, the newest slots are swapped out and resumed
-    results = parallel_function_calls([(_complete, (p,)) for p in prompts])
-    for i, res in enumerate(results):
+    alone = []
+    for prompt in prompts:
+        res = _complete(prompt)
         assert res.status_code == 200, res.body
         assert res.body["tokens_predicted"] == N_PREDICT
-        assert res.body["content"] == alone[i], f"request {i}: output differs after swap out / resume"
+        alone.append(res.body["content"])
+
+    # Post all prompts as a single batch. Independent HTTP requests can finish
+    # before the last worker starts, leaving the swap path completely untested.
+    res = _complete(prompts)
+    assert res.status_code == 200, res.body
+    assert len(res.body) == len(prompts)
+    for i, result in enumerate(res.body):
+        assert result["tokens_predicted"] == N_PREDICT
+        assert result["content"] == alone[i], f"request {i}: output differs after swap out / resume"
     log = _log()
     assert "kv-pool: swapped out request" in log
     assert "kv-pool: resumed request" in log
@@ -91,12 +99,14 @@ def test_swap_out_and_resume_keep_the_output():
 
 def test_request_waits_until_its_prompt_fits():
     server.start()
-    # two long prompts: the second does not fit next to the first, it waits in the queue and starts when the first ends
-    prompts = [_prompt(110, 10 + i) for i in range(2)]
-    results = parallel_function_calls([(_complete, (p, 20)) for p in prompts])
-    for res in results:
-        assert res.status_code == 200, res.body
-        assert res.body["tokens_predicted"] == 20
+    # Three prompts together exceed the pool before decoding. Each prompt
+    # plus generation still fits models with a 128-token training context.
+    prompts = [_prompt(POOL // 3 + 1, 10 + i) for i in range(3)]
+    res = _complete(prompts, 20)
+    assert res.status_code == 200, res.body
+    assert len(res.body) == len(prompts)
+    for result in res.body:
+        assert result["tokens_predicted"] == 20
     log = _log()
     assert "kv-pool: request" in log and "queued" in log
     assert "kv-pool: queued request" in log and "admitted" in log
