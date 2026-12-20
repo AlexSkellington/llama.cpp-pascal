@@ -4830,6 +4830,65 @@ struct test_relu_sqr : public test_case {
 };
 
 // GGML_OP_UNARY(GELU|SILU|SIGMOID|SOFTPLUS) + GGML_OP_MUL (fused operation).
+// CONT(strided view) -> UNARY -> MUL: a gate interleaved per head with another projection (GGML_CUDA_FUSE_STRIDED_GATE)
+struct test_cont_unary_mul : public test_case {
+    const ggml_unary_op op;
+    const int64_t hd, nh, nt;
+
+    std::string op_desc(ggml_tensor * t) override {
+        GGML_UNUSED(t);
+        return std::string("CONT_") + ggml_unary_op_name(op) + "_MUL";
+    }
+    bool run_whole_graph() override { return true; }
+    std::string vars() override { return std::string("op=") + ggml_unary_op_name(op) + "," + VARS_TO_STR3(hd, nh, nt); }
+
+    test_cont_unary_mul(ggml_unary_op op = GGML_UNARY_OP_SIGMOID, int64_t hd = 128, int64_t nh = 2, int64_t nt = 1)
+        : op(op), hd(hd), nh(nh), nt(nt) {}
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        ggml_tensor * qg = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, 2*hd, nh, nt);
+        ggml_set_name(qg, "qg");
+        ggml_tensor * gv = ggml_view_3d(ctx, qg, hd, nh, nt, qg->nb[1], qg->nb[2], hd*qg->nb[0]);
+        ggml_tensor * g  = ggml_cont_2d(ctx, gv, hd*nh, nt);
+        g = ggml_unary(ctx, g, op);
+        ggml_tensor * x = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, hd*nh, nt);
+        ggml_set_name(x, "x");
+        ggml_tensor * out = ggml_mul(ctx, x, g);
+        ggml_set_name(out, "out");
+        return out;
+    }
+};
+
+// CONT(slice 0) + slice 1 + ... [* scale]: a sum or mean over strided slices of one tensor (GGML_CUDA_FUSE_VIEW_SUM)
+struct test_view_sum : public test_case {
+    const int64_t d, n, nt;
+    const bool with_scale;
+
+    std::string op_desc(ggml_tensor * t) override {
+        GGML_UNUSED(t);
+        return "VIEW_SUM";
+    }
+    bool run_whole_graph() override { return true; }
+    std::string vars() override { return VARS_TO_STR4(d, n, nt, with_scale); }
+
+    test_view_sum(int64_t d = 256, int64_t n = 4, int64_t nt = 1, bool with_scale = true)
+        : d(d), n(n), nt(nt), with_scale(with_scale) {}
+
+    ggml_tensor * build_graph(ggml_context * ctx) override {
+        ggml_tensor * a = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, d, n, nt);
+        ggml_set_name(a, "a");
+        ggml_tensor * cur = ggml_cont(ctx, ggml_view_2d(ctx, a, d, nt, a->nb[2], 0));
+        for (int64_t t = 1; t < n; ++t) {
+            cur = ggml_add(ctx, cur, ggml_view_2d(ctx, a, d, nt, a->nb[2], t*a->nb[1]));
+        }
+        if (with_scale) {
+            cur = ggml_scale(ctx, cur, 1.0f/n);
+        }
+        ggml_set_name(cur, "out");
+        return cur;
+    }
+};
+
 struct test_unary_mul : public test_case {
     const ggml_unary_op op;
     const ggml_type type;
@@ -12744,6 +12803,16 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         }
     }
 
+    for (ggml_unary_op op : { GGML_UNARY_OP_SIGMOID, GGML_UNARY_OP_SILU, GGML_UNARY_OP_SOFTPLUS }) {
+        test_cases.emplace_back(new test_cont_unary_mul(op, 128, 2, 1));
+        test_cases.emplace_back(new test_cont_unary_mul(op, 128, 16, 64));
+    }
+    for (int64_t nt : { 1, 33 }) {
+        test_cases.emplace_back(new test_view_sum(256, 4, nt, true));
+        test_cases.emplace_back(new test_view_sum(128, 4, nt, false));
+        test_cases.emplace_back(new test_view_sum(64, 8, nt, true));
+    }
+
     // fused add + unary + mul: the delta-net alpha gate, bias and scale broadcast over dim 0
     for (ggml_unary_op op : { GGML_UNARY_OP_SILU, GGML_UNARY_OP_SIGMOID, GGML_UNARY_OP_SOFTPLUS }) {
         test_cases.emplace_back(new test_add_unary_mul(op, GGML_TYPE_F32, { 32, 7, 1, 1 }));
@@ -15604,6 +15673,20 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
                                                                         GGML_PREC_F32, tk, tv));
                     }
                 }
+            }
+        }
+    }
+    // Pascal staged-V prefill (PRs #32/#35/#37): head 256, GQA 6 / 8, one KV head, n_kv >= 32768. nq 1024 takes the staged
+    // kernel by default; nq 256 / 1000 take it only with GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1. Slow on the CPU side.
+    for (auto kv_types : std::vector<std::array<ggml_type, 2>>{ {GGML_TYPE_Q8_0, GGML_TYPE_Q8_0}, {GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_NL},
+                                                                {GGML_TYPE_Q8_0, GGML_TYPE_IQ4_NL} }) {
+        for (int nr2 : { 6, 8, }) {
+            for (int nb : { 256, 1000, 1024, }) {
+                if (nb != 1024 && (nr2 != 8 || kv_types[0] != kv_types[1])) {
+                    continue;   // the wide shapes once per symmetric pair: each case is ~0.1-0.3 TFLOP on the CPU
+                }
+                test_cases.emplace_back(new test_flash_attn_ext(256, 256, 1, {nr2, 1}, 32768, nb, true, false, 0, 0, GGML_PREC_F32,
+                                                                kv_types[0], kv_types[1]));
             }
         }
     }

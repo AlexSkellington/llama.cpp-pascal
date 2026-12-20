@@ -3287,6 +3287,17 @@ static bool lp27_enabled() {
     return enabled;
 }
 
+// The 0050/0073/0111 pre-pass tiles are head-major and the kernels take their head stride (ntiles*kti ints) as int32
+// and multiply it by the KV head index in int32; past this bound (about 1.07M KV rows with 8 KV heads) that overflows.
+static bool lp8t_head_stride_ok(const ggml_tensor * dst) {
+    const ggml_tensor * K = dst->src[1];
+    const ggml_tensor * V = dst->src[2];
+    const int64_t ntiles = (K->ne[1] + 31)/32;
+    const int64_t kti    = lp111_aff(K->type) ? 2560 : 2304;
+    const int64_t nh     = std::max<int64_t>(1, std::max(K->ne[2], V->ne[2]));
+    return ntiles*kti*int64_t(sizeof(int))*nh <= int64_t(INT32_MAX);
+}
+
 // The allocator and launcher must agree when the DP4A prefill path reads packed Q8
 // K/V directly. Its separately allocated packed tiles do not use F16 conversion buffers.
 static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
@@ -3303,7 +3314,7 @@ static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
         Q->ne[1] >= 128 && K->ne[1] >= 1024 &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) &&
-        !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5];
+        !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5] && lp8t_head_stride_ok(dst);
 }
 
 static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc) {
@@ -3464,7 +3475,7 @@ static bool lp111_common(const ggml_tensor * dst, const int cc) {
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
     if (!lp111_enabled() || cc != GGML_CUDA_CC_DP4A || !lp111_type_ok(K->type) || !lp111_type_ok(V->type) ||
-            (K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V))) {
+            (K->type == GGML_TYPE_Q8_0 && (V->type == GGML_TYPE_Q8_0 || V->type == GGML_TYPE_Q4_0))) { // by type, also with LP0071=0
         return false;
     }
     const bool alias = V->view_src &&
@@ -3509,7 +3520,8 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
 // prefill: 0027 kernel on the 0073 K8T / 0050 V8T pre-pass tiles
 static bool lp111_prefill_eligible(const ggml_tensor * dst, const int cc) {
 #if LP73_ON
-    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1024 && lp111_common(dst, cc);
+    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1024 && lp111_common(dst, cc) &&
+        lp8t_head_stride_ok(dst);
 #else
     GGML_UNUSED(dst); GGML_UNUSED(cc);
     return false;
@@ -3734,13 +3746,27 @@ static __global__ void lp111_k8t(const char * __restrict__ K, const int64_t KV, 
 }
 
 // local patch 0111: 0050's V8T tile (int8 per (32-key tile, dim) + 256 scales, 2304 words) for every supported V type
-template <int vt>
-static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
+// IQ4_NL element e of one block from one byte load and one table select (t = the 16-entry table); same value as lp111_elem
+static __device__ __forceinline__ float lp111_iq4_elem(const char * blk, const int e, const uint4 t) {
+    const int n = (__ldg((const unsigned char *) blk + 2 + (e & 15)) >> (4*(e >> 4))) & 15;
+    const float2 dm = lp111_dm<GGML_TYPE_IQ4_NL>(blk);
+    return dm.x*float(int8_t(__byte_perm(n & 8 ? t.z : t.x, n & 8 ? t.w : t.y, n & 7))) + dm.y;
+}
+
+// fast: IQ4_NL elements via lp111_iq4_elem (GGML_CUDA_PASCAL_PACK_PAIR only; the default V8T path is unchanged)
+template <int vt, bool fast = false>
+static __device__ __forceinline__ void lp111_pack_v(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
         const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out,
         const uint32_t * __restrict__ live, const int64_t live_ns /* local patch 0201: dead keys are zero */) {
     constexpr int DV = 256, NKG = 8;
+    static_assert(!fast || vt == GGML_TYPE_IQ4_NL, "fast path is IQ4_NL only");
     const int64_t hs = blockIdx.y, seq = hs / nh, head = hs % nh;
     const char * const vh = V + seq*nb3 + head*nb2;
+    uint4 tab = make_uint4(0, 0, 0, 0);
+    if constexpr (fast) {
+        const uint32_t * t32 = (const uint32_t *) kvalues_iq4nl;
+        tab = make_uint4(t32[0], t32[1], t32[2], t32[3]);
+    }
     for (int64_t e = int64_t(blockIdx.x)*blockDim.x + threadIdx.x; e < ntiles*DV; e += int64_t(gridDim.x)*blockDim.x) {
         const int64_t tile = e / DV;
         const int dim = int(e % DV), b = dim / 32, w = dim % 32;
@@ -3750,7 +3776,13 @@ static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, 
 #pragma unroll
         for (int j = 0; j < 32; ++j) {
             const int64_t k = tile*32 + j;
-            x[j] = k < KV && ((lw >> j) & 1u) ? lp111_elem<vt>(vh + k*nb1 + int64_t(b)*lp111_bsz(vt), w) : 0.0f;
+            const char * const blk = vh + k*nb1 + int64_t(b)*lp111_bsz(vt);
+            const bool alive = k < KV && ((lw >> j) & 1u);   // local patch 0201
+            if constexpr (fast) {
+                x[j] = alive ? lp111_iq4_elem(blk, w, tab) : 0.0f;
+            } else {
+                x[j] = alive ? lp111_elem<vt>(blk, w) : 0.0f;
+            }
             m = fmaxf(m, fabsf(x[j]));
         }
         const float inv = m > 0.0f ? 127.0f/m : 0.0f;
@@ -3767,6 +3799,64 @@ static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, 
         ((float *) o)[NKG*DV + dim] = m*(1.0f/127.0f);
     }
 }
+
+template <int vt>
+static __global__ void lp111_v8t(const char * __restrict__ V, const int64_t KV, const int64_t ntiles, const int64_t nh,
+        const int64_t nb1, const int64_t nb2, const int64_t nb3, int * __restrict__ out,
+        const uint32_t * __restrict__ live, const int64_t live_ns) {
+    lp111_pack_v<vt>(V, KV, ntiles, nh, nb1, nb2, nb3, out, live, live_ns);
+}
+
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+// One CTA per 32 keys. Each warp expands a whole block across 32 keys,
+// writing both halves from the same lookup. The V pass reuses the grid,
+// with independent strides and the original rounding and reduction order.
+static __global__ void lp111_pack_iq4_pair(
+        const char * K, const char * V, int64_t rows, int64_t tiles, int64_t heads,
+        int64_t k1, int64_t k2, int64_t k3, int64_t v1, int64_t v2, int64_t v3,
+        int * keys, int * values, const uint32_t * live, int64_t live_ns) {
+    const int64_t hs = blockIdx.y;
+    const char * base = K + (hs / heads)*k3 + (hs % heads)*k2;
+    const int block = threadIdx.x / 32;
+    const int lane = threadIdx.x % 32;
+    for (int64_t t = blockIdx.x; t < tiles; t += gridDim.x) {
+        const int64_t key = t*32 + lane;
+        int * dst = keys + (hs*tiles + t)*2304 + lane;
+        const char * src = key < rows ? base + key*k1 + block*sizeof(block_iq4_nl) : nullptr;
+#pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            const int2 pair = src ? lp111_word_pair<GGML_TYPE_IQ4_NL>(src, j) : make_int2(0, 0);
+            dst[(8*block + j)*32] = pair.x;
+            dst[(8*block + j + 4)*32] = pair.y;
+        }
+        dst[(64 + block)*32] = src ? __float_as_int(lp111_dm<GGML_TYPE_IQ4_NL>(src).x) : 0;
+    }
+    lp111_pack_v<GGML_TYPE_IQ4_NL, true>(V, rows, tiles, heads, v1, v2, v3, values, live, live_ns);
+}
+
+static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * K, const ggml_tensor * V,
+                           int64_t tiles, int * keys, int * values, const uint32_t * live, int64_t live_ns) {
+    static const bool enabled = [] {
+        const char * flag = getenv("GGML_CUDA_PASCAL_PACK_PAIR");
+        return flag && strcmp(flag, "1") == 0;
+    }();
+    if (!enabled || K->type != GGML_TYPE_IQ4_NL || V->type != GGML_TYPE_IQ4_NL ||
+            K->ne[1] != V->ne[1] || K->ne[2] != V->ne[2] || K->ne[3] != V->ne[3]) {
+        return false;
+    }
+    const auto & device = ggml_cuda_info().devices[ctx.device];
+    if (device.cc != GGML_CUDA_CC_DP4A || device.nsm <= 0) {
+        return false;
+    }
+    // Size the grid per device (including mixed GP104/GP102 pairs).
+    const dim3 grid(unsigned(std::min<int64_t>(tiles, 32*device.nsm)), unsigned(K->ne[2]*K->ne[3]));
+    lp111_pack_iq4_pair<<<grid, 256, 0, ctx.stream()>>>(
+        (const char *) K->data, (const char *) V->data, K->ne[1], tiles, K->ne[2],
+        K->nb[1], K->nb[2], K->nb[3], V->nb[1], V->nb[2], V->nb[3], keys, values, live, live_ns);
+    CUDA_CHECK(cudaGetLastError());
+    return true;
+}
+#endif
 
 static void lp111_k8t_launch(cudaStream_t st, const ggml_tensor * K, const int64_t ntiles, int * out) {
     const int64_t nh = K->ne[2], ns = K->ne[3];
@@ -3800,6 +3890,15 @@ static void lp111_v8t_launch(cudaStream_t st, const ggml_tensor * V, const int64
         default: GGML_ABORT("lp111: V type %s", ggml_type_name(V->type));
     }
     CUDA_CHECK(cudaGetLastError());
+}
+
+// Staged-V prefill shape (PRs #32/#35/#37): GQA group 6 or 8, measured at nq == 1024 and 32768 <= n_kv <= 262144.
+// GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1 (opt-in, unmeasured) also stages nq >= 128 and n_kv above 262144; the
+// int32 head-stride guard of the prefill predicates still bounds n_kv.
+// GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1: stage any nq >= 128 and lift the 262144-row cap (opt-in, default off)
+static bool lp_staged_prefill_wide() {
+    static const bool wide = [] { const char * e = getenv("GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE"); return e && atoi(e) != 0; }();
+    return wide;
 }
 
 template <int DKQ, int DV, int ncols2, bool use_logit_softcap>
@@ -3857,7 +3956,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         return !(flag && strcmp(flag, "0") == 0);
                     }();
                     if (enabled && cc == GGML_CUDA_CC_DP4A &&
-                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
@@ -3881,7 +3980,6 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             ggml_cuda_pool_alloc<uint32_t> live(ctx.pool());   // local patch 0201: masked keys do not set the V8T scale
             int64_t live_ns = 1;
             const uint32_t * live_p = alexct_kv_live32_launch(ctx, dst, KV, ntiles, live, &live_ns);
-            lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get(), live_p, live_ns);
             ggml_tensor Vt = *V;
             Vt.data  = v8t.get();
             Vt.nb[2] = size_t(ntiles*2304)*sizeof(int);
@@ -3889,7 +3987,13 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             const bool k_aff = lp111_aff(K->type);
             const int64_t kti = k_aff ? 2560 : 2304, nhk = K->ne[2], nsk = K->ne[3];
             ggml_cuda_pool_alloc<int> k8t(ctx.pool(), size_t(nsk*nhk*ntiles*kti));
-            lp111_k8t_launch(ctx.stream(), K, ntiles, k8t.get());
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+            if (!lp111_try_pair(ctx, K, V, ntiles, k8t.get(), v8t.get(), live_p, live_ns))
+#endif
+            {
+                lp111_v8t_launch(ctx.stream(), V, ntiles, v8t.get(), live_p, live_ns);
+                lp111_k8t_launch(ctx.stream(), K, ntiles, k8t.get());
+            }
             ggml_tensor Kt = *K;
             Kt.data  = k8t.get();
             Kt.nb[2] = size_t(ntiles*kti)*sizeof(int);
@@ -3910,7 +4014,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         return !flag || strcmp(flag, "0") != 0;
                     }();
                     if (enabled && cc == GGML_CUDA_CC_DP4A &&
-                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2]) &&
+                            pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                     }
