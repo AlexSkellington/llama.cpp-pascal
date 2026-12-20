@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d8bed4cf0",
+  "tree": "pascal 7241a41c6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1311,7 +1311,7 @@
    "patch": "0131",
    "meaning": "keep the top-k shortcuts under a ban-only (-inf) logit bias",
    "read_at": [
-    "common/sampling.cpp:294"
+    "common/pascal/sampling/sampling-ban-shortcut.h:18"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1337,7 +1337,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "common/sampling.cpp:828",
+    "common/pascal/sampling/sampling-device-chain.h:7",
     "src/pascal/sampling/llama-sampling.cpp:317"
    ],
    "origin": "pascal",
@@ -1364,7 +1364,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "common/sampling.cpp:843"
+    "common/pascal/sampling/sampling-device-chain.h:22"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1967,7 +1967,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/common.cpp:1480"
+    "common/pascal/fit/common-kv-plan.h:243"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2136,7 +2136,7 @@
    "patch": "0167",
    "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "read_at": [
-    "common/common.cpp:1301"
+    "common/pascal/fit/common-kv-plan.h:64"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2318,7 +2318,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2306"
+    "common/speculative.cpp:2039"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2331,7 +2331,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2309"
+    "common/speculative.cpp:2042"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2344,7 +2344,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:4064"
+    "common/speculative.cpp:3507"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2383,8 +2383,8 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/common.cpp:1376",
-    "common/speculative.cpp:4185"
+    "common/pascal/fit/common-kv-plan.h:139",
+    "common/speculative.cpp:3628"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2397,9 +2397,9 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/common.cpp:1374",
-    "common/speculative.cpp:2387",
-    "common/speculative.cpp:4184"
+    "common/pascal/fit/common-kv-plan.h:137",
+    "common/speculative.cpp:2120",
+    "common/speculative.cpp:3627"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2440,7 +2440,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "common/speculative.cpp:2034"
+    "common/pascal/spec/speculative-mtp-chain.h:70"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2453,7 +2453,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "common/speculative.cpp:2033"
+    "common/pascal/spec/speculative-mtp-chain.h:69"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2492,7 +2492,7 @@
    "patch": "0137b, MTP-OPT",
    "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "read_at": [
-    "common/speculative.cpp:2199",
+    "common/pascal/spec/speculative-mtp-chain.h:235",
     "src/pascal/spec/llama-spec.cpp:383"
    ],
    "origin": "pascal",
@@ -2519,7 +2519,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:3048"
+    "common/speculative.cpp:2719"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2532,7 +2532,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "common/speculative.cpp:2086",
+    "common/pascal/spec/speculative-mtp-chain.h:122",
     "tools/server/server-context.cpp:5872"
    ],
    "origin": "pascal",
@@ -2900,7 +2900,7 @@
    "patch": "0131",
    "meaning": "keep the top-k shortcuts under a ban-only (-inf) logit bias",
    "read_at": [
-    "common/sampling.cpp:352"
+    "common/pascal/sampling/sampling-ban-shortcut.h:76"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2913,7 +2913,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "common/sampling.cpp:833",
+    "common/pascal/sampling/sampling-device-chain.h:12",
     "src/pascal/sampling/llama-sampling.cpp:327"
    ],
    "origin": "pascal",
@@ -2966,7 +2966,7 @@
    "patch": "0137, MTP-OPT",
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
-    "common/speculative.cpp:1974",
+    "common/pascal/spec/speculative-mtp-chain.h:10",
     "src/pascal/spec/llama-spec.cpp:39"
    ],
    "origin": "pascal",
