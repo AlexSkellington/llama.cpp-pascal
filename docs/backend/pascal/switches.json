@@ -33,7 +33,7 @@
    "patch": "kd-kt",
    "meaning": "IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1794"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:91"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -46,7 +46,7 @@
    "patch": "kd-mmvf",
    "meaning": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:768"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:99"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -59,7 +59,7 @@
    "patch": "kd-mmvf",
    "meaning": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:779"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:110"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -72,7 +72,7 @@
    "patch": "kd-moe",
    "meaning": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1570"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:13"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -85,7 +85,7 @@
    "patch": "kd-moe, pf-moe-rpb8",
    "meaning": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1573"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:16"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -111,7 +111,7 @@
    "patch": "kt, sam-qwen4-shapes",
    "meaning": "kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1764"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:61"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -124,7 +124,7 @@
    "patch": "0080",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1302"
+    "ggml/src/ggml-cuda/mmvf.cu:1015"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -137,7 +137,7 @@
    "patch": "0145",
    "meaning": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:567"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:53"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -150,7 +150,7 @@
    "patch": "0166",
    "meaning": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1784"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:81"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -176,7 +176,7 @@
    "patch": "pascal-bf16-mmvf",
    "meaning": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1147"
+    "ggml/src/ggml-cuda/mmvf.cu:860"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -189,7 +189,7 @@
    "patch": "pf-rpb",
    "meaning": "pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:1773"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:70"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -986,7 +986,7 @@
    "patch": "0023b",
    "meaning": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
    "read_at": [
-    "ggml/src/ggml-cuda/norm.cu:1168"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:194"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1038,7 +1038,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2442"
+    "ggml/src/ggml-cuda/mmvq.cu:2209"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1051,7 +1051,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2476"
+    "ggml/src/ggml-cuda/mmvq.cu:2243"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1429,7 +1429,7 @@
    "patch": "0174",
    "meaning": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:213"
+    "ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1940,7 +1940,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:901",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:721",
     "src/llama-kv-cache.cpp:1318"
    ],
    "origin": "pascal",
@@ -2782,7 +2782,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/norm.cu:1207"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233"
    ],
    "origin": "pascal",
    "source": "ledger"
