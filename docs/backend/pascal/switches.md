@@ -31,6 +31,7 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 | `LP84` | build macro | 1 (build-time) | 0084 | Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21) | `ggml/src/ggml-cuda/mmvq.cu:841` | pascal | ledger |
 | `LP84_MAXN` | build macro | 6 (build-time) | 0084 | Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21) | `ggml/src/ggml-cuda/mmvq.cu:844` | pascal | ledger |
 | `MMVQ_MOE_MAX_BATCH_SIZE` | build macro | 16 (build-time #ifndef) | 0062 | MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE caps | `ggml/src/ggml-cuda/fusion.cu:2718` | pascal | ledger |
+| `GGML_CUDA_ALEXCT_MC` | env | off (=1 on) | alexct-mc | multi-column IQ4_XS mat-vec on sm_61 (2..8 columns, dense): weights decoded once per block, Q8_1 activations staged in shared memory (Strata-derived) | `ggml/src/ggml-cuda/pascal/mmvq/alexct-mmvq-mc.cuh:16` | pascal | code (read by eye) |
 
 ## mmq
 
@@ -106,8 +107,8 @@ CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops). P
 | `GGML_CUDA_LP0025` | env | on | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:185` | pascal | ledger |
 | `GGML_CUDA_LP0148_N1` | env | on (=0 min 2 columns) | 0148 | 0018 groups also for single-column (decode) consumers | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:53` | pascal | ledger |
 | `GGML_CUDA_LP0158` | env | on | 0158 | IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical | `ggml/src/ggml-cuda/set-rows.cu:125` | pascal | ledger |
-| `GGML_CUDA_LP0192` | env | off (=1 on) | 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | `ggml/src/ggml-cuda/mmvq.cu:2209` | pascal | ledger |
-| `GGML_CUDA_LP0192_LOG` | env | off | 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | `ggml/src/ggml-cuda/mmvq.cu:2243` | pascal | ledger |
+| `GGML_CUDA_LP0192` | env | off (=1 on) | 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | `ggml/src/ggml-cuda/mmvq.cu:2222` | pascal | ledger |
+| `GGML_CUDA_LP0192_LOG` | env | off | 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | `ggml/src/ggml-cuda/mmvq.cu:2256` | pascal | ledger |
 | `GGML_CUDA_LP0193` | env | off (=1 on) | 0193 | qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:644` | pascal | ledger |
 | `GGML_CUDA_LP144` | env | on | 0144 | Inkling decode depth-mix split over the hidden dimension | `ggml/src/ggml-cuda/inkling2.cu:273` | pascal | ledger |
 | `GGML_CUDA_LP146` | env | on | 0146 | PAD with narrow rows: one thread per dst element over the flattened dst | `ggml/src/ggml-cuda/pad.cu:69` | pascal | ledger |

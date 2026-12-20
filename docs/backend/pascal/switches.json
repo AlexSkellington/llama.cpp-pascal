@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 05439c58f",
+  "tree": "pascal 86b8384e0",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1038,7 +1038,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2209"
+    "ggml/src/ggml-cuda/mmvq.cu:2222"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1051,7 +1051,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2243"
+    "ggml/src/ggml-cuda/mmvq.cu:2256"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2994,6 +2994,19 @@
    "meaning": "test-chat-tool-injection: print each injected tool block",
    "read_at": [
     "tests/pascal/server/test-chat-tool-injection.cpp:343"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "GGML_CUDA_ALEXCT_MC",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "mmvq",
+   "patch": "alexct-mc",
+   "meaning": "multi-column IQ4_XS mat-vec on sm_61 (2..8 columns, dense): weights decoded once per block, Q8_1 activations staged in shared memory (Strata-derived)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmvq/alexct-mmvq-mc.cuh:16"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
