@@ -605,7 +605,7 @@ ggml_tensor * mtmd_graph::build_attn(
         // Alex_C.T (Pascal): these head sizes keep F32 K/V, which CUDA runs on the DP4A ViT attention
         // (ggml-cuda/pascal/fattn/alexct-vit-fattn.cuh) and the CPU reads as is; others keep the upstream F16 copies
         const int64_t dh = k->ne[0];
-        if (!(dh == 64 || dh == 72 || dh == 80 || dh == 96 || dh == 128)) {
+        if (!(dh == 64 || dh == 72 || dh == 80)) {
             k = ggml_cast(ctx0, k, GGML_TYPE_F16);
             v = ggml_cast(ctx0, v, GGML_TYPE_F16);
         }
