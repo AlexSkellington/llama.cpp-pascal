@@ -186,8 +186,8 @@ Hyper-connection (HC) fusions. Page: [hc.md](hc.md).
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_KD_HC` | env | on (=0 off) |  | kd: DSV4 hyper-connection kernels | `ggml/src/ggml-cuda/dsv4-hc.cu:263` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_FUSE_HC` | env | on (=0 off) |  | kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back | `ggml/src/ggml-cuda/fusion.cu:3300` | pascal | code (read by eye) |
-| `GGML_CUDA_LP0190` | env | off (=1 on) | 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `ggml/src/ggml-cuda/fusion.cu:2993` | pascal | ledger |
-| `GGML_CUDA_LP0191` | env | off (=1 on) | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `ggml/src/ggml-cuda/fusion.cu:3114` | pascal | ledger |
+| `GGML_CUDA_LP0190` | env | on (=0 off) | 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `ggml/src/ggml-cuda/fusion.cu:2993` | pascal | ledger |
+| `GGML_CUDA_LP0191` | env | on (=0 off) | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `ggml/src/ggml-cuda/fusion.cu:3114` | pascal | ledger |
 
 ## meta
 
