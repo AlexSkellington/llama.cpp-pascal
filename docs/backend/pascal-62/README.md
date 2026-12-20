@@ -66,9 +66,9 @@ Use matching local model and projector files in a scratch preset. Keep the same 
 ```sh
 c++ -std=c++17 -Wall -Wextra -Werror -O2 tests/test-pascal-policy.cpp -o /tmp/test-pascal-policy
 /tmp/test-pascal-policy
-python3 tests/pascal-62/check.py
-python3 tests/pascal-62/check.py --check memcheck --limit 513
-python3 tests/pascal-62/check.py --check racecheck --limit 1025
+python3 tests/pascal/tools/check.py
+python3 tests/pascal/tools/check.py --check memcheck --limit 513
+python3 tests/pascal/tools/check.py --check racecheck --limit 1025
 cmake -S . -B build-pascal -DGGML_CUDA=ON -DGGML_CUDA_NCCL=ON -DCMAKE_CUDA_ARCHITECTURES=61 -DGGML_NATIVE=ON -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_UI=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build-pascal --target llama-server test-cuda-host-mapped test-get-rows-raw test-arg-parser test-chat-tool-injection -j 10
 for test in test-cuda-host-mapped test-get-rows-raw test-arg-parser test-chat-tool-injection
@@ -77,7 +77,7 @@ do
 done
 build-pascal/bin/llama-server --models-preset "$TEST_INI" --models-max 1 --host 127.0.0.1 --port 18081 > "$TEST_LOG" 2>&1
 # In a second shell for the pooled model only
-python3 tests/pascal-62/replay.py --model "$TEST_MODEL" --corpus "$WIKI" --depths 4096 32768 125000 --pool --log "$TEST_LOG"
+python3 tests/pascal/tools/replay.py --model "$TEST_MODEL" --corpus "$WIKI" --depths 4096 32768 125000 --pool --log "$TEST_LOG"
 ```
 
 ## Audit and open gates
