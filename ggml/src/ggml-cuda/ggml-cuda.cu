@@ -189,59 +189,7 @@ static bool ggml_cuda_p2p_enabled() {
     return enabled;
 }
 
-// local patch 0190: GGML_CUDA_LAUNCH_COUNT=1 counts the kernels each graph compute enqueues, without a profiler. The
-// kernel nodes of every captured CUDA graph chunk are counted once at capture (cudaGraphGetNodes), each later launch
-// of the chunk adds that count. Computes that run without CUDA graphs (warmup, property changes) are counted as
-// "direct" and contribute no kernels. Logged every GGML_CUDA_LAUNCH_COUNT_EVERY computes per device (default 1000);
-// the meta backend (-sm tensor) also logs the kernels per meta graph compute (= per token at decode).
-// Off by default: no work at all unless set.
-static bool lp0190_lc_on() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT"); return e != nullptr && atoi(e) != 0; }();
-    return on;
-}
-static int64_t lp0190_lc_every() {
-    static const int64_t n = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT_EVERY"); const long long v = e ? atoll(e) : 0; return (int64_t) (v > 0 ? v : 1000); }();
-    return n;
-}
-enum { LP0190_LC_KERNELS = 0, LP0190_LC_OTHER, LP0190_LC_GRAPH_LAUNCHES, LP0190_LC_COMPUTES, LP0190_LC_DIRECT, LP0190_LC_N };
-static std::atomic<uint64_t> lp0190_lc[GGML_CUDA_MAX_DEVICES][LP0190_LC_N];
-
-static void lp0190_lc_add(int device, int what, uint64_t n) {
-    lp0190_lc[device][what].fetch_add(n, std::memory_order_relaxed);
-}
-
-// exported through the registry proc address "ggml_backend_cuda_lp_launch_count": the running total of `what` on `device`
-static uint64_t ggml_backend_cuda_lp_launch_count(int device, int what) {
-    if (device < 0 || device >= GGML_CUDA_MAX_DEVICES || what < 0 || what >= LP0190_LC_N) {
-        return 0;
-    }
-    return lp0190_lc[device][what].load(std::memory_order_relaxed);
-}
-
-static void lp0190_lc_compute_done(int device, bool direct) {
-    lp0190_lc_add(device, LP0190_LC_COMPUTES, 1);
-    if (direct) {
-        lp0190_lc_add(device, LP0190_LC_DIRECT, 1);
-    }
-    static thread_local uint64_t last[GGML_CUDA_MAX_DEVICES][LP0190_LC_N] = {};
-    const uint64_t c = lp0190_lc[device][LP0190_LC_COMPUTES].load(std::memory_order_relaxed);
-    if (c - last[device][LP0190_LC_COMPUTES] < (uint64_t) lp0190_lc_every()) {
-        return;
-    }
-    uint64_t d[LP0190_LC_N];
-    for (int w = 0; w < LP0190_LC_N; ++w) {
-        const uint64_t v = lp0190_lc[device][w].load(std::memory_order_relaxed);
-        d[w] = v - last[device][w];
-        last[device][w] = v;
-    }
-    GGML_LOG_INFO("lp0190 launch count: CUDA%d last %llu computes: %llu kernels in CUDA graphs (%.2f per compute), "
-            "%llu other graph nodes, %llu graph launches, %llu direct computes (not counted)\n", device,
-            (unsigned long long) d[LP0190_LC_COMPUTES], (unsigned long long) d[LP0190_LC_KERNELS],
-            d[LP0190_LC_COMPUTES] ? (double) d[LP0190_LC_KERNELS] / (double) d[LP0190_LC_COMPUTES] : 0.0,
-            (unsigned long long) d[LP0190_LC_OTHER], (unsigned long long) d[LP0190_LC_GRAPH_LAUNCHES],
-            (unsigned long long) d[LP0190_LC_DIRECT]);
-}
-
+#include "pascal/diag/ggml-cuda-launch-count.cuh"   // D5 fragment: 0190: GGML_CUDA_LAUNCH_COUNT kernel counts per graph compute
 bool ggml_cuda_pool_debug_enabled() {
     static const bool enabled = ggml_cuda_env_flag("GGML_CUDA_POOL_DEBUG");
     return enabled;
@@ -1913,79 +1861,7 @@ static void * ggml_backend_cuda_comm_init_rank(ggml_backend_t backend, int rank,
 
 // Top-level dispatch -- calls the function pointer chosen by comm_init.
 // Returns false to let the meta-backend's butterfly run.
-// local patch 0170b: one rank's half of the direct-P2P all-reduce (lp0029), so that each device's launch thread can
-// enqueue its own half (the two kernels meet through device flags; no host ordering between the ranks is needed).
-// dry = true only tells whether this tensor pair takes exactly the lp0029 path of ggml_backend_cuda_comm_allreduce_nccl.
-static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_tensor ** tensors, int rank, bool dry) {
-#ifdef GGML_USE_NCCL
-    if (comm_ctx_v == nullptr) {
-        return false;
-    }
-    auto * c = static_cast<ggml_backend_cuda_comm_context *>(comm_ctx_v);
-    if (c->try_allreduce != ggml_backend_cuda_comm_try_allreduce_nccl || c->backends.size() != 2 || !c->p2p.lp0029_ready) {
-        return false;
-    }
-    const int64_t ne = ggml_nelements(tensors[0]);
-    if (ne == 0) {
-        return true; // nothing to reduce (same as the full call)
-    }
-    if (tensors[0]->flags & GGML_TENSOR_FLAG_BCAST) {
-        return false;
-    }
-    if (ggml_nelements(tensors[1]) != ne || !(c->p2p.lp165_exact || ne < 32768) || ne > c->p2p.lp0029_max ||
-            tensors[0]->type != GGML_TYPE_F32 || tensors[1]->type != GGML_TYPE_F32 ||
-            !ggml_is_contiguously_allocated(tensors[0]) || !ggml_is_contiguously_allocated(tensors[1])) {
-        return false;
-    }
-    if (dry) {
-        return true;
-    }
-    return lp0029_rank(&c->p2p, tensors, rank, ne);   // local patch 0170b: pascal/allreduce
-#else
-    GGML_UNUSED(comm_ctx_v); GGML_UNUSED(tensors); GGML_UNUSED(rank); GGML_UNUSED(dry);
-    return false;
-#endif // GGML_USE_NCCL
-}
-
-// GGML_TENSOR_FLAG_BCAST: one device computed the tensor, the other gets an exact copy (any type, any size).
-static bool ggml_backend_cuda_comm_bcast(ggml_backend_cuda_comm_context * c, struct ggml_tensor ** tensors) {
-    if (c->backends.size() != 2 || (tensors[0]->flags & GGML_TENSOR_FLAG_BCAST) == 0) {
-        return false;
-    }
-    const bool comp0 = tensors[0]->flags & GGML_TENSOR_FLAG_COMPUTE;
-    const bool comp1 = tensors[1]->flags & GGML_TENSOR_FLAG_COMPUTE;
-    if (comp0 == comp1) {
-        return false;
-    }
-    const size_t nbytes = ggml_nbytes(tensors[0]);
-    if (nbytes == 0) {
-        return true;
-    }
-    GGML_ASSERT(ggml_nbytes(tensors[1]) == nbytes);
-    const int src = comp0 ? 0 : 1;
-    const int dst = 1 - src;
-    ggml_backend_cuda_context * ctx_src = (ggml_backend_cuda_context *) c->backends[src]->context;
-    ggml_backend_cuda_context * ctx_dst = (ggml_backend_cuda_context *) c->backends[dst]->context;
-    static cudaEvent_t ev[2]      = {nullptr, nullptr};
-    static cudaEvent_t ev_free[2] = {nullptr, nullptr};
-    // the destination memory can still be in use by an earlier node on the destination stream
-    ggml_cuda_set_device(ctx_dst->device);
-    if (ev_free[dst] == nullptr) {
-        CUDA_CHECK(cudaEventCreateWithFlags(&ev_free[dst], cudaEventDisableTiming));
-    }
-    CUDA_CHECK(cudaEventRecord(ev_free[dst], ctx_dst->stream()));
-    ggml_cuda_set_device(ctx_src->device);
-    if (ev[src] == nullptr) {
-        CUDA_CHECK(cudaEventCreateWithFlags(&ev[src], cudaEventDisableTiming));
-    }
-    CUDA_CHECK(cudaStreamWaitEvent(ctx_src->stream(), ev_free[dst], 0));
-    CUDA_CHECK(cudaMemcpyPeerAsync(tensors[dst]->data, ctx_dst->device, tensors[src]->data, ctx_src->device, nbytes, ctx_src->stream()));
-    CUDA_CHECK(cudaEventRecord(ev[src], ctx_src->stream()));
-    ggml_cuda_set_device(ctx_dst->device);
-    CUDA_CHECK(cudaStreamWaitEvent(ctx_dst->stream(), ev[src], 0));
-    return true;
-}
-
+#include "pascal/allreduce/ggml-cuda-p2p-rank.cuh"   // D5 fragment: 0170b: one rank's half of the direct-P2P all-reduce
 static bool ggml_backend_cuda_comm_allreduce_tensor(void * comm_ctx_v, struct ggml_tensor ** tensors) {
     if (comm_ctx_v == nullptr) {
         return false;
@@ -2071,79 +1947,7 @@ ggml_backend_buffer_type_t ggml_backend_cuda_host_buffer_type() {
     return &ggml_backend_cuda_buffer_type_host;
 }
 
-// mapped host buffer type (opt-in, LLAMA_PLE_UVA in llama): pinned host memory that the CUDA kernels read
-// in place through UVA (zero copy), so a large gather table such as the Qwen4 PLE table stays in system RAM while
-// the GPU gathers its rows over PCIe. Nothing allocates this type unless the caller asks for it by name.
-
-static const char * ggml_backend_cuda_host_mapped_buffer_type_name(ggml_backend_buffer_type_t buft) {
-    return GGML_CUDA_NAME "_Host_Mapped";
-
-    GGML_UNUSED(buft);
-}
-
-static bool ggml_backend_buft_is_cuda_host_mapped(ggml_backend_buffer_type_t buft) {
-    return buft->iface.get_name == ggml_backend_cuda_host_mapped_buffer_type_name;
-}
-
-static ggml_backend_buffer_t ggml_backend_cuda_host_mapped_buffer_type_alloc_buffer(ggml_backend_buffer_type_t buft, size_t size) {
-    void * ptr = nullptr;
-    // portable: pinned for every device; mapped: every device may read it
-    cudaError_t err = cudaHostAlloc(&ptr, std::max<size_t>(size, 1), cudaHostAllocPortable | cudaHostAllocMapped);
-    if (err != cudaSuccess) {
-        (void)cudaGetLastError();
-        GGML_LOG_WARN("%s: failed to allocate %.2f MiB of mapped pinned memory (%s), using a CPU buffer instead\n",
-                __func__, size / 1024.0 / 1024.0, cudaGetErrorString(err));
-        return ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), size);
-    }
-
-    // the kernels take the host pointer as is, which needs UVA: the device pointer must equal the host pointer
-    int prev_device = 0;
-    CUDA_CHECK(cudaGetDevice(&prev_device));
-    bool same_ptr = true;
-    for (int id = 0; id < ggml_cuda_info().device_count && same_ptr; ++id) {
-        int uva = 0;
-        void * dptr = nullptr;
-        CUDA_CHECK(cudaSetDevice(id));
-        if (cudaDeviceGetAttribute(&uva, cudaDevAttrUnifiedAddressing, id) != cudaSuccess || !uva ||
-            cudaHostGetDevicePointer(&dptr, ptr, 0) != cudaSuccess || dptr != ptr) {
-            (void)cudaGetLastError();
-            same_ptr = false;
-        }
-    }
-    CUDA_CHECK(cudaSetDevice(prev_device));
-    if (!same_ptr) {
-        CUDA_CHECK(cudaFreeHost(ptr));
-        GGML_LOG_WARN("%s: a device cannot read mapped host memory at its host address (no UVA), using a CPU buffer instead\n",
-                __func__);
-        return ggml_backend_buft_alloc_buffer(ggml_backend_cpu_buffer_type(), size);
-    }
-
-    ggml_backend_buffer_t buffer = ggml_backend_cpu_buffer_from_ptr(ptr, size);
-    buffer->buft = buft;
-    buffer->iface.free_buffer = ggml_backend_cuda_host_buffer_free_buffer;
-
-    return buffer;
-}
-
-static ggml_backend_buffer_type_t ggml_backend_cuda_host_mapped_buffer_type() {
-    static struct ggml_backend_buffer_type ggml_backend_cuda_buffer_type_host_mapped = {
-        /* .iface    = */ {
-            /* .get_name            = */ ggml_backend_cuda_host_mapped_buffer_type_name,
-            /* .alloc_buffer        = */ ggml_backend_cuda_host_mapped_buffer_type_alloc_buffer,
-            /* .alloc_buffer_n      = */ NULL,
-            /* .get_alignment       = */ ggml_backend_cpu_buffer_type()->iface.get_alignment,
-            /* .get_max_size        = */ NULL, // one tensor (the whole table) must fit in one buffer
-            /* .get_alloc_size      = */ ggml_backend_cpu_buffer_type()->iface.get_alloc_size,
-            /* .get_alloc_size_n    = */ NULL,
-            /* .is_host             = */ ggml_backend_cpu_buffer_type()->iface.is_host,
-        },
-        /* .device   = */ ggml_backend_reg_dev_get(ggml_backend_cuda_reg(), 0),
-        /* .context  = */ nullptr,
-    };
-
-    return &ggml_backend_cuda_buffer_type_host_mapped;
-}
-
+#include "pascal/ple/ggml-cuda-host-mapped.cuh"   // D5 fragment: mapped host buffer type (UVA zero copy) for large gather tables
 //static bool ggml_backend_buffer_is_cuda_host(ggml_backend_buffer_t buffer) {
 //    return buffer->buft->iface.get_name == ggml_backend_cuda_host_buffer_type_name;
 //}
@@ -3080,55 +2884,7 @@ static bool ggml_cuda_mul_mat_id_needs_sync(const ggml_tensor * dst, const int c
 }
 
 // returns true if a scaled matmul applied its weight scale in-kernel (mmvq/mmq epilogue fold)
-// local patch kt-prefill r3: a and b are two MUL_MAT_IDs that ggml_cuda_mul_mat_id would both run on the plain MMQ path,
-// on the same input and the same ids, with no aliasing between b and anything a reads or writes
-static bool ktp_same_view(const ggml_tensor * a, const ggml_tensor * b) {
-    if (a == b) {
-        return true;
-    }
-    if (!a || !b || a->data != b->data || a->type != b->type) {
-        return false;
-    }
-    for (int d = 0; d < GGML_MAX_DIMS; ++d) {
-        if (a->ne[d] != b->ne[d] || a->nb[d] != b->nb[d]) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b);
-void lp0191_check(const ggml_cgraph * g, int i); // local patch 0191 (fusion.cu)
-void lp0191_reset();
-
-static bool ktp_moe_pair_ok(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_KTP_MOE_PAIR"); return !(e && e[0] == '0'); }();
-    const int cc = ggml_cuda_info().devices[ctx.device].cc;
-    if (!on || cc != 610 || b->op != GGML_OP_MUL_MAT_ID || !(b->flags & GGML_TENSOR_FLAG_COMPUTE)) {
-        return false;
-    }
-    const ggml_tensor * x   = a->src[1];
-    const ggml_tensor * ids = a->src[2];
-    if (!x || !ids || !ktp_same_view(x, b->src[1]) || !ktp_same_view(ids, b->src[2]) || x->type != GGML_TYPE_F32 ||
-            ids->type != GGML_TYPE_I32 || !a->src[0] || !b->src[0] || a->src[0]->type != b->src[0]->type ||
-            !ggml_are_same_shape(a->src[0], b->src[0]) || !ggml_are_same_shape(a, b)) {
-        return false;
-    }
-    for (const ggml_tensor * y : {a, b}) {
-        const ggml_tensor * w = y->src[0];
-        if (y->type != GGML_TYPE_F32 || !ggml_is_quantized(w->type) || ggml_get_src_scale(y, 0) != nullptr ||
-                y->src[3] != nullptr || y->ne[2] < 128 || y->ne[2] <= MMVQ_MOE_MAX_BATCH_SIZE ||
-                ggml_cuda_should_use_mmq_few(w, x, ids, cc) || !ggml_cuda_should_use_mmq(w->type, cc, x->ne[2], w->ne[2]) ||
-                !ktp_mmq_prec_q8(w->type, y, cc) ||
-                ggml_nelements(y) > INT32_MAX) {
-            return false;
-        }
-    }
-    // b must not write anything a reads or writes, nor its own inputs
-    return !lp0018_overlap(b, a) && !lp0018_overlap(b, x) && !lp0018_overlap(b, ids) && !lp0018_overlap(b, a->src[0]) &&
-           !lp0018_overlap(b, b->src[0]) && !lp0018_overlap(a, x) && !lp0018_overlap(a, ids) && !lp0018_overlap(a, b->src[0]);
-}
-
+#include "pascal/mmq/ggml-cuda-moe-pair.cuh"   // D5 fragment: kt-prefill: two MUL_MAT_IDs on the same input run as a pair
 static bool ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * src0 = dst->src[0];
     const ggml_tensor * src1 = dst->src[1];
@@ -4329,88 +4085,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                 GGML_UNUSED(integrated);
 #endif  // NDEBUG
 
-                if (lab_mmq_prefill_pack && node->op == GGML_OP_MUL_MAT && node->src[1]->ne[1] >= 128 &&
-                        i + 2 < cgraph->n_nodes && !nodes_fused[i + 1] && !nodes_fused[i + 2] &&
-                        stream_ctx.concurrent_events.empty()
-#ifdef USE_CUDA_GRAPH
-                        && (!use_cuda_graph || chunk_size <= 0 || i + 1 < chunk_end)
-#endif
-                    ) {
-                    ggml_tensor * second = cgraph->nodes[i + 1];
-                    ggml_tensor * glu = cgraph->nodes[i + 2];
-                    // A matmul immediately followed by its GLU cannot start a second
-                    // matmul fusion. First-node fusion already ran and declined above.
-                    if (second->op == GGML_OP_MUL_MAT && glu->op == GGML_OP_GLU &&
-                            ((glu->src[0] == node && glu->src[1] == second) ||
-                             (glu->src[0] == second && glu->src[1] == node)) &&
-                            !lp0018_done.count(second) && !lp0018_overlap(node, second) &&
-                            !lp0018_overlap(node, node->src[1]) && !lp0018_overlap(second, node->src[1]) &&
-                            !lp0018_overlap(node, second->src[0]) && !lp0018_overlap(second, node->src[0]) &&
-                            lab_mmq_prefill_pair(*cuda_ctx, node, second)) {
-                        ++i;
-                        continue;
-                    }
-                }
-                if (lab_mmq_prefill_pack == 2 && node->op == GGML_OP_MUL_MAT &&
-                        node->src[1]->ne[1] >= 128 && ggml_is_contiguous(node->src[1]) &&
-                        stream_ctx.concurrent_events.empty() && !ggml_cuda_op_mul_mat_use_fwht(node)) {
-                    int limit = std::min(i + 49, cgraph->n_nodes - 1);
-#ifdef USE_CUDA_GRAPH
-                    if (use_cuda_graph && chunk_size > 0) {
-                        limit = std::min(limit, chunk_end);
-                    }
-#endif
-                    for (int j = i + 2; j < limit; ++j) {
-                        auto * second = cgraph->nodes[j];
-                        if (second->op != GGML_OP_MUL_MAT || second->src[1] != node->src[1] ||
-                                nodes_fused[j] || lp0018_done.count(second) ||
-                                cgraph->nodes[j + 1]->op != GGML_OP_RESHAPE ||
-                                cgraph->nodes[j + 1]->src[0] != second ||
-                                ggml_cuda_op_mul_mat_use_fwht(second) ||
-                                lp0018_overlap(second, node->src[1]) ||
-                                lp0018_overlap(second, second->src[0])) {
-                            continue;
-                        }
-                        bool safe = true;
-                        for (int k = i; k < j && safe; ++k) {
-                            const auto * middle = cgraph->nodes[k];
-                            if (ggml_cuda_is_view_or_noop(middle)) {
-                                continue;
-                            }
-                            safe = !lp0018_overlap(second, middle) &&
-                                   !lp0018_overlap(second->src[0], middle) &&
-                                   !lp0018_overlap(second->src[1], middle);
-                            for (const auto * arg : middle->src) {
-                                safe = safe && !lp0018_overlap(second, arg);
-                            }
-                        }
-                        // The existing first-node fusion already declined. For
-                        // this plain second matmul a direct reshape consumer
-                        // excludes the matmul fusion patterns on this source base.
-                        if (safe && lab_mmq_prefill_pair(*cuda_ctx, node, second)) {
-                            nodes_fused[j] = true;
-                            nodes_fused[i] = true;
-                            break;
-                        }
-                    }
-                    if (nodes_fused[i]) {
-                        continue;
-                    }
-                }
-                // local patch kt-prefill r3 (sm_61, GGML_CUDA_KTP_MOE_PAIR=0 disables): a MoE up/gate MUL_MAT_ID pair with the
-                // same input and ids at batch >= 128 builds the expert routing tables and the Q8_1 input once. Both
-                // matmuls run unchanged in graph order on the same data, so the outputs are bit-identical.
-                if (node->op == GGML_OP_MUL_MAT_ID && i + 1 < cgraph->n_nodes && !nodes_fused[i + 1] &&
-                        stream_ctx.concurrent_events.empty() && ktp_moe_pair_ok(*cuda_ctx, node, cgraph->nodes[i + 1])
-#ifdef USE_CUDA_GRAPH
-                        && (!use_cuda_graph || chunk_size <= 0 || i + 1 < chunk_end)
-#endif
-                    ) {
-                    lp0077_moe_seen.store(1, std::memory_order_relaxed);   // local patch 0077, as in ggml_cuda_compute_forward
-                    ktp_mmq_moe_pair(*cuda_ctx, node, cgraph->nodes[i + 1]);
-                    ++i;
-                    continue;
-                }
+#include "pascal/fusion/ggml-cuda-glu-fusion.cuh"   // D5 fragment: matmul + GLU fusion chain in the graph evaluator
                 bool ok = ggml_cuda_compute_forward(*cuda_ctx, node);
                 if (!ok) {
                     GGML_LOG_ERROR("%s: op not supported %s (%s)\n", __func__, node->name, ggml_op_name(node->op));
