@@ -128,7 +128,8 @@ static __device__ __forceinline__ float alexct_vit_sum8(float x) {
     return x;
 }
 
-template <int D>
+// p16: P as int16 and P.V with DP2A (int16 x int8, same issue rate as DP4A, half the MACs) for ~15-bit attention weights
+template <int D, bool p16>
 static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_fattn_dp4a(
         const int8_t * __restrict__ Q8, const float * __restrict__ sq,
         const int8_t * __restrict__ K8, const float * __restrict__ sk,
@@ -142,7 +143,7 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
     constexpr int KP = W | 1;        // odd pitch for the K tile
     constexpr int VW = BK / 4;       // words per V column (4 keys each)
     constexpr int VP = VW + 1;
-    constexpr int PP = VW + 1;       // P row pitch (words)
+    constexpr int PP = (p16 ? 2*VW : VW) + 1;   // P row pitch (words)
     constexpr int DG = D / 8;        // output dims per lane
     static_assert(D % 8 == 0 && D <= 80 && BK == 64, "alexct_vit geometry");
 
@@ -249,15 +250,24 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
             l[i] = l[i]*corr[i] + alexct_vit_sum8(ps);
             m[i] = mn;
             pm = alexct_vit_max8(pm);
-            const float ip = pm > 0.0f ? 127.0f / pm : 0.0f;
-            spq[i] = pm / 127.0f;
-            int pk[2] = {0, 0};
+            if constexpr (p16) {   // 4 words of two int16 per lane (keys kg*8 ..)
+                const float ip = pm > 0.0f ? 32767.0f / pm : 0.0f;
+                spq[i] = pm / 32767.0f;
 #pragma unroll
-            for (int c = 0; c < 8; ++c) {
-                pk[c/4] |= (__float2int_rn(f[c]*ip) & 0xff) << (8*(c % 4));
+                for (int c = 0; c < 8; c += 2) {
+                    Pw[(qg*4 + i)*PP + kg*4 + c/2] = (__float2int_rn(f[c]*ip) & 0xffff) | (__float2int_rn(f[c + 1]*ip) << 16);
+                }
+            } else {
+                const float ip = pm > 0.0f ? 127.0f / pm : 0.0f;
+                spq[i] = pm / 127.0f;
+                int pk[2] = {0, 0};
+#pragma unroll
+                for (int c = 0; c < 8; ++c) {
+                    pk[c/4] |= (__float2int_rn(f[c]*ip) & 0xff) << (8*(c % 4));
+                }
+                Pw[(qg*4 + i)*PP + kg*2 + 0] = pk[0];
+                Pw[(qg*4 + i)*PP + kg*2 + 1] = pk[1];
             }
-            Pw[(qg*4 + i)*PP + kg*2 + 0] = pk[0];
-            Pw[(qg*4 + i)*PP + kg*2 + 1] = pk[1];
         }
         __syncwarp();
 
@@ -272,17 +282,34 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
         }
 #pragma unroll
         for (int w = 0; w < VW; ++w) {
-            int pw[4];
-#pragma unroll
-            for (int i = 0; i < 4; ++i) {
-                pw[i] = Pw[(qg*4 + i)*PP + w];
-            }
-#pragma unroll
-            for (int e = 0; e < DG; ++e) {
-                const int vw = Vs[kg*DG + e][w];
+            if constexpr (p16) {   // keys 4w, 4w+1 from the low V bytes, 4w+2, 4w+3 from the high ones
+                int pl[4], ph[4];
 #pragma unroll
                 for (int i = 0; i < 4; ++i) {
-                    ps[i][e] = __dp4a(pw[i], vw, ps[i][e]);
+                    pl[i] = Pw[(qg*4 + i)*PP + 2*w];
+                    ph[i] = Pw[(qg*4 + i)*PP + 2*w + 1];
+                }
+#pragma unroll
+                for (int e = 0; e < DG; ++e) {
+                    const int vw = Vs[kg*DG + e][w];
+#pragma unroll
+                    for (int i = 0; i < 4; ++i) {
+                        ps[i][e] = __dp2a_hi(ph[i], vw, __dp2a_lo(pl[i], vw, ps[i][e]));
+                    }
+                }
+            } else {
+                int pw[4];
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    pw[i] = Pw[(qg*4 + i)*PP + w];
+                }
+#pragma unroll
+                for (int e = 0; e < DG; ++e) {
+                    const int vw = Vs[kg*DG + e][w];
+#pragma unroll
+                    for (int i = 0; i < 4; ++i) {
+                        ps[i][e] = __dp4a(pw[i], vw, ps[i][e]);
+                    }
                 }
             }
         }
@@ -368,8 +395,15 @@ static void alexct_vit_fattn_case(ggml_backend_cuda_context & ctx, ggml_tensor *
     const half *  m   = mask ? (const half *) mask->data : nullptr;
     const int64_t ms1 = mask ? (int64_t) (mask->nb[1] / sizeof(half)) : 0;
     const dim3 grid(nqp / ALEXCT_VIT_BQ, H, B);
-    alexct_vit_fattn_dp4a<D><<<grid, ALEXCT_VIT_NW*WARP_SIZE, 0, st>>>(q8.get(), sq.get(), k8.get(), sk.get(), v8.get(), sv.get(),
-        m, ms1, (char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], nq, nqp, nk, nkp, H, Hk);
+    // research switch (12-20 A/B, registered or removed after it): P.V with int16 P on DP2A
+    static const bool p16 = [] { const char * e = getenv("GGML_CUDA_ALEXCT_VIT_P16"); return e && atoi(e) != 0; }();
+    if (p16) {
+        alexct_vit_fattn_dp4a<D, true ><<<grid, ALEXCT_VIT_NW*WARP_SIZE, 0, st>>>(q8.get(), sq.get(), k8.get(), sk.get(), v8.get(), sv.get(),
+            m, ms1, (char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], nq, nqp, nk, nkp, H, Hk);
+    } else {
+        alexct_vit_fattn_dp4a<D, false><<<grid, ALEXCT_VIT_NW*WARP_SIZE, 0, st>>>(q8.get(), sq.get(), k8.get(), sk.get(), v8.get(), sv.get(),
+            m, ms1, (char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], nq, nqp, nk, nkp, H, Hk);
+    }
     CUDA_CHECK(cudaGetLastError());
 }
 
