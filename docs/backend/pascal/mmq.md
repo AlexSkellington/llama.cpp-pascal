@@ -4,7 +4,7 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/mmq/
 
 ## Fork-only files that move here
 
-- `tests/pascal-62/wide.cu`
+- `tests/pascal/mmq/wide.cu`
 
 ## Patches
 
@@ -44,4 +44,4 @@ Full rows in [switches.md](switches.md#mmq).
 
 ## Status
 
-- Layout: not moved yet (D5 waits for #67 to #70 to merge).
+- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/mmq/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
