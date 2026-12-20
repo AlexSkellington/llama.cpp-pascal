@@ -33,7 +33,7 @@ def reads(ref=None):
     """{name: [path:line, ...]} for the working tree (ref None) or a commit."""
     out = {}
     if ref is None:
-        files = [l for l in git("ls-files").splitlines() if l.endswith(EXTS)]
+        files = [p for p in git("ls-files").splitlines() if p.endswith(EXTS)]
         for f in files:
             try:
                 text = (ROOT / f).read_text(errors="replace")
@@ -62,6 +62,10 @@ def macros(table):
     return missing
 
 
+def cell(v):
+    return str(v).replace("|", "\\|")
+
+
 def markdown(table):
     """switches.md: the intro kept from the file, then one table per category, generated from switches.json."""
     md = (ROOT / "docs/backend/pascal/switches.md").read_text()
@@ -75,7 +79,6 @@ def markdown(table):
                    "| switch | kind | default | patch | meaning | read at | origin | source |\n"
                    "|---|---|---|---|---|---|---|---|\n")
         for r in rows:
-            cell = lambda v: str(v).replace("|", "\\|")
             at = "<br>".join(f"`{x}`" for x in r["read_at"]) or "-"
             out.append(f"| `{r['name']}` | {r['kind']} | {cell(r['default'])} | {cell(r['patch'])} | "
                        f"{cell(r['meaning'])} | {at} | {r['origin']} | {r['source']} |\n")
@@ -93,7 +96,7 @@ def main():
     if a.list is not None:
         for r in rows:
             if a.list in ("", r["category"]):
-                print(f'{r["category"]:10} {r["name"]:42} {r["default"]:28.28} {r["meaning"][:90]}')
+                sys.stdout.write(f'{r["category"]:10} {r["name"]:42} {r["default"]:28.28} {r["meaning"][:90]}' + "\n")
         return 0
     base = a.base or git("merge-base", "HEAD", "upstream/master").strip()
     now, up = reads(), reads(base)
@@ -101,32 +104,32 @@ def main():
     by_name = {r["name"]: r for r in rows}
     bad = 0
     for n in sorted(set(fork) - set(by_name)):
-        print(f"NOT IN TABLE: {n} read at {', '.join(fork[n][:3])}")
+        sys.stdout.write(f"NOT IN TABLE: {n} read at {', '.join(fork[n][:3])}" + "\n")
         bad += 1
     for r in rows:
         if r["kind"] == "env" and r["name"] not in fork:
-            print(f"STALE ROW: {r['name']} is no longer read (or upstream reads it too)")
+            sys.stdout.write(f"STALE ROW: {r['name']} is no longer read (or upstream reads it too)" + "\n")
             bad += 1
         elif r["kind"] == "env" and sorted(r["read_at"]) != sorted(fork[r["name"]]):
             if a.update:
                 r["read_at"] = fork[r["name"]]
             else:
-                print(f"MOVED: {r['name']} read at {', '.join(fork[r['name']][:3])} (table: {', '.join(r['read_at'][:3])})")
+                sys.stdout.write(f"MOVED: {r['name']} read at {', '.join(fork[r['name']][:3])} (table: {', '.join(r['read_at'][:3])})" + "\n")
                 bad += 1
     for n in macros(rows):
-        print(f"STALE MACRO: {n} not found in the source")
+        sys.stdout.write(f"STALE MACRO: {n} not found in the source" + "\n")
         bad += 1
     if not a.update and (ROOT / "docs/backend/pascal/switches.md").read_text() != markdown(table):
-        print("switches.md differs from switches.json: run with --update")
+        sys.stdout.write("switches.md differs from switches.json: run with --update" + "\n")
         bad += 1
     if a.update:
         table["generated_from"]["tree"] = "pascal " + git("rev-parse", "--short=9", "HEAD").strip()
         table["generated_from"]["upstream_base"] = base[:9]
         TABLE.write_text(json.dumps(table, indent=1, ensure_ascii=False) + "\n")
         (ROOT / "docs/backend/pascal/switches.md").write_text(markdown(table))
-        print(f"read_at refreshed for {len(rows)} rows (base {base[:9]})")
+        sys.stdout.write(f"read_at refreshed for {len(rows)} rows (base {base[:9]})" + "\n")
         bad = sum(1 for n in fork if n not in by_name) + sum(1 for r in rows if r["kind"] == "env" and r["name"] not in fork)
-    print(f"{len(rows)} rows, {len(fork)} fork-only switches read in the tree, {bad} problem(s)")
+    sys.stdout.write(f"{len(rows)} rows, {len(fork)} fork-only switches read in the tree, {bad} problem(s)" + "\n")
     return 1 if bad else 0
 
 

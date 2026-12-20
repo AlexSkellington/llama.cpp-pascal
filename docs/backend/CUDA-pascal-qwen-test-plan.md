@@ -73,7 +73,7 @@ cd /root/qps/br
 export BASE_BIN=/root/qps/base/build-61/bin BR_BIN=/root/qps/br/build-61/bin MAGIC_BIN=/root/qps/br/build-61-magic/bin
 export M_Q4=<Qwen4-35B-A3B-IQ4_XS gguf> M_Q36=<Qwen3.6-35B-A3B-IQ4_XS gguf> M_Q38=<Qwen3.8-27B-IQ4_XS gguf>   # the paths in your $P
 export OUT=/root/qps/results-$(date +%Y%m%d)
-D="python3 scripts/pascal-qwen-shapes-test.py"
+D="python3 scripts/pascal/pascal-qwen-shapes-test.py"
 G=<path to guard_window_ct201.py>
 ```
 
