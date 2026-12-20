@@ -105,6 +105,10 @@ struct mtmd_graph {
     // requires patch_embeddings_0 and patch_embeddings_1; returns tensor with shape [w, h, n_embd, 1]
     ggml_tensor * build_inp_temporal_merge();
 
+    // ggml_conv_2d with the im2col kept in F32 (F16 only for an F16 kernel): upstream's F16 im2col (#23660) costs
+    // precision (deepseek OCR) and puts activations in F16, which Pascal has no fast path for
+    ggml_tensor * build_conv_2d_f32(ggml_tensor * a, ggml_tensor * b, int s0, int s1, int p0, int p1, int d0, int d1) const;
+
     // f16 if flash attn is enabled, set it with set_input_attn_mask()
     // idx is only needed when the graph has more than one mask
     ggml_tensor * build_inp_attn_mask(int64_t n_kv, int64_t n_q, int idx = 0);
