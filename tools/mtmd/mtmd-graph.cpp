@@ -67,7 +67,11 @@ mtmd_graph::mtmd_graph(const mtmd_graph & parent) :
 }
 
 ggml_tensor * mtmd_graph::build_mm(ggml_tensor * w, ggml_tensor * x) const {
-    return ggml_mul_mat(ctx0, w, x);
+    ggml_tensor * r = ggml_mul_mat(ctx0, w, x);
+    if (!hparams.alexct_had32.empty() && hparams.alexct_had32.count(ggml_get_name(w))) {
+        ggml_mul_mat_set_hint(r, GGML_HINT_ALEXCT_SRC1_HAD32); // Alex_C.T: rotated rows -> rotate x the same way
+    }
+    return r;
 }
 
 void mtmd_graph::cb(ggml_tensor * cur, const char * name, int il) const {
