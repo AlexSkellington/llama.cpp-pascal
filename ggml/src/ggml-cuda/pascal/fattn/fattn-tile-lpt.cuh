@@ -2050,7 +2050,7 @@ static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
     return lp27_enabled() && cc == 610 &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 &&
-        Q->ne[1] >= 128 && K->ne[1] >= 1024 &&
+        Q->ne[1] >= 128 && K->ne[1] >= 1 && // Alex_C.T 12-20: no 1024-row floor (F16 below it)
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) &&
         !alias && bias == 0.0f && softcap == 0.0f && !dst->src[4] && !dst->src[5] && lp8t_head_stride_ok(dst);
@@ -2091,7 +2091,7 @@ static bool lp0024_eligible(const ggml_tensor * dst, const int cc) {
     // v2: below ~1k KV cells the folded grid has too few blocks and loses (micro: 256 +28%, 768 +5%, 1024 -9%, 3072 -26%).
     static const long long min_kv = [] {
         const char * e = getenv("GGML_CUDA_LP0024_MIN_KV");
-        return e && *e ? atoll(e) : 1024LL;
+        return e && *e ? atoll(e) : 0LL;   // Alex_C.T 12-20: DP4A at every cache length (was 1024)
     }();
     if (!enabled || cc != 610 || !ggml_cuda_fattn_tile_fused_q8(dst, cc)) {
         return false;
@@ -2259,7 +2259,7 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
 // prefill: 0027 kernel on the 0073 K8T / 0050 V8T pre-pass tiles
 static bool lp111_prefill_eligible(const ggml_tensor * dst, const int cc) {
 #if LP73_ON
-    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1024 && lp111_common(dst, cc) &&
+    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1 && lp111_common(dst, cc) && // Alex_C.T 12-20: was >= 1024
         lp8t_head_stride_ok(dst);
 #else
     GGML_UNUSED(dst); GGML_UNUSED(cc);
