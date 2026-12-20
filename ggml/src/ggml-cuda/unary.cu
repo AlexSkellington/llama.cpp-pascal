@@ -1,5 +1,5 @@
 #include "unary.cuh"
-#include "kd-fuse.cuh"
+#include "pascal/fusion/kd-fuse.cuh"
 #include "convert.cuh"
 
 static __device__ __forceinline__ float op_abs(float x) {

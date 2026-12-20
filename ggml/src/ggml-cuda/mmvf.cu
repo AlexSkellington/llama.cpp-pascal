@@ -1,6 +1,6 @@
 #include "ggml.h"
 #include "common.cuh"
-#include "kd-fuse.cuh"
+#include "pascal/fusion/kd-fuse.cuh"
 #include "unary.cuh"
 #include "mmvf.cuh"
 #include "mmf.cuh"

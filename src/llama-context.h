@@ -1,7 +1,7 @@
 #pragma once
 
 #include "llama.h"
-#include "llama-ub-profile.h"
+#include "pascal/ubatch/llama-ub-profile.h"
 #include "llama-ext.h"
 #include "llama-cparams.h"
 #include "llama-graph.h"

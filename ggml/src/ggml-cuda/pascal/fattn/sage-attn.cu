@@ -3,7 +3,7 @@
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && __CUDACC_VER_MAJOR__ >= 12
 
 #include <climits>
-#include "convert.cuh"
+#include "../../convert.cuh"
 #include "sageattention/attn.cuh"
 #include "sageattention/attn_fp8.cuh"
 

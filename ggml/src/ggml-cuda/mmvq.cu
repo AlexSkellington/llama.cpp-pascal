@@ -1,6 +1,6 @@
 #include "mmvq.cuh"
-#if __has_include("mmvq-q40-tune.h")
-#include "mmvq-q40-tune.h"
+#if __has_include("pascal/mmvq/mmvq-q40-tune.h")
+#include "pascal/mmvq/mmvq-q40-tune.h"
 #endif
 #if __has_include("lp83-knobs.h")
 #include "lp83-knobs.h"
@@ -16,11 +16,11 @@
 #ifndef KD_MOE_TABLE
 #define KD_MOE_TABLE(type, ncols_dst) ((ncols_dst) == 2 || (ncols_dst) == 3 ? kd_moe_cfg{4, 1, 1, 1} : kd_moe_cfg{0, 0, 0, 0})
 #endif
-#if __has_include("mmvq-moe-tune.h")
-#include "mmvq-moe-tune.h"
+#if __has_include("pascal/mmvq/mmvq-moe-tune.h")
+#include "pascal/mmvq/mmvq-moe-tune.h"
 #endif
-#if __has_include("mmvq-autotune.h")
-#include "mmvq-autotune.h"
+#if __has_include("pascal/mmvq/mmvq-autotune.h")
+#include "pascal/mmvq/mmvq-autotune.h"
 #endif
 #include "quantize.cuh"
 #include "unary.cuh"
