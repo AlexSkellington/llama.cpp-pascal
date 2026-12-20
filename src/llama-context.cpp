@@ -723,8 +723,11 @@ llama_context::llama_context(
             moe_cache = std::make_unique<llama_moe_cache>(model, model.no_alloc(), backend_ptrs, backend_buft, cparams.moe_cache_size, cparams.moe_cache_cpu_share);
         }
 
-        split_ladder_probe(params);   // placement ladder: keep on one device only the caches the graphs can keep there
+        sched_reserve();
 
+        // placement ladder: keep on one device only the caches the graphs can keep there. After the first reserve: the
+        // probe needs the scheduler and the reserved graph shapes; when it remakes the memory it asks for a new reserve
+        split_ladder_probe(params);
         sched_reserve();
 
         if (!cparams.flash_attn) {
@@ -1058,10 +1061,15 @@ void llama_context::split_ladder_probe(const llama_context_params & params) {
     ggml_backend_meta_probe_begin();
     try {
         const auto mctx = memory->init_full();
-        if (mctx) {
-            const uint32_t n_pp = std::max<uint32_t>(1, std::min(cparams.n_ctx, cparams.n_ubatch));
-            for (const uint32_t n_tokens : {1u, std::min<uint32_t>(4u, n_pp), n_pp}) {
-                ggml_cgraph * gf = graph_reserve(n_tokens, 1, 1, mctx.get());
+        if (mctx && sched) {
+            // the shapes the reserve uses (sched_reserve_lane): one sequence per stream, so the ubatch matches the
+            // memory's streams (a probe with fewer sequences than streams fails the graph's own shape checks)
+            const uint32_t n_seqs = cparams.n_seq_max;
+            const uint32_t n_pp   = std::max<uint32_t>(n_seqs, std::min(cparams.n_ctx, cparams.n_ubatch));
+            const uint32_t n_out  = std::min(n_pp, cparams.n_outputs_max);
+            const uint32_t shapes[3][2] = { {n_seqs, n_seqs}, {std::min(4*n_seqs, n_pp), n_seqs}, {n_pp, n_out} };
+            for (const auto & s : shapes) {
+                ggml_cgraph * gf = graph_reserve(s[0], n_seqs, std::max<uint32_t>(1, s[1]), mctx.get());
                 if (gf != nullptr && ggml_backend_sched_alloc_graph(sched.get(), gf)) {
                     ran = true;
                 }
