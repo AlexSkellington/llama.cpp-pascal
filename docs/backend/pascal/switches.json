@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal f0b7cc4df",
+  "tree": "pascal e477812fd",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1468,7 +1468,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2627",
+    "src/llama-context.cpp:2017",
     "src/models/qwen4exp.cpp:986"
    ],
    "origin": "pascal",
@@ -1482,7 +1482,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2627",
+    "src/llama-context.cpp:2017",
     "src/models/qwen4exp.cpp:988"
    ],
    "origin": "pascal",
@@ -1743,7 +1743,7 @@
    "patch": "0188",
    "meaning": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
    "read_at": [
-    "src/llama-context.cpp:1193"
+    "src/pascal/fit/llama-fit.cpp:177"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1782,7 +1782,7 @@
    "patch": "QWEN4-IDX-UNMIRROR",
    "meaning": "indexer cache of a layer on one device (devices alternate by layer)",
    "read_at": [
-    "src/llama-context.cpp:2627",
+    "src/llama-context.cpp:2017",
     "src/llama-model.cpp:719",
     "src/models/qwen4exp.cpp:1016"
    ],
@@ -1980,7 +1980,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:910"
+    "src/llama-context.cpp:911"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1993,7 +1993,7 @@
    "patch": "0085, 0185",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:904"
+    "src/llama-context.cpp:905"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2006,7 +2006,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:937"
+    "src/llama-context.cpp:938"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2019,7 +2019,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:914"
+    "src/llama-context.cpp:915"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2032,7 +2032,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1114"
+    "src/pascal/fit/llama-fit.cpp:98"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2045,7 +2045,7 @@
    "patch": "0187",
    "meaning": "decode slots: the reservation is fixed even with a fixed ctx-size, not limited by LLAMA_LP0187_MIB (D4)",
    "read_at": [
-    "src/llama-context.cpp:1259"
+    "src/pascal/fit/llama-fit.cpp:243"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2058,7 +2058,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1116"
+    "src/pascal/fit/llama-fit.cpp:100"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2071,7 +2071,7 @@
    "patch": "0198",
    "meaning": "LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props",
    "read_at": [
-    "src/llama-context.cpp:1173"
+    "src/pascal/fit/llama-fit.cpp:157"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2084,7 +2084,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1216"
+    "src/pascal/fit/llama-fit.cpp:200"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2097,7 +2097,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/llama-context.cpp:1115"
+    "src/pascal/fit/llama-fit.cpp:99"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2110,7 +2110,7 @@
    "patch": "0187",
    "meaning": "decode slots: fail the first reservation instead of warning when slots are left unreserved (D4)",
    "read_at": [
-    "src/llama-context.cpp:1346"
+    "src/pascal/fit/llama-fit.cpp:330"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2123,7 +2123,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2617"
+    "src/llama-context.cpp:2007"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2175,7 +2175,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:434"
+    "src/llama-context.cpp:435"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2188,7 +2188,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4183"
+    "src/llama-context.cpp:3573"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2240,7 +2240,7 @@
    "patch": "0175",
    "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "read_at": [
-    "src/llama-context.cpp:386"
+    "src/llama-context.cpp:387"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2412,7 +2412,7 @@
    "patch": "UP-33767",
    "meaning": "opt-in: no pipeline parallelism for the MTP draft context",
    "read_at": [
-    "src/llama-context.cpp:185"
+    "src/llama-context.cpp:186"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2676,7 +2676,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4553"
+    "src/llama-context.cpp:3943"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2689,7 +2689,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4584"
+    "src/llama-context.cpp:3974"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2702,7 +2702,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4501"
+    "src/llama-context.cpp:3891"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2848,7 +2848,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2816"
+    "src/llama-context.cpp:2206"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2861,7 +2861,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4576"
+    "src/llama-context.cpp:3966"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2874,7 +2874,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2719"
+    "src/llama-context.cpp:2109"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2887,7 +2887,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4208"
+    "src/llama-context.cpp:3598"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2927,7 +2927,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "src/llama-context.cpp:40"
+    "src/llama-context.cpp:41"
    ],
    "origin": "pascal",
    "source": "ledger"
