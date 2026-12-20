@@ -1,21 +1,23 @@
-// Alex_C.T (Pascal fork, 2026-12-20): DP4A flash attention for vision-transformer heads (D = 64, 72, 80, 96, 128).
+// Alex_C.T (Pascal fork, 2026-12-20): DP4A flash attention for vision-transformer heads (D = 64, 72, 80).
 //
-// The ViT encoder of a projector attends thousands of patches to thousands of patches with no KV cache, no GQA tricks
-// and no softcap. Its Q/K/V come out of a Q8_0 matmul as F32; upstream casts K/V to F16 and runs the FP32 tile kernel,
-// which on Pascal is ~80 % of an image encode. This route keeps F32 in, nothing in F16:
-//   1. alexct_vit_quant_rows: every Q and K row (one head, D values) -> int8 + one scale per row (the softmax scale and
+// The ViT encoder of a projector attends thousands of patches to thousands of patches with no KV cache and no softcap.
+// Its Q/K/V come out of a Q8_0 matmul as F32; upstream casts K/V to F16 and runs the FP32 tile kernel, which on Pascal
+// is ~80 % of an image encode. This route keeps F32 in, nothing in F16:
+//   1. alexct_vit_quant_rows: every Q and K row (one head, D values) -> int8 + one scale per row (softmax scale and
 //      log2(e) folded into Q's); V the same per key row, stored transposed per 64-key tile [D][64] for DP4A over keys.
-//   2. alexct_vit_fattn_dp4a: per 64 queries x 64 keys, Q.K with __dp4a (D/4 words), online softmax in FP32 (exp2),
-//      P folded with the per-key V scale and re-quantized to int8 per query and tile, P.V with __dp4a over 4 keys.
+//   2. alexct_vit_fattn_dp4a, register-tiled: a block takes 128 queries, a warp 16, a lane 4 queries x 8 keys of each
+//      64-key tile (its 4 int8 Q rows stay in registers, every K word feeds 4 DP4A). Online softmax in FP32 (exp2),
+//      P folded with the per-key V scale and re-quantized to int8 per query and tile, then P.V with DP4A over 4 keys,
+//      a lane holding 4 queries x D/8 dims.
 // Fragment included by fattn.cu.
 #pragma once
 
-#define ALEXCT_VIT_BQ 64   // queries per block
-#define ALEXCT_VIT_BK 64   // keys per tile (= 2 per lane)
-#define ALEXCT_VIT_NW 8    // warps per block (8 queries each)
+#define ALEXCT_VIT_BQ 128  // queries per block (8 warps x 16)
+#define ALEXCT_VIT_BK 64   // keys per tile
+#define ALEXCT_VIT_NW 8
 
 static bool alexct_vit_fattn_head_ok(const int64_t D) {
-    return D == 64 || D == 72 || D == 80 || D == 96 || D == 128;
+    return D == 64 || D == 72 || D == 80;
 }
 
 // one warp per row; rows i1 >= n1 (padding up to n1p) are written as zeros with scale 0
@@ -61,8 +63,24 @@ static __global__ void alexct_vit_quant_rows(const char * __restrict__ src, cons
     }
 }
 
+// max / sum over the 8 lanes that share a query group (lane bits 0..2 = key group)
+static __device__ __forceinline__ float alexct_vit_max8(float x) {
+#pragma unroll
+    for (int o = 1; o < 8; o <<= 1) {
+        x = fmaxf(x, __shfl_xor_sync(0xffffffff, x, o, WARP_SIZE));
+    }
+    return x;
+}
+static __device__ __forceinline__ float alexct_vit_sum8(float x) {
+#pragma unroll
+    for (int o = 1; o < 8; o <<= 1) {
+        x += __shfl_xor_sync(0xffffffff, x, o, WARP_SIZE);
+    }
+    return x;
+}
+
 template <int D>
-static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 2) alexct_vit_fattn_dp4a(
+static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_fattn_dp4a(
         const int8_t * __restrict__ Q8, const float * __restrict__ sq,
         const int8_t * __restrict__ K8, const float * __restrict__ sk,
         const int8_t * __restrict__ V8, const float * __restrict__ sv,
@@ -70,51 +88,51 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 2) alexct_vit_
         char * __restrict__ dst, const int64_t dst_nb1, const int64_t dst_nb2, const int64_t dst_nb3,
         const int nq, const int nqp, const int nk, const int nkp, const int H, const int Hk) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
-    constexpr int BQ  = ALEXCT_VIT_BQ;
-    constexpr int BK  = ALEXCT_VIT_BK;
-    constexpr int NW  = ALEXCT_VIT_NW;
-    constexpr int QPW = BQ / NW;                              // queries per warp
-    constexpr int W   = D / 4;                                // int32 words per Q/K row
-    constexpr int KP  = W | 1;                                // odd pitch: lanes read different keys conflict-free
-    constexpr int VW  = BK / 4;                               // int32 words per V column (4 keys each)
-    constexpr int VP  = VW + 1;
-    constexpr int DI  = (D + WARP_SIZE - 1) / WARP_SIZE;      // output dims per lane
-    static_assert(D % 4 == 0 && BK == 2*WARP_SIZE && BQ % NW == 0, "alexct_vit geometry");
+    constexpr int BK = ALEXCT_VIT_BK;
+    constexpr int W  = D / 4;        // int32 words per Q/K row
+    constexpr int KP = W | 1;        // odd pitch for the K tile
+    constexpr int VW = BK / 4;       // words per V column (4 keys each)
+    constexpr int VP = VW + 1;
+    constexpr int PP = VW + 1;       // P row pitch (words)
+    constexpr int DG = D / 8;        // output dims per lane
+    static_assert(D % 8 == 0 && D <= 80 && BK == 64, "alexct_vit geometry");
 
-    __shared__ int   Qs[BQ][W];
     __shared__ int   Ks[BK][KP];
     __shared__ int   Vs[D][VP];
-    __shared__ int   Ps[NW][QPW][VW];
+    __shared__ int   Ps[ALEXCT_VIT_NW][16][PP];
     __shared__ float sks[BK];
     __shared__ float svs[BK];
 
     const int lane = threadIdx.x % WARP_SIZE;
     const int wid  = threadIdx.x / WARP_SIZE;
+    const int qg   = lane >> 3;      // query group: 4 queries
+    const int kg   = lane & 7;       // key group (8 keys) for the scores, dim group (D/8 dims) for P.V
     const int h    = blockIdx.y;
     const int b    = blockIdx.z;
     const int hk   = h / (H / Hk);
-    const int q0   = blockIdx.x * BQ;
+    const int qb   = blockIdx.x*ALEXCT_VIT_BQ + wid*16 + qg*4;   // first of this lane's 4 queries
     const int64_t qslab = (int64_t) b*H  + h;
     const int64_t kslab = (int64_t) b*Hk + hk;
 
-    const int * Qg = (const int *) (Q8 + (qslab*nqp + q0)*D);
-    for (int i = threadIdx.x; i < BQ*W; i += blockDim.x) {
-        Qs[i / W][i % W] = Qg[i];
-    }
-
-    float sqv[QPW], m[QPW], l[QPW], acc[QPW][DI];
+    int   qr[4][W];
+    float sqv[4], m[4], l[4], acc[4][DG];
 #pragma unroll
-    for (int j = 0; j < QPW; ++j) {
-        sqv[j] = sq[qslab*nqp + q0 + wid*QPW + j];
-        m[j]   = -INFINITY;
-        l[j]   = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        const int * Qg = (const int *) (Q8 + (qslab*nqp + qb + i)*D);
 #pragma unroll
-        for (int i = 0; i < DI; ++i) {
-            acc[j][i] = 0.0f;
+        for (int w = 0; w < W; ++w) {
+            qr[i][w] = Qg[w];
+        }
+        sqv[i] = sq[qslab*nqp + qb + i];
+        m[i]   = -INFINITY;
+        l[i]   = 0.0f;
+#pragma unroll
+        for (int e = 0; e < DG; ++e) {
+            acc[i][e] = 0.0f;
         }
     }
 
-    int8_t * const Pw = (int8_t *) Ps[wid];
+    int * const Pw = &Ps[wid][0][0];
     for (int k0 = 0; k0 < nkp; k0 += BK) {
         const int * Kg = (const int *) (K8 + (kslab*nkp + k0)*D);
         for (int i = threadIdx.x; i < BK*W; i += blockDim.x) {
@@ -130,74 +148,116 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 2) alexct_vit_
         }
         __syncthreads();
 
-        const int   ka = lane, kb = lane + WARP_SIZE;
-        const bool  va = k0 + ka < nk, vb = k0 + kb < nk;
-        const float ska = sks[ka], skb = sks[kb], sva = svs[ka], svb = svs[kb];
-        float corr[QPW], sp[QPW];
+        // scores: 4 queries x 8 keys (keys kg*8 .. kg*8+7)
+        int s[4][8];
 #pragma unroll
-        for (int j = 0; j < QPW; ++j) {
-            const int qi = wid*QPW + j;
-            int ia = 0, ib = 0;
+        for (int i = 0; i < 4; ++i) {
 #pragma unroll
-            for (int w = 0; w < W; ++w) {
-                const int qw = Qs[qi][w];
-                ia = __dp4a(qw, Ks[ka][w], ia);
-                ib = __dp4a(qw, Ks[kb][w], ib);
+            for (int c = 0; c < 8; ++c) {
+                s[i][c] = 0;
             }
-            float sa = va ? ia*sqv[j]*ska : -INFINITY;
-            float sb = vb ? ib*sqv[j]*skb : -INFINITY;
-            if (mask != nullptr && q0 + qi < nq) {
-                const half * mr = mask + (int64_t) (q0 + qi)*mask_s1 + k0;
-                if (va) { sa += __half2float(mr[ka]) * 1.4426950408889634f; }
-                if (vb) { sb += __half2float(mr[kb]) * 1.4426950408889634f; }
+        }
+#pragma unroll
+        for (int w = 0; w < W; ++w) {
+            int kw[8];
+#pragma unroll
+            for (int c = 0; c < 8; ++c) {
+                kw[c] = Ks[kg*8 + c][w];
             }
-            const float mn = fmaxf(m[j], warp_reduce_max(fmaxf(sa, sb)));
-            corr[j] = mn == -INFINITY ? 1.0f : exp2f(m[j] - mn);
-            const float pa = sa == -INFINITY ? 0.0f : exp2f(sa - mn);
-            const float pb = sb == -INFINITY ? 0.0f : exp2f(sb - mn);
-            l[j] = l[j]*corr[j] + warp_reduce_sum(pa + pb);
-            m[j] = mn;
-            // P with the per-key V scale folded in, int8 per query and tile
-            const float xa = pa*sva, xb = pb*svb;
-            const float pm = warp_reduce_max(fmaxf(xa, xb));
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+#pragma unroll
+                for (int c = 0; c < 8; ++c) {
+                    s[i][c] = __dp4a(qr[i][w], kw[c], s[i][c]);
+                }
+            }
+        }
+
+        float corr[4], spq[4];
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            float f[8];
+            float mx = -INFINITY;
+#pragma unroll
+            for (int c = 0; c < 8; ++c) {
+                const int k = kg*8 + c;
+                f[c] = k0 + k < nk ? s[i][c]*sqv[i]*sks[k] : -INFINITY;
+                if (mask != nullptr && k0 + k < nk && qb + i < nq) {
+                    f[c] += __half2float(mask[(int64_t) (qb + i)*mask_s1 + k0 + k]) * 1.4426950408889634f;
+                }
+                mx = fmaxf(mx, f[c]);
+            }
+            const float mn = fmaxf(m[i], alexct_vit_max8(mx));
+            corr[i] = mn == -INFINITY ? 1.0f : exp2f(m[i] - mn);
+            float ps = 0.0f, pm = 0.0f;
+#pragma unroll
+            for (int c = 0; c < 8; ++c) {
+                f[c] = f[c] == -INFINITY ? 0.0f : exp2f(f[c] - mn);
+                ps  += f[c];
+                f[c] *= svs[kg*8 + c];           // P with the per-key V scale folded in
+                pm   = fmaxf(pm, f[c]);
+            }
+            l[i] = l[i]*corr[i] + alexct_vit_sum8(ps);
+            m[i] = mn;
+            pm = alexct_vit_max8(pm);
             const float ip = pm > 0.0f ? 127.0f / pm : 0.0f;
-            sp[j] = pm / 127.0f;
-            Pw[j*BK + ka] = (int8_t) __float2int_rn(xa*ip);
-            Pw[j*BK + kb] = (int8_t) __float2int_rn(xb*ip);
+            spq[i] = pm / 127.0f;
+            int pk[2] = {0, 0};
+#pragma unroll
+            for (int c = 0; c < 8; ++c) {
+                pk[c/4] |= (__float2int_rn(f[c]*ip) & 0xff) << (8*(c % 4));
+            }
+            Pw[(qg*4 + i)*PP + kg*2 + 0] = pk[0];
+            Pw[(qg*4 + i)*PP + kg*2 + 1] = pk[1];
         }
         __syncwarp();
+
+        // P.V: 4 queries x DG dims (dims kg*DG ..), DP4A over 4 keys per word
+        int ps[4][DG];
 #pragma unroll
-        for (int i = 0; i < DI; ++i) {
-            const int d = lane + i*WARP_SIZE;
-            if (d < D) {
+        for (int i = 0; i < 4; ++i) {
 #pragma unroll
-                for (int j = 0; j < QPW; ++j) {
-                    int s = 0;
+            for (int e = 0; e < DG; ++e) {
+                ps[i][e] = 0;
+            }
+        }
 #pragma unroll
-                    for (int w = 0; w < VW; ++w) {
-                        s = __dp4a(Ps[wid][j][w], Vs[d][w], s);
-                    }
-                    acc[j][i] = acc[j][i]*corr[j] + sp[j]*s;
+        for (int w = 0; w < VW; ++w) {
+            int pw[4];
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                pw[i] = Pw[(qg*4 + i)*PP + w];
+            }
+#pragma unroll
+            for (int e = 0; e < DG; ++e) {
+                const int vw = Vs[kg*DG + e][w];
+#pragma unroll
+                for (int i = 0; i < 4; ++i) {
+                    ps[i][e] = __dp4a(pw[i], vw, ps[i][e]);
                 }
+            }
+        }
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+#pragma unroll
+            for (int e = 0; e < DG; ++e) {
+                acc[i][e] = acc[i][e]*corr[i] + spq[i]*ps[i][e];
             }
         }
         __syncthreads();
     }
 
 #pragma unroll
-    for (int j = 0; j < QPW; ++j) {
-        const int q = q0 + wid*QPW + j;
+    for (int i = 0; i < 4; ++i) {
+        const int q = qb + i;
         if (q >= nq) {
             continue;
         }
-        const float inv = l[j] > 0.0f ? 1.0f / l[j] : 0.0f;
+        const float inv = l[i] > 0.0f ? 1.0f / l[i] : 0.0f;
         float * o = (float *) (dst + b*dst_nb3 + q*dst_nb2 + h*dst_nb1);
 #pragma unroll
-        for (int i = 0; i < DI; ++i) {
-            const int d = lane + i*WARP_SIZE;
-            if (d < D) {
-                o[d] = acc[j][i]*inv;
-            }
+        for (int e = 0; e < DG; ++e) {
+            o[kg*DG + e] = acc[i][e]*inv;
         }
     }
 #else
@@ -266,11 +326,9 @@ static void alexct_vit_fattn_case(ggml_backend_cuda_context & ctx, ggml_tensor *
 
 static void ggml_cuda_flash_attn_ext_alexct_vit(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     switch (dst->src[0]->ne[0]) {
-        case  64: alexct_vit_fattn_case< 64>(ctx, dst); break;
-        case  72: alexct_vit_fattn_case< 72>(ctx, dst); break;
-        case  80: alexct_vit_fattn_case< 80>(ctx, dst); break;
-        case  96: alexct_vit_fattn_case< 96>(ctx, dst); break;
-        case 128: alexct_vit_fattn_case<128>(ctx, dst); break;
-        default:  GGML_ABORT("alexct_vit: unsupported head size");
+        case 64: alexct_vit_fattn_case<64>(ctx, dst); break;
+        case 72: alexct_vit_fattn_case<72>(ctx, dst); break;
+        case 80: alexct_vit_fattn_case<80>(ctx, dst); break;
+        default: GGML_ABORT("alexct_vit: unsupported head size");
     }
 }
