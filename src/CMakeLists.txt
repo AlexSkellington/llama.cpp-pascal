@@ -16,6 +16,7 @@ set(LLAMA_CORE_SOURCES
     llama-chat.cpp
     llama-context.cpp
     pascal/ubatch/llama-ubatch.cpp
+    pascal/sampling/llama-sampling.cpp
     llama-cparams.cpp
     llama-grammar.cpp
     llama-graph.cpp
