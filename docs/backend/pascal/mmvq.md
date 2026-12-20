@@ -81,4 +81,4 @@ Full rows in [switches.md](switches.md#mmvq).
 
 ## Status
 
-- Layout: not moved yet (D5 waits for #67 to #70 to merge).
+- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/mmvq/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
