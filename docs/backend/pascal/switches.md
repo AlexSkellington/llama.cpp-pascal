@@ -41,9 +41,9 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `GGML_CUDA_KTP_MMQ_Q5` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:339` | pascal | ledger |
 | `GGML_CUDA_KTP_MMQ_Q6` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:340` | pascal | ledger |
 | `GGML_CUDA_KTP_MMQ_Q8` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:338` | pascal | ledger |
-| `GGML_CUDA_KTP_MOE_PAIR` | env | on (=0 off) |  | kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61 | `ggml/src/ggml-cuda/ggml-cuda.cu:3661` | pascal | code (read by eye) |
+| `GGML_CUDA_KTP_MOE_PAIR` | env | on (=0 off) |  | kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61 | `ggml/src/ggml-cuda/ggml-cuda.cu:3091` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_QUANT` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:794` | pascal | ledger |
-| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4785` | pascal | ledger |
+| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4215` | pascal | ledger |
 | `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:324` | pascal | ledger |
 | `GGML_CUDA_MMQ_ROW_INNERMOST` | env | 1 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | `ggml/src/ggml-cuda/mmq.cu:20` | pascal | ledger |
 | `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:408` | #70 | code (read by eye) |
@@ -119,18 +119,18 @@ Peer-to-peer all-reduce and host waits between the two GPUs. Page: [allreduce.md
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_LP0029` | env | on (=0 off) | 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `ggml/src/ggml-cuda/ggml-cuda.cu:1764` | pascal | ledger |
-| `GGML_CUDA_LP0029_BLOCKS` | env | 8 | 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `ggml/src/ggml-cuda/ggml-cuda.cu:1776` | pascal | ledger |
-| `GGML_CUDA_LP0029_MAX` | env | 32768 elements | 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `ggml/src/ggml-cuda/ggml-cuda.cu:1775` | pascal | ledger |
-| `GGML_CUDA_LP0077` | env | unset = LP0077_DEFAULT_MOE(1)/DENSE(1); '1' both, 'moe', 'dense', anything else off | 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/ggml-cuda.cu:2052` | pascal | ledger |
-| `GGML_CUDA_LP0077_BLOCKS` | env | 20 | 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/ggml-cuda.cu:2059` | pascal | ledger |
-| `GGML_CUDA_LP0077_MAX` | env | 6291456 elements | 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/ggml-cuda.cu:2058` | pascal | ledger |
-| `GGML_CUDA_LP0077_MODE` | env | -1 = per arch (MoE 0 linear, dense 2 cube-root); 0/1/2 force | 0077, 0077b | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/ggml-cuda.cu:2062` | pascal | ledger |
-| `GGML_CUDA_LP0081` | env | on (=0 scalar) | 0081 | 16-byte (float4) P2P payload in the 0029 kernel | `ggml/src/ggml-cuda/ggml-cuda.cu:1807` | pascal | ledger |
-| `GGML_CUDA_LP0091` | env | off (=1 on; needs 0077 ready) | 0091 | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | `ggml/src/ggml-cuda/ggml-cuda.cu:1996` | pascal | ledger |
-| `GGML_CUDA_LP0199` | env | on (=0 unlimited wait) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/ggml-cuda.cu:1643` | pascal | ledger |
-| `GGML_CUDA_LP0199_TEST` | env | 0 (test hook: drop rank 1 kernel of the N-th all-reduce) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/ggml-cuda.cu:1667` | pascal | ledger |
-| `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:529` | pascal | ledger |
+| `GGML_CUDA_LP0029` | env | on (=0 off) | 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:154` | pascal | ledger |
+| `GGML_CUDA_LP0029_BLOCKS` | env | 8 | 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:166` | pascal | ledger |
+| `GGML_CUDA_LP0029_MAX` | env | 32768 elements | 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:165` | pascal | ledger |
+| `GGML_CUDA_LP0077` | env | unset = LP0077_DEFAULT_MOE(1)/DENSE(1); '1' both, 'moe', 'dense', anything else off | 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:442` | pascal | ledger |
+| `GGML_CUDA_LP0077_BLOCKS` | env | 20 | 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:449` | pascal | ledger |
+| `GGML_CUDA_LP0077_MAX` | env | 6291456 elements | 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:448` | pascal | ledger |
+| `GGML_CUDA_LP0077_MODE` | env | -1 = per arch (MoE 0 linear, dense 2 cube-root); 0/1/2 force | 0077, 0077b | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:452` | pascal | ledger |
+| `GGML_CUDA_LP0081` | env | on (=0 scalar) | 0081 | 16-byte (float4) P2P payload in the 0029 kernel | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:197` | pascal | ledger |
+| `GGML_CUDA_LP0091` | env | off (=1 on; needs 0077 ready) | 0091 | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:386` | pascal | ledger |
+| `GGML_CUDA_LP0199` | env | on (=0 unlimited wait) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33` | pascal | ledger |
+| `GGML_CUDA_LP0199_TEST` | env | 0 (test hook: drop rank 1 kernel of the N-th all-reduce) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:57` | pascal | ledger |
+| `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:530` | pascal | ledger |
 | `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2827` | pascal | ledger |
 | `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2823` | pascal | ledger |
 
@@ -321,13 +321,13 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:606` | pascal | ledger |
-| `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4077`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:197` | pascal | ledger |
-| `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4090`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:201` | pascal | ledger |
+| `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4077`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:198` | pascal | ledger |
+| `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4090`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:202` | pascal | ledger |
 | `GGML_CUDA_LP0023_TRACE` | env | off (=1 traces) | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/norm.cu:1207` | pascal | ledger |
 | `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1691`<br>`ggml/src/ggml-cuda/fattn-tile.cuh:3429` | pascal | ledger |
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:281` | pascal | ledger |
 | `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/fattn-tile.cuh:3278` | pascal | ledger |
-| `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:605` | pascal | ledger |
+| `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:606` | pascal | ledger |
 | `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:4065` | pascal | code (read by eye) |
 | `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:5825` | pascal | ledger |
 | `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:3968` | pascal | ledger |

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal ef8b22890",
+  "tree": "pascal a50a1ac8c",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -371,7 +371,7 @@
    "patch": "",
    "meaning": "kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3661"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3091"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -397,7 +397,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4785"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:4215"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1116,7 +1116,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1764"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:154"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1129,7 +1129,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1776"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:166"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1142,7 +1142,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1775"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:165"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1155,7 +1155,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2052"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:442"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1168,7 +1168,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2059"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:449"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1181,7 +1181,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2058"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:448"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1194,7 +1194,7 @@
    "patch": "0077, 0077b",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2062"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:452"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1207,7 +1207,7 @@
    "patch": "0081",
    "meaning": "16-byte (float4) P2P payload in the 0029 kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1807"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:197"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1220,7 +1220,7 @@
    "patch": "0091",
    "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1996"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:386"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1233,7 +1233,7 @@
    "patch": "0199",
    "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1643"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1246,7 +1246,7 @@
    "patch": "0199",
    "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:1667"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:57"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1259,7 +1259,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:529"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:530"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2755,7 +2755,7 @@
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:4077",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:197"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:198"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2769,7 +2769,7 @@
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:4090",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:201"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:202"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2835,7 +2835,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:605"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:606"
    ],
    "origin": "pascal",
    "source": "ledger"
