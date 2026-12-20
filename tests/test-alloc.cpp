@@ -682,8 +682,10 @@ static void test_graph_optimize_alloc_dep() {
 
 // scratch tensors requested by test_backend_graph_optimize_scratch
 static ggml_tensor * test_scratch[2];
+static int test_scratch_calls;
 
 static void test_backend_graph_optimize_scratch(ggml_backend_t /*backend*/, ggml_cgraph * graph, ggml_backend_graph_optimize_params * params) {
+    ++test_scratch_calls;
     // nodes: x1 = cont(x0), x2 = scale(x1), x3 = scale(x2), x4 = scale(x3)
     GGML_ASSERT(graph->n_nodes == 4);
     // live from before x1 is computed until x2 has been computed
@@ -698,7 +700,7 @@ static bool tensors_overlap(const ggml_tensor * a, const ggml_tensor * b) {
     return a->buffer == b->buffer && a0 < b0 + ggml_nbytes(b) && b0 < a0 + ggml_nbytes(a);
 }
 
-static void test_graph_optimize_scratch() {
+static void test_graph_optimize_scratch_impl(bool measure) {
     auto [ctx, graph, ctx_ptr] = make_context();
 
     // x1 is not computed in place, so x0 is freed once x1 has been computed:
@@ -720,7 +722,17 @@ static void test_graph_optimize_scratch() {
     ggml_backend_t             backend_ptr = &backend.context->backend;
     ggml_backend_buffer_type_t buft        = &backend.buffer_type;
     ggml_backend_sched_ptr     sched(ggml_backend_sched_new(&backend_ptr, &buft, 1, 8, false, true));
-    GGML_ASSERT(ggml_backend_sched_reserve(sched.get(), graph));
+    test_scratch_calls = 0;
+    if (measure) {
+        size_t size = 0;
+        ggml_backend_sched_reserve_size(sched.get(), graph, &size);
+        GGML_ASSERT(size > 0 && test_scratch_calls == 1);
+        GGML_ASSERT(ggml_backend_sched_reserve_measured(sched.get()));
+        GGML_ASSERT(ggml_backend_sched_get_buffer_size(sched.get(), backend_ptr) == size);
+    } else {
+        GGML_ASSERT(ggml_backend_sched_reserve(sched.get(), graph));
+    }
+    GGML_ASSERT(test_scratch_calls == 1);
     GGML_ASSERT(ggml_backend_sched_alloc_graph(sched.get(), graph));
     check_all_allocated(graph);
 
@@ -743,6 +755,11 @@ static void test_graph_optimize_scratch() {
     // s0 is freed once x2 has been computed: x2-x4 are computed in place over x1,
     // and s1 only fits into the memory that x0 and s0 leave free
     GGML_ASSERT(tensors_overlap(s0, s1));
+}
+
+static void test_graph_optimize_scratch() {
+    test_graph_optimize_scratch_impl(false);
+    test_graph_optimize_scratch_impl(true);
 }
 
 // Check that the size reported by ggml_backend_alloc_ctx_tensors_from_buft_size
