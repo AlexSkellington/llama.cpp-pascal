@@ -154,8 +154,9 @@ def main():
             return 1
 
     def get(arm, kind, temp, rep=None):
-        return [r for r in allrows if r["arm"] == arm and r["kind"] == kind and r["temp"] == temp and
-                (rep is None or r["rep"] == rep) and r["status"] == 200]
+        return [r for r in allrows
+                if r["arm"] == arm and r["kind"] == kind and r["temp"] == temp
+                and (rep is None or r["rep"] == rep) and r["status"] == 200]
 
     for kind, _ in prompts:
         # a: greedy output identical to no speculation
