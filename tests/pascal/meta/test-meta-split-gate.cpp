@@ -7,7 +7,6 @@
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
-#include "ggml-cpu.h"
 
 #include <cmath>
 #include <cstdio>
@@ -128,7 +127,7 @@ int main() {
     ggml_backend_dev_t devs[2] = {cpu, cpu};
     ggml_backend_dev_t meta = ggml_backend_meta_device(devs, 2, get_ss, nullptr);
     ggml_backend_t b_meta = ggml_backend_dev_init(meta, nullptr);
-    ggml_backend_t b_cpu  = ggml_backend_cpu_init();
+    ggml_backend_t b_cpu  = ggml_backend_dev_init(cpu, nullptr);   // not ggml_backend_cpu_init: ggml-cpu may be a loadable backend
     int bad = 0;
     const char * names[3] = {"split x mirrored (mul)", "mirrored x split (mul)", "split + mirrored (add)"};
     for (int variant = 0; variant < 3; variant++) {
