@@ -1,5 +1,5 @@
 #include "norm.cuh"
-#include "kd-fuse.cuh"
+#include "pascal/fusion/kd-fuse.cuh"
 #include "mmq.cuh" // local patch kt-prefill r3: MMQ Q8_1 layout
 #include "unary.cuh" // local patch 0023 v3: original SiLU helper
 #include "convert.cuh"

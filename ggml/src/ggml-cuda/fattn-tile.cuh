@@ -2,7 +2,7 @@
 #include "common.cuh"
 #include "fattn-common.cuh"
 
-#include "pascal-attention-policy.h"
+#include "pascal/fattn/pascal-attention-policy.h"
 
 #ifndef LP73_ON
 #define LP73_ON 1 // local patch 0073: K8T pre-pass for the 0027 prefill kernel

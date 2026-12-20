@@ -20,7 +20,7 @@
 #include "topk-moe.cuh"
 #include "unary.cuh"
 #include "mmf.cuh"
-#include "kd-fuse.cuh"
+#include "pascal/fusion/kd-fuse.cuh"
 
 #include <cstring>
 #include <initializer_list>

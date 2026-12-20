@@ -1,5 +1,5 @@
 #include "llama-sampler.h"
-#include "llama-lp140.h" // local patch 0140
+#include "pascal/sampling/llama-lp140.h" // local patch 0140
 
 #include "llama-impl.h"
 #include "llama-vocab.h"

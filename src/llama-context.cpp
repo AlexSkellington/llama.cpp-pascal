@@ -1,6 +1,6 @@
 #include <set>
 #include "llama-context.h"
-#include "llama-decode-reserve.h" // local patch 0187f
+#include "pascal/fit/llama-decode-reserve.h" // local patch 0187f
 
 #include "ggml.h"
 #include "ggml-alloc.h" // local patch 0066
@@ -17,7 +17,7 @@
 #include "llama-moe-cache.h"
 #include "llama-ext.h"
 #include "llama-sampler.h"
-#include "llama-lp140.h" // local patch 0140
+#include "pascal/sampling/llama-lp140.h" // local patch 0140
 #include "llama.h"
 
 #include <algorithm>
