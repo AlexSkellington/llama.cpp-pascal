@@ -11,7 +11,7 @@ struct llama_ub_speed_row {
 };
 
 // The model part of a table key: GGUF general.name, or the model file's name when the GGUF has none. Whitespace and '|'
-// become '_' so the key stays one field of the table line. tests/pascal-62/ub_calibrate.py applies the same rule.
+// become '_' so the key stays one field of the table line. tests/pascal/ubatch/ub_calibrate.py applies the same rule.
 inline std::string llama_ub_profile_model(const std::string & general_name, const std::string & file_name) {
     std::string m = general_name;
     if (m.empty() || m == "n/a") {

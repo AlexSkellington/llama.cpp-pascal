@@ -1665,53 +1665,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
         return idle * 8 <= iters_wide * 2;
     };
 
-    if constexpr (kt_listed(type)) { // local patch kt: per-shape launch shape on sm_61 (dense, 1..3 columns, no MoE ids)
-        if (!has_ids && fusion.shared_up == nullptr && table_id == MMVQ_PARAMETERS_GENERIC && GGML_CUDA_CC_IS_NVIDIA(cc) &&
-                cc == GGML_CUDA_CC_DP4A && ncols_dst >= 1 && ncols_dst <= 3 && kt_on()) {
-            const kt_shape ks = kt_pick(type, ncols_dst, blocks_per_row_x, nrows_x);
-            if (ks.nw > 0) {
-                const bool kt_fused = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-                                      fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
-                const auto go1 = [&](auto c_tag, auto nw_tag, auto rpb_tag, auto g_tag) -> bool {
-                    constexpr int C   = decltype(c_tag)::value;
-                    constexpr int NW  = decltype(nw_tag)::value;
-                    constexpr int RPB = decltype(rpb_tag)::value;
-                    constexpr int G   = decltype(g_tag)::value;
-                    if constexpr (kt_compiled(type, C, NW, RPB, G)) {
-                        // lane groups: whole K in one pass of one group, no fusion, no partial last block
-                        if (ncols_dst == C && ks.nw == NW && ks.rpb == RPB && ks.g == G &&
-                                (G == 1 || (!kt_fused && blocks_per_row_x*(qi/vdr) <= warp_size/G && nrows_x % (RPB*G) == 0))) {
-                            const dim3 bn((nrows_x + RPB*G - 1) / (RPB*G), nchannels_dst, nsamples_dst);
-                            const dim3 bd(warp_size, NW, 1);
-                            mul_mat_vec_q_switch_fusion<type, C, false, false, NW, RPB, G>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd,
-                                stride_row_x, stride_col_y, stride_col_dst, channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
-                                sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst, bn, bd, 0, ids_stride, stream);
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-                const auto go = [&](auto c_tag, auto nw_tag, auto rpb_tag) -> bool {
-                    return go1(c_tag, nw_tag, rpb_tag, std::integral_constant<int, 1>{}) ||
-                           go1(c_tag, nw_tag, rpb_tag, std::integral_constant<int, 2>{}) ||
-                           go1(c_tag, nw_tag, rpb_tag, std::integral_constant<int, 4>{}); // kd-kt: 4 groups of 8 lanes
-                };
-                using I1 = std::integral_constant<int, 1>; using I2 = std::integral_constant<int, 2>;
-                using I3 = std::integral_constant<int, 3>; using I4 = std::integral_constant<int, 4>;
-                using I8 = std::integral_constant<int, 8>;
-                const auto go_rpb = [&](auto c_tag, auto nw_tag) {
-                    return go(c_tag, nw_tag, I1{}) || go(c_tag, nw_tag, I2{}) || go(c_tag, nw_tag, I4{}) || go(c_tag, nw_tag, I8{});
-                };
-                const auto go_nw = [&](auto c_tag) {
-                    return go_rpb(c_tag, I1{}) || go_rpb(c_tag, I2{}) || go_rpb(c_tag, I4{}) || go_rpb(c_tag, I8{});
-                };
-                if (go_nw(I1{}) || go_nw(I2{}) || go_nw(I3{})) {
-                    return;
-                }
-            }
-        }
-    }
-
+#include "pascal/mmvq/mmvq-lane-groups.cuh"   // D5 fragment: lane groups: whole K in one pass of one group
     if (has_ids && ncols_dst > 1) {
         // Multi-token MUL_MAT_ID path - dedicated MoE kernel
         mul_mat_vec_q_moe_launch<type>(
@@ -2177,94 +2131,7 @@ static void lp0018_mul_mat_vec_q_impl(
         ne03,              ne3,           s03, s13,              s3,               ids_stride, stream);
 }
 
-void ggml_cuda_mul_mat_vec_q(
-        ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
-        const ggml_cuda_mm_fusion_args_host * fusion) {
-    lp0018_mul_mat_vec_q_impl(ctx, src0, src1, ids, dst, fusion, nullptr);
-}
-
-// local patch kd-fuse: run node's ORIGINAL MMVQ on a Q8_1 activation that the producing kernel already wrote.
-void kd_mul_mat_vec_q_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * node, const void * q) {
-    lp0018_mul_mat_vec_q_impl(ctx, node->src[0], node->src[1], node->op == GGML_OP_MUL_MAT_ID ? node->src[2] : nullptr,
-        node, nullptr, q);
-}
-
-// local patch 0018: quantize nodes[0]->src[1] once, then run each node's ORIGINAL MMVQ on it, in the given order.
-// The caller has validated every node (same src1, MMVQ-eligible, no aliasing). The buffer outlives all launches.
-void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * const * nodes, int n) {
-    const ggml_tensor * x = nodes[0]->src[1];
-    const int64_t padded = GGML_PAD(x->ne[0], MATRIX_ROW_PADDING);
-    // local patch 0191: the activation written by the producing HC_PRE, if any (then no quantize launch here)
-    const void * q_pre = padded == x->ne[0] ? lp0191_cached_q8(x) : nullptr;
-    ggml_cuda_pool_alloc<char> q(ctx.pool());
-    if (!q_pre) {
-        q.alloc(x->ne[3]*x->ne[2]*x->ne[1]*padded*sizeof(block_q8_1)/QK8_1);
-        const size_t ts = ggml_type_size(x->type);
-        quantize_row_q8_1_cuda(x->data, x->type, q.get(),
-                x->ne[0], x->nb[1]/ts, x->nb[2]/ts, x->nb[3]/ts, padded, x->ne[1], x->ne[2], x->ne[3], ctx.stream());
-        q_pre = q.get();
-    }
-    // local patch 0192 (sm_61, GGML_CUDA_LP0192=1, default off): dense members whose launches turn out to be the same
-    // kernel instantiation with the same shared arguments run two per launch; everything else is issued unchanged
-    static const bool lp0192 = [] { const char * e = getenv("GGML_CUDA_LP0192"); return e != nullptr && atoi(e) != 0; }();
-    bool rec_ok = lp0192 && n >= 2 && ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
-    for (int k = 0; k < n && rec_ok; k++) {
-        const ggml_tensor * d = nodes[k];
-        rec_ok = d->op == GGML_OP_MUL_MAT && d->src[2] == nullptr && ggml_is_contiguous(d) && d->ne[2] == 1 && d->ne[3] == 1 &&
-                 d->src[0]->ne[2] == 1 && d->src[0]->ne[3] == 1 &&
-                 ggml_backend_buffer_get_usage(d->src[0]->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE;
-    }
-    if (rec_ok) {
-        std::vector<lp0192_launch> rec;
-        rec.reserve(n);
-        lp0192_rec          = &rec;
-        lp0192_rec_bypassed = false;
-        for (int k = 0; k < n; k++) {
-            GGML_ASSERT(nodes[k]->src[1] == x);
-            lp0018_mul_mat_vec_q_impl(ctx, nodes[k]->src[0], x, nodes[k]->src[2], nodes[k], nullptr, q_pre);
-        }
-        lp0192_rec = nullptr;
-        const auto same3 = [](const uint3 & a, const uint3 & b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
-        const auto mergeable = [&](const lp0192_launch & a, const lp0192_launch & b) {
-            return a.pair != nullptr && a.pair == b.pair && a.vy == b.vy && a.ncols_x == b.ncols_x &&
-                same3(a.nchannels_y, b.nchannels_y) && a.stride_row_x == b.stride_row_x && a.stride_col_y == b.stride_col_y &&
-                same3(a.channel_ratio, b.channel_ratio) && a.stride_channel_y == b.stride_channel_y &&
-                same3(a.sample_ratio, b.sample_ratio) && a.stride_sample_y == b.stride_sample_y && a.ids_stride == b.ids_stride &&
-                a.block_dims.x == b.block_dims.x && a.block_dims.y == b.block_dims.y && a.block_dims.z == b.block_dims.z &&
-                a.nbytes_shared == b.nbytes_shared && a.stream == b.stream &&
-                a.block_nums.y == 1 && a.block_nums.z == 1 && b.block_nums.y == 1 && b.block_nums.z == 1;
-        };
-        // every member's dst must be [rows, cols] with stride_col_dst == rows (the in-kernel bound of the merged grid)
-        bool rows_ok = (int) rec.size() == n && !lp0192_rec_bypassed;
-        for (int k = 0; k < n && rows_ok; k++) {
-            rows_ok = rec[k].dst == nodes[k]->data && rec[k].stride_col_dst == (uint32_t) nodes[k]->ne[0] &&
-                      nodes[k]->nb[1] == nodes[k]->ne[0]*sizeof(float);
-        }
-        static const bool lp0192_log = [] { const char * e = getenv("GGML_CUDA_LP0192_LOG"); return e != nullptr && atoi(e) != 0; }();
-        static int lp0192_logged = 0;
-        for (size_t k = 0; k < rec.size(); ) {
-            if (rows_ok && k + 1 < rec.size() && mergeable(rec[k], rec[k + 1])) {
-                rec[k].pair(rec[k], rec[k + 1]);
-                k += 2;
-            } else {
-                if (lp0192_log && lp0192_logged < 64 && (int) k < n) {
-                    lp0192_logged++;
-                    GGML_LOG_INFO("lp0192: %s (%s, %lld rows) launched alone (next member %s)\n", nodes[k]->name,
-                        ggml_type_name(nodes[k]->src[0]->type), (long long) nodes[k]->ne[0],
-                        k + 1 < rec.size() ? "has another kernel or arguments" : "none");
-                }
-                rec[k].single(rec[k]);
-                k += 1;
-            }
-        }
-        return;
-    }
-    for (int k = 0; k < n; k++) {
-        GGML_ASSERT(nodes[k]->src[1] == x);
-        lp0018_mul_mat_vec_q_impl(ctx, nodes[k]->src[0], x, nodes[k]->src[2], nodes[k], nullptr, q_pre);
-    }
-}
-
+#include "pascal/fusion/mmvq-prequant.cuh"   // D5 fragment: kd-fuse / 0018 / 0191 / 0192: MMVQ on a Q8_1 activation written by its producer
 void ggml_cuda_op_mul_mat_vec_q(
     ggml_backend_cuda_context & ctx,
     const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst, const char * src0_dd_i, const float * src1_ddf_i,

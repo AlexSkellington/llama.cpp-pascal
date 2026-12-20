@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d8bed4cf0",
+  "tree": "pascal 0f06e5f1b",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -371,7 +371,7 @@
    "patch": "",
    "meaning": "kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3105"
+    "ggml/src/ggml-cuda/pascal/mmq/ggml-cuda-moe-pair.cuh:25"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -397,7 +397,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4229"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3985"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -895,7 +895,7 @@
    "patch": "",
    "meaning": "sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token)",
    "read_at": [
-    "ggml/src/ggml-cuda/moe-weighted-reduction.cu:54"
+    "ggml/src/ggml-cuda/pascal/fusion/moe-wr-kd.cuh:30"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -921,7 +921,7 @@
    "patch": "",
    "meaning": "kt-prefill: sm_61 CONCAT along dim 0 with strided src1",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:298"
+    "ggml/src/ggml-cuda/concat.cu:193"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -960,7 +960,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2562"
+    "ggml/src/ggml-cuda/fusion.cu:2498"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -973,7 +973,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2576"
+    "ggml/src/ggml-cuda/fusion.cu:2512"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -999,7 +999,7 @@
    "patch": "0025",
    "meaning": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:185"
+    "ggml/src/ggml-cuda/pascal/fusion/concat-ktp.cuh:43"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1025,7 +1025,7 @@
    "patch": "0158",
    "meaning": "IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical",
    "read_at": [
-    "ggml/src/ggml-cuda/set-rows.cu:125"
+    "ggml/src/ggml-cuda/pascal/fusion/set-rows-iq4nl.cuh:5"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1038,7 +1038,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2209"
+    "ggml/src/ggml-cuda/pascal/fusion/mmvq-prequant.cuh:32"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1051,7 +1051,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2243"
+    "ggml/src/ggml-cuda/pascal/fusion/mmvq-prequant.cuh:66"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1259,7 +1259,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:531"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:479"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1272,7 +1272,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2827"
+    "ggml/src/pascal/meta/meta-launch.h:45"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1285,7 +1285,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2823"
+    "ggml/src/pascal/meta/meta-launch.h:41"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1298,7 +1298,7 @@
    "patch": "",
    "meaning": "kt-prefill: sm_61 radix top-k path",
    "read_at": [
-    "ggml/src/ggml-cuda/top-k.cu:324"
+    "ggml/src/ggml-cuda/top-k.cu:270"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1311,7 +1311,7 @@
    "patch": "0131",
    "meaning": "keep the top-k shortcuts under a ban-only (-inf) logit bias",
    "read_at": [
-    "common/sampling.cpp:294"
+    "common/pascal/sampling/sampling-ban-shortcut.h:18"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1337,7 +1337,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "common/sampling.cpp:828",
+    "common/pascal/sampling/sampling-device-chain.h:7",
     "src/pascal/sampling/llama-sampling.cpp:317"
    ],
    "origin": "pascal",
@@ -1364,7 +1364,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "common/sampling.cpp:843"
+    "common/pascal/sampling/sampling-device-chain.h:22"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1652,7 +1652,7 @@
    "patch": "0169, 0169b",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2041"
+    "ggml/src/pascal/meta/meta-input-staging.h:47"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1665,7 +1665,7 @@
    "patch": "0169, 0169e",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2056"
+    "ggml/src/pascal/meta/meta-input-staging.h:62"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1678,7 +1678,7 @@
    "patch": "0170, 0170b",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2800"
+    "ggml/src/pascal/meta/meta-launch.h:18"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1691,7 +1691,7 @@
    "patch": "0170e",
    "meaning": "launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2808"
+    "ggml/src/pascal/meta/meta-launch.h:26"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1704,7 +1704,7 @@
    "patch": "0170",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2812"
+    "ggml/src/pascal/meta/meta-launch.h:30"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1717,7 +1717,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3241"
+    "ggml/src/ggml-backend-meta.cpp:2653"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1967,7 +1967,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/common.cpp:1480"
+    "common/pascal/fit/common-kv-plan.h:243"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2136,7 +2136,7 @@
    "patch": "0167",
    "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "read_at": [
-    "common/common.cpp:1301"
+    "common/pascal/fit/common-kv-plan.h:64"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2318,7 +2318,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2306"
+    "common/speculative.cpp:2039"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2331,7 +2331,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2309"
+    "common/speculative.cpp:2042"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2344,7 +2344,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:4064"
+    "common/speculative.cpp:3507"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2383,8 +2383,8 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/common.cpp:1376",
-    "common/speculative.cpp:4185"
+    "common/pascal/fit/common-kv-plan.h:139",
+    "common/speculative.cpp:3628"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2397,9 +2397,9 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/common.cpp:1374",
-    "common/speculative.cpp:2387",
-    "common/speculative.cpp:4184"
+    "common/pascal/fit/common-kv-plan.h:137",
+    "common/speculative.cpp:2120",
+    "common/speculative.cpp:3627"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2440,7 +2440,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "common/speculative.cpp:2034"
+    "common/pascal/spec/speculative-mtp-chain.h:70"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2453,7 +2453,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "common/speculative.cpp:2033"
+    "common/pascal/spec/speculative-mtp-chain.h:69"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2492,7 +2492,7 @@
    "patch": "0137b, MTP-OPT",
    "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "read_at": [
-    "common/speculative.cpp:2199",
+    "common/pascal/spec/speculative-mtp-chain.h:235",
     "src/pascal/spec/llama-spec.cpp:383"
    ],
    "origin": "pascal",
@@ -2519,7 +2519,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:3048"
+    "common/speculative.cpp:2719"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2532,8 +2532,8 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "common/speculative.cpp:2086",
-    "tools/server/server-context.cpp:5872"
+    "common/pascal/spec/speculative-mtp-chain.h:122",
+    "tools/server/server-context.cpp:4983"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2546,7 +2546,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4994"
+    "tools/server/server-context.cpp:4105"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2624,7 +2624,7 @@
    "patch": "0121",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:5680"
+    "tools/server/server-context.cpp:4791"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2637,7 +2637,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:3265"
+    "tools/server/server-context.cpp:2914"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2650,7 +2650,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:5662"
+    "tools/server/server-context.cpp:4773"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2663,7 +2663,7 @@
    "patch": "0136",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:5125"
+    "tools/server/server-context.cpp:4236"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2754,8 +2754,8 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:4077",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:199"
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10",
+    "ggml/src/pascal/diag/meta-launch-count.h:8"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2768,8 +2768,8 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:4090",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:203"
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14",
+    "ggml/src/pascal/diag/meta-launch-count.h:21"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2809,7 +2809,7 @@
    "patch": "0025",
    "meaning": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:281"
+    "ggml/src/ggml-cuda/concat.cu:176"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2835,7 +2835,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:607"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:555"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2900,7 +2900,7 @@
    "patch": "0131",
    "meaning": "keep the top-k shortcuts under a ban-only (-inf) logit bias",
    "read_at": [
-    "common/sampling.cpp:352"
+    "common/pascal/sampling/sampling-ban-shortcut.h:76"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2913,7 +2913,7 @@
    "patch": "0140",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "common/sampling.cpp:833",
+    "common/pascal/sampling/sampling-device-chain.h:12",
     "src/pascal/sampling/llama-sampling.cpp:327"
    ],
    "origin": "pascal",
@@ -2966,7 +2966,7 @@
    "patch": "0137, MTP-OPT",
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
-    "common/speculative.cpp:1974",
+    "common/pascal/spec/speculative-mtp-chain.h:10",
     "src/pascal/spec/llama-spec.cpp:39"
    ],
    "origin": "pascal",

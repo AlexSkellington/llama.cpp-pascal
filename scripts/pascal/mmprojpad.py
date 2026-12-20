@@ -45,6 +45,8 @@ def had32(rows):
     if not do_had:
         return rows
     return (rows.astype(np.float64).reshape(-1, 32) @ H32).astype(np.float32).reshape(rows.shape)
+
+
 f = open(src, "rb")
 
 
@@ -60,7 +62,8 @@ def skip(t):
     if t == 8:
         f.seek(rd("Q"), 1)
     elif t == 9:
-        et = rd("I"); n = rd("Q")
+        et = rd("I")
+        n = rd("Q")
         if et in SZ:
             f.seek(SZ[et] * n, 1)
         else:
@@ -101,20 +104,25 @@ def q8_0(x):
 
 def selftest():
     # q8_0 round trip error <= d/2 per value, zeros stay zero
-    r = np.random.default_rng(0).standard_normal(64 * 32).astype(np.float32); r[:32] = 0
+    r = np.random.default_rng(0).standard_normal(64 * 32).astype(np.float32)
+    r[:32] = 0
     b = np.frombuffer(q8_0(r), dtype=np.uint8).reshape(-1, 34)
-    d = b[:, :2].copy().view(np.float16).astype(np.float32).ravel(); q = b[:, 2:].view(np.int8).astype(np.float32)
+    d = b[:, :2].copy().view(np.float16).astype(np.float32).ravel()
+    q = b[:, 2:].view(np.int8).astype(np.float32)
     deq = (q * d[:, None]).ravel()
     assert np.all(deq[:32] == 0) and np.all(np.abs(deq - r).reshape(-1, 32) <= d[:, None] * 0.56 + 1e-6)  # d is stored as F16
 
 
 selftest()
 assert f.read(4) == b"GGUF"
-ver = rd("I"); n_t = rd("Q"); n_kv = rd("Q")
+ver = rd("I")
+n_t = rd("Q")
+n_kv = rd("Q")
 kv0 = f.tell()
 align = 32
 for _ in range(n_kv):
-    key = rstr(); t = rd("I")
+    key = rstr()
+    t = rd("I")
     if key == b"general.alignment":
         align = rd("I") if t == 4 else rd("Q")
     else:
@@ -123,8 +131,13 @@ kv1 = f.tell()
 infos = {}
 order = []
 for _ in range(n_t):
-    name = rstr().decode(); nd = rd("I"); dims = [rd("Q") for _ in range(nd)]; ty = rd("I"); off = rd("Q")
-    infos[name] = (dims, ty, off); order.append(name)
+    name = rstr().decode()
+    nd = rd("I")
+    dims = [rd("Q") for _ in range(nd)]
+    ty = rd("I")
+    off = rd("Q")
+    infos[name] = (dims, ty, off)
+    order.append(name)
 data0 = (f.tell() + align - 1) // align * align
 
 
@@ -207,7 +220,8 @@ if rot:   # tells the runtime which matmuls take rotated activations: string arr
 tmp = out + ".part"
 with open(tmp, "wb") as o:
     o.write(b"GGUF" + struct.pack("<IQQ", ver, n_t, n_kv + (1 if rot else 0)))
-    f.seek(kv0); o.write(f.read(kv1 - kv0) + extra)
+    f.seek(kv0)
+    o.write(f.read(kv1 - kv0) + extra)
     o.write(ti)
     o.write(b"\0" * ((-o.tell()) % align))
     base = o.tell()
@@ -217,6 +231,6 @@ with open(tmp, "wb") as o:
         assert len(data) == nbytes(nd, nt), (name, len(data), nbytes(nd, nt))
         o.write(data)
 os.replace(tmp, out)
-print(f"{src}: {len(plan)} tensors rewritten ({len(log)} rules); {os.path.getsize(src)/2**20:.1f} -> {os.path.getsize(out)/2**20:.1f} MiB")
-for l in (log if len(log) <= 4 else log[:2] + ["..."] + log[-2:]):
-    print("  ", l)
+sys.stdout.write(f"{src}: {len(plan)} tensors rewritten ({len(log)} rules); {os.path.getsize(src) / 2**20:.1f} -> {os.path.getsize(out) / 2**20:.1f} MiB\n")
+for line in (log if len(log) <= 4 else log[:2] + ["..."] + log[-2:]):
+    sys.stdout.write(f"   {line}\n")

@@ -5,8 +5,8 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/ubat
 ## Fork-only files that move here
 
 - `src/llama-ub-profile.h`
-- `tests/pascal-62/test_ub_calibrate.py`
-- `tests/pascal-62/ub_calibrate.py`
+- `tests/pascal/ubatch/test_ub_calibrate.py`
+- `tests/pascal/ubatch/ub_calibrate.py`
 - `tests/test-ub-profile.cpp`
 
 ## Patches
@@ -38,4 +38,4 @@ Full rows in [switches.md](switches.md#ubatch).
 
 ## Status
 
-- Layout: not moved yet (D5 waits for #67 to #70 to merge).
+- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/ubatch/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.

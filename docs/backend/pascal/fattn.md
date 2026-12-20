@@ -25,7 +25,7 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/fatt
 - `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq5_0.cu`
 - `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq5_1.cu`
 - `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq8_0.cu`
-- `tests/pascal-62/pair.cu`
+- `tests/pascal/fattn/pair.cu`
 - `tests/test-fattn-v8t-masked.cpp`
 - `tests/test-pascal-policy.cpp`
 
@@ -104,4 +104,4 @@ Full rows in [switches.md](switches.md#fattn).
 
 ## Status
 
-- Layout: not moved yet (D5 waits for #67 to #70 to merge).
+- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fattn/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
