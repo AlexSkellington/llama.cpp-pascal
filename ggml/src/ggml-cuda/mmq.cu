@@ -677,6 +677,12 @@ void ktp_mmq_moe_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, ggml
 }
 
 bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t n_experts) {
+    // Alex_C.T 12-20 research (test branch only): float activations everywhere = the ceiling of int16 (DP2A) activations
+    static const bool no_mmq = [] { const char * e = getenv("GGML_CUDA_ALEXCT_NO_MMQ"); return e && atoi(e) != 0; }();
+    if (no_mmq) {
+        return false;
+    }
+
 #ifdef GGML_CUDA_FORCE_CUBLAS
     return false;
 #endif // GGML_CUDA_FORCE_CUBLAS
