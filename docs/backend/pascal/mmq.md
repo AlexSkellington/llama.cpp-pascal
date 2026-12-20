@@ -4,7 +4,7 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/mmq/
 
 ## Fork-only files that move here
 
-- `tests/pascal-62/wide.cu`
+- `tests/pascal/mmq/wide.cu`
 
 ## Patches
 
