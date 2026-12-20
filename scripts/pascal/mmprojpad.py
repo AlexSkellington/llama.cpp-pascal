@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mmprojpad.py IN.gguf OUT.gguf [--patch] [--had32]  -- Pascal projector rule: no F16/BF16/F32 matmul weights (Alex_C.T, 2026-12-20).
+"""mmprojpad.py IN.gguf OUT.gguf [--all] [--patch] [--had32]  -- Pascal projector rule: no F16/BF16/F32 matmul weights (Alex_C.T, 2026-12-20).
 
 Why: Q8_0 needs rows that are a multiple of 32. ViT FFNs such as SigLIP's n_ff = 4304 leave ffn_down [4304, n_embd] at
 F16/BF16, which Pascal runs on a slow conversion path instead of DP4A.
@@ -10,8 +10,10 @@ What (all other tensors and the whole KV block byte-identical):
     split still sees up->ne[1] == down->ne[0] (no graph change needed).
   * --patch: v.patch_embd.weight(.1) [KW, KH, IC, OC] F16/F32 -> 2D [KW*KH*IC, OC] Q8_0. Needs the runtime's
     build_patch_conv (patch gather + mul_mat); older runtimes cannot load the 2D kernel into ggml_conv_2d.
+  * --all (input = the BF16/F16 projector): every other float matmul weight with rows of 32k values -> Q8_0 as well
+    (with --had32 rotated too); lookup tables (position/class/token embeddings) stay as they are.
   * --had32: every rewritten weight row is rotated per 32-value block by the orthonormal Sylvester Hadamard H32 before
-    Q8_0 (W -> W H) and the key clip.vision.alexct_had32 (bit 1 ffn_down, bit 2 patch kernel) is added. The runtime
+    Q8_0 (W -> W H) and the key clip.vision.alexct_had32 (string array: the rotated tensor names) is added. The runtime
     rotates the activations the same way (GGML_HINT_ALEXCT_SRC1_HAD32, CUDA only), so W x = (W H)(H x) while the int8
     (q8_1) activations see their outliers spread over the block.
 Q8_0 matches ggml's quantize_row_q8_0_ref (d = amax/127 stored as F16, q = roundf(x/d)). Needs numpy only."""
@@ -30,6 +32,7 @@ SZ = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 src, out = sys.argv[1:3]
 do_patch = "--patch" in sys.argv[3:]
 do_had = "--had32" in sys.argv[3:]
+do_all = "--all" in sys.argv[3:]   # build from a BF16/F16 source: every float matmul weight -> Q8_0 (rotated with --had32)
 H32 = np.array([[1.0]])
 while H32.shape[0] < 32:
     H32 = np.block([[H32, H32], [H32, -H32]])
@@ -136,6 +139,7 @@ def raw(name):
 # plan: name -> (new dims, new type, producer)
 plan = {}
 log = []
+rot = []   # weights whose rows get the Hadamard rotation (named in the GGUF so the runtime rotates their activations)
 for name in order:
     m = re.fullmatch(r"(.+\.)ffn_down\.weight", name)
     if not m:
@@ -149,13 +153,19 @@ for name in order:
     plan[name] = ([P, n_out], Q8_0,
                   lambda name=name, n_ff=n_ff, n_out=n_out, P=P, ty=ty:
                   q8_0(had32(np.pad(to_f32(raw(name), ty).reshape(n_out, n_ff), ((0, 0), (0, P - n_ff))))))
+    rot.append(name)
     for g in ("ffn_up", "ffn_gate"):
         w = pre + g + ".weight"
         if w in infos:
             wd, wt, _ = infos[w]
             assert len(wd) == 2 and wd[1] == n_ff, (w, wd)
-            rowb = nbytes([wd[0], 1], wt)
-            plan[w] = ([wd[0], P], wt, lambda w=w, rowb=rowb, k=P - n_ff: raw(w) + b"\0" * (rowb * k))  # zero rows (Q8_0 d=0)
+            if do_all and wt in (F32, F16, BF16):   # zero output rows, then rotated Q8_0 like every other matmul
+                plan[w] = ([wd[0], P], Q8_0, lambda w=w, wt=wt, wd=wd, k=P - n_ff:
+                           q8_0(had32(np.pad(to_f32(raw(w), wt).reshape(wd[1], wd[0]), ((0, k), (0, 0))))))
+                rot.append(w)
+            else:
+                rowb = nbytes([wd[0], 1], wt)
+                plan[w] = ([wd[0], P], wt, lambda w=w, rowb=rowb, k=P - n_ff: raw(w) + b"\0" * (rowb * k))  # zero rows (Q8_0 d=0)
         b = pre + g + ".bias"
         if b in infos:
             bd, bt, _ = infos[b]
@@ -171,7 +181,20 @@ if do_patch:
             k = dims[0] * dims[1] * dims[2]
             assert k % 32 == 0, dims
             plan[name] = ([k, dims[3]], Q8_0, lambda name=name, ty=ty, k=k: q8_0(had32(to_f32(raw(name), ty).reshape(-1, k))))
+            rot.append(name)
             log.append(f"{name} {dims} -> [{k}, {dims[3]}] Q8_0")
+if do_all:   # every other float matmul weight (rows of 32k values) -> Q8_0; lookup tables (position/class/token embd) stay
+    for name in order:
+        dims, ty, _ = infos[name]
+        if (name in plan or ty not in (F32, F16, BF16) or len(dims) != 2 or not name.endswith(".weight")
+                or dims[0] % 32 or re.search(r"position_embd|class_embd|token_embd", name)):
+            continue
+        plan[name] = (dims, Q8_0, lambda name=name, ty=ty, dims=dims: q8_0(had32(to_f32(raw(name), ty).reshape(dims[1], dims[0]))))
+        rot.append(name)
+    left = [(n, infos[n][1]) for n in order if n not in plan and infos[n][1] in (F16, BF16) and len(infos[n][0]) >= 2]
+    log.append(f"--all: {len(rot)} matmul weights -> Q8_0; float matrices left: {left[:4]}")
+if not do_had:
+    rot = []
 
 off = 0
 ti = b""
@@ -184,15 +207,16 @@ for name in order:
     lay.append((name, nd, nt, prod, off))
     off = (off + nbytes(nd, nt) + align - 1) // align * align
 
-bits = (1 if do_had and any(n.endswith("ffn_down.weight") for n in plan) else 0) | (2 if do_had and "v.patch_embd.weight" in plan else 0)
 extra = b""
-if bits:   # tells the runtime which matmuls take rotated activations
+if rot:   # tells the runtime which matmuls take rotated activations: string array (GGUF type 9 of type 8)
     key = b"clip.vision.alexct_had32"
-    extra = struct.pack("<Q", len(key)) + key + struct.pack("<II", 4, bits)   # GGUF type 4 = u32
-    log.append(f"clip.vision.alexct_had32 = {bits}")
+    extra = struct.pack("<Q", len(key)) + key + struct.pack("<IIQ", 9, 8, len(rot))
+    for n in rot:
+        extra += struct.pack("<Q", len(n.encode())) + n.encode()
+    log.append(f"clip.vision.alexct_had32 = {len(rot)} tensor names")
 tmp = out + ".part"
 with open(tmp, "wb") as o:
-    o.write(b"GGUF" + struct.pack("<IQQ", ver, n_t, n_kv + (1 if bits else 0)))
+    o.write(b"GGUF" + struct.pack("<IQQ", ver, n_t, n_kv + (1 if rot else 0)))
     f.seek(kv0); o.write(f.read(kv1 - kv0) + extra)
     o.write(ti)
     o.write(b"\0" * ((-o.tell()) % align))
