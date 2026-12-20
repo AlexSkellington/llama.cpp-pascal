@@ -1272,7 +1272,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2827"
+    "ggml/src/pascal/meta/meta-launch.h:45"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1285,7 +1285,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2823"
+    "ggml/src/pascal/meta/meta-launch.h:41"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1652,7 +1652,7 @@
    "patch": "0169, 0169b",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2041"
+    "ggml/src/pascal/meta/meta-input-staging.h:47"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1665,7 +1665,7 @@
    "patch": "0169, 0169e",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2056"
+    "ggml/src/pascal/meta/meta-input-staging.h:62"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1678,7 +1678,7 @@
    "patch": "0170, 0170b",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2800"
+    "ggml/src/pascal/meta/meta-launch.h:18"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1691,7 +1691,7 @@
    "patch": "0170e",
    "meaning": "launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2808"
+    "ggml/src/pascal/meta/meta-launch.h:26"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1704,7 +1704,7 @@
    "patch": "0170",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2812"
+    "ggml/src/pascal/meta/meta-launch.h:30"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1717,7 +1717,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3241"
+    "ggml/src/ggml-backend-meta.cpp:2653"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2754,8 +2754,8 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:4077",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:199"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:199",
+    "ggml/src/pascal/diag/meta-launch-count.h:8"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2768,8 +2768,8 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:4090",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:203"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:203",
+    "ggml/src/pascal/diag/meta-launch-count.h:21"
    ],
    "origin": "pascal",
    "source": "ledger"
