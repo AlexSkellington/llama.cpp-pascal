@@ -3,8 +3,9 @@
 // The ViT encoder of a projector attends thousands of patches to thousands of patches with no KV cache and no softcap.
 // Its Q/K/V come out of a Q8_0 matmul as F32; upstream casts K/V to F16 and runs the FP32 tile kernel, which on Pascal
 // is ~80 % of an image encode. This route keeps F32 in, nothing in F16:
-//   1. alexct_vit_quant_rows: every Q and K row (one head, D values) -> int8 + one scale per row (softmax scale and
-//      log2(e) folded into Q's); V the same per key row, stored transposed per 64-key tile [D][64] for DP4A over keys.
+//   1. alexct_vit_quant_rows: every Q and K row (one head, D values) is rotated by R = H8 x DCT (orthonormal, so Q.K is
+//      exact while outlier channels spread over the row), then int8 + one scale per row (softmax scale and log2(e) folded
+//      into Q's); V per key row, stored transposed per 64-key tile [D][64] for DP4A over keys.
 //   2. alexct_vit_fattn_dp4a, register-tiled: a block takes 128 queries, a warp 16, a lane 4 queries x 8 keys of each
 //      64-key tile (its 4 int8 Q rows stay in registers, every K word feeds 4 DP4A). Online softmax in FP32 (exp2),
 //      P folded with the per-key V scale and re-quantized to int8 per query and tile, then P.V with DP4A over 4 keys,
@@ -21,8 +22,8 @@ static bool alexct_vit_fattn_head_ok(const int64_t D) {
 }
 
 // Head-dim rotation R = H8 (x) C (orthonormal; H8 Sylvester Hadamard / sqrt(8), C the orthonormal DCT-II of size D/8).
-// Q and K both rotated keep Q.K exact while outlier channels spread over the row (int8 per-row scales fit better);
-// V rotated gives R.out, undone by alexct_vit_unrot. C is built per block in shared memory (n x n cosines).
+// Q and K both rotated keep Q.K exact while outlier channels spread over the row (int8 per-row scales fit better;
+// 12-20 Qwen3.8: projector relL2 9.4 -> 8.8 %). C is built per block in shared memory (n x n cosines).
 template <int D>
 static __device__ __forceinline__ void alexct_vit_dct_init(float * C) {
     constexpr int n = D / 8;
@@ -61,7 +62,7 @@ static __device__ __forceinline__ void alexct_vit_rotate(float * x, const float 
 template <int D, bool trans, bool rot>
 static __global__ void alexct_vit_quant_rows(const char * __restrict__ src, const int64_t nb1, const int64_t nb2, const int64_t nb3,
         const int n1, const int n1p, const int n2, int8_t * __restrict__ dst, float * __restrict__ scale, const int64_t n_rows,
-        const float mul, const float * __restrict__ mean) {
+        const float mul) {
     __shared__ float C[(D/8)*(D/8)];
     if constexpr (rot) {
         alexct_vit_dct_init<D>(C);
@@ -83,7 +84,7 @@ static __global__ void alexct_vit_quant_rows(const char * __restrict__ src, cons
 #pragma unroll
     for (int i = 0; i < PER; ++i) {
         const int d = lane + i*WARP_SIZE;
-        x[i] = (i1 < n1 && d < D) ? row[d] - (mean ? mean[i23*D + d] : 0.0f) : 0.0f;
+        x[i] = (i1 < n1 && d < D) ? row[d] : 0.0f;
     }
     if constexpr (rot) {
         alexct_vit_rotate<D, false>(x, C);
@@ -127,14 +128,14 @@ static __device__ __forceinline__ float alexct_vit_sum8(float x) {
     return x;
 }
 
-template <int D, bool plo>
+template <int D>
 static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_fattn_dp4a(
         const int8_t * __restrict__ Q8, const float * __restrict__ sq,
         const int8_t * __restrict__ K8, const float * __restrict__ sk,
         const int8_t * __restrict__ V8, const float * __restrict__ sv,
         const half * __restrict__ mask, const int64_t mask_s1,
         char * __restrict__ dst, const int64_t dst_nb1, const int64_t dst_nb2, const int64_t dst_nb3,
-        const int nq, const int nqp, const int nk, const int nkp, const int H, const int Hk, const float * __restrict__ vmean) {
+        const int nq, const int nqp, const int nk, const int nkp, const int H, const int Hk) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
     constexpr int BK = ALEXCT_VIT_BK;
     constexpr int W  = D / 4;        // int32 words per Q/K row
@@ -148,7 +149,6 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
     __shared__ int   Ks[BK][KP];
     __shared__ int   Vs[D][VP];
     __shared__ int   Ps[ALEXCT_VIT_NW][16][PP];
-    __shared__ int   Pl[plo ? ALEXCT_VIT_NW : 1][16][PP];   // plo: second int8 digit of P (residual x 254)
     __shared__ float sks[BK];
     __shared__ float svs[BK];
 
@@ -182,7 +182,6 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
     }
 
     int * const Pw = &Ps[wid][0][0];
-    int * const Plw = &Pl[plo ? wid : 0][0][0];
     for (int k0 = 0; k0 < nkp; k0 += BK) {
         const int * Kg = (const int *) (K8 + (kslab*nkp + k0)*D);
         for (int i = threadIdx.x; i < BK*W; i += blockDim.x) {
@@ -252,22 +251,13 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
             pm = alexct_vit_max8(pm);
             const float ip = pm > 0.0f ? 127.0f / pm : 0.0f;
             spq[i] = pm / 127.0f;
-            int pk[2] = {0, 0}, pl[2] = {0, 0};
+            int pk[2] = {0, 0};
 #pragma unroll
             for (int c = 0; c < 8; ++c) {
-                const float t  = f[c]*ip;
-                const int   qh = __float2int_rn(t);
-                pk[c/4] |= (qh & 0xff) << (8*(c % 4));
-                if constexpr (plo) {
-                    pl[c/4] |= (__float2int_rn((t - qh)*254.0f) & 0xff) << (8*(c % 4));
-                }
+                pk[c/4] |= (__float2int_rn(f[c]*ip) & 0xff) << (8*(c % 4));
             }
             Pw[(qg*4 + i)*PP + kg*2 + 0] = pk[0];
             Pw[(qg*4 + i)*PP + kg*2 + 1] = pk[1];
-            if constexpr (plo) {
-                Plw[(qg*4 + i)*PP + kg*2 + 0] = pl[0];
-                Plw[(qg*4 + i)*PP + kg*2 + 1] = pl[1];
-            }
         }
         __syncwarp();
 
@@ -301,32 +291,6 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
 #pragma unroll
             for (int e = 0; e < DG; ++e) {
                 acc[i][e] = acc[i][e]*corr[i] + spq[i]*ps[i][e];
-                ps[i][e] = 0;
-            }
-        }
-        if constexpr (plo) {   // the residual digit: same DP4A pass over Pl, weight 1/254
-#pragma unroll
-            for (int w = 0; w < VW; ++w) {
-                int pw[4];
-#pragma unroll
-                for (int i = 0; i < 4; ++i) {
-                    pw[i] = Plw[(qg*4 + i)*PP + w];
-                }
-#pragma unroll
-                for (int e = 0; e < DG; ++e) {
-                    const int vw = Vs[kg*DG + e][w];
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        ps[i][e] = __dp4a(pw[i], vw, ps[i][e]);
-                    }
-                }
-            }
-#pragma unroll
-            for (int i = 0; i < 4; ++i) {
-#pragma unroll
-                for (int e = 0; e < DG; ++e) {
-                    acc[i][e] += spq[i]*(1.0f/254.0f)*ps[i][e];
-                }
             }
         }
         __syncthreads();
@@ -342,46 +306,13 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
         float * o = (float *) (dst + b*dst_nb3 + q*dst_nb2 + h*dst_nb1);
 #pragma unroll
         for (int e = 0; e < DG; ++e) {
-            o[kg*DG + e] = acc[i][e]*inv + (vmean ? vmean[kslab*D + kg*DG + e] : 0.0f);
+            o[kg*DG + e] = acc[i][e]*inv;
         }
     }
 #else
-    GGML_UNUSED_VARS(Q8, sq, K8, sk, V8, sv, mask, mask_s1, dst, dst_nb1, dst_nb2, dst_nb3, nq, nqp, nk, nkp, H, Hk, vmean);
+    GGML_UNUSED_VARS(Q8, sq, K8, sk, V8, sv, mask, mask_s1, dst, dst_nb1, dst_nb2, dst_nb3, nq, nqp, nk, nkp, H, Hk);
     NO_DEVICE_CODE;
 #endif
-}
-
-// out = R^T out' for every output row [D] (dst layout [D, H, nq, B]); one warp per row
-template <int D>
-static __global__ void alexct_vit_unrot(char * __restrict__ dst, const int64_t nb1, const int64_t nb2, const int64_t nb3,
-        const int H, const int nq, const int64_t n_rows) {
-    __shared__ float C[(D/8)*(D/8)];
-    alexct_vit_dct_init<D>(C);
-    __syncthreads();
-    const int64_t r = (int64_t) blockIdx.x * (blockDim.x / WARP_SIZE) + threadIdx.x / WARP_SIZE;
-    if (r >= n_rows) {
-        return;
-    }
-    const int lane = threadIdx.x % WARP_SIZE;
-    const int h = r % H;
-    const int q = (r / H) % nq;
-    const int64_t b = r / ((int64_t) H*nq);
-    float * row = (float *) (dst + b*nb3 + q*nb2 + h*nb1);
-    constexpr int PER = (D + WARP_SIZE - 1) / WARP_SIZE;
-    float x[PER];
-#pragma unroll
-    for (int i = 0; i < PER; ++i) {
-        const int d = lane + i*WARP_SIZE;
-        x[i] = d < D ? row[d] : 0.0f;
-    }
-    alexct_vit_rotate<D, true>(x, C);
-#pragma unroll
-    for (int i = 0; i < PER; ++i) {
-        const int d = lane + i*WARP_SIZE;
-        if (d < D) {
-            row[d] = x[i];
-        }
-    }
 }
 
 // F32 Q/K/V, no sinks / softcap / ALiBi / indexed bias / kv_rows, mask absent or one F16 plane broadcast over heads
@@ -409,36 +340,6 @@ static bool alexct_vit_fattn_applies(const int device, const ggml_tensor * dst) 
                                mask->ne[0] >= K->ne[1] && mask->ne[1] >= Q->ne[1]);
 }
 
-// per-channel mean of K (or V) over the keys of each head: SageAttention-style smoothing. K - mean(K) leaves every
-// softmax row unchanged (each score of a query moves by the same q.mean); V - mean(V) is added back on the output
-// (the P of a row sum to 1). The shared channel offsets no longer eat the int8 range.
-template <int D>
-static __global__ void alexct_vit_colmean(const char * __restrict__ src, const int64_t nb1, const int64_t nb2, const int64_t nb3,
-        const int n1, const int n2, float * __restrict__ mean) {
-    constexpr int G = 256 / D;   // row groups per block
-    __shared__ float part[G][D];
-    const int64_t slab = blockIdx.x;
-    const int i2 = slab % n2;
-    const int64_t i3 = slab / n2;
-    const int g = threadIdx.x / D, d = threadIdx.x % D;
-    float s = 0.0f;
-    if (g < G) {
-        for (int r = g; r < n1; r += G) {
-            s += ((const float *) (src + r*nb1 + i2*nb2 + i3*nb3))[d];
-        }
-        part[g][d] = s;
-    }
-    __syncthreads();
-    if (threadIdx.x < D) {
-        float t = 0.0f;
-#pragma unroll
-        for (int k = 0; k < G; ++k) {
-            t += part[k][threadIdx.x];
-        }
-        mean[slab*D + threadIdx.x] = t / n1;
-    }
-}
-
 template <int D>
 static void alexct_vit_fattn_case(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * Q = dst->src[0], * K = dst->src[1], * V = dst->src[2], * mask = dst->src[3];
@@ -448,68 +349,30 @@ static void alexct_vit_fattn_case(ggml_backend_cuda_context & ctx, ggml_tensor *
     const int nqp = GGML_PAD(nq, ALEXCT_VIT_BQ), nkp = GGML_PAD(nk, ALEXCT_VIT_BK);
     cudaStream_t st = ctx.stream();
 
-    // research switches (12-20 A/B): _ROT bit 1 rotates Q/K, bit 2 V (not with smoothing); _PLO 2-digit P; _SMOOTH K/V means
-    static const int  rot    = [] { const char * e = getenv("GGML_CUDA_ALEXCT_VIT_ROT");    return e ? atoi(e) : 0; }();
-    static const bool plo    = [] { const char * e = getenv("GGML_CUDA_ALEXCT_VIT_PLO");    return e && atoi(e) != 0; }();
-    static const bool smooth = [] { const char * e = getenv("GGML_CUDA_ALEXCT_VIT_SMOOTH"); return e && atoi(e) != 0; }();
-    const bool vrot = (rot & 2) && !smooth;
-
     ggml_cuda_pool_alloc<int8_t> q8(ctx.pool(), (size_t) B*H *nqp*D);
     ggml_cuda_pool_alloc<int8_t> k8(ctx.pool(), (size_t) B*Hk*nkp*D);
     ggml_cuda_pool_alloc<int8_t> v8(ctx.pool(), (size_t) B*Hk*nkp*D);
     ggml_cuda_pool_alloc<float>  sq(ctx.pool(), (size_t) B*H *nqp);
     ggml_cuda_pool_alloc<float>  sk(ctx.pool(), (size_t) B*Hk*nkp);
     ggml_cuda_pool_alloc<float>  sv(ctx.pool(), (size_t) B*Hk*nkp);
-    ggml_cuda_pool_alloc<float>  km(ctx.pool());
-    ggml_cuda_pool_alloc<float>  vm(ctx.pool());
-    const float * kmean = nullptr, * vmean = nullptr;
-    if (smooth) {
-        km.alloc((size_t) B*Hk*D);
-        vm.alloc((size_t) B*Hk*D);
-        alexct_vit_colmean<D><<<(unsigned) (B*Hk), 256, 0, st>>>((const char *) K->data, K->nb[1], K->nb[2], K->nb[3], nk, Hk, km.get());
-        alexct_vit_colmean<D><<<(unsigned) (B*Hk), 256, 0, st>>>((const char *) V->data, V->nb[1], V->nb[2], V->nb[3], nk, Hk, vm.get());
-        kmean = km.get();
-        vmean = vm.get();
-    }
 
     const auto rows = [](int64_t n) { return (unsigned) ((n + 7) / 8); };   // 8 rows (warps) per 256-thread block
     const int64_t nrq = (int64_t) nqp*H*B, nrk = (int64_t) nkp*Hk*B;
-    const float qmul = scale*1.4426950408889634f;
-    if (rot & 1) {
-        alexct_vit_quant_rows<D, false, true ><<<rows(nrq), 256, 0, st>>>((const char *) Q->data, Q->nb[1], Q->nb[2], Q->nb[3],
-            nq, nqp, H,  q8.get(), sq.get(), nrq, qmul, nullptr);
-        alexct_vit_quant_rows<D, false, true ><<<rows(nrk), 256, 0, st>>>((const char *) K->data, K->nb[1], K->nb[2], K->nb[3],
-            nk, nkp, Hk, k8.get(), sk.get(), nrk, 1.0f, kmean);
-    } else {
-        alexct_vit_quant_rows<D, false, false><<<rows(nrq), 256, 0, st>>>((const char *) Q->data, Q->nb[1], Q->nb[2], Q->nb[3],
-            nq, nqp, H,  q8.get(), sq.get(), nrq, qmul, nullptr);
-        alexct_vit_quant_rows<D, false, false><<<rows(nrk), 256, 0, st>>>((const char *) K->data, K->nb[1], K->nb[2], K->nb[3],
-            nk, nkp, Hk, k8.get(), sk.get(), nrk, 1.0f, kmean);
-    }
-    if (vrot) {
-        alexct_vit_quant_rows<D, true, true ><<<rows(nrk), 256, 0, st>>>((const char *) V->data, V->nb[1], V->nb[2], V->nb[3],
-            nk, nkp, Hk, v8.get(), sv.get(), nrk, 1.0f, nullptr);
-    } else {
-        alexct_vit_quant_rows<D, true, false><<<rows(nrk), 256, 0, st>>>((const char *) V->data, V->nb[1], V->nb[2], V->nb[3],
-            nk, nkp, Hk, v8.get(), sv.get(), nrk, 1.0f, vmean);
-    }
+    alexct_vit_quant_rows<D, false, true ><<<rows(nrq), 256, 0, st>>>((const char *) Q->data, Q->nb[1], Q->nb[2], Q->nb[3],
+        nq, nqp, H,  q8.get(), sq.get(), nrq, scale*1.4426950408889634f);
+    alexct_vit_quant_rows<D, false, true ><<<rows(nrk), 256, 0, st>>>((const char *) K->data, K->nb[1], K->nb[2], K->nb[3],
+        nk, nkp, Hk, k8.get(), sk.get(), nrk, 1.0f);
+    alexct_vit_quant_rows<D, true,  false><<<rows(nrk), 256, 0, st>>>((const char *) V->data, V->nb[1], V->nb[2], V->nb[3],
+        nk, nkp, Hk, v8.get(), sv.get(), nrk, 1.0f);
 
     const half *  m   = mask ? (const half *) mask->data : nullptr;
     const int64_t ms1 = mask ? (int64_t) (mask->nb[1] / sizeof(half)) : 0;
     const dim3 grid(nqp / ALEXCT_VIT_BQ, H, B);
-    if (plo) {
-        alexct_vit_fattn_dp4a<D, true ><<<grid, ALEXCT_VIT_NW*WARP_SIZE, 0, st>>>(q8.get(), sq.get(), k8.get(), sk.get(), v8.get(), sv.get(),
-            m, ms1, (char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], nq, nqp, nk, nkp, H, Hk, vmean);
-    } else {
-        alexct_vit_fattn_dp4a<D, false><<<grid, ALEXCT_VIT_NW*WARP_SIZE, 0, st>>>(q8.get(), sq.get(), k8.get(), sk.get(), v8.get(), sv.get(),
-            m, ms1, (char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], nq, nqp, nk, nkp, H, Hk, vmean);
-    }
-    if (vrot) {   // the output came out as R.out
-        const int64_t nro = (int64_t) nq*H*B;
-        alexct_vit_unrot<D><<<rows(nro), 256, 0, st>>>((char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], H, nq, nro);
-    }
+    alexct_vit_fattn_dp4a<D><<<grid, ALEXCT_VIT_NW*WARP_SIZE, 0, st>>>(q8.get(), sq.get(), k8.get(), sk.get(), v8.get(), sv.get(),
+        m, ms1, (char *) dst->data, dst->nb[1], dst->nb[2], dst->nb[3], nq, nqp, nk, nkp, H, Hk);
     CUDA_CHECK(cudaGetLastError());
 }
+
 static void ggml_cuda_flash_attn_ext_alexct_vit(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     switch (dst->src[0]->ne[0]) {
         case 64: alexct_vit_fattn_case<64>(ctx, dst); break;
