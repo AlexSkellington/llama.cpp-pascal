@@ -363,6 +363,7 @@ set_tests_properties(test-thread-safety PROPERTIES FIXTURES_REQUIRED test-downlo
 llama_build_and_test(pascal/ubatch/test-ub-profile.cpp  LABEL behavior)
 llama_build_and_test(pascal/fit/test-kv-pool-fit.cpp  LABEL behavior)
 llama_build_and_test(pascal/fit/test-decode-reserve.cpp  LABEL behavior)
+llama_build_and_test(pascal/spec/test-draft-n-goodput.cpp  LABEL behavior)
 llama_build_and_test(test-arg-parser.cpp  LABEL behavior)
 llama_build_and_test(test-quantize-target.cpp  LABEL "main behavior backend"  LINK llama)
 llama_build_and_test(test-model-resolution.cpp  LABEL behavior)

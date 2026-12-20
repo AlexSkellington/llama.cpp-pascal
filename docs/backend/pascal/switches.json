@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d8bed4cf0",
+  "tree": "pascal 7241a41c6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2298,6 +2298,17 @@
    "source": "code (arg help)"
   },
   {
+   "name": "LLAMA_ARG_SPEC_DRAFT_N_ADAPT_GOODPUT",
+   "kind": "CLI env alias",
+   "default": "as --spec-draft-n-adapt-goodput",
+   "category": "spec",
+   "patch": "SPEC-N-ADAPT",
+   "meaning": "env form of --spec-draft-n-adapt-goodput: adaptive draft length rule, implies --spec-draft-n-adapt: per sequence, the length with the most tokens per time, from the acceptance of each draft position and the measured round time",
+   "read_at": [],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
    "name": "LLAMA_ARG_SPEC_SELECT",
    "kind": "CLI env alias",
    "default": "as --spec-select",
@@ -2318,7 +2329,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2306"
+    "common/speculative.cpp:2317"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2331,7 +2342,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2309"
+    "common/speculative.cpp:2320"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2344,7 +2355,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:4064"
+    "common/speculative.cpp:4128"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2357,7 +2368,7 @@
    "patch": "0137",
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
-    "common/speculative.cpp:29"
+    "common/speculative.cpp:30"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2384,7 +2395,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/common.cpp:1376",
-    "common/speculative.cpp:4185"
+    "common/speculative.cpp:4249"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2398,8 +2409,8 @@
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
     "common/common.cpp:1374",
-    "common/speculative.cpp:2387",
-    "common/speculative.cpp:4184"
+    "common/speculative.cpp:2402",
+    "common/speculative.cpp:4248"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2440,7 +2451,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "common/speculative.cpp:2034"
+    "common/speculative.cpp:2035"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2453,7 +2464,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "common/speculative.cpp:2033"
+    "common/speculative.cpp:2034"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2492,7 +2503,7 @@
    "patch": "0137b, MTP-OPT",
    "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "read_at": [
-    "common/speculative.cpp:2199",
+    "common/speculative.cpp:2200",
     "src/pascal/spec/llama-spec.cpp:383"
    ],
    "origin": "pascal",
@@ -2519,10 +2530,23 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:3048"
+    "common/speculative.cpp:3112"
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "LLAMA_SPEC_N_ADAPT_GP",
+   "kind": "env",
+   "default": "0.90,0.03,0.40,0.70,0.05",
+   "category": "spec",
+   "patch": "SPEC-N-ADAPT",
+   "meaning": "--spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time",
+   "read_at": [
+    "common/speculative.cpp:2392"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "LLAMA_SPEC_SYNC_DFT",
@@ -2532,7 +2556,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "common/speculative.cpp:2086",
+    "common/speculative.cpp:2087",
     "tools/server/server-context.cpp:5872"
    ],
    "origin": "pascal",
@@ -2966,7 +2990,7 @@
    "patch": "0137, MTP-OPT",
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
-    "common/speculative.cpp:1974",
+    "common/speculative.cpp:1975",
     "src/pascal/spec/llama-spec.cpp:39"
    ],
    "origin": "pascal",
