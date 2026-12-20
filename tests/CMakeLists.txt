@@ -361,6 +361,8 @@ llama_build_and_test(test-thread-safety.cpp  LABEL "main backend"  ARGS -m "${MO
 set_tests_properties(test-thread-safety PROPERTIES FIXTURES_REQUIRED test-download-model)
 
 llama_build_and_test(test-ub-profile.cpp  LABEL behavior)
+llama_build_and_test(test-kv-pool-fit.cpp  LABEL behavior)
+llama_build_and_test(test-decode-reserve.cpp  LABEL behavior)
 llama_build_and_test(test-arg-parser.cpp  LABEL behavior)
 llama_build_and_test(test-quantize-target.cpp  LABEL "main behavior backend"  LINK llama)
 llama_build_and_test(test-model-resolution.cpp  LABEL behavior)

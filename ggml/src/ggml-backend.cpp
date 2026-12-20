@@ -2528,6 +2528,12 @@ bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph *
 
     ggml_backend_sched_split_graph(sched, measure_graph);
 
+    return ggml_backend_sched_reserve_measured(sched);
+}
+
+bool ggml_backend_sched_reserve_measured(ggml_backend_sched_t sched) {
+    GGML_ASSERT(sched && !sched->is_reset && !sched->is_alloc);
+
     if (!ggml_gallocr_reserve_n(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids)) {
         return false;
     }
