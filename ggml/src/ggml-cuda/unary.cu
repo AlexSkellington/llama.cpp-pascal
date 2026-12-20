@@ -344,81 +344,7 @@ void ggml_cuda_op_softplus(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     ggml_cuda_op_unary<op_softplus>(ctx, dst);
 }
 
-// local patch kd-fuse: scale -> silu (on the first n_lo values of each column) -> Q8_1 activation of the silu output.
-// One block per column (one thread per padded value up to 1024); the scale value is x*scale + bias as in scale_f32, the silu value is op_silu of it, as the
-// strided unary kernel computes from the stored scale output.
-__launch_bounds__(1024, 1)
-static __global__ void kd_scale_silu_q8_1(const float * __restrict__ x, float * sc, float * si, block_q8_1 * __restrict__ q,
-        const int ne0, const int n_lo, const int64_t sx1, const int64_t ssc1, const int64_t ssi1, const int padded,
-        const float scale, const float bias) {
-    const int64_t t = blockIdx.x;
-    for (int i = threadIdx.x; i < padded; i += blockDim.x) {
-        float v = 0.0f;
-        if (i < ne0) {
-            v = scale * x[t*sx1 + i] + bias;
-            sc[t*ssc1 + i] = v;
-        }
-        float s = 0.0f;
-        if (i < n_lo) {
-            s = op_silu(kd_opaque(v));
-            si[t*ssi1 + i] = s;
-        }
-        kd_q8_1_one(kd_opaque(s), q, (t*padded + i)/QK8_1, i % QK8_1);
-    }
-}
-
-void kd_scale_silu_q8_1_cuda(const float * x, float * sc, float * si, void * q, int ne0, int n_lo, int64_t sx1, int64_t ssc1,
-        int64_t ssi1, int padded, int nt, float scale, float bias, cudaStream_t stream) {
-    GGML_ASSERT(padded % QK8_1 == 0 && padded >= ne0 && padded >= n_lo);
-    kd_scale_silu_q8_1<<<nt, std::min(padded, 1024), 0, stream>>>(x, sc, si, (block_q8_1 *) q, ne0, n_lo, sx1, ssc1, ssi1, padded, scale, bias);
-    CUDA_CHECK(cudaGetLastError());
-}
-
-// local patch kd-fuse: swiglu (as unary_gated_op_kernel<op_silu>) -> Q8_1 activation of its output. One block per row, one thread per (padded) value up to 1024.
-__launch_bounds__(1024, 1)
-static __global__ void kd_swiglu_q8_1_k(const float * x, const float * g, float * dst, block_q8_1 * __restrict__ q,
-        const int nc, const int64_t o0, const int64_t o1, const int padded) {
-    const int64_t row = blockIdx.x;
-    for (int i0 = threadIdx.x; i0 < padded; i0 += blockDim.x) {
-        float v = 0.0f;
-        if (i0 < nc) {
-            v = op_silu(x[row*o0 + i0]) * g[row*o1 + i0];
-            dst[row*nc + i0] = v;
-        }
-        kd_q8_1_one(kd_opaque(v), q, (row*padded + i0)/QK8_1, i0 % QK8_1);
-    }
-}
-
-bool kd_swiglu_q8_1(ggml_backend_cuda_context & ctx, ggml_tensor * dst, void * q, int64_t padded) {
-    const ggml_tensor * src0 = dst->src[0];
-    const ggml_tensor * src1 = dst->src[1];
-    if (ggml_get_glu_op(dst) != GGML_GLU_OP_SWIGLU || src0->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
-            (src1 && src1->type != GGML_TYPE_F32)) {
-        return false;
-    }
-    if (!ggml_is_contiguous_1(src0) || src0->nb[0] != sizeof(float) || !ggml_is_contiguous(dst) ||
-            (src1 && (!ggml_is_contiguous_1(src1) || src1->nb[0] != sizeof(float)))) {
-        return false;
-    }
-    const int64_t nc = src1 ? src0->ne[0] : src0->ne[0] / 2;
-    const int64_t nrows = ggml_nrows(dst);
-    if (dst->ne[0] != nc || ggml_nrows(src0) != nrows || (src1 && src1->ne[0] != nc) ||
-            padded % QK8_1 != 0 || padded < nc || padded > INT32_MAX || nrows > INT32_MAX) {
-        return false;
-    }
-    const int32_t swapped = ((const int32_t *) dst->op_params)[1];
-    const float * x = (const float *) src0->data;
-    const float * g = src1 ? (const float *) src1->data : (const float *) src0->data;
-    if (!src1) {
-        x += swapped ? nc : 0;
-        g += swapped ? 0 : nc;
-    }
-    const int64_t o0 = src0->nb[1] / sizeof(float);
-    const int64_t o1 = src1 ? src1->nb[1] / sizeof(float) : src0->nb[1] / sizeof(float);
-    kd_swiglu_q8_1_k<<<(unsigned) nrows, (unsigned) std::min<int64_t>(padded, 1024), 0, ctx.stream()>>>(x, g, (float *) dst->data, (block_q8_1 *) q, (int) nc, o0, o1, (int) padded);
-    CUDA_CHECK(cudaGetLastError());
-    return true;
-}
+#include "pascal/fusion/unary-kd-q8.cuh"   // D5 fragment: kd-fuse: scale -> silu / swiglu writing the Q8_1 activation
 
 /* gated ops */
 
@@ -880,54 +806,7 @@ void ggml_cuda_op_unary_mul(ggml_backend_cuda_context & ctx, ggml_tensor * unary
     }
 }
 
-// generic opt-in fusion (GGML_CUDA_FUSE_STRIDED_GATE=1): CONT(row-strided f32 view x) -> UNARY -> MUL in one launch.
-// x is read in place (row r at r*x_row_stride); same float expressions as the unfused unary and mul kernels.
-void ggml_cuda_op_cont_unary_mul(ggml_backend_cuda_context & ctx, const ggml_tensor * x, const int64_t x_row_stride,
-        ggml_tensor * unary_node, ggml_tensor * mul_node) {
-    const ggml_tensor * other = (mul_node->src[0] == unary_node) ? mul_node->src[1] : mul_node->src[0];
-    GGML_ASSERT(x->type == GGML_TYPE_F32 && other->type == GGML_TYPE_F32 && mul_node->type == GGML_TYPE_F32);
-    GGML_ASSERT(ggml_is_contiguous(other) && ggml_is_contiguous(mul_node));
-    const int64_t k  = ggml_nelements(mul_node);
-    const int64_t nc = x->ne[0];
-    const float * xd = (const float *) x->data;
-    const float * gd = (const float *) other->data;
-    float * dd = (float *) mul_node->data;
-    cudaStream_t stream = ctx.stream();
-    switch (ggml_get_unary_op(unary_node)) {
-        case GGML_UNARY_OP_SILU:     unary_gated_cuda<op_silu>    (xd, gd, dd, k, nc, x_row_stride, nc, stream); break;
-        case GGML_UNARY_OP_SIGMOID:  unary_gated_cuda<op_sigmoid> (xd, gd, dd, k, nc, x_row_stride, nc, stream); break;
-        case GGML_UNARY_OP_SOFTPLUS: unary_gated_cuda<op_softplus>(xd, gd, dd, k, nc, x_row_stride, nc, stream); break;
-        default: GGML_ABORT("unsupported unary op for fused cont+unary+mul");
-    }
-}
-
-// local patch 0193 (sm_61, GGML_CUDA_LP0193=1 enables): the qwen4exp linear-attention gate chain in one kernel.
-// ADD(alpha, ssm_dt) -> UNARY softplus -> MUL(ssm_a) [-> views -> UNARY sigmoid(beta)]: per element the same float
-// expressions as kd_bin_small<op_add> (a + b), unary_gated_op_kernel<op_softplus> / unary_op_kernel (op_softplus,
-// then * a) and unary_op_kernel<op_sigmoid>; the ADD and softplus results are intermediates (no other reader), as in
-// the existing ADD + {UNARY, MUL} pair. Element (h, t): h < H (heads), t < T (tokens*seqs).
-static __global__ void lp0193_gdn_gate_k(const float * alpha, const float * dt, const float * a, float * g_out,
-        const float * beta, float * b_out, const int H, const int n, const int sa1, const int sb1) {
-    const int i = blockIdx.x*blockDim.x + threadIdx.x;
-    if (i >= n) {
-        return;
-    }
-    const int h = i % H;
-    const int t = i / H;
-    float x = alpha[t*sa1 + h];
-    x = op_add_0193(x, dt[h]);
-    g_out[i] = op_softplus(kd_opaque(x)) * a[h];
-    if (b_out != nullptr) {
-        b_out[i] = op_sigmoid(beta[t*sb1 + h]);
-    }
-}
-
-void lp0193_gdn_gate(ggml_backend_cuda_context & ctx, const float * alpha, const float * dt, const float * a, float * g_out,
-        const float * beta, float * b_out, int H, int n, int sa1, int sb1) {
-    const int nb = (n + 255) / 256;
-    lp0193_gdn_gate_k<<<nb, 256, 0, ctx.stream()>>>(alpha, dt, a, g_out, beta, b_out, H, n, sa1, sb1);
-    CUDA_CHECK(cudaGetLastError());
-}
+#include "pascal/fusion/unary-strided-gate.cuh"   // D5 fragment: strided gate: CONT(view) -> unary -> MUL in one launch
 
 /* fused relu + sqr */
 
