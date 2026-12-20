@@ -1,0 +1,107 @@
+# fattn: Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, attention allocator
+
+D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/fattn/` for CUDA code, `src/pascal/fattn/` for llama code, tests under `tests/pascal/fattn/`.
+
+## Fork-only files that move here
+
+- `ggml/src/ggml-cuda/pascal-attention-policy.h`
+- `ggml/src/ggml-cuda/sage-attn.cu`
+- `ggml/src/ggml-cuda/sage-attn.cuh`
+- `ggml/src/ggml-cuda/sageattention/LICENSE`
+- `ggml/src/ggml-cuda/sageattention/README.md`
+- `ggml/src/ggml-cuda/sageattention/attn.cuh`
+- `ggml/src/ggml-cuda/sageattention/attn_fp8.cuh`
+- `ggml/src/ggml-cuda/sageattention/attn_utils.cuh`
+- `ggml/src/ggml-cuda/sageattention/cp_async.cuh`
+- `ggml/src/ggml-cuda/sageattention/math.cuh`
+- `ggml/src/ggml-cuda/sageattention/mma.cuh`
+- `ggml/src/ggml-cuda/sageattention/numeric_conversion.cuh`
+- `ggml/src/ggml-cuda/sageattention/permuted_smem.cuh`
+- `ggml/src/ggml-cuda/sol-attn.cu`
+- `ggml/src/ggml-cuda/sol-attn.cuh`
+- `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kiq4_nl.cu`
+- `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq4_0.cu`
+- `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq4_1.cu`
+- `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq5_0.cu`
+- `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq5_1.cu`
+- `ggml/src/ggml-cuda/template-instances/fattn-tile-lp111-kq8_0.cu`
+- `tests/pascal-62/pair.cu`
+- `tests/test-fattn-v8t-masked.cpp`
+- `tests/test-pascal-policy.cpp`
+
+## Patches
+
+From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+
+| id | title | live | disposition |
+|---|---|---|---|
+| 0022 | F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin | default-on | KEEP |
+| 0024 | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | default-on | KEEP |
+| 0027 | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | default-on | REWORK |
+| 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | default-on | REWORK |
+| 0044 | launch_bounds minimum blocks for the DP4A tiles (2 for q8 ncols2=8, else 3) | build-time | KEEP |
+| 0050 | V8T pre-pass: V re-quantised per (32-key tile, dim) and transposed so P.V runs in DP4A | default-on | MERGE INTO 0111 |
+| 0051 | head 512 on the fused q8_0 FP32 tile (Gemma task models) | default-on | KEEP |
+| 0051f | fold commit that brought 0051 (head-512 fused q8 FA) from the CT200 tree into pascal | default-on | MERGE INTO 0051 |
+| 0067 | long-context GQA-6 decode on the DP4A tile using the 0024 fold layout | default-on | REWORK |
+| 0071 | q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels) | default-on | KEEP |
+| 0073 | K8T pre-pass: q8_0 K copied once per call into the 0027 shared-memory tile layout (aligned 16-byte tile loads) | build-time | MERGE INTO 0111 |
+| 0079 | 1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly | default-on | KEEP |
+| 0108 | allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in) | opt-in | NEEDS HARDWARE |
+| 0111 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | default-on | KEEP |
+| 0111b | low-bit K loader decodes two nibble words per 32-bit load | default-on | MERGE INTO 0111 |
+| 0111c | low-bit V tile loader loads each byte once (commit pair with 0111d) | default-on | MERGE INTO 0111 |
+| 0111d | low-bit V loader: one 4-byte load yields both nibble halves (8 elements) | default-on | MERGE INTO 0111 |
+| 0123 | DP4A verify/decode tile prefetches the next K tile's raw words (q4_0 / iq4_nl K, ncols2=8, 8 warps) | build-time | KEEP |
+| 0130 | DP4A prefill tiles with ncols2<8 (GQA 6) use min 2 blocks/SM (no spills) | build-time | KEEP |
+| 0162 | one predicate (lp31_decode_eligible) shared by the 0031 launcher and the allocator, so no unused F16 reserve on the 0031 route | default-on | MERGE INTO 0031 |
+| 0196 | IQ4_NL decode on the 0111 DP4A route from 1024 KV rows (gate bypass) | reverted | ARCHIVE |
+| FATTN-VEC-PACKED-KQ | build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers for one column | new | NEEDS HARDWARE |
+| GGML_CUDA_PASCAL_DUAL_KV_STAGING | opt-out for #32/#34/#35 staged Q8 prefill | default-on | KEEP |
+| GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL | opt-out for #37 staged IQ4_NL-V prefill | default-on | KEEP |
+| GGML_CUDA_PASCAL_Q8_SHORT_TILES | opt-out flag for the #30 1/2-query tiles (q8 and lp111) | default-on | KEEP |
+| GGML_CUDA_PASCAL_Q8_VERIFY_TILES | opt-out flag for the #31 3-query tile | default-on | KEEP |
+| IQ4NL-PACK-PAIR | opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by SM count | new | NEEDS HARDWARE |
+| PASCAL-POLICY | one shape policy header (pascal-attention-policy.h) for the DP4A decode and staged prefill gates, launcher and allocator | new | KEEP |
+| PR#28 | avoid unused F16 workspace in Pascal Q8 prefill (lp27_prefill_eligible shared with allocator; opt-in) | opt-in | MERGE INTO 0108 |
+| PR#30 | 8/16-column DP4A tiles for 1-2 query q8_0 decode at KV>=8192 (GQA 6/8) | default-on | REWORK |
+| PR#31 | 24-column 8-warp DP4A tile for exactly 3 queries (MTP verify) | default-on | KEEP |
+| PR#32 | staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries | default-on | KEEP |
+| PR#33 | integration merge of #32 staged prefill with #30/#31 short-query decode | default-on | MERGE INTO PR#32 |
+| PR#34 | staged prefill reuses the tile's raw score maximum for the Q8 probability scale (one warp max-reduction fewer) | default-on | MERGE INTO PR#32 |
+| PR#35 | raise the staged Q8 prefill cap from 131072 to 262144 KV rows | default-on | NEEDS HARDWARE |
+| PR#37 | staged-V prefill for IQ4_NL V (K q8_0 or iq4_nl), same gate as #32 | default-on | KEEP |
+| fused-q8 | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | default-on | KEEP |
+| lp111-template-instances | fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> instances | build-time | KEEP |
+| upstream-34597 | FA mask scan reads a mask shared by every sequence (fastmodulo(sequence, ne33)) | default-on | KEEP |
+
+## Switches
+
+Full rows in [switches.md](switches.md#fattn).
+
+- `GGML_CUDA_LP0022` (on): F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256
+- `GGML_CUDA_LP0024` (on): GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile
+- `GGML_CUDA_LP0024_MIN_KV` (1024): GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile
+- `GGML_CUDA_LP0027` (on): DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV
+- `GGML_CUDA_LP0031` (on): DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096
+- `GGML_CUDA_LP0031_MAX_TOKENS` (127): DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096
+- `GGML_CUDA_LP0031_MIN_KV` (-1 (auto gate)): DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096
+- `GGML_CUDA_LP0067` (on): long-context GQA-6 decode on the DP4A tile using the 0024 fold layout
+- `GGML_CUDA_LP0071` (on): q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels)
+- `GGML_CUDA_LP0079` (on): 1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache d
+- `GGML_CUDA_LP0108` (off): allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in)
+- `GGML_CUDA_LP0111` (on): low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes;
+- `GGML_CUDA_LP0201` (on (=0 off)): hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-p
+- `GGML_CUDA_PASCAL_DUAL_KV_STAGING` (on): opt-out for #32/#34/#35 staged Q8 prefill
+- `GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL` (on): opt-out for #37 staged IQ4_NL-V prefill
+- `GGML_CUDA_PASCAL_PACK_PAIR` (off (=1 on)): opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys
+- `GGML_CUDA_PASCAL_Q8_SHORT_TILES` (on): low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes;
+- `GGML_CUDA_PASCAL_Q8_VERIFY_TILES` (on): low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes;
+- `GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE` (off (=1 on)): opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape
+- `GGML_CUDA_TILE_FUSED_Q8` (on): GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no
+- `GGML_CUDA_TILE_FUSED_Q8_D512` (on): head 512 on the fused q8_0 FP32 tile (Gemma task models)
+- `GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS` (16): GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no
+
+## Status
+
+- Layout: not moved yet (D5 waits for #67 to #70 to merge).
