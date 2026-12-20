@@ -672,11 +672,14 @@ private:
     int                    lp87_n  = 0;      // number of reserved slots (0 with lp87_on = the shapes run on the main scheduler)
     uint32_t               lp87_kv = 0;      // local patch 0198: KV length the slots were reserved for (0 = the full context)
     std::vector<size_t>    lp87_exp_size;    // per backend: total of the reserved slots (also the model.no_alloc() sizing)
+    std::vector<size_t>    lp87_short;       // local patch 0187f: per backend, the part of the full reservation not reserved
+    int                    lp87_missing = 0; // local patch 0187f: slots of the ladder not reserved (built on demand)
+    bool                   lp87_init_done = false; // local patch 0187f: the first reservation of this context ran
     void                   lp87_reserve();
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
                                       ggml_gallocr_t arena = nullptr);
-    // local patch 0187e: false if the compute buffers of gf would not fit on the GPUs of a tensor split (measured, not tried)
-    static bool            lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
+    // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
+    static bool            lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

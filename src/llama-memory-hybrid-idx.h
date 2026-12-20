@@ -217,6 +217,7 @@ public:
     bool next()  override;
     bool apply() override;
 
+    bool needs_edit_reserve() const override;
     uint32_t get_n_kv_bound() const override; // local patch 0175
     uint32_t get_n_kv_paged_bound() const override; // LLAMA_KV_PAGED
 
