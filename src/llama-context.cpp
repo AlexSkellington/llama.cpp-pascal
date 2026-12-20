@@ -1,5 +1,6 @@
 #include <set>
 #include "llama-context.h"
+#include "llama-decode-reserve.h" // local patch 0187f
 
 #include "ggml.h"
 #include "ggml-alloc.h" // local patch 0066
@@ -254,6 +255,7 @@ llama_context::llama_context(
     cparams.offload_kqv             = params.offload_kqv;
     cparams.no_perf                 = params.no_perf;
     cparams.split_overlap           = params.split_overlap;   // local patch 0090
+    cparams.decode_slots_fixed      = params.decode_slots_fixed;   // local patch 0187f
 
     // +1: id n_layer() taps the output of the last layer ("input" of the head)
     cparams.embeddings_layer_inp.resize(hparams.n_layer() + 1, false);
@@ -958,6 +960,19 @@ size_t llama_context::lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots)
     }
     const auto gt  = ctx_type_to_graph_type(cparams.ctx_type);
     const bool mtp = gt == LLM_GRAPH_TYPE_DECODER_MTP;
+    if (!mtp && lp87_on) {
+        // local patch 0187f: the reserved slots are in the free memory already; the rest of the ladder is built on demand
+        size_t total = 0;
+        for (size_t i = 0; i < backend_ptrs.size() && i < lp87_short.size(); ++i) {
+            if (!ggml_backend_buft_is_host(backend_buft[i]) && ggml_backend_get_device(backend_ptrs[i]) == dev) {
+                total += lp87_short[i];
+            }
+        }
+        if (n_slots) {
+            *n_slots = total > 0 ? lp87_missing : 0;
+        }
+        return total;
+    }
     const bool lazy_main = !mtp && lp85_main() && !lp87_on && (gt == LLM_GRAPH_TYPE_DEFAULT || gt == LLM_GRAPH_TYPE_DECODER);
     if (!mtp && !lazy_main) {
         return 0;
@@ -1050,7 +1065,9 @@ void llama_context::sched_reserve() {
 // The slots are now created here. Each is reserved for one batch size (its capacity) at the full context, small sizes
 // first; the size of a slot is measured before anything is allocated (a failed device allocation aborts under tensor
 // split), and slots are added while they stay inside LLAMA_LP0187_MIB per device buffer type (default 384) and leave
-// LLAMA_LP0187_KEEP_MIB free on every GPU (default 768). Decoding only hands out these slots: a shape takes a slot
+// LLAMA_LP0187_KEEP_MIB free on every GPU (default 768). Local patch 0187f: the budget no longer applies by default (the
+// auto-fit always, a fixed ctx-size unless LLAMA_LP0187_FIXED=0), and a slot that still does not fit is warned about at load
+// (LLAMA_LP0187_STRICT=1: context creation fails instead). Decoding only hands out these slots: a shape takes a slot
 // whose capacity holds it, else the batch runs on the main scheduler. LLAMA_LP0187=0 restores the lazy slots.
 // local patch 0198: a slot sized for the full context outgrows the budget at a large context (Qwen4 at 671k and more: 0 of
 // 14 slots), and then short chats lose the slots too. LLAMA_LP0187_KV=N reserves the slots for a KV length of at most N;
@@ -1130,6 +1147,8 @@ void llama_context::lp87_reserve() {
     lp87_n  = 0;
     lp87_kv = 0;
     lp87_exp_size.assign(backend_ptrs.size(), 0);
+    lp87_short.assign(backend_ptrs.size(), 0);
+    lp87_missing = 0;
 
     if (!active) {
         return;
@@ -1244,25 +1263,26 @@ void llama_context::lp87_reserve() {
         }
     }
 
+    // local patch 0187f: a fixed reservation ignores the budget: always with the auto-fit (cparams.decode_slots_fixed), and
+    // by default with a fixed ctx-size too (LLAMA_LP0187_FIXED=0 restores the budget rule there)
+    const bool fixed = llama_decode_reserve_fixed(cparams.decode_slots_fixed, getenv("LLAMA_LP0187_FIXED"));
+    std::vector<bool> host(n_be, false);
+    for (size_t i = 0; i < n_be; ++i) {
+        host[i] = ggml_backend_buft_is_host(backend_buft[i]);
+    }
     auto fits = [&](const std::vector<size_t> & sz) {
-        for (size_t i = 0; i < n_be; ++i) {
-            if (ggml_backend_buft_is_host(backend_buft[i]) || sz[i] <= 1) {
-                continue;
-            }
-            if (sz[i] > budget || (!model.no_alloc() && gpu_free != SIZE_MAX && sz[i] + keep > gpu_free)) {
-                return false;
-            }
-        }
-        return true;
+        return llama_decode_reserve_fits(sz, host, budget, keep, model.no_alloc() ? SIZE_MAX : gpu_free, fixed);
     };
 
     std::vector<uint32_t> take;
     std::vector<size_t>   used(n_be, 0);
     std::vector<size_t>   own(n_be, 0);   // 0188: what the taken slots would need with buffers of their own
+    std::vector<size_t>   want(n_be, 0);  // 0187f: what the whole ladder needs (the arena of all of them, or their sum)
     if (arena) {
         // one arena for all capacities; if it does not fit, one for the capacities that fit alone
         std::vector<size_t> asize(n_be, 0);
         ggml_gallocr_arena_size(arena.get(), asize.data());
+        want = asize;
         std::vector<uint32_t> caps_ok;
         for (const auto & it : need) {
             caps_ok.push_back(it.first);
@@ -1302,6 +1322,11 @@ void llama_context::lp87_reserve() {
         }
     } else {
         for (uint32_t n : ladder) {
+            for (size_t i = 0; i < n_be; ++i) {
+                want[i] += need[n][i];
+            }
+        }
+        for (uint32_t n : ladder) {
             std::vector<size_t> tot(n_be, 0);
             for (size_t i = 0; i < n_be; ++i) {
                 tot[i] = used[i] + need[n][i];
@@ -1314,6 +1339,26 @@ void llama_context::lp87_reserve() {
         }
     }
     probe.reset();
+
+    // 0187f: what is not reserved here is built on demand while decoding; the auto-fit counts it (lazy_slots_size)
+    lp87_short   = llama_decode_reserve_short(want, used);
+    lp87_missing = (int) (ladder.size() - take.size());
+    if (lp87_missing > 0 && !model.no_alloc()) {
+        // D4: without the auto-fit nothing shrinks the KV for them, so say it at load, loudly; LLAMA_LP0187_STRICT=1 makes
+        // the first reservation of a context fail instead (context creation then fails cleanly, before any request)
+        const size_t short_mib = llama_decode_reserve_short_max(lp87_short, host) >> 20;
+        const std::string msg = format("0187f: %d of %zu decode slots are not reserved (%s); up to %zu MiB per GPU will be "
+                "allocated while decoding and can run a GPU out of memory mid-session. Lower ctx-size, use --fit on, or "
+                "raise the free memory (LLAMA_LP0187_KEEP_MIB=%zu)", lp87_missing, ladder.size(),
+                fixed ? "they do not fit the free memory" : "over LLAMA_LP0187_MIB, LLAMA_LP0187_FIXED=0", short_mib,
+                keep >> 20);
+        static const bool strict = [] { const char * e = getenv("LLAMA_LP0187_STRICT"); return e && atoi(e) != 0; }();
+        if (strict && !lp87_init_done) {
+            throw std::runtime_error(msg + " (LLAMA_LP0187_STRICT=1)");
+        }
+        LLAMA_LOG_WARN("%s: %s\n", __func__, msg.c_str());
+    }
+    lp87_init_done = true;
 
     if (model.no_alloc()) {
         lp87_exp_size = used;   // sizing only: the breakdown reports what the slots will take
@@ -1331,6 +1376,8 @@ void llama_context::lp87_reserve() {
     if (arena && !take.empty()) {
         if (!ggml_gallocr_arena_alloc(arena.get())) {
             LLAMA_LOG_WARN("%s: 0188: allocating the shared decode slot arena failed, no decode slots\n", __func__);
+            lp87_short   = want;   // 0187f: every shape is built on demand
+            lp87_missing = (int) ladder.size();
             return;
         }
         lp88_arena = std::move(arena);
@@ -1390,12 +1437,14 @@ void llama_context::lp87_reserve() {
     }
     // a warning so that it shows at the default server verbosity, like the 0175 table
     if (lp88_arena) {
-        LLAMA_LOG_WARN("%s: 0188: %d of %zu decode slots reserved in one shared arena of %zu MiB per device (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
-                __func__, lp87_n, ladder.size(), arena_dev >> 20, caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+        LLAMA_LOG_WARN("%s: 0188: %d of %zu decode slots reserved in one shared arena of %zu MiB per device (batch sizes %s; budget %zu MiB%s, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+                __func__, lp87_n, ladder.size(), arena_dev >> 20, caps.empty() ? "-" : caps.c_str(), budget >> 20,
+                fixed ? (cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : " not applied: fixed") : "", keep >> 20,
                 gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
     } else {
-        LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
-                __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20, keep >> 20,
+        LLAMA_LOG_WARN("%s: 0187: %d of %zu decode slots reserved (batch sizes %s; budget %zu MiB%s, keep %zu MiB, GPU free %zu MiB) in %.2f ms\n",
+                __func__, lp87_n, ladder.size(), caps.empty() ? "-" : caps.c_str(), budget >> 20,
+                fixed ? (cparams.decode_slots_fixed ? " not applied: fixed by the auto-fit" : " not applied: fixed") : "", keep >> 20,
                 gpu_free == SIZE_MAX ? (size_t) 0 : gpu_free >> 20, (ggml_time_us() - t_start_us) / 1000.0);
     }
 }
@@ -3845,6 +3894,20 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         //const auto t_start_us = ggml_time_us();
 
+        // After a cache edit, re-pooling old keys may grow the gather input without
+        // adding graph nodes. Reserve the actual edit shape on the active scheduler.
+        // Use a separate graph because scheduling can rewrite cross-backend inputs.
+        if (mctx && mctx->needs_edit_reserve()) {
+            auto * measure = gf_res_reserve.get();
+            measure->reset();
+            auto * edit = model.build_graph(graph_params(measure, ubatch, mctx, gtype));
+            if (!edit || !ggml_backend_sched_reserve(sched_cur(), edit)) {
+                LLAMA_LOG_ERROR("%s: failed to reserve cache edit graph\n", __func__);
+                ret = GGML_STATUS_ALLOC_FAILED;
+                return nullptr;
+            }
+        }
+
         gf = model.build_graph(gparams);
 
         //LLAMA_LOG_INFO("graph build time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
@@ -5241,7 +5304,7 @@ ggml_cgraph * llama_context::graph_reserve(
         } else {
             ggml_backend_sched_split_graph(sched.get(), gf);
         }
-    } else if (!lp87e_screen(sched.get(), gf, cparams.n_ctx) || !ggml_backend_sched_reserve(sched.get(), gf)) {
+    } else if (!lp87e_reserve(sched.get(), gf, cparams.n_ctx)) {
         GGML_ASSERT(!sizes);
         LLAMA_LOG_ERROR("%s: failed to allocate compute buffers\n", __func__);
         return nullptr;
@@ -5273,7 +5336,7 @@ ggml_cgraph * llama_context::graph_reserve(
 // Measure the plan first (the 0187b discipline) and refuse a buffer that the GPUs cannot hold, so that context creation
 // fails cleanly instead of trying it (the kv-plan probes of --fit on create contexts at extrapolated sizes and shrink
 // when one fails). Without a meta buffer type nothing is measured. LLAMA_LP0187E_LOG=1 logs every check.
-bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
+bool llama_context::lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
     static const bool log_all = [] { const char * e = getenv("LLAMA_LP0187E_LOG"); return e && atoi(e) != 0; }();
 
     const int n_be = ggml_backend_sched_get_n_backends(s);
@@ -5282,7 +5345,7 @@ bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint3
         any_meta = ggml_backend_meta_buft_min_free(ggml_backend_sched_get_buffer_type(s, ggml_backend_sched_get_backend(s, i))) != SIZE_MAX;
     }
     if (!any_meta) {
-        return true;
+        return ggml_backend_sched_reserve(s, gf);
     }
 
     // the plan of this graph; a buffer that has to grow is released here (ggml_backend_sched_reserve would release it
@@ -5318,8 +5381,8 @@ bool llama_context::lp87e_screen(ggml_backend_sched_t s, ggml_cgraph * gf, uint3
         ggml_backend_sched_reset(s);
         return false;
     }
-    ggml_backend_sched_reset(s);   // ggml_backend_sched_reserve assigns and splits the graph again from scratch
-    return true;
+    // Splitting rewrites cross-backend sources in place. A second split can produce a different plan.
+    return ggml_backend_sched_reserve_measured(s);
 }
 
 llm_graph_params llama_context::graph_params(
@@ -6895,6 +6958,7 @@ llama_context_params llama_context_default_params() {
         /*.swa_full                    =*/ true,
         /*.kv_unified                  =*/ false,
         /*.split_overlap               =*/ false,   // local patch 0090
+        /*.decode_slots_fixed          =*/ false,   // local patch 0187f
         /*.sampler                     =*/ nullptr,
         /*.n_sampler                   =*/ 0,
         /*.ctx_other                   =*/ nullptr,

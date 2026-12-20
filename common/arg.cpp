@@ -3014,7 +3014,8 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
         "with the measured KV planner (-c 0, --fit on, tensor split or --fit-util), also count the compute buffers that are "
         "created on the first decode of a batch shape and not reserved at load (local patch 0085 slots of the MTP draft "
         "context, and of the main context without 0187), measured at the probed context sizes for decode batches of 1..N "
-        "tokens (N = LLAMA_LP0085_MTP_SLOTS or the 0085 slot count); the probes take longer (default: disabled)",
+        "tokens (N = LLAMA_LP0085_MTP_SLOTS or the 0085 slot count); the probes take longer (default: disabled). The main "
+        "context's 0187 decode slots are always counted and reserved whatever LLAMA_LP0187_MIB says (local patch 0187f)",
         [](common_params & params, bool value) {
             params.fit_params_lazy = value;
         }
