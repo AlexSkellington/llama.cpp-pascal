@@ -1,0 +1,83 @@
+// kd-moe: MoE MMVQ launch shape on sm_61.
+// Alex_C.T Pascal fork, D5 category "mmvq". Fragment of ggml-cuda/mmvq.cu: included there at its old position (it
+// uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/mmvq.md.
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+// local patch kd-moe (Pascal sm_61, P5000, Qwen4/Qwen3.6 decode experts): launch shape only -- rows per warp, grid order,
+// IQ4_XS qs load width, register budget. Every row is still summed by the same lanes in the same order with the same
+// warp butterfly, so results are bit-identical (kd-bench + cmp). Shapes: IQ4_XS K = 2048 (ffn_gate/up_exps), Q4_K K = 256
+// (ffn_down_exps, 4 lane groups as before). GGML_CUDA_KD_MOE=0 disables; GGML_CUDA_KD_MOE_CFG=rpb,swap,w8,minb overrides.
+// local patch pf-moe-rpb8 (PascalForge 02 MoE rpb 8): rpb 8 is compiled but never picked by KD_MOE_TABLE; try it with
+// GGML_CUDA_KD_MOE_CFG=8,1,1,1 (IQ4_XS) or 8,1,0,1 (Q4_K). Same lanes, same order, same butterfly per row -> bit-identical.
+struct kd_moe_cfg { int rpb; int swap; int w8; int minb; };
+static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
+    static const int en = [] { const char * e = getenv("GGML_CUDA_KD_MOE"); return e ? atoi(e) : 1; }();
+    static const kd_moe_cfg ovr = [] {
+        kd_moe_cfg c = {0, 0, 0, 0};
+        const char * e = getenv("GGML_CUDA_KD_MOE_CFG");
+        if (e) { sscanf(e, "%d,%d,%d,%d", &c.rpb, &c.swap, &c.w8, &c.minb); }
+        return c;
+    }();
+    if (en == 0) {
+        return {0, 0, 0, 0};
+    }
+    if (ovr.rpb > 0) {
+        return ovr;
+    }
+    (void) type; // Some tuning tables depend only on batch size.
+    return KD_MOE_TABLE(type, ncols_dst);
+}
+
+template <ggml_type type>
+static bool kd_moe_try(
+        const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
+        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
+        const uint32_t stride_row_x, const uint32_t stride_col_y, const uint32_t stride_col_dst,
+        const uint32_t stride_channel_x, const uint32_t stride_channel_y, const uint32_t stride_channel_dst,
+        const uint32_t ncols_dst, const uint32_t ids_stride,
+        const int warp_size, const int nchannels_dst, cudaStream_t stream) {
+    constexpr int G = type == GGML_TYPE_Q4_K ? 4 : 1;   // the lane-group count the unmodified dispatch picks for these K
+    constexpr uint32_t K = type == GGML_TYPE_Q4_K ? 256 : 2048;
+    if (ncols_x != K || ncols_dst < 1 || ncols_dst > 4 || warp_size != 32 ||
+            ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    const kd_moe_cfg c = kd_moe_pick(type, ncols_dst);
+    if (c.rpb <= 0 || nrows_x % (c.rpb*G) != 0) {
+        return false;
+    }
+    constexpr int bl = get_mmvq_mmid_max_batch_pascal_older(type);
+    const uint32_t nrb = nrows_x / (c.rpb*G);
+    const dim3 bn = c.swap ? dim3(nchannels_dst, nrb) : dim3(nrb, nchannels_dst);
+    const dim3 bd(warp_size, ncols_dst);
+    const ggml_cuda_kernel_launch_params lp = ggml_cuda_kernel_launch_params(bn, bd, 0, stream);
+    bool done = false;
+    const auto go = [&](auto rpb_t, auto kd_t, auto minb_t) {
+        constexpr int RPB = decltype(rpb_t)::value, KD = decltype(kd_t)::value, MB = decltype(minb_t)::value;
+        ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, RPB, false, G, bl, KD, MB>, lp,
+            vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
+            stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
+        done = true;
+    };
+    const int kd = (c.swap ? 1 : 0) | (c.w8 && type == GGML_TYPE_IQ4_XS ? 2 : 0);
+    const auto by_minb = [&](auto rpb_t, auto kd_t) {
+        if (c.minb > 1) { go(rpb_t, kd_t, std::integral_constant<int, 8>{}); } else { go(rpb_t, kd_t, std::integral_constant<int, 1>{}); }
+    };
+    const auto by_kd = [&](auto rpb_t) {
+        switch (kd) {
+            case 0: by_minb(rpb_t, std::integral_constant<int, 0>{}); break;
+            case 1: by_minb(rpb_t, std::integral_constant<int, 1>{}); break;
+            case 2: if constexpr (type == GGML_TYPE_IQ4_XS) { by_minb(rpb_t, std::integral_constant<int, 2>{}); } break;
+            case 3: if constexpr (type == GGML_TYPE_IQ4_XS) { by_minb(rpb_t, std::integral_constant<int, 3>{}); } break;
+        }
+    };
+    switch (c.rpb) {
+        case 1: by_kd(std::integral_constant<int, 1>{}); break;
+        case 2: by_kd(std::integral_constant<int, 2>{}); break;
+        case 4: by_kd(std::integral_constant<int, 4>{}); break;
+        case 8: by_kd(std::integral_constant<int, 8>{}); break; // local patch pf-moe-rpb8: opt-in only (GGML_CUDA_KD_MOE_CFG=8,...)
+        default: break;
+    }
+    return done;
+}
+#endif
+
