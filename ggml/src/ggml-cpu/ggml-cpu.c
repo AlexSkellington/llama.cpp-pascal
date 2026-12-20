@@ -1501,6 +1501,7 @@ void ggml_compute_forward_mul_mat(
     }
 
     const int32_t hint = ggml_get_op_params_i32(dst, 1);
+    GGML_ASSERT(hint != GGML_HINT_ALEXCT_SRC1_HAD32 && "Alex_C.T Hadamard-rotated weights need the CUDA backend");
     if (hint == GGML_HINT_SRC0_IS_HADAMARD && !params->use_ref) {
         ggml_compute_forward_fwht(params, dst);
         return;

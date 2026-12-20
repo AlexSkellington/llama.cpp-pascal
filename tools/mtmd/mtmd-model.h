@@ -74,6 +74,7 @@ struct mtmd_hparams {
     int32_t patch_size = 0;
     int32_t n_embd = 0;
     int32_t n_ff = 0;
+    std::unordered_set<std::string> alexct_had32; // Alex_C.T: weights whose rows were rotated in 32-value Hadamard blocks
     int32_t projection_dim = 0;
     int32_t n_head = 0;
     int32_t n_head_kv = 0;
