@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run-only GPU check of the adaptive MTP draft length rules (--spec-draft-n-adapt, --spec-draft-n-adapt-goodput).
 
-Uses the Server helper of scripts/pascal-qwen-shapes-test.py (same lab rules: test port only, OUT/logs per run).
+Uses the Server helper of scripts/pascal/pascal-qwen-shapes-test.py (same lab rules: test port only, OUT/logs per run).
 
 Required environment:
   OUT               results dir (created)
@@ -41,7 +41,7 @@ import time
 from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-_spec = importlib.util.spec_from_file_location("qps", os.path.join(HERE, "..", "pascal-qwen-shapes-test.py"))
+_spec = importlib.util.spec_from_file_location("qps", os.path.join(HERE, "pascal-qwen-shapes-test.py"))
 assert _spec is not None and _spec.loader is not None
 qps = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(qps)
