@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d8bed4cf0",
+  "tree": "pascal 7241a41c6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -371,7 +371,7 @@
    "patch": "",
    "meaning": "kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3105"
+    "ggml/src/ggml-cuda/pascal/mmq/ggml-cuda-moe-pair.cuh:25"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -397,7 +397,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4229"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3985"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -895,7 +895,7 @@
    "patch": "",
    "meaning": "sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token)",
    "read_at": [
-    "ggml/src/ggml-cuda/moe-weighted-reduction.cu:54"
+    "ggml/src/ggml-cuda/pascal/fusion/moe-wr-kd.cuh:30"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -921,7 +921,7 @@
    "patch": "",
    "meaning": "kt-prefill: sm_61 CONCAT along dim 0 with strided src1",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:298"
+    "ggml/src/ggml-cuda/concat.cu:193"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -960,7 +960,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2562"
+    "ggml/src/ggml-cuda/fusion.cu:2498"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -973,7 +973,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2576"
+    "ggml/src/ggml-cuda/fusion.cu:2512"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -999,7 +999,7 @@
    "patch": "0025",
    "meaning": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:185"
+    "ggml/src/ggml-cuda/pascal/fusion/concat-ktp.cuh:43"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1025,7 +1025,7 @@
    "patch": "0158",
    "meaning": "IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical",
    "read_at": [
-    "ggml/src/ggml-cuda/set-rows.cu:125"
+    "ggml/src/ggml-cuda/pascal/fusion/set-rows-iq4nl.cuh:5"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1038,7 +1038,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2209"
+    "ggml/src/ggml-cuda/pascal/fusion/mmvq-prequant.cuh:32"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1051,7 +1051,7 @@
    "patch": "0192",
    "meaning": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:2243"
+    "ggml/src/ggml-cuda/pascal/fusion/mmvq-prequant.cuh:66"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1259,7 +1259,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:531"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:479"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1298,7 +1298,7 @@
    "patch": "",
    "meaning": "kt-prefill: sm_61 radix top-k path",
    "read_at": [
-    "ggml/src/ggml-cuda/top-k.cu:324"
+    "ggml/src/ggml-cuda/top-k.cu:270"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2755,7 +2755,7 @@
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:4077",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:199"
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2769,7 +2769,7 @@
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:4090",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:203"
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2809,7 +2809,7 @@
    "patch": "0025",
    "meaning": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:281"
+    "ggml/src/ggml-cuda/concat.cu:176"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2835,7 +2835,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:607"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:555"
    ],
    "origin": "pascal",
    "source": "ledger"
