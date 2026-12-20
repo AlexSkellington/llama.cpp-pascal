@@ -2013,12 +2013,13 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     // counts as above)
     // LLAMA_KV_PAGED: by the cells of the ubatch's own sequences, so a long neighbour in the pool keeps no chat off the slots
     // (only where the graph takes the gather: a unified cache, flash attention, under 8 tokens, see qwen4exp build_qsa_sel)
-    // (not when the placement ladder puts indexer caches on one device, LLAMA_SPLIT_LADDER=layer: the graph skips the gather)
+    // (not when the placement ladder put this model's indexer caches on one device: the graph skips the gather there)
     static const bool kvp_env_ok = [] {
         const char * l = getenv("LLAMA_LP173"); const char * m = getenv("LLAMA_LP173_MTP");
-        return !llama_split_prefer_layer() && !(l && l[0] == '0') && !(m && m[0] == '0');
+        return !(l && l[0] == '0') && !(m && m[0] == '0');
     }();
-    const bool kvp = llama_kv_paged() && kvp_env_ok && cparams.kv_unified && cparams.flash_attn && ubatch.n_tokens < 8;
+    const bool kvp = llama_kv_paged() && kvp_env_ok && cparams.kv_unified && cparams.flash_attn && ubatch.n_tokens < 8 &&
+        !model.tensor_on_one_device("cache_idx_k_l0");
     const bool lp87_long = lp85_main_shape && lp87_on && lp87_kv > 0 &&
             (mctx == nullptr || (kvp ? mctx->get_n_kv_paged_bound() : mctx->get_n_kv_bound()) > lp87_kv);
     if (lp85_slots() > 0 && ((gtype == LLM_GRAPH_TYPE_DECODER_MTP && ubatch.n_tokens <= 32) || (lp85_main_shape && !lp87_long))) {

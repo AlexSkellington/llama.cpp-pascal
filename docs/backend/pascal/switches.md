@@ -131,8 +131,8 @@ Peer-to-peer all-reduce and host waits between the two GPUs. Page: [allreduce.md
 | `GGML_CUDA_LP0199` | env | on (=0 unlimited wait) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33` | pascal | ledger |
 | `GGML_CUDA_LP0199_TEST` | env | 0 (test hook: drop rank 1 kernel of the N-th all-reduce) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:57` | pascal | ledger |
 | `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:531` | pascal | ledger |
-| `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2827` | pascal | ledger |
-| `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2823` | pascal | ledger |
+| `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2918` | pascal | ledger |
+| `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-backend-meta.cpp:2914` | pascal | ledger |
 
 ## sampling
 
@@ -195,25 +195,25 @@ Tensor-split meta backend: placement, split rules, staging, launch, plan cache. 
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_META_LP169` | env | 2 (0 off, 1 async copy per input, 2 scatter kernel; any other value acts as 1) | 0169, 0169b | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/ggml-backend-meta.cpp:2041` | pascal | ledger |
-| `GGML_META_LP169_MAX` | env | 262144 bytes | 0169, 0169e | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/ggml-backend-meta.cpp:2056` | pascal | ledger |
-| `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/ggml-backend-meta.cpp:2800` | pascal | ledger |
-| `GGML_META_LP170_MAX_NE` | env | 65536 | 0170e | launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE) | `ggml/src/ggml-backend-meta.cpp:2808` | pascal | ledger |
-| `GGML_META_LP170_SPIN_US` | env | 20000 | 0170 | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/ggml-backend-meta.cpp:2812` | pascal | ledger |
-| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:3241` | pascal | ledger |
+| `GGML_META_LP169` | env | 2 (0 off, 1 async copy per input, 2 scatter kernel; any other value acts as 1) | 0169, 0169b | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/ggml-backend-meta.cpp:2101` | pascal | ledger |
+| `GGML_META_LP169_MAX` | env | 262144 bytes | 0169, 0169e | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/ggml-backend-meta.cpp:2116` | pascal | ledger |
+| `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/ggml-backend-meta.cpp:2891` | pascal | ledger |
+| `GGML_META_LP170_MAX_NE` | env | 65536 | 0170e | launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE) | `ggml/src/ggml-backend-meta.cpp:2899` | pascal | ledger |
+| `GGML_META_LP170_SPIN_US` | env | 20000 | 0170 | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/ggml-backend-meta.cpp:2903` | pascal | ledger |
+| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:3332` | pascal | ledger |
 | `LLAMA_ARG_SPLIT_OVERLAP` | CLI env alias | as --split-overlap |  | env form of --split-overlap / --no-split-overlap: split mode tensor: alternate ubatches of at least 64 tokens between two schedulers, so that the AllReduce of... | `common/arg.cpp:1724` | pascal | code (arg help) |
 | `LLAMA_LP0188` | env | on | 0188 | shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part) | `src/pascal/fit/llama-fit.cpp:177` | pascal | ledger |
 | `LLAMA_LP150` | env | on | 0150 | split granularity that splits a segment evenly (Inkling 1152 = 9x128) | `src/llama-model.cpp:1176` | pascal | ledger |
 | `LLAMA_LP153` | env | on | 0153 | VIEW that trims the tail of an axis-0 split keeps exact per-device sizes | `src/llama-model.cpp:828` | pascal | ledger |
-| `LLAMA_QWEN4_IDX_UNMIRROR` | env | off | QWEN4-IDX-UNMIRROR | old name: =1 is LLAMA_SPLIT_LADDER=layer (still works, warns) | `src/pascal/meta/llama-split-ladder.h:16` | pascal | ledger |
-| `LLAMA_QWEN4_PLE_UVA` | env | off | PLE-UVA | old name of LLAMA_PLE_UVA (still works, warns) | `src/llama-model.cpp:2136` | pascal | ledger |
+| `LLAMA_QWEN4_IDX_UNMIRROR` | env | off | QWEN4-IDX-UNMIRROR | old name: =1 is LLAMA_SPLIT_LADDER=layer, =0 is =mirror (still works, warns) | `src/pascal/meta/llama-split-ladder.h:17` | pascal | ledger |
+| `LLAMA_QWEN4_PLE_UVA` | env | off | PLE-UVA | old name of LLAMA_PLE_UVA (still works, warns) | `src/llama-model.cpp:2163` | pascal | ledger |
 | `LLAMA_QWEN4_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | old name of LLAMA_SPLIT_SHEXP (still works, warns) | `src/llama-model.cpp:529` | pascal | ledger |
 | `LLAMA_SPLIT_FORCE` | env | unset | 0180 | LLAMA_SPLIT_FORCE regex override + split report at load | `src/llama-model.cpp:449` | pascal | ledger |
-| `LLAMA_SPLIT_REPORT` | env | 1 | 0180 | LLAMA_SPLIT_FORCE regex override + split report at load | `src/llama-model.cpp:1212`<br>`src/llama-model.cpp:1299` | pascal | ledger |
+| `LLAMA_SPLIT_REPORT` | env | 1 | 0180 | split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor | `src/llama-model.cpp:1212`<br>`src/llama-model.cpp:1302` | pascal | ledger |
 | `LLAMA_SPLIT_TENSOR_AUTO` | env | on (=0 off) |  | -sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split | `src/llama-model.cpp:491` | #67 | code (read by eye) |
-| `LLAMA_SPLIT_LADDER` | env | mirror | QWEN4-IDX-UNMIRROR | placement ladder: layer = tensors the model's graph reads from one device (indexer caches) go one device per layer; mirror keeps them mirrored | `src/pascal/meta/llama-split-ladder.h:5` | split ladder | code (read by eye) |
+| `LLAMA_SPLIT_LADDER` | env | layer | QWEN4-IDX-UNMIRROR | placement ladder under -sm tensor: layer (default) = tensors the model's graph reads from one device go one device per layer; mirror keeps them mirrored | `src/pascal/meta/llama-split-ladder.h:5` | split ladder | code (read by eye) |
 | `LLAMA_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | split a shared expert across devices (gate/up rows, down columns) instead of mirroring | `src/llama-model.cpp:529` | split ladder | code (read by eye) |
-| `LLAMA_PLE_UVA` | env | off | PLE-UVA | per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU | `src/llama-model.cpp:2136` | split ladder | code (read by eye) |
+| `LLAMA_PLE_UVA` | env | off | PLE-UVA | per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU | `src/llama-model.cpp:2163` | split ladder | code (read by eye) |
 
 ## fit
 
@@ -253,7 +253,7 @@ Adaptive ubatch and the per-card ubatch speed table. Page: [ubatch.md](ubatch.md
 | `LLAMA_ARG_UBATCH_RESERVE` | CLI env alias | as --ubatch-reserve |  | env form of --ubatch-reserve: adaptive ubatch: size the compute buffer for ubatches of N tokens at the full context, and run larger ones (up to --ubatch-size)... | `common/arg.cpp:1673` | pascal | code (arg help) |
 | `LLAMA_KVU_POOL_FULL` | env | off (=1 old pool count) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-memory-hybrid-idx.cpp:654` | pascal | ledger |
 | `LLAMA_KV_UNIFIED_RES` | env | on (=0 old reserve) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:435` | pascal | ledger |
-| `LLAMA_RESERVE_LOG` | env | 0 (diag MiB) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:3574` | pascal | ledger |
+| `LLAMA_RESERVE_LOG` | env | 0 (diag MiB) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:3575` | pascal | ledger |
 | `LLAMA_UB_ADAPT` | env | on (=0 off) | 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/pascal/ubatch/llama-ubatch.cpp:143` | pascal | ledger |
 | `LLAMA_UB_KV_BUDGET` | env | 0 = off | UB-KV-BUDGET | LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models) | `src/pascal/ubatch/llama-ubatch.cpp:23` | pascal | ledger |
 | `LLAMA_UB_KV_MIN_CTX` | env | 0 | UB-KV-BUDGET | LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models) | `src/pascal/ubatch/llama-ubatch.cpp:27` | pascal | ledger |
@@ -304,9 +304,9 @@ Server: batching, prompt cache, checkpoints, disk cache. Page: [server.md](serve
 | `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:3265` | pascal | ledger |
 | `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:5662` | pascal | ledger |
 | `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:5125` | pascal | ledger |
-| `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:3944` | pascal | ledger |
-| `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:3975` | pascal | ledger |
-| `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:3892` | pascal | ledger |
+| `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:3945` | pascal | ledger |
+| `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:3976` | pascal | ledger |
+| `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:3893` | pascal | ledger |
 
 ## mtmd
 
@@ -324,17 +324,17 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:606` | pascal | ledger |
-| `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4077`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:199` | pascal | ledger |
-| `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4090`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:203` | pascal | ledger |
+| `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4168`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:199` | pascal | ledger |
+| `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4181`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:203` | pascal | ledger |
 | `GGML_CUDA_LP0023_TRACE` | env | off (=1 traces) | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233` | pascal | ledger |
 | `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1691`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2168` | pascal | ledger |
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:281` | pascal | ledger |
 | `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2017` | pascal | ledger |
 | `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:607` | pascal | ledger |
-| `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:2207` | pascal | code (read by eye) |
-| `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:3967` | pascal | ledger |
-| `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:2110` | pascal | ledger |
-| `LLAMA_LP0187E_LOG` | env | off (diag) | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | `src/llama-context.cpp:3599` | pascal | ledger |
+| `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:2208` | pascal | code (read by eye) |
+| `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:3968` | pascal | ledger |
+| `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:2111` | pascal | ledger |
+| `LLAMA_LP0187E_LOG` | env | off (diag) | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | `src/llama-context.cpp:3600` | pascal | ledger |
 | `LLAMA_LP131_CHECK` | env | off (diag) | 0131 | keep the top-k shortcuts under a ban-only (-inf) logit bias | `common/sampling.cpp:352` | pascal | ledger |
 | `LLAMA_LP140_CHECK` | env | off (diag) | 0140 | sampler chain + speculative verify on the devices (vLLM-parity placement) | `common/sampling.cpp:833`<br>`src/pascal/sampling/llama-sampling.cpp:327` | pascal | ledger |
 | `LLAMA_LP140_DEBUG` | env | off (diag) | 0140 | sampler chain + speculative verify on the devices (vLLM-parity placement) | `src/llama-context.cpp:41` | pascal | ledger |

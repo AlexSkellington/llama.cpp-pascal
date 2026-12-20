@@ -712,6 +712,28 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(co
 // iteratively in post-order, so the recursion stays shallow whatever the cache holds.
 static std::atomic<uint64_t> g_meta_ss_clears{0};
 
+// split ladder fix: an element-wise op (ADD, SUB, MUL, DIV) of a tensor split on axis a and a MIRRORED operand that spans
+// the same extent on axis a (gated attention: a split attention output times a mirrored gate). Each device then uses its
+// own slice of the mirrored operand, a view at that device's offset on axis a (the per-device strides stay those of the
+// mirrored copy, as for the 0153 views). Returns a, or -1 when src i of tensor is not such an operand.
+static bool ggml_backend_meta_is_elementwise_bin(const ggml_tensor * tensor) {
+    return tensor->op == GGML_OP_ADD || tensor->op == GGML_OP_SUB || tensor->op == GGML_OP_MUL || tensor->op == GGML_OP_DIV;
+}
+
+static int ggml_backend_meta_sliced_operand_axis(const ggml_tensor * tensor, int i,
+        const ggml_backend_meta_split_state & ss_split, const ggml_backend_meta_split_state & ss_src) {
+    if (!ggml_backend_meta_is_elementwise_bin(tensor) || i > 1 || tensor->src[i] == nullptr) {
+        return -1;
+    }
+    const int a = ss_split.axis;
+    if (a < 0 || a >= GGML_MAX_DIMS || ss_split.n_segments != 1 || ss_split.nr[0] != 1 ||
+            ss_src.axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+        return -1;
+    }
+    const ggml_tensor * s = tensor->src[i];
+    return s->ne[a] > 1 && s->ne[a] == tensor->ne[a] ? a : -1;
+}
+
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor, bool assume_sync);
 
@@ -859,6 +881,16 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         if (src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && (src_ss[0].axis == src_ss[1].axis ||
            (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && (src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_PARTIAL)))) {
             return src_ss[0]; // GGML_OP_ADD_ID
+        }
+        // split x mirrored of the same extent on the split axis: the result is split like the split operand, and each
+        // device reads its own slice of the mirrored one (ggml_backend_meta_sliced_operand_axis, init_tensor_impl)
+        if (tensor->src[2] == nullptr) {
+            for (int k = 0; k < 2; k++) {
+                if (ggml_backend_meta_sliced_operand_axis(tensor, 1 - k, src_ss[k], src_ss[1 - k]) >= 0 &&
+                        tensor->ne[src_ss[k].axis] == tensor->src[k]->ne[src_ss[k].axis]) {
+                    return src_ss[k];
+                }
+            }
         }
         GGML_ASSERT(tensor->src[2] == nullptr || src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return handle_generic(src_ss, /*scalar_only =*/ false);
@@ -1817,6 +1849,34 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
                 t_ij->src[i] = t_ij;
             } else if (t_ij->src[i] != nullptr && ggml_backend_buffer_is_meta(t_ij->src[i]->buffer)) {
                 t_ij->src[i] = ggml_backend_meta_buffer_simple_tensor(tensor->src[i], j);
+                // split x mirrored (see ggml_backend_meta_sliced_operand_axis): this device's slice of the mirrored operand
+                const int a = split_dim >= 0 && split_dim < GGML_MAX_DIMS && ggml_backend_meta_is_elementwise_bin(tensor) ?
+                    ggml_backend_meta_sliced_operand_axis(tensor, i, split_state,
+                        ggml_backend_meta_get_split_state(stc, tensor->src[i], /*assume_sync =*/ true)) : -1;
+                ggml_tensor * full = t_ij->src[i];
+                if (a >= 0 && full != nullptr && full->ne[a] != ne[a]) {
+                    int64_t off = 0;
+                    for (size_t k = 0; k < j; k++) {
+                        off += split_state.ne[k];
+                    }
+                    int64_t vne[GGML_MAX_DIMS];
+                    for (int d = 0; d < GGML_MAX_DIMS; d++) {
+                        vne[d] = full->ne[d];
+                    }
+                    vne[a] = ne[a];
+                    GGML_ASSERT(off + vne[a] <= full->ne[a]);
+                    ggml_tensor * v = ggml_view_4d(simple_ctx, full, vne[0], vne[1], vne[2], vne[3],
+                            full->nb[1], full->nb[2], full->nb[3], size_t(off) * full->nb[a]);
+                    if (v == nullptr) {
+                        GGML_LOG_ERROR("%s: shadow container exhausted for a slice of '%s'\n", __func__, tensor->src[i]->name);
+                        return GGML_STATUS_ALLOC_FAILED;
+                    }
+                    ggml_format_name(v, "%s (slice)", tensor->src[i]->name);
+                    if (full->buffer != nullptr && full->data != nullptr) {
+                        ggml_backend_view_init(v);
+                    }
+                    t_ij->src[i] = v;
+                }
             }
         }
 
@@ -2759,15 +2819,46 @@ static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer_n(ggml_b
             }
         }
         if (!meta_buf_ctx->bufs[i]) {
-            // name the device and the size, so a load that ran out of memory says so (12-16: --kv-unified child, mmproj)
-            size_t need = 0;
+            // split ladder fix: out of memory on one device is an error the caller reports (the model loader and the
+            // caches throw "unable to allocate"), not an abort. Name the device, the size and the largest tensors with
+            // their placement, so a MIRRORED copy that does not fit is visible: LLAMA_SPLIT_FORCE can move it.
+            size_t need = 0, need_mirr = 0;
+            std::vector<std::pair<size_t, const ggml_tensor *>> big;
             for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
-                need += ggml_backend_buft_get_alloc_size(simple_buft, t);
+                const size_t sz = ggml_backend_buft_get_alloc_size(simple_buft, t);
+                need += sz;
+                big.emplace_back(sz, t);
             }
-            GGML_LOG_ERROR("%s: could not allocate %.2f MiB on %s (part %zu of a split buffer): out of device memory?\n",
-                    __func__, need/1048576.0, ggml_backend_buft_name(simple_buft), i);
+            const size_t n_shown = std::min<size_t>(big.size(), 8);
+            std::partial_sort(big.begin(), big.begin() + n_shown, big.end(),
+                    [](const auto & a, const auto & b) { return a.first > b.first; });
+            std::map<const ggml_tensor *, const ggml_tensor *> meta_of;   // simple tensor -> meta tensor
+            for (int k = 0; k < n_tensors; k++) {
+                meta_of[ggml_backend_meta_buffer_simple_tensor(tensors[k], i)] = tensors[k];
+            }
+            for (const auto & b : big) {
+                const auto it = meta_of.find(b.second);
+                if (it != meta_of.end() && ggml_backend_meta_get_split_state(meta_buf_ctx->stc_static, it->second,
+                            /*assume_sync =*/ true).axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+                    need_mirr += b.first;
+                }
+            }
+            GGML_LOG_ERROR("%s: out of device memory: could not allocate %.2f MiB on %s (part %zu of a split buffer, "
+                    "%.2f MiB of it MIRRORED on every device). Largest tensors on that device:\n",
+                    __func__, need/1048576.0, ggml_backend_buft_name(simple_buft), i, need_mirr/1048576.0);
+            for (size_t k = 0; k < n_shown; k++) {
+                const auto it = meta_of.find(big[k].second);
+                const char * where = it == meta_of.end() ? "?" : ggml_backend_meta_split_axis_name(
+                        ggml_backend_meta_get_split_state(meta_buf_ctx->stc_static, it->second, /*assume_sync =*/ true).axis);
+                GGML_LOG_ERROR("%s:   %-48s %9.2f MiB  [%s]\n", __func__, big[k].second->name, big[k].first/1048576.0, where);
+            }
+            for (int k = 0; k < n_tensors; k++) {
+                tensors[k]->buffer = nullptr;
+                tensors[k]->data   = nullptr;
+            }
+            ggml_backend_buffer_free(meta_buf);
+            return nullptr;
         }
-        GGML_ASSERT(meta_buf_ctx->bufs[i]);
         meta_buf->size = std::max(meta_buf->size, ggml_backend_buffer_get_size(meta_buf_ctx->bufs[i].get()));
     }
     return meta_buf;

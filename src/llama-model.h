@@ -695,8 +695,8 @@ struct llama_device {
 };
 
 struct llama_meta_device_get_split_state_userdata {
-    size_t                     n_devices;
-    const struct llama_model * model;
+    size_t                     n_devices = 0;
+    const struct llama_model * model     = nullptr;
     std::vector<ggml_backend_dev_t> split_devices; // selected physical devices in tensor-split order
     std::vector<float>         auto_split; // memory-weighted default split for unequal GPUs; empty = equal split
 };
@@ -712,8 +712,8 @@ void llama_meta_split_report(const struct llama_model & model); // local patch 0
 // split it; a tensor they cannot split goes, in this order, to one device per layer (the devices take turns by layer),
 // mirrored on every device, or pinned to one device (LLAMA_SPLIT_FORCE "regex=dN"). The step down from split to
 // per-layer is taken only for tensors the model's graph can read from one device (llama_model::graph_reads_one_device).
-// LLAMA_SPLIT_LADDER=layer takes that step; =mirror (the default for now) keeps them mirrored. LLAMA_QWEN4_IDX_UNMIRROR=1
-// is the old name of =layer and still works.
+// LLAMA_SPLIT_LADDER=layer (the default) takes that step; =mirror keeps them mirrored. LLAMA_QWEN4_IDX_UNMIRROR=1|0 is the
+// old name of =layer|mirror and still works.
 bool llama_split_prefer_layer();
 
 struct llama_prec_policy {
