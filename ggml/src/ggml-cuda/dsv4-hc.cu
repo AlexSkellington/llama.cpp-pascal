@@ -362,7 +362,7 @@ void ggml_cuda_op_dsv4_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * dst
             scale);
 }
 
-// local patch 0191 (sm_61, GGML_CUDA_LP0191=1 enables): kd_hc_pre_f32 (gated) that also writes the Q8_1 activation of its
+// local patch 0191 (sm_61, on by default; GGML_CUDA_LP0191=0 disables): kd_hc_pre_f32 (gated) that also writes the Q8_1 activation of its
 // output in the flat MMVQ layout ([n_embd, nt], n_embd a multiple of MATRIX_ROW_PADDING, so padded == n_embd). The value
 // is computed and stored exactly as in kd_hc_pre_f32; the quantization is kd_q8_1_one, the per-value math of
 // quantize_q8_1 (one value per lane, 32 consecutive i0 of one token = one Q8_1 block, as quantize_q8_1 maps them).

@@ -2983,14 +2983,14 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
     return 0;
 }
 
-// local patch 0190 (sm_61, decode; GGML_CUDA_LP0190=1 enables, default off = the old path):
+// local patch 0190 (sm_61, decode; default on since 2026-12-20, GGML_CUDA_LP0190=0 = the old path):
 // UNARY sigmoid -> SCALE -> DSV4_HC_POST (the qwen4exp hyper-connection combine, fused today as one kd_hc_post kernel)
 // followed directly by the next mixer's RMS_NORM -> MUL -> (views) -> MUL_MAT (fused today by kd_fuse_norm_q8 into a
 // norm+Q8_1 kernel plus the MMVQ). 0190 computes the HC_POST values inside the norm kernel: 3 launches -> 2, once after
 // every attention and every FFN block (2 per layer). Each value goes through the same float expressions in the same
 // order (see lp0190_hc_post_rms_norm_mul_q8_1_k); the HC_POST output is still written for its later readers.
 static int lp0190_fuse_hc_post_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return e != nullptr && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return e == nullptr || atoi(e) != 0; }();   // on since 12-20 (=0 off)
     if (!on || i + 5 >= g->n_nodes || g->nodes[i]->op != GGML_OP_UNARY || !ctx->stream_context().concurrent_events.empty()) {
         return 0;
     }
@@ -3058,7 +3058,7 @@ static int lp0190_fuse_hc_post_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgr
     return j - i;
 }
 
-// local patch 0191 (sm_61, decode; GGML_CUDA_LP0191=1 enables, default off = the old path): the gated DSV4_HC_PRE
+// local patch 0191 (sm_61, decode; default on since 2026-12-20, GGML_CUDA_LP0191=0 = the old path): the gated DSV4_HC_PRE
 // (mixer output of qwen4exp, consumed by the attention / FFN matmuls) also writes the Q8_1 activation that its MMVQ
 // consumers would each compute with a separate quantize_q8_1 launch; the consumers (lp0018 groups, the fused gate/up
 // and shared-expert MMVQs, plain MMVQs) take it instead. One quantize launch less per mixer, 2 per layer.
@@ -3111,7 +3111,7 @@ void lp0191_check(const ggml_cgraph * g, int i) {
 }
 
 static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return e != nullptr && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return e == nullptr || atoi(e) != 0; }();   // on since 12-20 (=0 off)
     ggml_tensor * hp = g->nodes[i];
     if (!on || hp->op != GGML_OP_DSV4_HC_PRE || !ctx->stream_context().concurrent_events.empty() ||
             ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A || ggml_get_op_params_i32(hp, 1) == 0 ||
@@ -3537,11 +3537,11 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         return n;
     }
 
-    // local patch 0190 (sm_61, GGML_CUDA_LP0190=1): hc combine + next mixer norm + Q8_1 + MMVQ
+    // local patch 0190 (sm_61, on; GGML_CUDA_LP0190=0 off): hc combine + next mixer norm + Q8_1 + MMVQ
     if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
         return n;
     }
-    // local patch 0191 (sm_61, GGML_CUDA_LP0191=1): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
+    // local patch 0191 (sm_61, on; GGML_CUDA_LP0191=0 off): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
     if (lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
         return 0;
     }

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal b931159be",
+  "tree": "pascal ef8b22890",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1621,7 +1621,7 @@
   {
    "name": "GGML_CUDA_LP0190",
    "kind": "env",
-   "default": "off (=1 on)",
+   "default": "on (=0 off)",
    "category": "hc",
    "patch": "0190",
    "meaning": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
@@ -1634,7 +1634,7 @@
   {
    "name": "GGML_CUDA_LP0191",
    "kind": "env",
-   "default": "off (=1 on)",
+   "default": "on (=0 off)",
    "category": "hc",
    "patch": "0191",
    "meaning": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
