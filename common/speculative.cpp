@@ -24,6 +24,12 @@
 #include <random>
 #include <cinttypes>
 
+// LLAMA_LP137: 0 = off, 1 = stage A only (draft table), unset or >= 2 = stage B too (chained draft steps on the devices)
+static int common_lp137_level() {
+    static const int level = [] { const char * e = getenv("LLAMA_LP137"); return e ? atoi(e) : 2; }();
+    return level;
+}
+
 #define SPC_DBG(fmt, ...) LOG_DBG("spec %12.*s: " fmt, 12, __func__, __VA_ARGS__)
 #define SPC_TRC(fmt, ...) LOG_TRC("spec %12.*s: " fmt, 12, __func__, __VA_ARGS__)
 #define SPC_INF(fmt, ...) LOG_INF("spec %12.*s: " fmt, 12, __func__, __VA_ARGS__)
@@ -1961,8 +1967,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     int     lp137_state   = -1; // local patch 0137: device-side draft embeddings (LLAMA_LP137=0 disables), decided on first use
     std::mt19937 lp137_rng{0x0137u};
     bool lp137b_on() {   // stage B: chained draft steps on the devices (default; LLAMA_LP137=1 = table only)
-        static const bool on = [] { const char * e = getenv("LLAMA_LP137"); return !e || atoi(e) >= 2; }();
-        return on && lp137_on();
+        return common_lp137_level() >= 2 && lp137_on();
     }
     // one chained round for sequence sq; false = not done (the KV of the draft region is removed, the caller drafts as usual)
     // LLAMA_MTP_STEP_TIMING=1: host-side phases of the chained rounds, summed per request (see print_step_timing)
@@ -2223,8 +2228,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     }
     bool lp137_on() {
         if (lp137_state < 0) {
-            const char * e = getenv("LLAMA_LP137");
-            lp137_state = (!e || atoi(e) != 0) && !chain_heads && !is_mem_shared && llama_mtp_chain_init(this->params.ctx_dft) ? 1 : 0;
+            lp137_state = common_lp137_level() != 0 && !chain_heads && !is_mem_shared && llama_mtp_chain_init(this->params.ctx_dft) ? 1 : 0;
         }
         return lp137_state == 1;
     }

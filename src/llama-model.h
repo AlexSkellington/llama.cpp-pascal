@@ -697,6 +697,7 @@ struct llama_device {
 struct llama_meta_device_get_split_state_userdata {
     size_t                     n_devices;
     const struct llama_model * model;
+    std::vector<ggml_backend_dev_t> split_devices; // selected physical devices in tensor-split order
     std::vector<float>         auto_split; // memory-weighted default split for unequal GPUs; empty = equal split
 };
 
@@ -822,6 +823,7 @@ struct llama_model {
     llm_arch arch = LLM_ARCH_UNKNOWN;
 
     std::string name = "n/a";
+    std::string file_name; // the model file as loaded (first split), empty when loaded from a FILE or metadata
 
     llama_hparams hparams = {};
     llama_vocab   vocab;
