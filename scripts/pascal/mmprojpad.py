@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mmprojpad.py IN.gguf OUT.gguf [--all] [--patch] [--had32]  -- Pascal projector rule: no F16/BF16/F32 matmul weights (Alex_C.T, 2026-12-20).
+"""mmprojpad.py IN.gguf OUT.gguf [--all] [--had32]  -- Pascal projector rule: no F16/BF16/F32 matmul weights (Alex_C.T, 2026-12-20).
 
 Why: Q8_0 needs rows that are a multiple of 32. ViT FFNs such as SigLIP's n_ff = 4304 leave ffn_down [4304, n_embd] at
 F16/BF16, which Pascal runs on a slow conversion path instead of DP4A.
@@ -8,10 +8,9 @@ What (all other tensors and the whole KV block byte-identical):
     The matching ffn_up / ffn_gate (+ bias) get the same number of zero output rows, so the FFN width itself grows:
     the padded activations are act(0 + 0) = 0 and meet zero weights, so the result is unchanged and the 0163 tensor
     split still sees up->ne[1] == down->ne[0] (no graph change needed).
-  * --patch: v.patch_embd.weight(.1) [KW, KH, IC, OC] F16/F32 -> 2D [KW*KH*IC, OC] Q8_0. Needs the runtime's
-    build_patch_conv (patch gather + mul_mat); older runtimes cannot load the 2D kernel into ggml_conv_2d.
   * --all (input = the BF16/F16 projector): every other float matmul weight with rows of 32k values -> Q8_0 as well
-    (with --had32 rotated too); lookup tables (position/class/token embeddings) stay as they are.
+    (with --had32 rotated too); any other F16/BF16 tensor (patch kernel, tables) becomes lossless F32. A Q8_0 patch
+    kernel was tested and rejected (2026-12-20): pixel patches are smooth, int8 pixels cost embedding precision.
   * --had32: every rewritten weight row is rotated per 32-value block by the orthonormal Sylvester Hadamard H32 before
     Q8_0 (W -> W H) and the key clip.vision.alexct_had32 (string array: the rotated tensor names) is added. The runtime
     rotates the activations the same way (GGML_HINT_ALEXCT_SRC1_HAD32, CUDA only), so W x = (W H)(H x) while the int8
@@ -30,7 +29,6 @@ BLK = {0: (1, 4), 1: (1, 2), 30: (1, 2), 8: (32, 34), 12: (256, 144), 13: (256, 
 SZ = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 
 src, out = sys.argv[1:3]
-do_patch = "--patch" in sys.argv[3:]
 do_had = "--had32" in sys.argv[3:]
 do_all = "--all" in sys.argv[3:]   # build from a BF16/F16 source: every float matmul weight -> Q8_0 (rotated with --had32)
 H32 = np.array([[1.0]])
@@ -172,17 +170,6 @@ for name in order:
             assert bd == [n_ff] and bt == F32, (b, bd, bt)
             plan[b] = ([P], F32, lambda b=b, k=P - n_ff: raw(b) + b"\0" * (4 * k))
     log.append(f"{pre}ffn_down {n_ff}->{P}")
-if do_patch:
-    for name in ("v.patch_embd.weight", "v.patch_embd.weight.1"):
-        if name not in infos:
-            continue
-        dims, ty, _ = infos[name]
-        if len(dims) == 4 and ty in (F32, F16, BF16):
-            k = dims[0] * dims[1] * dims[2]
-            assert k % 32 == 0, dims
-            plan[name] = ([k, dims[3]], Q8_0, lambda name=name, ty=ty, k=k: q8_0(had32(to_f32(raw(name), ty).reshape(-1, k))))
-            rot.append(name)
-            log.append(f"{name} {dims} -> [{k}, {dims[3]}] Q8_0")
 if do_all:   # every other float matmul weight (rows of 32k values) -> Q8_0; lookup tables (position/class/token embd) stay
     for name in order:
         dims, ty, _ = infos[name]
@@ -191,8 +178,11 @@ if do_all:   # every other float matmul weight (rows of 32k values) -> Q8_0; loo
             continue
         plan[name] = (dims, Q8_0, lambda name=name, ty=ty, dims=dims: q8_0(had32(to_f32(raw(name), ty).reshape(dims[1], dims[0]))))
         rot.append(name)
-    left = [(n, infos[n][1]) for n in order if n not in plan and infos[n][1] in (F16, BF16) and len(infos[n][0]) >= 2]
-    log.append(f"--all: {len(rot)} matmul weights -> Q8_0; float matrices left: {left[:4]}")
+    left = [n for n in order if n not in plan and infos[n][1] in (F16, BF16)]
+    for name in left:   # no F16/BF16 left on Pascal: the rest (patch kernel, tables) -> lossless F32
+        dims, ty, _ = infos[name]
+        plan[name] = (dims, F32, lambda name=name, ty=ty: to_f32(raw(name), ty).tobytes())
+    log.append(f"--all: {len(rot)} matmul weights -> Q8_0, {len(left)} F16/BF16 tensors -> F32 ({', '.join(left[:3])})")
 if not do_had:
     rot = []
 

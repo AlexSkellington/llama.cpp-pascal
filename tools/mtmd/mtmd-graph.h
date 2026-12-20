@@ -105,10 +105,6 @@ struct mtmd_graph {
     // requires patch_embeddings_0 and patch_embeddings_1; returns tensor with shape [w, h, n_embd, 1]
     ggml_tensor * build_inp_temporal_merge();
 
-    // Alex_C.T (Pascal projector rule): ggml_conv_2d, or for a quantized 2D patch kernel [KW*KH*IC, OC]
-    // (Q8_0 rows need 32 values) a patch gather + one DP4A mul_mat; same output shape [OW, OH, OC, 1]
-    ggml_tensor * build_patch_conv(ggml_tensor * kernel, ggml_tensor * inp) const;
-
     // f16 if flash attn is enabled, set it with set_input_attn_mask()
     // idx is only needed when the graph has more than one mask
     ggml_tensor * build_inp_attn_mask(int64_t n_kv, int64_t n_q, int idx = 0);
