@@ -96,7 +96,7 @@ expected. The trace line count on C must equal the count on X (the cleanup moved
 
 ## 4. Identity (exact logits)
 
-With the existing driver (`scripts/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
+With the existing driver (`scripts/pascal/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
 F, then base = X, branch = O with no switch, then base = B, branch = P with no switch (whole branch). Models Q4, Q36, Q38, ubatch 1, 2, 3, 4, 512, 2048, the production
 environment from step 1.
 
@@ -140,9 +140,9 @@ byte permutes over random words and by compiling for sm_61; nothing timed.
 - Kernel harness, Codex's own, on each tree (it compares each kernel with the default kernel, then times ABBA):
   ```
   mkdir -p /tmp/p62-src && for t in X S; do tar -xf /tmp/p62-$t.tar -C /tmp/p62-src; done
-  for t in X S; do (cd /tmp/p62-src/$t && python3 tests/pascal-62/check.py > $OUT/strata-$t.txt); done
-  (cd /tmp/p62-src/S && python3 tests/pascal-62/check.py --check memcheck --limit 513)
-  (cd /tmp/p62-src/S && python3 tests/pascal-62/check.py --check racecheck --limit 1025)
+  for t in X S; do (cd /tmp/p62-src/$t && python3 tests/pascal/tools/check.py > $OUT/strata-$t.txt); done
+  (cd /tmp/p62-src/S && python3 tests/pascal/tools/check.py --check memcheck --limit 513)
+  (cd /tmp/p62-src/S && python3 tests/pascal/tools/check.py --check racecheck --limit 1025)
   ```
   PASS: every row of S says `exact`, and both
   sanitizer runs exit 0. Speed: for each row, the ratio candidate/default (mean of the candidate columns, positions 2, 3, 5 and 8, over
@@ -251,7 +251,7 @@ that collapsed repeated GPU names. A single-card key now applies only to a singl
 When using an explicit `-dev`, pass `--gpu` before the argument separator. The benchmark's
 `gpu_info` can include unselected devices. Keep different split ratios and model settings in separate files.
 
-For GP102 qualification, first run `test-ub-profile` and `python3 tests/pascal-62/test_ub_calibrate.py`.
+For GP102 qualification, first run `test-ub-profile` and `python3 tests/pascal/ubatch/test_ub_calibrate.py`.
 Then run step 10a separately for each installed layout. Use physical GPU UUIDs in
 `CUDA_VISIBLE_DEVICES` to exclude auxiliary cards. Verify the startup log against the selected GPUs.
 
@@ -271,7 +271,7 @@ The layout tests exercise selection only. GP102 timings and four-rank numerical 
 10a. **Measure** (per model, per GPU set; idle GPUs, production `-sm`, `-fa`, cache types):
 
 ```
-python3 tests/pascal-62/ub_calibrate.py --bench $V/bin/llama-bench --model $Q4 --out $OUT/ub-q4.txt \
+python3 tests/pascal/ubatch/ub_calibrate.py --bench $V/bin/llama-bench --model $Q4 --out $OUT/ub-q4.txt \
   --ubatch 128,256,512,1024,2048 --depth 0,2048,8192,16384,32768,65536,131072 --reps 3 -- <-sm/-ts/-fa/-ctk/-ctv args>
 ```
 
