@@ -204,74 +204,7 @@ static __global__ void dsv4_hc_post_f32(
 }
 
 
-// local patch kd-hc (Pascal sm_61, decode sizes): same per-element float expressions as dsv4_hc_pre_f32 / dsv4_hc_post_f32,
-// with 32-bit index math; hc_post (identity comb) gives each thread one (i0, token) and all hc streams, so x and the
-// token's index math are shared. Bit-identical (kd-bench + cmp). GGML_CUDA_KD_HC=0 disables.
-template <bool gated>
-static __global__ void kd_hc_pre_f32(
-        const float * __restrict__ x, const float * __restrict__ weights, float * __restrict__ dst,
-        const int n_embd, const int hc, const int nr,
-        const int sx0, const int sx1, const int sx2, const int sw0, const int sw1, const int sw2, const int sd0, const int sd1,
-        const float scale) {
-    const int ir = blockIdx.x * blockDim.x + threadIdx.x;
-    if (ir >= nr) {
-        return;
-    }
-    const int i0 = ir % n_embd;
-    const int it = ir / n_embd;
-
-    float sum = 0.0f;
-    for (int ih = 0; ih < hc; ++ih) {
-        const float xv = x[i0*sx0 + ih*sx1 + it*sx2];
-        float wv;
-        if constexpr (gated) {
-            wv = 1.0f / (1.0f + expf(-weights[i0*sw0 + ih*sw1 + it*sw2]));
-        } else {
-            wv = weights[ih*sw0 + it*sw1];
-        }
-        sum += xv * wv;
-    }
-
-    dst[i0*sd0 + it*sd1] = scale * sum;
-}
-
-template <bool gated>
-static __global__ void kd_hc_post_f32(
-        const float * __restrict__ x, const float * __restrict__ residual, const float * __restrict__ post, float * __restrict__ dst,
-        const int n_embd, const int hc, const int nr,
-        const int sx0, const int sx1, const int sr0, const int sr1, const int sr2, const int sp0, const int sp1,
-        const int sd0, const int sd1, const int sd2, const float gate_scale_in, const float gate_scale_out) {
-    const int ir = blockIdx.x * blockDim.x + threadIdx.x;
-    if (ir >= nr) {
-        return;
-    }
-    const int i0 = ir % n_embd;
-    const int it = ir / n_embd;
-    const float xv = x[i0*sx0 + it*sx1];
-    for (int idst = 0; idst < hc; ++idst) {
-        float p = post[idst*sp0 + it*sp1];
-        if constexpr (gated) {
-            p = gate_scale_out * (1.0f / (1.0f + expf(-(gate_scale_in * p))));
-        }
-        float sum = xv * p;
-        sum += residual[i0*sr0 + idst*sr1 + it*sr2];
-        dst[i0*sd0 + idst*sd1 + it*sd2] = sum;
-    }
-}
-
-static bool kd_hc_on() {
-    static const bool on = kd_env_on("GGML_CUDA_KD_HC");
-    return on;
-}
-
-static bool kd_hc_fits(std::initializer_list<int64_t> v) {
-    for (int64_t a : v) {
-        if (a < 0 || a > (int64_t(1) << 30)) {
-            return false;
-        }
-    }
-    return true;
-}
+#include "pascal/hc/hc-kd.cuh"   // D5 fragment: kd-hc: DSV4 hyper-connection kernels at decode sizes
 
 void ggml_cuda_op_dsv4_hc_comb(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * mixes = dst->src[0];
@@ -362,66 +295,7 @@ void ggml_cuda_op_dsv4_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * dst
             scale);
 }
 
-// local patch 0191 (sm_61, on by default; GGML_CUDA_LP0191=0 disables): kd_hc_pre_f32 (gated) that also writes the Q8_1 activation of its
-// output in the flat MMVQ layout ([n_embd, nt], n_embd a multiple of MATRIX_ROW_PADDING, so padded == n_embd). The value
-// is computed and stored exactly as in kd_hc_pre_f32; the quantization is kd_q8_1_one, the per-value math of
-// quantize_q8_1 (one value per lane, 32 consecutive i0 of one token = one Q8_1 block, as quantize_q8_1 maps them).
-static __global__ void lp0191_hc_pre_q8_f32(
-        const float * __restrict__ x, const float * __restrict__ weights, float * __restrict__ dst, block_q8_1 * __restrict__ q,
-        const int n_embd, const int hc, const int nr,
-        const int sx0, const int sx1, const int sx2, const int sw0, const int sw1, const int sw2, const int sd0, const int sd1,
-        const float scale) {
-    const int ir = blockIdx.x * blockDim.x + threadIdx.x;
-    if (ir >= nr) {
-        return; // nr is a multiple of 32: whole warps leave together, the warp reductions below see full warps
-    }
-    const int i0 = ir % n_embd;
-    const int it = ir / n_embd;
-
-    float sum = 0.0f;
-    for (int ih = 0; ih < hc; ++ih) {
-        const float xv = x[i0*sx0 + ih*sx1 + it*sx2];
-        float wv;
-        wv = 1.0f / (1.0f + expf(-weights[i0*sw0 + ih*sw1 + it*sw2]));
-        sum += xv * wv;
-    }
-
-    const float v = scale * sum;
-    dst[i0*sd0 + it*sd1] = v;
-
-    const int64_t i_cont = (int64_t) it*n_embd + i0;
-    kd_q8_1_one(kd_opaque(v), q, i_cont / QK8_1, (int) (i_cont % QK8_1));
-}
-
-bool lp0191_hc_pre_q8(ggml_backend_cuda_context & ctx, ggml_tensor * dst, void * q) {
-    const ggml_tensor * x       = dst->src[0];
-    const ggml_tensor * weights = dst->src[1];
-    if (x->type != GGML_TYPE_F32 || weights->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32 ||
-            ggml_get_op_params_i32(dst, 1) == 0 || ggml_cuda_info().devices[ctx.device].cc != GGML_CUDA_CC_DP4A) {
-        return false;
-    }
-    const int64_t n_embd   = x->ne[0];
-    const int64_t hc       = x->ne[1];
-    const int64_t n_tokens = x->ne[2];
-    const int64_t nr       = n_embd * n_tokens;
-    if (n_embd % MATRIX_ROW_PADDING != 0 || !ggml_is_contiguous(dst) || dst->ne[0] != n_embd || dst->ne[1] != n_tokens ||
-            dst->ne[2] != 1 || dst->ne[3] != 1 || x->ne[3] != 1 ||
-            !kd_hc_fits({nr, (int64_t) ggml_nelements(x), (int64_t) ggml_nelements(weights), (int64_t) ggml_nelements(dst),
-                         (int64_t) (ggml_nbytes(x)/sizeof(float)), (int64_t) (ggml_nbytes(weights)/sizeof(float)),
-                         (int64_t) (ggml_nbytes(dst)/sizeof(float))})) {
-        return false;
-    }
-    const float scale = ggml_get_op_params_f32(dst, 0);
-    const int block_size = 256;
-    const dim3 grid_dims((nr + block_size - 1) / block_size, 1, 1);
-    lp0191_hc_pre_q8_f32<<<grid_dims, block_size, 0, ctx.stream()>>>((const float *) x->data, (const float *) weights->data,
-        (float *) dst->data, (block_q8_1 *) q, (int) n_embd, (int) hc, (int) nr,
-        (int) (x->nb[0] / sizeof(float)), (int) (x->nb[1] / sizeof(float)), (int) (x->nb[2] / sizeof(float)),
-        (int) (weights->nb[0] / sizeof(float)), (int) (weights->nb[1] / sizeof(float)), (int) (weights->nb[2] / sizeof(float)),
-        (int) (dst->nb[0] / sizeof(float)), (int) (dst->nb[1] / sizeof(float)), scale);
-    CUDA_CHECK(cudaGetLastError());
-    return true;
-}
+#include "pascal/hc/hc-pre-q8.cuh"   // D5 fragment: 0191: HC_PRE also writes the Q8_1 activation of its MMVQ consumers
 
 void ggml_cuda_op_dsv4_hc_post(ggml_backend_cuda_context & ctx, ggml_tensor * dst,
         const ggml_tensor * gate_scale_in, const ggml_tensor * gate_scale_out) {

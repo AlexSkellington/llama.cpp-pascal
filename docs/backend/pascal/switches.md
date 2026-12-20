@@ -59,27 +59,27 @@ Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, atten
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_LP0022` | env | on | 0022 | F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin | `ggml/src/ggml-cuda/fattn-common.cuh:1312` | pascal | ledger |
-| `GGML_CUDA_LP0024` | env | on | 0024 | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-tile.cuh:3349`<br>`ggml/src/ggml-cuda/fattn-tile.cuh:3532` | pascal | ledger |
-| `GGML_CUDA_LP0024_MIN_KV` | env | 1024 | 0024 | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-tile.cuh:3354` | pascal | ledger |
-| `GGML_CUDA_LP0027` | env | on | 0027 | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/fattn-tile.cuh:3284` | pascal | ledger |
-| `GGML_CUDA_LP0031` | env | on | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/fattn-tile.cuh:3492` | pascal | ledger |
-| `GGML_CUDA_LP0031_MAX_TOKENS` | env | 127 | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/fattn-tile.cuh:3494` | pascal | ledger |
-| `GGML_CUDA_LP0031_MIN_KV` | env | -1 (auto gate) | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/fattn-tile.cuh:3493` | pascal | ledger |
-| `GGML_CUDA_LP0067` | env | on | 0067 | long-context GQA-6 decode on the DP4A tile using the 0024 fold layout | `ggml/src/ggml-cuda/fattn-tile.cuh:3533`<br>`ggml/src/ggml-cuda/fattn-tile.cuh:4169` | pascal | ledger |
-| `GGML_CUDA_LP0071` | env | on | 0071 | q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels) | `ggml/src/ggml-cuda/fattn-tile.cuh:3267` | pascal | ledger |
+| `GGML_CUDA_LP0024` | env | on | 0024 | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2088`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2271` | pascal | ledger |
+| `GGML_CUDA_LP0024_MIN_KV` | env | 1024 | 0024 | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2093` | pascal | ledger |
+| `GGML_CUDA_LP0027` | env | on | 0027 | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2023` | pascal | ledger |
+| `GGML_CUDA_LP0031` | env | on | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2231` | pascal | ledger |
+| `GGML_CUDA_LP0031_MAX_TOKENS` | env | 127 | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2233` | pascal | ledger |
+| `GGML_CUDA_LP0031_MIN_KV` | env | -1 (auto gate) | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2232` | pascal | ledger |
+| `GGML_CUDA_LP0067` | env | on | 0067 | long-context GQA-6 decode on the DP4A tile using the 0024 fold layout | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2272`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2908` | pascal | ledger |
+| `GGML_CUDA_LP0071` | env | on | 0071 | q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels) | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2006` | pascal | ledger |
 | `GGML_CUDA_LP0079` | env | on | 0079 | 1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly | `ggml/src/ggml-cuda/fattn.cu:797` | pascal | ledger |
 | `GGML_CUDA_LP0108` | env | off | 0108, PR#28 | allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in) | `ggml/src/ggml-cuda/fattn.cu:826` | pascal | ledger |
-| `GGML_CUDA_LP0111` | env | on | 0111 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | `ggml/src/ggml-cuda/fattn-tile.cuh:3456` | pascal | ledger |
-| `GGML_CUDA_LP0201` | env | on (=0 off) | 0201 | hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass | `ggml/src/ggml-cuda/fattn-tile.cuh:3705` | pascal | code (read by eye) |
-| `GGML_CUDA_PASCAL_DUAL_KV_STAGING` | env | on | GGML_CUDA_PASCAL_DUAL_KV_STAGING, PR#32 | opt-out for #32/#34/#35 staged Q8 prefill | `ggml/src/ggml-cuda/fattn-tile.cuh:3955` | pascal | ledger |
-| `GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL` | env | on | GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL, PR#37 | opt-out for #37 staged IQ4_NL-V prefill | `ggml/src/ggml-cuda/fattn-tile.cuh:4013` | pascal | ledger |
-| `GGML_CUDA_PASCAL_PACK_PAIR` | env | off (=1 on) | 0111 | opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201) | `ggml/src/ggml-cuda/fattn-tile.cuh:3840` | #70 | code (read by eye) |
-| `GGML_CUDA_PASCAL_Q8_SHORT_TILES` | env | on | 0111, GGML_CUDA_PASCAL_Q8_SHORT_TILES, PR#30 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | `ggml/src/ggml-cuda/fattn-tile.cuh:3396`<br>`ggml/src/ggml-cuda/fattn-tile.cuh:3564` | pascal | ledger |
-| `GGML_CUDA_PASCAL_Q8_VERIFY_TILES` | env | on | 0111, GGML_CUDA_PASCAL_Q8_VERIFY_TILES, PR#31 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | `ggml/src/ggml-cuda/fattn-tile.cuh:3412`<br>`ggml/src/ggml-cuda/fattn-tile.cuh:3568` | pascal | ledger |
-| `GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE` | env | off (=1 on) | PR#32 | opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape | `ggml/src/ggml-cuda/fattn-tile.cuh:3900` | #70 | code (read by eye) |
-| `GGML_CUDA_TILE_FUSED_Q8` | env | on | fused-q8 | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | `ggml/src/ggml-cuda/fattn-tile.cuh:3322` | pascal | ledger |
-| `GGML_CUDA_TILE_FUSED_Q8_D512` | env | on | 0051, fused-q8 | head 512 on the fused q8_0 FP32 tile (Gemma task models) | `ggml/src/ggml-cuda/fattn-tile.cuh:3334` | pascal | ledger |
-| `GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS` | env | 16 | fused-q8 | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | `ggml/src/ggml-cuda/fattn-tile.cuh:3329` | pascal | ledger |
+| `GGML_CUDA_LP0111` | env | on | 0111 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2195` | pascal | ledger |
+| `GGML_CUDA_LP0201` | env | on (=0 off) | 0201 | hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2444` | pascal | code (read by eye) |
+| `GGML_CUDA_PASCAL_DUAL_KV_STAGING` | env | on | GGML_CUDA_PASCAL_DUAL_KV_STAGING, PR#32 | opt-out for #32/#34/#35 staged Q8 prefill | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2694` | pascal | ledger |
+| `GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL` | env | on | GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL, PR#37 | opt-out for #37 staged IQ4_NL-V prefill | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2752` | pascal | ledger |
+| `GGML_CUDA_PASCAL_PACK_PAIR` | env | off (=1 on) | 0111 | opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201) | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2579` | #70 | code (read by eye) |
+| `GGML_CUDA_PASCAL_Q8_SHORT_TILES` | env | on | 0111, GGML_CUDA_PASCAL_Q8_SHORT_TILES, PR#30 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2135`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2303` | pascal | ledger |
+| `GGML_CUDA_PASCAL_Q8_VERIFY_TILES` | env | on | 0111, GGML_CUDA_PASCAL_Q8_VERIFY_TILES, PR#31 | low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2151`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2307` | pascal | ledger |
+| `GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE` | env | off (=1 on) | PR#32 | opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2639` | #70 | code (read by eye) |
+| `GGML_CUDA_TILE_FUSED_Q8` | env | on | fused-q8 | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2061` | pascal | ledger |
+| `GGML_CUDA_TILE_FUSED_Q8_D512` | env | on | 0051, fused-q8 | head 512 on the fused q8_0 FP32 tile (Gemma task models) | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2073` | pascal | ledger |
+| `GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS` | env | 16 | fused-q8 | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2068` | pascal | ledger |
 
 ## fusion
 
@@ -87,31 +87,31 @@ CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops). P
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_FUSE_STRIDED_GATE` | env | on (=0 off) |  | CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate) | `ggml/src/ggml-cuda/fusion.cu:3387` | #70 | code (read by eye) |
-| `GGML_CUDA_FUSE_VIEW_SUM` | env | on (=0 off) |  | CONT -> ADD chain over row-strided slices (-> SCALE) in one launch | `ggml/src/ggml-cuda/fusion.cu:3450` | #70 | code (read by eye) |
+| `GGML_CUDA_FUSE_STRIDED_GATE` | env | on (=0 off) |  | CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate) | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:840` | #70 | code (read by eye) |
+| `GGML_CUDA_FUSE_VIEW_SUM` | env | on (=0 off) |  | CONT -> ADD chain over row-strided slices (-> SCALE) in one launch | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:903` | #70 | code (read by eye) |
 | `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE` | env | on (only the exact string '0' disables) | inkling-short-conv-pr39 | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `ggml/src/ggml-cuda/fusion.cu:1920` | pascal | ledger |
 | `GGML_CUDA_KD_BCAST` | env | on (=0 off) |  | sm_61 broadcast binary-op kernel (kd) | `ggml/src/ggml-cuda/binbcast.cu:190` | pascal | code (read by eye) |
-| `GGML_CUDA_KD_FUSE_GLU` | env | on (=0 off) |  | kd graph fusion: GLU step | `ggml/src/ggml-cuda/fusion.cu:2962` | pascal | code (read by eye) |
-| `GGML_CUDA_KD_FUSE_NORM` | env | on (=0 off) |  | kd graph fusion: norm step | `ggml/src/ggml-cuda/fusion.cu:2960` | pascal | code (read by eye) |
-| `GGML_CUDA_KD_FUSE_SHEXP` | env | on (=0 off) |  | kd graph fusion: shared-expert step | `ggml/src/ggml-cuda/fusion.cu:2961` | pascal | code (read by eye) |
-| `GGML_CUDA_KD_FUSE_SILU` | env | on (=0 off) |  | kd graph fusion: SILU step | `ggml/src/ggml-cuda/fusion.cu:2959` | pascal | code (read by eye) |
+| `GGML_CUDA_KD_FUSE_GLU` | env | on (=0 off) |  | kd graph fusion: GLU step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:415` | pascal | code (read by eye) |
+| `GGML_CUDA_KD_FUSE_NORM` | env | on (=0 off) |  | kd graph fusion: norm step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:413` | pascal | code (read by eye) |
+| `GGML_CUDA_KD_FUSE_SHEXP` | env | on (=0 off) |  | kd graph fusion: shared-expert step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:414` | pascal | code (read by eye) |
+| `GGML_CUDA_KD_FUSE_SILU` | env | on (=0 off) |  | kd graph fusion: SILU step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:412` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_MOEWR` | env | on (=0 off) |  | sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token) | `ggml/src/ggml-cuda/moe-weighted-reduction.cu:54` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_USTRIDED` | env | on (=0 off) |  | sm_61 unary op on strided input without a copy | `ggml/src/ggml-cuda/unary.cu:187` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_CONCAT` | env | on (=0 off) |  | kt-prefill: sm_61 CONCAT along dim 0 with strided src1 | `ggml/src/ggml-cuda/concat.cu:298` | pascal | code (read by eye) |
-| `GGML_CUDA_KTP_FUSE_NORM` | env | on (=0 off) |  | kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order | `ggml/src/ggml-cuda/fusion.cu:3259` | pascal | code (read by eye) |
-| `GGML_CUDA_LP0018` | env | on | 0018 | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | `ggml/src/ggml-cuda/fusion.cu:2627` | pascal | ledger |
-| `GGML_CUDA_LP0023` | env | on | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/fusion.cu:4101` | pascal | ledger |
-| `GGML_CUDA_LP0023_Q8` | env | on (kd_env_on) | 0023d | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `ggml/src/ggml-cuda/fusion.cu:4115` | pascal | ledger |
+| `GGML_CUDA_KTP_FUSE_NORM` | env | on (=0 off) |  | kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:712` | pascal | code (read by eye) |
+| `GGML_CUDA_LP0018` | env | on | 0018 | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:80` | pascal | ledger |
+| `GGML_CUDA_LP0023` | env | on | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/fusion.cu:2562` | pascal | ledger |
+| `GGML_CUDA_LP0023_Q8` | env | on (kd_env_on) | 0023d | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `ggml/src/ggml-cuda/fusion.cu:2576` | pascal | ledger |
 | `GGML_CUDA_LP0023_SIG` | env | on | 0023b | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | `ggml/src/ggml-cuda/norm.cu:1168` | pascal | ledger |
 | `GGML_CUDA_LP0025` | env | on | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:185` | pascal | ledger |
-| `GGML_CUDA_LP0148_N1` | env | on (=0 min 2 columns) | 0148 | 0018 groups also for single-column (decode) consumers | `ggml/src/ggml-cuda/fusion.cu:2600` | pascal | ledger |
+| `GGML_CUDA_LP0148_N1` | env | on (=0 min 2 columns) | 0148 | 0018 groups also for single-column (decode) consumers | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:53` | pascal | ledger |
 | `GGML_CUDA_LP0158` | env | on | 0158 | IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical | `ggml/src/ggml-cuda/set-rows.cu:125` | pascal | ledger |
 | `GGML_CUDA_LP0192` | env | off (=1 on) | 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | `ggml/src/ggml-cuda/mmvq.cu:2442` | pascal | ledger |
 | `GGML_CUDA_LP0192_LOG` | env | off | 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | `ggml/src/ggml-cuda/mmvq.cu:2476` | pascal | ledger |
-| `GGML_CUDA_LP0193` | env | off (=1 on) | 0193 | qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel | `ggml/src/ggml-cuda/fusion.cu:3191` | pascal | ledger |
+| `GGML_CUDA_LP0193` | env | off (=1 on) | 0193 | qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:644` | pascal | ledger |
 | `GGML_CUDA_LP144` | env | on | 0144 | Inkling decode depth-mix split over the hidden dimension | `ggml/src/ggml-cuda/inkling2.cu:273` | pascal | ledger |
 | `GGML_CUDA_LP146` | env | on | 0146 | PAD with narrow rows: one thread per dst element over the flattened dst | `ggml/src/ggml-cuda/pad.cu:69` | pascal | ledger |
-| `GGML_CUDA_LP152` | env | on | 0152 | PAD -> MUL_MAT -> SUB relative-position bias table in one kernel | `ggml/src/ggml-cuda/fusion.cu:1987` | pascal | ledger |
+| `GGML_CUDA_LP152` | env | on | 0152 | PAD -> MUL_MAT -> SUB relative-position bias table in one kernel | `ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:30` | pascal | ledger |
 
 ## allreduce
 
@@ -172,10 +172,10 @@ Gated delta net (linear attention) kernels and graph. Page: [gdn.md](gdn.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_GDN_FUSE` | env | off (=1 on) | upstream-33868 | GDN conv-state / conv-history / prologue fusions (port, opt-in) | `ggml/src/ggml-cuda/fusion.cu:2031` | pascal | ledger |
-| `GGML_CUDA_KTP_GDN_NC` | env | 64 |  | kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %) | `ggml/src/ggml-cuda/gated_delta_net.cu:813` | pascal | code (read by eye) |
-| `GGML_CUDA_LP0049` | env | on | 0049 | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | `ggml/src/ggml-cuda/gated_delta_net.cu:782` | pascal | ledger |
-| `GGML_CUDA_LP0122` | env | on | 0122 | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `ggml/src/ggml-cuda/gated_delta_net.cu:1080` | pascal | ledger |
+| `GGML_CUDA_GDN_FUSE` | env | off (=1 on) | upstream-33868 | GDN conv-state / conv-history / prologue fusions (port, opt-in) | `ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:74` | pascal | ledger |
+| `GGML_CUDA_KTP_GDN_NC` | env | 64 |  | kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:423` | pascal | code (read by eye) |
+| `GGML_CUDA_LP0049` | env | on | 0049 | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:392` | pascal | ledger |
+| `GGML_CUDA_LP0122` | env | on | 0122 | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `ggml/src/ggml-cuda/gated_delta_net.cu:634` | pascal | ledger |
 | `LLAMA_CONV_REPLAY_TIME_MAJOR` | env | on (=0 upstream layout) | 0119 | build the rs-replay conv input time-major (one strided concat, no transpose copy) | `src/models/delta-net-base.cpp:186` | pascal | ledger |
 
 ## hc
@@ -184,10 +184,10 @@ Hyper-connection (HC) fusions. Page: [hc.md](hc.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_KD_HC` | env | on (=0 off) |  | kd: DSV4 hyper-connection kernels | `ggml/src/ggml-cuda/dsv4-hc.cu:263` | pascal | code (read by eye) |
-| `GGML_CUDA_KTP_FUSE_HC` | env | on (=0 off) |  | kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back | `ggml/src/ggml-cuda/fusion.cu:3300` | pascal | code (read by eye) |
-| `GGML_CUDA_LP0190` | env | on (=0 off) | 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `ggml/src/ggml-cuda/fusion.cu:2993` | pascal | ledger |
-| `GGML_CUDA_LP0191` | env | on (=0 off) | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `ggml/src/ggml-cuda/fusion.cu:3114` | pascal | ledger |
+| `GGML_CUDA_KD_HC` | env | on (=0 off) |  | kd: DSV4 hyper-connection kernels | `ggml/src/ggml-cuda/pascal/hc/hc-kd.cuh:60` | pascal | code (read by eye) |
+| `GGML_CUDA_KTP_FUSE_HC` | env | on (=0 off) |  | kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:753` | pascal | code (read by eye) |
+| `GGML_CUDA_LP0190` | env | on (=0 off) | 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:446` | pascal | ledger |
+| `GGML_CUDA_LP0191` | env | on (=0 off) | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:567` | pascal | ledger |
 
 ## meta
 
@@ -324,9 +324,9 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4077`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:197` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-backend-meta.cpp:4090`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:201` | pascal | ledger |
 | `GGML_CUDA_LP0023_TRACE` | env | off (=1 traces) | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/norm.cu:1207` | pascal | ledger |
-| `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1691`<br>`ggml/src/ggml-cuda/fattn-tile.cuh:3429` | pascal | ledger |
+| `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1691`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2168` | pascal | ledger |
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:281` | pascal | ledger |
-| `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/fattn-tile.cuh:3278` | pascal | ledger |
+| `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2017` | pascal | ledger |
 | `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:605` | pascal | ledger |
 | `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:4065` | pascal | code (read by eye) |
 | `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:5825` | pascal | ledger |
