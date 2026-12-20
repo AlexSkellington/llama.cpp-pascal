@@ -1,0 +1,41 @@
+# allreduce: Peer-to-peer all-reduce and host waits between the two GPUs
+
+D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/allreduce/` for CUDA code, `src/pascal/allreduce/` for llama code, tests under `tests/pascal/allreduce/`.
+
+## Patches
+
+From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+
+| id | title | live | disposition |
+|---|---|---|---|
+| 0029 | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | default-on | KEEP |
+| 0077 | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | default-on | KEEP |
+| 0077b | 0077 enabled for dense models too, quantisation mode per architecture | default-on | MERGE INTO 0077 |
+| 0081 | 16-byte (float4) P2P payload in the 0029 kernel | default-on | MERGE INTO 0029 |
+| 0091 | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | opt-in | NEEDS HARDWARE |
+| 0165 | exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8) | default-on | KEEP |
+| 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | default-on | KEEP |
+| 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | default-on | KEEP |
+
+## Switches
+
+Full rows in [switches.md](switches.md#allreduce).
+
+- `GGML_CUDA_LP0029` (on (=0 off)): one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)
+- `GGML_CUDA_LP0029_BLOCKS` (8): one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)
+- `GGML_CUDA_LP0029_MAX` (32768 elements): one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)
+- `GGML_CUDA_LP0077` (unset = LP0077_DEFAULT_MOE(1)/DENSE(1); '1' both, 'moe', 'dense', anything else off): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
+- `GGML_CUDA_LP0077_BLOCKS` (20): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
+- `GGML_CUDA_LP0077_MAX` (6291456 elements): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
+- `GGML_CUDA_LP0077_MODE` (-1 = per arch (MoE 0 linear, dense 2 cube-root); 0/1/2 force): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
+- `GGML_CUDA_LP0081` (on (=0 scalar)): 16-byte (float4) P2P payload in the 0029 kernel
+- `GGML_CUDA_LP0091` (off (=1 on; needs 0077 ready)): copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce u
+- `GGML_CUDA_LP0199` (on (=0 unlimited wait)): in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize
+- `GGML_CUDA_LP0199_TEST` (0 (test hook: drop rank 1 kernel of the N-th all-reduce)): in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize
+- `GGML_CUDA_SCHED` (unset = driver auto; spin|yield|block; other non-empty = cudaDeviceScheduleAuto): spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag
+- `GGML_META_LP170_PURE_US` (50): spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag
+- `GGML_META_LP170_YIELD` (on): spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag
+
+## Status
+
+- Layout: not moved yet (D5 waits for #67 to #70 to merge).
