@@ -22,6 +22,7 @@
 #if __has_include("pascal/mmvq/mmvq-autotune.h")
 #include "pascal/mmvq/mmvq-autotune.h"
 #endif
+#include "pascal/mmvq/alexct-mmvq-mc.cuh"   // Alex_C.T multi-column IQ4_XS (Strata-derived, opt-in)
 #include "quantize.cuh"
 #include "unary.cuh"
 #include "vecdotq.cuh"
@@ -1709,6 +1710,18 @@ static void mul_mat_vec_q_switch_ncols_dst(
                     return;
                 }
             }
+        }
+    }
+
+    if constexpr (type == GGML_TYPE_IQ4_XS) { // Alex_C.T: multi-column IQ4_XS on sm_61 (GGML_CUDA_ALEXCT_MC=1, default shape's bits)
+        if (!has_ids && fusion.shared_up == nullptr && fusion.gate == nullptr && fusion.x_bias == nullptr &&
+                fusion.gate_bias == nullptr && fusion.x_scale == nullptr && fusion.gate_scale == nullptr &&
+                table_id == MMVQ_PARAMETERS_GENERIC && GGML_CUDA_CC_IS_NVIDIA(cc) && cc == GGML_CUDA_CC_DP4A &&
+                ncols_dst >= 2 && ncols_dst <= 8 && nchannels_dst == 1 && nsamples_dst == 1 && alexct_mc_on() &&
+                !should_use_small_k(ncols_dst) &&
+                alexct_mmvq_iq4xs_mc_launch(vx, vy, dst, ncols_dst, calc_nwarps(type, ncols_dst, table_id), blocks_per_row_x,
+                    nrows_x, stride_row_x, stride_col_y, stride_col_dst, stream)) {
+            return;
         }
     }
 
