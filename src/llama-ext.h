@@ -122,7 +122,7 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
 // Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example
-// "CUDA_Host_Mapped" when LLAMA_QWEN4_PLE_UVA took effect, "CPU" or "CPU_Mapped" otherwise), *bytes its size and
+// "CUDA_Host_Mapped" when LLAMA_PLE_UVA took effect, "CPU" or "CPU_Mapped" otherwise), *bytes its size and
 // *lazy whether its rows are read lazily from the file. nullptr when the model has no PLE table. Lets a test see
 // whether the switch took effect without depending on the log level or on resident memory.
 LLAMA_API const char * llama_model_ple_buft_name(const struct llama_model * model, size_t * bytes, bool * lazy);

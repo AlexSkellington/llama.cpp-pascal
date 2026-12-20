@@ -10,7 +10,8 @@ top of upstream (name, kind, default, category, patch, meaning, read_at). This s
   python3 scripts/pascal/switches.py --list [CATEGORY]   print name, default and meaning
 
 "Fork-only" = read in this tree but not in the upstream merge base (git merge-base HEAD upstream/master, or
---base REF). Reads are getenv("X"), and the fork helpers kd_env_on("X") / set_env("X").
+--base REF). Reads are getenv("X"), and the fork helpers kd_env_on("X") / set_env("X")
+and llama_env_get / llama_env_flag("X", "OLD_X").
 """
 import argparse
 import json
@@ -22,6 +23,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "docs/backend/pascal/switches.json"
 READ = re.compile(r'\b(?:getenv|kd_env_on|kd_env_int|set_env)\s*\(\s*"([A-Z][A-Z0-9_]+)"')
+# llama_env_get("NEW", "OLD") / llama_env_flag("NEW", "OLD", def): both the name and its older name are reads
+RENAMED = re.compile(r'\bllama_env_(?:get|flag)\s*\(\s*"([A-Z][A-Z0-9_]+)"\s*,\s*"([A-Z][A-Z0-9_]+)"')
 EXTS = (".c", ".cc", ".cpp", ".cu", ".cuh", ".h", ".hpp")
 
 
@@ -42,6 +45,9 @@ def reads(ref=None):
             for i, line in enumerate(text.splitlines(), 1):
                 for m in READ.finditer(line):
                     out.setdefault(m.group(1), []).append(f"{f}:{i}")
+                for m in RENAMED.finditer(line):
+                    for name in m.groups():
+                        out.setdefault(name, []).append(f"{f}:{i}")
     else:
         pat = r'(getenv|kd_env_on|kd_env_int|set_env)[[:space:]]*\([[:space:]]*"[A-Z][A-Z0-9_]+"'
         grep = subprocess.run(["git", "-C", str(ROOT), "grep", "-hoE", pat, ref, "--", *[f"*{e}" for e in EXTS]],

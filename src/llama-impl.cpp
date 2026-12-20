@@ -9,6 +9,7 @@
 #include <cinttypes>
 #include <climits>
 #include <cstdarg>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -103,6 +104,23 @@ void replace_all(std::string & s, const std::string & search, const std::string 
     }
     builder.append(s, last_pos, std::string::npos);
     s = std::move(builder);
+}
+
+const char * llama_env_get(const char * name, const char * old_name) {
+    const char * v = getenv(name);
+    if (v != nullptr || old_name == nullptr) {
+        return v;
+    }
+    v = getenv(old_name);
+    if (v != nullptr) {
+        LLAMA_LOG_WARN("%s: %s is the old name of %s and still works; use %s\n", __func__, old_name, name, name);
+    }
+    return v;
+}
+
+bool llama_env_flag(const char * name, const char * old_name, bool def) {
+    const char * v = llama_env_get(name, old_name);
+    return v == nullptr ? def : atoi(v) != 0;
 }
 
 std::string format(const char * fmt, ...) {

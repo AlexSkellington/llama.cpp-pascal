@@ -2071,7 +2071,7 @@ ggml_backend_buffer_type_t ggml_backend_cuda_host_buffer_type() {
     return &ggml_backend_cuda_buffer_type_host;
 }
 
-// mapped host buffer type (opt-in, LLAMA_QWEN4_PLE_UVA in llama): pinned host memory that the CUDA kernels read
+// mapped host buffer type (opt-in, LLAMA_PLE_UVA in llama): pinned host memory that the CUDA kernels read
 // in place through UVA (zero copy), so a large gather table such as the Qwen4 PLE table stays in system RAM while
 // the GPU gathers its rows over PCIe. Nothing allocates this type unless the caller asks for it by name.
 
@@ -5873,7 +5873,7 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
         return (void *)ggml_backend_cuda_comm_init_rank;
     }
 #endif // GGML_USE_NCCL
-    if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_type") == 0) {   // LLAMA_QWEN4_PLE_UVA
+    if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_type") == 0) {   // LLAMA_PLE_UVA
         return (void *)ggml_backend_cuda_host_mapped_buffer_type;
     }
     if (strcmp(name, "ggml_backend_register_host_buffer") == 0) {

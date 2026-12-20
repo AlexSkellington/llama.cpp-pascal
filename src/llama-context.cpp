@@ -2013,9 +2013,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
     // counts as above)
     // LLAMA_KV_PAGED: by the cells of the ubatch's own sequences, so a long neighbour in the pool keeps no chat off the slots
     // (only where the graph takes the gather: a unified cache, flash attention, under 8 tokens, see qwen4exp build_qsa_sel)
+    // (not when the placement ladder puts indexer caches on one device, LLAMA_SPLIT_LADDER=layer: the graph skips the gather)
     static const bool kvp_env_ok = [] {
-        const char * u = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); const char * l = getenv("LLAMA_LP173"); const char * m = getenv("LLAMA_LP173_MTP");
-        return !(u && atoi(u) != 0) && !(l && l[0] == '0') && !(m && m[0] == '0');
+        const char * l = getenv("LLAMA_LP173"); const char * m = getenv("LLAMA_LP173_MTP");
+        return !llama_split_prefer_layer() && !(l && l[0] == '0') && !(m && m[0] == '0');
     }();
     const bool kvp = llama_kv_paged() && kvp_env_ok && cparams.kv_unified && cparams.flash_attn && ubatch.n_tokens < 8;
     const bool lp87_long = lp85_main_shape && lp87_on && lp87_kv > 0 &&

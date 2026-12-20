@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d8bed4cf0",
+  "tree": "pascal 7241a41c6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1468,7 +1468,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2017",
+    "src/llama-context.cpp:2018",
     "src/models/qwen4exp.cpp:986"
    ],
    "origin": "pascal",
@@ -1482,7 +1482,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2017",
+    "src/llama-context.cpp:2018",
     "src/models/qwen4exp.cpp:988"
    ],
    "origin": "pascal",
@@ -1496,7 +1496,7 @@
    "patch": "0176, 0176d",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1350"
+    "src/models/qwen4exp.cpp:1351"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1509,7 +1509,7 @@
    "patch": "0176, 0176c",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1354"
+    "src/models/qwen4exp.cpp:1355"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1756,7 +1756,7 @@
    "patch": "0150",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1175"
+    "src/llama-model.cpp:1176"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1769,7 +1769,7 @@
    "patch": "0153",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:827"
+    "src/llama-model.cpp:828"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1780,11 +1780,9 @@
    "default": "off",
    "category": "meta",
    "patch": "QWEN4-IDX-UNMIRROR",
-   "meaning": "indexer cache of a layer on one device (devices alternate by layer)",
+   "meaning": "old name: =1 is LLAMA_SPLIT_LADDER=layer (still works, warns)",
    "read_at": [
-    "src/llama-context.cpp:2017",
-    "src/llama-model.cpp:719",
-    "src/models/qwen4exp.cpp:1016"
+    "src/pascal/meta/llama-split-ladder.h:16"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1795,9 +1793,9 @@
    "default": "off",
    "category": "meta",
    "patch": "PLE-UVA",
-   "meaning": "Qwen4 PLE table in mapped pinned host memory, gathered on the GPU",
+   "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2111"
+    "src/llama-model.cpp:2136"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1808,9 +1806,9 @@
    "default": "on (=0 mirrored)",
    "category": "meta",
    "patch": "0179, QWEN4-SPLIT-SHEXP",
-   "meaning": "split the Qwen4 shared expert across devices (gate/up rows, down columns) instead of mirroring",
+   "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:526"
+    "src/llama-model.cpp:529"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1823,7 +1821,7 @@
    "patch": "0180",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:447"
+    "src/llama-model.cpp:449"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1836,7 +1834,8 @@
    "patch": "0180",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:1275"
+    "src/llama-model.cpp:1212",
+    "src/llama-model.cpp:1299"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1849,7 +1848,7 @@
    "patch": "",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:489"
+    "src/llama-model.cpp:491"
    ],
    "origin": "#67",
    "source": "code (read by eye)"
@@ -1954,7 +1953,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "src/models/qwen4exp.cpp:1066"
+    "src/models/qwen4exp.cpp:1067"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2188,7 +2187,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:3573"
+    "src/llama-context.cpp:3574"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2676,7 +2675,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:3943"
+    "src/llama-context.cpp:3944"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2689,7 +2688,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:3974"
+    "src/llama-context.cpp:3975"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2702,7 +2701,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:3891"
+    "src/llama-context.cpp:3892"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2848,7 +2847,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2206"
+    "src/llama-context.cpp:2207"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2861,7 +2860,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:3966"
+    "src/llama-context.cpp:3967"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2874,7 +2873,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2109"
+    "src/llama-context.cpp:2110"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2887,7 +2886,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:3598"
+    "src/llama-context.cpp:3599"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2996,6 +2995,45 @@
     "tests/pascal/server/test-chat-tool-injection.cpp:343"
    ],
    "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_SPLIT_LADDER",
+   "kind": "env",
+   "default": "mirror",
+   "category": "meta",
+   "patch": "QWEN4-IDX-UNMIRROR",
+   "meaning": "placement ladder: layer = tensors the model's graph reads from one device (indexer caches) go one device per layer; mirror keeps them mirrored",
+   "read_at": [
+    "src/pascal/meta/llama-split-ladder.h:5"
+   ],
+   "origin": "split ladder",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_SPLIT_SHEXP",
+   "kind": "env",
+   "default": "on (=0 mirrored)",
+   "category": "meta",
+   "patch": "0179, QWEN4-SPLIT-SHEXP",
+   "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
+   "read_at": [
+    "src/llama-model.cpp:529"
+   ],
+   "origin": "split ladder",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_PLE_UVA",
+   "kind": "env",
+   "default": "off",
+   "category": "meta",
+   "patch": "PLE-UVA",
+   "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
+   "read_at": [
+    "src/llama-model.cpp:2136"
+   ],
+   "origin": "split ladder",
    "source": "code (read by eye)"
   }
  ],
