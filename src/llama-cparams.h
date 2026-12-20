@@ -46,6 +46,7 @@ struct llama_cparams {
     bool offload_kqv;
     bool flash_attn;
     bool split_overlap;   // local patch 0090, see llama_context_params::split_overlap
+    bool decode_slots_fixed = false;   // local patch 0187f, see llama_context_params::decode_slots_fixed
     bool auto_fa;
     bool fused_dsv4_hc_pre;
     bool fused_dsv4_hc_comb;

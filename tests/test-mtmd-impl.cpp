@@ -6,6 +6,7 @@
 #include "mtmd-subcontext.h"
 #include "mtmd-helper.h"
 #include "mtmd-image.h"
+#include "mtmd-pool-reserve.h"
 #include "mtmd-internal.h"
 #include "models/models.h"
 
@@ -61,6 +62,21 @@ struct test_registry {
 //
 // mtmd_image
 //
+
+MAKE_TEST(test_split_pool_image_reserve) {
+    const size_t mib = 1024 * 1024;
+    const size_t arena = 248 * mib;
+    t.assert_equal("Qwen-VL 4096 vs 2116 tokens", 512 * mib,
+                   mtmd_pool_image_reserve(arena, 1472, 2048 * 2048, 16, 4304));
+    t.assert_equal("no growth at warmup", size_t(0),
+                   mtmd_pool_image_reserve(arena, 1472, 1472 * 1472, 16, 4304));
+    t.assert_equal("lower image cap", size_t(0),
+                   mtmd_pool_image_reserve(arena, 1472, 1024 * 1024, 16, 4304));
+    t.assert_equal("no configured limit", size_t(0),
+                   mtmd_pool_image_reserve(arena, 1472, -1, 16, 4304));
+    t.assert_equal("invalid patch size", size_t(0),
+                   mtmd_pool_image_reserve(arena, 1472, 2048 * 2048, 0, 4304));
+}
 
 MAKE_TEST(test_image_preprocessor_longest_edge) {
     mtmd_hparams hparams;

@@ -675,7 +675,8 @@ llama_model_glm5_next::graph::graph(const llm_graph_params & params) :
     auto * inp_attn  = inp_hyb->get_attn();
     auto * inp_kpool = build_inp_kpool(mctx_hyb);
 
-    ggml_tensor * inp_out_ids = build_inp_out_ids();
+    const bool cache_only = n_outputs == 0 && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked);
+    ggml_tensor * inp_out_ids = cache_only ? nullptr : build_inp_out_ids();
 
     const int64_t n_head_kda   = hparams.n_head();
     const int64_t head_dim     = hparams.n_embd_head_kda;
@@ -714,6 +715,13 @@ llama_model_glm5_next::graph::graph(const llm_graph_params & params) :
             dsa_out dsa = build_dsa_layer(cur, layer, mctx_hyb, inp_attn, inp_kpool, prev_sel, il);
             cur = dsa.cur;
             prev_sel = dsa.sel;
+        }
+
+        // A cache-only ubatch ends at the last attention/state update. As in
+        // Qwen4, avoid a zero-row output plan that cannot serve the next token.
+        if (il == n_layer - 1 && cache_only) {
+            ggml_build_forward_expand(gf, cur);
+            return;
         }
 
         inpL = build_hc_post(cur, residual, attn_hc.post, attn_hc.comb, il);
