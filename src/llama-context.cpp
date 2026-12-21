@@ -3626,54 +3626,61 @@ bool llama_context::probe_depth(uint32_t n_kv_cap) {
     if (!memory) {
         return false;
     }
-    // graph_reserve and graph_compute work on sched_cur() (a 0085 slot may be active after load): allocate, sync and
-    // reset that one too, or the graph runs on a scheduler that never allocated it
-    llama_memory_reserve_cap_set(n_kv_cap);   // the KV view at n_kv_cap cells (0175's mechanism)
+    llama_memory_reserve_cap_set(n_kv_cap);   // the KV view at n_kv_cap cells (0175's mechanism), 0 = the full cache
     const auto mctx = memory->init_full();
     llama_memory_reserve_cap_set(0);
     if (!mctx) {
         return false;
     }
-    const uint32_t n_seqs   = 1;
     const uint32_t n_tokens = std::max<uint32_t>(1, std::min(cparams.n_ubatch_res, cparams.n_ubatch));
-    ggml_cgraph * gf = graph_reserve(n_tokens, n_seqs, n_tokens, mctx.get());
-    if (gf == nullptr) {
-        return false;
-    }
-    if (!ggml_backend_sched_alloc_graph(sched_cur(), gf)) {
-        ggml_backend_sched_reset(sched_cur());
-        return false;
-    }
-    // every input zero: a reserve memory context has no slot info for a real batch (set_input_k_idxs needs it), and zeros
-    // are always in bounds (row 0 for the KV write indices, token 0, position 0) while a zero mask attends to every cell,
-    // the most work at this depth. Only the planner's small probes run this, so the inputs are small.
-    {
-        // the original inputs live in the graph's context; after the split the nodes read the scheduler's per-backend
-        // copies of them (refilled from the originals at compute time), so walk the context, not the node sources
-        std::vector<uint8_t> zeros;
-        ggml_context * gctx = gf_res_reserve->get_ctx();
-        for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
-            // every leaf the graph built (inputs, and index tensors some set_input fills without the INPUT flag);
-            // weights and the KV cache live in other contexts
-            if (t->op != GGML_OP_NONE || t->buffer == nullptr || t->view_src != nullptr) {
-                continue;
+    // the main scheduler throughout: graph_reserve works on it and graph_compute runs sched_cur(), which a 0085 slot left
+    // active by the load would otherwise make a different one
+    auto * const save_active = sched_active;
+    sched_active = nullptr;
+    // size the compute buffers for this shape (fails cleanly under 0187e), then build a fresh graph and allocate it once,
+    // as decode does: a graph the scheduler has already split has its cross-backend inputs rewritten to the copies
+    bool ok = graph_reserve(n_tokens, 1, n_tokens, mctx.get()) != nullptr;
+    ggml_status status = GGML_STATUS_FAILED;
+    if (ok) {
+        ggml_backend_sched_reset(sched.get());
+        llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
+        llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens, 1);
+        ubatch_prepare_reserve(ubatch, n_tokens, sampling.samplers, cparams.n_outputs_max_per_seq);
+        auto * res = gf_res_reserve.get();
+        res->reset();
+        const auto save_n_outputs = this->n_outputs;
+        this->n_outputs = n_tokens;
+        ggml_cgraph * gf = model.build_graph(graph_params(res, ubatch, mctx.get(), ctx_type_to_graph_type(cparams.ctx_type)));
+        this->n_outputs = save_n_outputs;
+        ok = gf != nullptr && ggml_backend_sched_alloc_graph(sched.get(), gf);
+        if (ok) {
+            // every leaf the graph built gets zeros: inputs (a reserve memory context has no slot info for set_inputs) and
+            // index tensors some set_input fills without the INPUT flag. Zeros are always in bounds (row 0 for the KV
+            // write indices, token 0, position 0) and a zero mask attends to every cell, the most work at this depth.
+            std::vector<uint8_t> zeros;
+            ggml_context * gctx = res->get_ctx();
+            for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
+                if (t->op != GGML_OP_NONE || t->buffer == nullptr || t->view_src != nullptr) {
+                    continue;
+                }
+                const size_t nb = ggml_nbytes(t);
+                if (zeros.size() < nb) {
+                    zeros.assign(nb, 0);
+                }
+                ggml_backend_tensor_set(t, zeros.data(), 0, nb);
             }
-            const size_t nb = ggml_nbytes(t);
-            if (zeros.size() < nb) {
-                zeros.assign(nb, 0);
-            }
-            ggml_backend_tensor_set(t, zeros.data(), 0, nb);
+            status = graph_compute(gf, n_tokens > 1);
+            ggml_backend_sched_synchronize(sched.get());
         }
     }
-    const auto status = graph_compute(gf, n_tokens > 1);
-    ggml_backend_sched_synchronize(sched_cur());
-    ggml_backend_sched_reset(sched_cur());
-    for (auto & res : gf_res_prev) {
-        res->reset();
+    ggml_backend_sched_reset(sched.get());
+    for (auto & r : gf_res_prev) {
+        r->reset();
     }
     gf_res_prev_active = nullptr;
+    sched_active = save_active;
     sched_need_reserve = true;
-    return status == GGML_STATUS_SUCCESS;
+    return ok && status == GGML_STATUS_SUCCESS;
 }
 
 ggml_cgraph * llama_context::graph_reserve(
