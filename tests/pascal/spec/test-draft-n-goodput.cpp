@@ -20,6 +20,7 @@ struct text_kind {
 // round time (us) of length len: 11 ms without draft, 4.7 ms per draft token (2x P5000, Qwen4, commit 573c99b6a),
 // plus a replay of 3 ms after a rejected token; us_per_token is changed to check that the rule learns another cost
 static float us_per_token = 4700.0f;
+static float us_per_change = 0.0f;   // extra time of the first round after a length change (12-21: ~45 ms on 2x P5000)
 
 static float round_us(int len, bool rejected) {
     return 11000.0f + us_per_token * float(len) + (rejected ? 3000.0f : 0.0f);
@@ -63,13 +64,15 @@ static sim_result run(common_draft_n_goodput & gp, const text_kind & k, int roun
     std::uniform_real_distribution<float> u(0.0f, 1.0f);
     std::normal_distribution<float> noise(1.0f, 0.05f);
     sim_result r;
+    static int prev_len = 0;
     for (int i = 0; i < rounds; ++i) {
         const int len = gp.seqs[0].n;
         int acc = 0;
         while (acc < len && u(rng) < k.p[acc]) {
             acc++;
         }
-        const float t = round_us(len, acc < len) * noise(rng);
+        const float t = round_us(len, acc < len) * noise(rng) + (prev_len && len != prev_len ? us_per_change : 0.0f);
+        prev_len = len;
         r.tokens += acc + 1;
         r.us     += t;
         r.hist[len]++;
@@ -241,21 +244,69 @@ int main() {
         CHECK(std::fabs(gp.round_time(2) - 18000.0f) < 1.0f);
         CHECK(std::fabs(gp.round_time(4) / gp.round_time(2) - (1.0f + 4.0f * cfg.cost) / (1.0f + 2.0f * cfg.cost)) < 1e-3f);
         // a true slope of 6000 us per token (prior: 0.4 x 10000)
-        for (int i = 0; i < 100; ++i) {
-            gp.learn_time(i % 2 ? 2 : 4, i % 2 ? 22000.0f : 34000.0f, false);
+        for (int i = 0; i < 200; ++i) {   // blocks of 10 rounds per length: the first of a block is a change
+            const bool two = (i / 10) % 2;
+            gp.learn_time(two ? 2 : 4, two ? 22000.0f : 34000.0f, false);
         }
         printf("fit: T(1..5) = %.0f %.0f %.0f %.0f %.0f\n", gp.round_time(1), gp.round_time(2), gp.round_time(3), gp.round_time(4), gp.round_time(5));
         CHECK(std::fabs(gp.round_time(3) - 28000.0f) < 300.0f);
-        CHECK(std::fabs(gp.round_time(5) - 40000.0f) < 600.0f);
+        CHECK(std::fabs(gp.round_time(5) - 40000.0f) < 1000.0f);   // change rounds are left out of the fit now
         // an outlier moves the estimate by at most ema x the old value
         const float t4 = gp.round_time(4);
+        gp.learn_time(4, t4, false);   // the change to 4 (teaches the change cost, here 0)
         gp.learn_time(4, 300000.0f, false);
-        CHECK(gp.round_time(4) <= t4 * (1.0f + 2.0f * cfg.ema));
+        CHECK(gp.round_time(4) <= t4 * (1.0f + 4.0f * cfg.ema));   // extrapolated from the other length's block
         // a rejected round teaches the extra time and not T
         const float t3 = gp.round_time(3);
+        gp.learn_time(3, t3, false);   // the change to 3
         gp.learn_time(3, t3 + 3000.0f, true);
+        // a change round teaches the change cost and neither T nor the rejection time
+        const float sw0 = gp.t_sw;
+        gp.learn_time(2, gp.round_time(2) + 45000.0f, false);
+        CHECK(std::fabs(gp.t_sw - (sw0 > 0.0f ? sw0 + 0.2f * (45000.0f - sw0) : 45000.0f)) < 1.0f);
+        CHECK(std::fabs(gp.round_time(3) - t3) < 1e-3f);
         CHECK(std::fabs(gp.round_time(3) - t3) < 1e-3f);
         CHECK(std::fabs(gp.t_rej - 3000.0f) < 1.0f);
+    }
+
+    // a length change costs ~3 rounds (45 ms, 2x P5000 Qwen4, 12-21): the rule must not lose to the base length on any
+    // text (it did: copy t0 -7.7 % from two exploratory changes), and still find the long drafts of copied text
+    {
+        us_per_change = 45000.0f;
+        for (const auto * k : { &prose, &code, &copy }) {
+            for (int seed = 0; seed < 5; ++seed) {
+                std::mt19937 rng(100 + seed);
+                common_draft_n_goodput gp;
+                gp.init(1, 2, 5, cfg);
+                const sim_result r = run(gp, *k, 1500, rng);
+                const float base = expected_rate(*k, 2) * 1500.0f / (1500.0f);
+                char what[64];
+                snprintf(what, sizeof(what), "45 ms per change, seed %d", seed);
+                print(what, *k, r, best_fixed_rate(*k, 2, 5));
+                printf("    %.1f %% of the base length\n", 100.0 * r.rate() / base);
+                CHECK(r.rate() >= 0.98 * base);
+                if (k == &copy) {
+                    CHECK(r.rate() >= 0.95 * best_fixed_rate(*k, 2, 5));
+                }
+            }
+        }
+        // short requests (40 rounds, a new request each time): the exploration must not cost more than 2 %
+        for (const auto * k : { &prose, &code }) {
+            std::mt19937 rng(7);
+            common_draft_n_goodput gp;
+            gp.init(1, 2, 5, cfg);
+            run(gp, *k, 200, rng);   // round times known, as on a running server
+            double tok = 0, us = 0;
+            for (int req = 0; req < 50; ++req) {
+                gp.reset(0);
+                const sim_result r = run(gp, *k, 40, rng);
+                tok += r.tokens;
+                us  += r.us;
+            }
+            printf("short requests, 45 ms per change %-6s %.1f %% of the base length\n", k->name, 100.0 * (tok / us) / expected_rate(*k, 2));
+            CHECK(tok / us >= 0.98 * expected_rate(*k, 2));
+        }
+        us_per_change = 0.0f;
     }
 
     // the tuning string: missing fields keep the default
@@ -263,6 +314,8 @@ int main() {
         const auto c = common_draft_n_goodput::config_from_env("0.8,0.05");
         CHECK(std::fabs(c.decay - 0.8f) < 1e-6f && std::fabs(c.hyst - 0.05f) < 1e-6f);
         CHECK(std::fabs(c.cost - cfg.cost) < 1e-6f && std::fabs(c.prior - cfg.prior) < 1e-6f);
+        CHECK(std::fabs(c.horizon - cfg.horizon) < 1e-6f);
+        CHECK(std::fabs(common_draft_n_goodput::config_from_env("0.85,0.03,0.4,0.7,0.05,48").horizon - 48.0f) < 1e-6f);
     }
 
     if (failures) {
