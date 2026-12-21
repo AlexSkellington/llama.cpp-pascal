@@ -85,6 +85,7 @@ static std::string kvp_cache_key(const common_params & params, const llama_model
     std::string k;
     auto add = [&](const std::string & name, const std::string & v) { k += name; k += '='; k += v; k += '\n'; };
     add("runtime", kvp_runtime_sig());
+    add("planner", std::string("0205 depth ") + (getenv("LLAMA_KV_PLAN_DEPTH") ? getenv("LLAMA_KV_PLAN_DEPTH") : "1"));
     add("model", kvp_file_sig(params.model.path));
     add("mmproj", kvp_file_sig(params.mmproj.path));
     add("draft", kvp_file_sig(params.speculative.draft.mparams.path));
@@ -198,6 +199,8 @@ static void kvp_cache_store(const std::string & hash, const std::string & key, c
     std::filesystem::rename(tmp, path, ec);   // atomic: two servers planning at once never read half a file
 }
 
+static inline bool ctx_dft_ok_for_depth(llama_context * ctx) { return ctx != nullptr; }
+
 // local patch 0112: measured KV capacity planning. Returns true if it chose cparams.n_ctx.
 static bool common_kv_plan_active(const common_params & params, const llama_model_params & mparams, const llama_context_params & cparams) {
     return cparams.n_ctx == 0 && params.fit_params && (mparams.split_mode == LLAMA_SPLIT_MODE_TENSOR || params.fit_params_util > 0.0f);
@@ -292,6 +295,22 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
     };
+    // local patch 0205 (Alex_C.T, 2026-12-21): the kernels' run-time scratch (CUDA-pool buffers inside the indexer and
+    // attention kernels, sized by the KV depth) is allocated by no graph reserve, so a probe that only builds the context
+    // misses it (Qwen4, shared pool: +0.8 GiB per GPU during a 700k prompt, then a 4K image ran out of memory). The two
+    // small probes execute one full-depth batch (llama_probe_depth) and measure what it allocated; larger probes, which
+    // may not fit and where a failed device allocation aborts, subtract the line through those two measurements.
+    // LLAMA_KV_PLAN_DEPTH=0 turns it off.
+    static const bool depth_on = [] { const char * e = getenv("LLAMA_KV_PLAN_DEPTH"); return !e || atoi(e) != 0; }();
+    std::vector<int64_t> scr_a, scr_b;   // measured scratch per GPU at the two small probes
+    uint32_t scr_na = 0, scr_nb = 0;
+    auto scratch_at = [&](uint32_t n, size_t j) -> int64_t {
+        if (scr_a.empty() || scr_b.empty() || scr_nb <= scr_na) {
+            return scr_b.empty() ? (scr_a.empty() ? 0 : scr_a[j]) : scr_b[j];
+        }
+        const double per = std::max(0.0, double(scr_b[j] - scr_a[j]) / double(scr_nb - scr_na));
+        return std::max<int64_t>(scr_b[j], int64_t(double(scr_b[j]) + per * (double(n) - double(scr_nb))));
+    };
     // create the contexts at n_ctx, read every GPU's free memory, free them; false if creation failed
     auto probe = [&](uint32_t n_ctx, std::vector<int64_t> & fr) -> bool {
         llama_context_params cp = cparams;
@@ -329,6 +348,30 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
         read_free(fr, nullptr);
+        if (depth_on && ctx_dft_ok_for_depth(ctx)) {   // local patch 0205
+            const bool measure = n_ctx <= 16384u * n_streams;   // the small probes: they fit by construction
+            if (measure) {
+                std::vector<int64_t> before = fr;
+                if (llama_probe_depth(ctx)) {
+                    read_free(fr, nullptr);
+                    std::vector<int64_t> used(nd, 0);
+                    for (size_t j = 0; j < nd; ++j) {
+                        used[j] = std::max<int64_t>(0, before[j] - fr[j]);
+                    }
+                    if (scr_a.empty() || n_ctx == scr_na) {
+                        scr_a = used;
+                        scr_na = n_ctx;
+                    } else {
+                        scr_b = used;
+                        scr_nb = n_ctx;
+                    }
+                }
+            } else {
+                for (size_t j = 0; j < nd; ++j) {
+                    fr[j] -= scratch_at(n_ctx, j);
+                }
+            }
+        }
         // local patch 0187f: the decode slots the probe could not reserve are built on demand while decoding; count
         // them always (not only with --fit-lazy), so a larger pool shrinks the KV and never the decode reservation
         std::vector<int64_t> main_short(nd, 0);
@@ -394,6 +437,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 // large first size); the plan measured with them in place, so build a small one first, then verify
                 std::vector<int64_t> fv;
                 probe(4096u * n_streams, fv);
+                probe(16384u * n_streams, fv);   // local patch 0205: the second small probe gives the scratch line
                 bool fits = probe(uint32_t(ce.n_ctx), fv);
                 for (size_t j = 0; fits && j < nd; ++j) {
                     fits = fv[j] >= int64_t(params.fit_params_target[dev_idx[j]]);   // the margin (planning kept 64 MiB more)
@@ -593,6 +637,13 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             fixedA[j]/MiB, nA, slope[j]/1024.0,
             uint64_t(std::max(0.0, double(nA) + double(avail[j] - fixedA[j]) / slope[j])), freeV[j]/MiB,
             j == j_lim ? "  <- limits" : "", "\n");
+    }
+    if (!scr_a.empty()) {   // local patch 0205
+        for (size_t j = 0; j < nd; ++j) {
+            LOG_INF("kv-plan:   %-8s run-time scratch of a full-depth batch: %" PRId64 " MiB @ %u, %" PRId64 " MiB @ %u -> %" PRId64
+                " MiB at the chosen size (counted)%s", ggml_backend_dev_name(devs[j]), scr_a[j]/MiB, scr_na,
+                scr_b.empty() ? int64_t(0) : scr_b[j]/MiB, scr_nb, scratch_at(uint32_t(n_ctx), j)/MiB, "\n");
+        }
     }
     if (params.fit_params_lazy) {
         for (size_t j = 0; j < nd && j < lazy_last.size(); ++j) {

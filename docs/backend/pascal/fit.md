@@ -32,6 +32,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | default-on | KEEP |
 | 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
+| 0205 | kv-plan executes one full-depth batch in its small probes and counts the kernels' run-time scratch (CUDA pool), extrapolated to the chosen size | default-on | NEW |
 | 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
 | 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
@@ -97,3 +98,18 @@ Is it firing: every load logs one of
 
 Switches: `LLAMA_KV_PLAN_CACHE` (default on, `0` = off), `LLAMA_KV_PLAN_CACHE_DIR` (default `<llama.cpp cache dir>/kv-plan`;
 entries are small text files named by the key hash, safe to delete).
+
+
+## Run-time scratch of a deep context (0205, 2026-12-21)
+
+What it does: a context reserves its graph buffers at load, but some kernels (the indexer, the attention pre-passes)
+take scratch from the CUDA memory pool while they run, sized by the KV depth. No reserve sees it, so the planner did
+not count it: Qwen4 with the shared pool grew 0.8 GiB per GPU during a 700k-token prompt and a 4K image then ran out
+of memory at the planned pool. Now the two small probes (4096 and 16384 cells per stream) execute one reserve-shaped
+batch with the KV view at their full depth (`llama_probe_depth`), measure what it allocated, and every larger probe
+subtracts the line through those two measurements at its own size (larger probes do not execute: a failed device
+allocation would abort the load). The projection slope includes it too, since the small probes read the free memory
+after the batch. A cache hit (0203) runs both small probes, so it verifies against the same line.
+
+Is it firing: `kv-plan:   CUDA0 ... run-time scratch of a full-depth batch: A MiB @ 4096, B MiB @ 16384 -> C MiB at the
+chosen size (counted)`. Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).

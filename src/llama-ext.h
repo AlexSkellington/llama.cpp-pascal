@@ -119,6 +119,12 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
 // bytes on dev that the per-shape decode schedulers which a context creates on the first decode of a shape (local patch
 // 0085, not reserved at load: MTP draft contexts, and main contexts without 0187) can take at the context size, for decode
 // batches of 1..n_slots tokens; 0 when the context has none. n_slots (optional) receives the number of shapes counted.
+// local patch 0205 (Alex_C.T, fit): execute one reserve-shaped prompt batch with the KV at the full context depth and
+    // dummy inputs, so the kernels' run-time scratch (CUDA-pool buffers that no graph reserve sizes) is allocated now;
+    // the kv-plan reads the free memory before and after. Only for a context the planner knows fits (small probes):
+    // a failed device allocation aborts. Returns false if the batch could not be built or computed.
+    LLAMA_API bool llama_probe_depth(struct llama_context * ctx);
+
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
 // Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example
