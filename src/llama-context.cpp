@@ -3650,6 +3650,9 @@ bool llama_context::probe_depth() {
             ggml_tensor * node = ggml_graph_node(gf, i);
             for (int k = 0; k < GGML_MAX_SRC; ++k) {
                 ggml_tensor * t = node->src[k];
+                while (t != nullptr && t->view_src != nullptr && !(t->flags & GGML_TENSOR_FLAG_INPUT)) {
+                    t = t->view_src;   // an input used through a view (the KV write indices of SET_ROWS): fill its base
+                }
                 if (t == nullptr || !(t->flags & GGML_TENSOR_FLAG_INPUT) || t->buffer == nullptr || !seen.insert(t).second) {
                     continue;
                 }
