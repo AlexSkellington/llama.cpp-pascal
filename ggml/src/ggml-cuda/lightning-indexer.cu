@@ -719,13 +719,16 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
             // LLAMA_KV_PAGED=1 (llama's opt-in for a shared pool) also skips the pools a token's mask hides; bit-exact
             static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return e && atoi(e) != 0; }();
-            if (nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0) {
-                lp174_indexer_rows_iq4nl<true><<<(n_kv + nth - 1)/nth, nth, smem, ctx.stream()>>>(
-                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1, skip_masked);
+            const bool row8 = nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0;
+            const dim3 grid((n_kv + nth - 1)/nth);
+#define LP174_LAUNCH(R8, SM) lp174_indexer_rows_iq4nl<R8, SM><<<grid, nth, smem, ctx.stream()>>>( \
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1)
+            if (row8) {
+                if (skip_masked) { LP174_LAUNCH(true, true); } else { LP174_LAUNCH(true, false); }
             } else {
-                lp174_indexer_rows_iq4nl<false><<<(n_kv + nth - 1)/nth, nth, smem, ctx.stream()>>>(
-                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1, skip_masked);
+                if (skip_masked) { LP174_LAUNCH(false, true); } else { LP174_LAUNCH(false, false); }
             }
+#undef LP174_LAUNCH
             CUDA_CHECK(cudaGetLastError());
             return;
         }
