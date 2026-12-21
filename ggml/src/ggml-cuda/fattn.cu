@@ -849,6 +849,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
             need_f16_K = K->type == GGML_TYPE_F32 || f16_fallback;
             need_f16_V = V->type == GGML_TYPE_F32 || f16_fallback;
         } break;
+        case BEST_FATTN_KERNEL_ALEXCT_VIT: // reads F32 Q/K/V directly, no F16 copies
         case BEST_FATTN_KERNEL_NONE:
             break;
     }

@@ -15681,6 +15681,13 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         }
     }
 
+    // local patch 0174 (CUDA): IQ4_NL rows, 128 x 4 heads, one stream, n_kv >= 1024 (qwen4exp decode / MTP verify shapes)
+    for (int kv : { 1024, 4096, 131072 }) {
+        for (int bs : { 1, 3 }) {
+            test_cases.emplace_back(new test_lightning_indexer(128, 4, kv, bs, 1, 1, GGML_TYPE_IQ4_NL));
+        }
+    }
+
     return test_cases;
 }
 #ifdef _MSC_VER
