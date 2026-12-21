@@ -2271,6 +2271,18 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         if (!ggml_backend_sched_alloc_graph(sched_cur(), gf)) {
             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
+            // name what made the graph too large: its tensors of at least 64 MiB, the first 40
+            LLAMA_LOG_ERROR("%s: the graph: n_tokens %u, embd input %d, n_outputs %d, pos0 %d, lane %d\n", __func__, ubatch.n_tokens,
+                    ubatch.embd != nullptr, (int) n_outputs, ubatch.pos ? (int) ubatch.pos[0] : -1, lane_active);
+            for (int j = 0, n_log = 0; j < ggml_graph_n_nodes(gf) && n_log < 40; ++j) {
+                const ggml_tensor * t = ggml_graph_node(gf, j);
+                if (t->view_src == nullptr && ggml_nbytes(t) >= 64u*1048576u) {
+                    LLAMA_LOG_ERROR("%s:   %-28s %-18s %s [%lld, %lld, %lld, %lld] %.0f MiB\n", __func__, t->name, ggml_op_desc(t),
+                            ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2],
+                            (long long) t->ne[3], ggml_nbytes(t) / 1048576.0);
+                    n_log++;
+                }
+            }
             ret = GGML_STATUS_ALLOC_FAILED;
             return nullptr;
         }
