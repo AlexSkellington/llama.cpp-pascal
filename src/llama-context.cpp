@@ -1055,72 +1055,90 @@ void llama_context::split_ladder_probe(const llama_context_params & params) {
         return;
     }
 
+    // Alex_C.T 12-20: rounds. A cache the graph cannot keep on one device makes everything computed from it one-device
+    // too, so later nodes clash for that one reason (on Qwen4 every candidate went back to mirrored). The meta backend
+    // records the cache each clash descends from, in graph order; a round sends only the most upstream one back to
+    // mirrored, makes the memory again and probes again, until nothing clashes.
     std::set<std::string> deny;
-    bool ran = false;
-    ggml_backend_meta_probe_begin();
-    try {
-        const auto mctx = memory->init_full();
-        if (mctx) {
-            // the reserve's own shapes (sched_reserve_lane): every sequence at once, or a hybrid model's recurrent
-            // state does not fit the full-memory context (reshape asserts on 2x P5000, Qwen3.8 / Qwen4, 12-20)
-            const uint32_t n_seqs = cparams.n_seq_max;
-            const uint32_t n_pp   = std::max<uint32_t>(n_seqs, std::min(cparams.n_ctx, cparams.n_ubatch));
-            for (const uint32_t n_tokens : {n_seqs, std::min<uint32_t>(4u*n_seqs, n_pp), n_pp}) {
-                const uint32_t n_outputs = n_tokens == n_seqs ? n_seqs : std::min(n_tokens, cparams.n_outputs_max);
-                ggml_cgraph * gf = graph_reserve(n_tokens, n_seqs, n_outputs, mctx.get());
-                if (gf != nullptr && ggml_backend_sched_alloc_graph(sched.get(), gf)) {
-                    ran = true;
+    bool ran_any = false;
+    for (int round = 0; round < 16 && !groups_now.empty(); round++) {
+        bool ran = false;
+        ggml_backend_meta_probe_begin();
+        try {
+            const auto mctx = memory->init_full();
+            if (mctx) {
+                // the reserve's own shapes (sched_reserve_lane): every sequence at once, or a hybrid model's recurrent
+                // state does not fit the full-memory context (reshape asserts on 2x P5000, Qwen3.8 / Qwen4, 12-20)
+                const uint32_t n_seqs = cparams.n_seq_max;
+                const uint32_t n_pp   = std::max<uint32_t>(n_seqs, std::min(cparams.n_ctx, cparams.n_ubatch));
+                for (const uint32_t n_tokens : {n_seqs, std::min<uint32_t>(4u*n_seqs, n_pp), n_pp}) {
+                    const uint32_t n_outputs = n_tokens == n_seqs ? n_seqs : std::min(n_tokens, cparams.n_outputs_max);
+                    ggml_cgraph * gf = graph_reserve(n_tokens, n_seqs, n_outputs, mctx.get());
+                    if (gf != nullptr && ggml_backend_sched_alloc_graph(sched.get(), gf)) {
+                        ran = true;
+                    }
+                    ggml_backend_sched_reset(sched.get());
                 }
-                ggml_backend_sched_reset(sched.get());
+            }
+        } catch (const std::exception & e) {
+            LLAMA_LOG_WARN("%s: split ladder: the probe could not build a graph (%s); the placement stays as it is\n", __func__, e.what());
+        }
+        const size_t n_hit = ggml_backend_meta_probe_end();
+        std::string first;
+        for (size_t i = 0; i < n_hit && first.empty(); i++) {
+            const std::string g = llama_model::split_ladder_group(ggml_backend_meta_probe_name(i));
+            if (groups_now.count(g)) {
+                first = g;
             }
         }
-    } catch (const std::exception & e) {
-        LLAMA_LOG_WARN("%s: split ladder: the probe could not build a graph (%s); the placement stays as it is\n", __func__, e.what());
-    }
-    const size_t n_hit = ggml_backend_meta_probe_end();
-    for (size_t i = 0; i < n_hit; i++) {
-        const std::string g = llama_model::split_ladder_group(ggml_backend_meta_probe_name(i));
-        if (groups_now.count(g)) {
-            deny.insert(g);
+        for (auto & res : gf_res_prev) {
+            res->reset();
         }
+        gf_res_prev_active = nullptr;
+        sched_need_reserve = true;
+        if (!ran) {
+            LLAMA_LOG_WARN("%s: split ladder: the probe allocated no graph; the placement stays as it is\n", __func__);
+            break;
+        }
+        ran_any = true;
+        if (first.empty()) {
+            break;   // nothing the ladder placed clashes any more
+        }
+        deny.insert(first);
+        groups_now.erase(first);
+        LLAMA_LOG_WARN("%s: split ladder: round %d: %s* back to mirrored (the graph needs it on every device)\n", __func__, round, first.c_str());
+        {
+            std::lock_guard<std::mutex> lock(lad.mtx);
+            lad.denied.insert(first);
+        }
+        // make the memory again with that cache group mirrored (free the old one first: the caches can be most of the VRAM)
+        llama_memory_params params_mem = {
+            /*.type_k    =*/ params.type_k,
+            /*.type_v    =*/ params.type_v,
+            /*.swa_full  =*/ params.swa_full,
+            /*.ctx_type  =*/ cparams.ctx_type,
+            /*.mem_other =*/ llama_get_memory(cparams.ctx_other),
+            /*.no_alloc  =*/ model.no_alloc(),
+        };
+        memory.reset();
+        memory.reset(model.create_memory(params_mem, cparams));
     }
-    for (auto & res : gf_res_prev) {
-        res->reset();
-    }
-    gf_res_prev_active = nullptr;
-    sched_need_reserve = true;
-    if (!ran) {
-        LLAMA_LOG_WARN("%s: split ladder: the probe allocated no graph; the placement stays as it is\n", __func__);
+    if (!ran_any) {
         return;
     }
-
     std::string kept, back;
     for (const auto & g : groups_now) {
-        std::string & s = deny.count(g) ? back : kept;
-        s += (s.empty() ? "" : ", ") + g + "*";
+        kept += (kept.empty() ? "" : ", ") + g + "*";
+    }
+    for (const auto & g : deny) {
+        back += (back.empty() ? "" : ", ") + g + "*";
     }
     if (!kept.empty()) {
         LLAMA_LOG_WARN("%s: split ladder: one device per layer: %s\n", __func__, kept.c_str());
     }
-    if (deny.empty()) {
-        return;
+    if (!back.empty()) {
+        LLAMA_LOG_WARN("%s: split ladder: mirrored (the graph needs them on every device): %s\n", __func__, back.c_str());
     }
-    LLAMA_LOG_WARN("%s: split ladder: mirrored (the graph needs them on every device): %s\n", __func__, back.c_str());
-    {
-        std::lock_guard<std::mutex> lock(lad.mtx);
-        lad.denied.insert(deny.begin(), deny.end());
-    }
-    // make the memory again with those caches mirrored (free the old one first: the caches can be most of the VRAM)
-    llama_memory_params params_mem = {
-        /*.type_k    =*/ params.type_k,
-        /*.type_v    =*/ params.type_v,
-        /*.swa_full  =*/ params.swa_full,
-        /*.ctx_type  =*/ cparams.ctx_type,
-        /*.mem_other =*/ llama_get_memory(cparams.ctx_other),
-        /*.no_alloc  =*/ model.no_alloc(),
-    };
-    memory.reset();
-    memory.reset(model.create_memory(params_mem, cparams));
 }
 
 void llama_context::sched_reserve() {

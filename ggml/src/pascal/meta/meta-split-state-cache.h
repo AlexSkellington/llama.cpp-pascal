@@ -118,7 +118,9 @@ static void ggml_backend_meta_probe_record(const ggml_tensor * src) {
     }
     std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
     for (auto & n : found) {
-        g_meta_probe_hits.insert(std::move(n));
+        if (g_meta_probe_hits.insert(n).second) {
+            g_meta_probe_order.push_back(std::move(n));
+        }
     }
 }
 
