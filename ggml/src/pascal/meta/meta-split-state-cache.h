@@ -14,12 +14,14 @@ static std::atomic<uint64_t> g_meta_ss_clears{0};
 // own slice of the mirrored operand, a view at that device's offset on axis a (the per-device strides stay those of the
 // mirrored copy, as for the 0153 views). Returns a, or -1 when src i of tensor is not such an operand.
 static bool ggml_backend_meta_is_elementwise_bin(const ggml_tensor * tensor) {
-    return tensor->op == GGML_OP_ADD || tensor->op == GGML_OP_SUB || tensor->op == GGML_OP_MUL || tensor->op == GGML_OP_DIV;
+    return tensor->op == GGML_OP_ADD || tensor->op == GGML_OP_SUB || tensor->op == GGML_OP_MUL || tensor->op == GGML_OP_DIV ||
+        tensor->op == GGML_OP_SET_ROWS;   // Alex_C.T: SET_ROWS slices its row data (src 0) like a binary operand
 }
 
 static int ggml_backend_meta_sliced_operand_axis(const ggml_tensor * tensor, int i,
         const ggml_backend_meta_split_state & ss_split, const ggml_backend_meta_split_state & ss_src) {
-    if (!ggml_backend_meta_is_elementwise_bin(tensor) || i > 1 || tensor->src[i] == nullptr) {
+    if (!ggml_backend_meta_is_elementwise_bin(tensor) || i > 1 || tensor->src[i] == nullptr ||
+            (tensor->op == GGML_OP_SET_ROWS && i != 0)) {   // SET_ROWS: never the row indices
         return -1;
     }
     const int a = ss_split.axis;

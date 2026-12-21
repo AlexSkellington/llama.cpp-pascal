@@ -508,7 +508,11 @@ static std::vector<std::string> g_meta_probe_result;
 // Alex_C.T: an op rule's requirement on its sources. While the split ladder probe runs, a source may be the MIRRORED
 // placeholder of an earlier clash (already recorded), so the rule returns a placeholder too instead of aborting.
 #define ALEXCT_META_REQ(cond) do { if (!(cond)) { if (g_meta_probe_on.load(std::memory_order_relaxed)) { \
-    return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } GGML_ASSERT(cond); } } while (0)
+    return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } \
+    GGML_LOG_ERROR("meta: unsupported split placement at node '%s' (%s): needs %s. A LLAMA_SPLIT_FORCE rule probably " \
+        "mirrors or pins only part of a split group (attention, FFN); force the whole group, or leave it to the ladder\n", \
+        tensor->name, ggml_op_name(tensor->op), #cond); \
+    GGML_ABORT("unsupported split placement"); } } while (0)
 
 struct ggml_backend_meta_buffer_context {
     // Most tensors are stored statically in their own buffer. Graph tensors and
@@ -1039,6 +1043,11 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     auto handle_set_rows = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+        // Alex_C.T: mirrored rows written into a cache split along axis 0 (heads): each device writes its slice
+        if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
+                src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[2].n_segments == 1 && src_ss[2].nr[0] == 1) {
+            return src_ss[2];
+        }
         ALEXCT_META_REQ(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_1);
         ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[2]));
