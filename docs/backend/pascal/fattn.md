@@ -104,8 +104,7 @@ Full rows in [switches.md](switches.md#fattn).
 
 ## Status
 
-<<<<<<< HEAD
-- Layout: not moved yet (D5 waits for #67 to #70 to merge).
+- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fattn/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
 
 ## ViT attention on DP4A (Alex_C.T, 2026-12-20)
 
@@ -118,9 +117,6 @@ Measured on Qwen3.8 (2x P5000, one 4K image): attention 12.0 -> 6.8 s GPU time, 
 Accepted cost (user 12-20, speed and VRAM over precision): projector embedding relL2 vs the true-F32 projector
 5.8 -> 8.8 %, step KLD 0.0051 -> 0.0056. Tried and dropped: V rotation, two-digit int8 P (slower than the FP32 tile),
 SageAttention-style K/V mean smoothing (no gain).
-=======
-- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fattn/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
->>>>>>> origin/pascal
 
 Also measured 12-20 (Qwen3.8, 6 images x 3 questions vs the true-F32 projector): P.V with int16 P on DP2A was slower
 (4K prompt 16.1 vs 14.3 s) and not more precise (step KLD 0.0084 vs 0.0056): dropped.
