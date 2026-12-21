@@ -43,3 +43,16 @@ Full rows in [switches.md](switches.md#server).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/server/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+
+## Fast model switching: router prefetch (local patch 0204, 2026-12-21)
+
+What it does: when the router is asked for a model that is not loaded, a background thread reads that model's files
+(model, projector, draft) into the page cache while the previous model unloads and the new process starts. A model
+that fell out of the page cache (with three models, the warm set holds two) then loads at page-cache speed instead of
+disk speed. Works with the kv-plan cache (fit, 0203), which skips the probe contexts on a repeat load.
+
+Is it firing: `router prefetch: reading N file(s) of <model> into the page cache while the previous model unloads`
+and, when done, `router prefetch: <model>: N file(s), X GiB in the page cache after Y s`.
+
+Switch: `LLAMA_ROUTER_PREFETCH` (default on, `0` = off). Linux only.

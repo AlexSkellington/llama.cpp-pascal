@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal c2363dbda",
+  "tree": "pascal 2cf329608",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1966,7 +1966,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:243"
+    "common/pascal/fit/common-kv-plan.h:523"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2135,7 +2135,7 @@
    "patch": "0167",
    "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:64"
+    "common/pascal/fit/common-kv-plan.h:247"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2393,7 +2393,7 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:139",
+    "common/pascal/fit/common-kv-plan.h:322",
     "common/speculative.cpp:3697"
    ],
    "origin": "pascal",
@@ -2407,7 +2407,7 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:137",
+    "common/pascal/fit/common-kv-plan.h:320",
     "common/speculative.cpp:2138",
     "common/speculative.cpp:3696"
    ],
@@ -3072,6 +3072,45 @@
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_CACHE",
+   "kind": "env",
+   "default": "on",
+   "category": "fit",
+   "patch": "0203",
+   "meaning": "local patch 0203: reuse a stored kv-plan result (fast model switching; one verification probe instead of the probe contexts); 0 = off",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:35"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_CACHE_DIR",
+   "kind": "env",
+   "default": "<llama.cpp cache dir>/kv-plan",
+   "category": "fit",
+   "patch": "0203",
+   "meaning": "local patch 0203: where the kv-plan cache entries are stored",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:40"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_ROUTER_PREFETCH",
+   "kind": "env",
+   "default": "on",
+   "category": "server",
+   "patch": "0204",
+   "meaning": "local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off",
+   "read_at": [
+    "tools/server/server-models.cpp:1162"
+   ],
+   "origin": "pascal",
+   "source": "code"
   }
  ],
  "base": "115deee8e"
