@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 2cf329608",
+  "tree": "pascal 64a69c1bf",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1966,7 +1966,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:523"
+    "common/pascal/fit/common-kv-plan.h:632"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2135,7 +2135,7 @@
    "patch": "0167",
    "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:247"
+    "common/pascal/fit/common-kv-plan.h:282"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2393,7 +2393,7 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:322",
+    "common/pascal/fit/common-kv-plan.h:369",
     "common/speculative.cpp:3697"
    ],
    "origin": "pascal",
@@ -2407,7 +2407,7 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:320",
+    "common/pascal/fit/common-kv-plan.h:367",
     "common/speculative.cpp:2138",
     "common/speculative.cpp:3696"
    ],
@@ -2712,7 +2712,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4054"
+    "src/llama-context.cpp:4155"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2725,7 +2725,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4085"
+    "src/llama-context.cpp:4186"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2738,7 +2738,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4002"
+    "src/llama-context.cpp:4103"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2897,7 +2897,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4077"
+    "src/llama-context.cpp:4178"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2923,7 +2923,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:3709"
+    "src/llama-context.cpp:3810"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3108,6 +3108,21 @@
    "meaning": "local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off",
    "read_at": [
     "tools/server/server-models.cpp:1162"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_DEPTH",
+   "kind": "env",
+   "default": "on",
+   "category": "fit",
+   "patch": "0205",
+   "meaning": "local patch 0205: the kv-plan measures the kernels' run-time scratch at the adaptive ubatch's operating point and counts it; 0 = off",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:88",
+    "common/pascal/fit/common-kv-plan.h:88",
+    "common/pascal/fit/common-kv-plan.h:335"
    ],
    "origin": "pascal",
    "source": "code"

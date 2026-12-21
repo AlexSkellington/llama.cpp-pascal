@@ -123,6 +123,13 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
 // (0187e released a buffer to measure a larger reserve, then refused it); they are allocated on the first batch.
 LLAMA_API size_t llama_fit_unallocated_bytes(struct llama_context * ctx);
 
+// local patch 0205 (Alex_C.T, fit): execute one batch of the adaptive ubatch's operating shape with the KV view capped at
+// n_kv_cap cells (0 = the full cache) and zeroed inputs, so the kernels' run-time scratch (CUDA-pool buffers no graph
+// reserve sizes) is allocated now and the kv-plan can read it. Only for a context known to fit: a failed device
+// allocation aborts under tensor split. llama_probe_depth_kv: that operating point's KV length for n_ctx cells.
+LLAMA_API bool     llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap);
+LLAMA_API uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_ctx);
+
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
 // Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example

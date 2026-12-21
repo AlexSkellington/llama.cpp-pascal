@@ -33,6 +33,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
 | 0206 | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | always on | NEW |
+| 0205 | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's operating point | default-on | NEW |
 | 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
 | 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
@@ -114,3 +115,18 @@ runs (3.4 GiB at 645k cells; counting it planned 374016 cells).
 
 Is it firing: `kv-plan: n_ctx N: M MiB of compute buffers per GPU not held at load (0187e), counted as used` on the
 probes it affects. No switch (it is a correctness fix to the planner).
+
+
+## Run-time scratch at the operating point (0205, 2026-12-21)
+
+What it does: kernels take scratch from the CUDA memory pool while they run (the indexer and attention), sized by
+ubatch x KV length, and no graph reserve sees it. Under --kv-unified on an indexer model the adaptive ubatch (0175) runs
+the reserve ubatch at one sequence's share of the pool, so that product, and the scratch, grows with the pool. Qwen4
+(shared pool, 4 slots) used about 1.5 GiB per GPU after load during a deep prompt with a 4K image at 643072 cells. The
+16384-cell probe (it fits by construction) now executes that operating ubatch with the KV view at a quarter and at four
+times its operating KV length (`llama_probe_depth`, inputs zeroed: always in bounds), reads what each allocated, and
+every larger probe counts the line through the two readings at its own operating KV length (`llama_probe_depth_kv`).
+Larger probes do not execute: a failed device allocation aborts under tensor split.
+
+Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
+Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).
