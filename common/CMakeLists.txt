@@ -111,6 +111,7 @@ add_library(${TARGET}
     sampling.h
     speculative.cpp
     speculative.h
+    pascal/spec/draft-n-goodput.h
     pascal/spec/speculative-window.h
     subproc.cpp
     subproc.h

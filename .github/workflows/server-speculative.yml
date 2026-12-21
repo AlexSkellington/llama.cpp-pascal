@@ -22,6 +22,8 @@ on:
     paths: [
       '.github/workflows/server-speculative.yml',
       'common/speculative.*',
+      'common/pascal/spec/**',
+      'tests/pascal/spec/**',
       'src/models/dflash*.cpp',
       'src/models/dspark.cpp',
       'src/models/eagle3.cpp',
@@ -34,6 +36,8 @@ on:
     paths: [
       '.github/workflows/server-speculative.yml',
       'common/speculative.*',
+      'common/pascal/spec/**',
+      'tests/pascal/spec/**',
       'src/models/dflash*.cpp',
       'src/models/dspark.cpp',
       'src/models/eagle3.cpp',
@@ -65,8 +69,8 @@ jobs:
       - name: Check speculative sampling, compute reservation and pool sizing
         run: |
           cmake -B build -DCMAKE_BUILD_TYPE=Release -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_SERVER=OFF
-          cmake --build build -j 4 --target test-llama-archs test-speculative-rejection-sampling test-alloc test-kv-pool-fit test-decode-reserve
-          ctest --test-dir build --output-on-failure --no-tests=error -R '^test-(speculative-rejection-sampling|alloc|kv-pool-fit|decode-reserve)$'
+          cmake --build build -j 4 --target test-llama-archs test-speculative-rejection-sampling test-alloc test-kv-pool-fit test-decode-reserve test-draft-n-goodput
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^test-(speculative-rejection-sampling|alloc|kv-pool-fit|decode-reserve|draft-n-goodput)$'
 
   server-speculative:
     if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_EXTERNAL_CI == 'true' }}

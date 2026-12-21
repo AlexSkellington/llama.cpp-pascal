@@ -1,5 +1,6 @@
 #include "speculative.h"
 #include "pascal/spec/speculative-window.h"
+#include "pascal/spec/draft-n-goodput.h"
 
 #include "common.h"
 #include "ggml.h"
@@ -224,7 +225,7 @@ struct common_speculative_impl {
 
     // (optional) the last draft of this implementation for seq_id was verified, n_accepted of its tokens accepted;
     // called once per draft, before a checkpoint restore replays it
-    virtual void verified(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/) {}
+    virtual void verified(llama_seq_id /*seq_id*/, uint16_t /*n_accepted*/, int32_t /*n_batch*/, bool /*clean*/) {}
 
     // (optional) a new prompt of seq_id starts, it ends before position pos_end; see common_speculative_set_prompt_end
     virtual void set_prompt_end(llama_seq_id /*seq_id*/, llama_pos /*pos_end*/) {}
@@ -2009,6 +2010,17 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     std::vector<int32_t> n_adapt_last;  // [n_seq] tokens of the last draft, 0 = none to learn from
     std::vector<float>   n_adapt_rate;  // [n_seq] running rate of fully accepted rounds (n_adapt_streak == 0)
 
+    // --spec-draft-n-adapt-goodput: a round is timed from its draft() to the next draft() of the same sequence when it
+    // was the only drafting sequence of both and its verify batch held its draft and nothing else
+    bool    gp_on    = false;
+    common_draft_n_goodput gp;
+    int64_t gp_t0    = 0;
+    int32_t gp_seq   = -1;
+    int32_t gp_len   = 0;
+    bool    gp_clean = false;
+    bool    gp_rejected = false;
+    bool    gp_trace    = false; // LLAMA_SPEC_N_ADAPT_TRACE=1: one log line per verified draft
+
     // LLAMA_MTP_DRAFT_KV_WINDOW=N: the draft context keeps (and its block attends over) only the last ~N positions of
     // each sequence. Its QSA indexer, top-k, masks and the host-side pool inputs follow the draft context's n_kv, so
     // without a window every draft step and every catch-up ubatch grows with the depth. Positions keep their absolute
@@ -2109,8 +2121,14 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n_adapt_run.assign(n_seq, 0);
             n_adapt_last.assign(n_seq, 0);
             n_adapt_rate.assign(n_seq, 0.0f);
+            gp_on = this->params.n_adapt_goodput;
+            if (gp_on) {
+                const char * tr = getenv("LLAMA_SPEC_N_ADAPT_TRACE");
+                gp_trace = tr && atoi(tr) != 0;
+                gp.init(n_seq, n_adapt_min, this->params.n_max, common_draft_n_goodput::config_from_env(getenv("LLAMA_SPEC_N_ADAPT_GP")));
+            }
             LOG_INF("%s: draft-mtp adaptive draft length %d..%d, %s\n", __func__, n_adapt_min, this->params.n_max,
-                    this->params.n_adapt_streak > 0 ? "streak rule" : "accept-rate rule");
+                    gp_on ? "goodput rule" : this->params.n_adapt_streak > 0 ? "streak rule" : "accept-rate rule");
         }
 
         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
@@ -2200,6 +2218,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n_adapt_run[seq_id]  = 0;
             n_adapt_last[seq_id] = 0;
             n_adapt_rate[seq_id] = 0.0f;
+            if (gp_on) {
+                gp.reset(seq_id);
+                if (gp_seq == seq_id) {
+                    gp_seq = -1;
+                }
+            }
         }
 
         const int32_t N = (int32_t) prompt.size();
@@ -2475,6 +2499,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         auto & ctx_dft = params.ctx_dft;
         const int64_t tm_t0 = tm_on ? ggml_time_us() : 0;
 
+        if (gp_on) {
+            gp_time(dparams);
+        }
+
         batch.clear();
 
         // keep track of which sequences are still drafting
@@ -2686,6 +2714,32 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n = std::min(n, dp.n_max);
         }
         n_adapt_last[seq_id] = n;
+        if (gp_on && seq_id == gp_seq) {
+            gp_len = n;
+        }
+    }
+
+    void gp_time(const common_speculative_draft_params_vec & dparams) {
+        const int64_t now = ggml_time_us();
+        int32_t sole = -1;
+        int n_drafting = 0;
+        for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
+            if (dparams[seq_id].drafting) {
+                sole = seq_id;
+                n_drafting++;
+            }
+        }
+        if (n_drafting != 1) {
+            sole = -1;
+        }
+        if (sole >= 0 && sole == gp_seq && gp_clean && gp_len > 0) {
+            gp.learn_time(gp_len, (float) (now - gp_t0), gp_rejected);
+            SPC_DBG("goodput: seq %d, length %d%s, round %.0f us\n", sole, gp_len, gp_rejected ? " rejected" : "", (float) (now - gp_t0));
+        }
+        gp_t0    = now;
+        gp_seq   = sole;
+        gp_len   = 0;
+        gp_clean = false;
     }
 
     // n_adapt_streak > 0: all drafted tokens accepted counts the run, the length goes up by one after n_adapt_streak such
@@ -2697,7 +2751,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     //   down: one step when the rate falls below 0.60 (from +1) or 0.72 (from +2 and above)
     // Measured on 2x P5000 (Qwen4, tok/s prose / code / edit): fixed 2 = 96.2 / 113.3 / 128.0, this rule with n-max 4 =
     // 96.6 / 112.2 / 143.6; lower thresholds or a larger weight cost code, higher ones cost the edit gain.
-    void verified(llama_seq_id seq_id, uint16_t n_accepted) override {
+    void verified(llama_seq_id seq_id, uint16_t n_accepted, int32_t n_batch, bool clean) override {
         if (n_adapt_min <= 0 || seq_id < 0 || seq_id >= (llama_seq_id) n_seq) {
             return;
         }
@@ -2707,6 +2761,21 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             return;
         }
         int32_t & n = n_adapt[seq_id];
+        if (gp_on) {
+            if (seq_id == gp_seq) {
+                gp_clean = clean && n_batch == n_draft + 1;
+                gp_rejected = (int32_t) n_accepted < n_draft;
+            }
+            const int32_t n_old = n;
+            n = gp.learn(seq_id, n_draft, n_accepted);
+            if (gp_trace) {
+                SPC_INF("goodput trace: seq %d drafted %d accepted %d next %d\n", seq_id, n_draft, (int) n_accepted, n);
+            } else if (n != n_old) {
+                SPC_DBG("goodput: seq %d, length %d -> %d (tokens/us %.4g -> %.4g)\n", seq_id, n_old, n,
+                        gp.goodput(gp.seqs[seq_id], n_old), gp.goodput(gp.seqs[seq_id], n));
+            }
+            return;
+        }
         const bool full = (int32_t) n_accepted >= n_draft;
         if (params.n_adapt_streak <= 0) {
             // a draft cut short (end of context, n_max of the request) says nothing about a longer one
@@ -4235,7 +4304,7 @@ void common_speculative_verified(common_speculative * spec, llama_seq_id seq_id,
         common_speculative_select_step(spec, seq_id, n_accepted, n_batch, clean);
     }
     if (seq_id >= 0 && seq_id < (llama_seq_id) spec->impl_last.size() && spec->impl_last[seq_id] != nullptr) {
-        spec->impl_last[seq_id]->verified(seq_id, n_accepted);
+        spec->impl_last[seq_id]->verified(seq_id, n_accepted, n_batch, clean);
     }
 }
 
