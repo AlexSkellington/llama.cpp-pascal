@@ -113,13 +113,47 @@ static std::string kvp_cache_key(const common_params & params, const llama_model
     }
     add("split", std::to_string((int) params.split_mode) + " " + std::to_string(params.main_gpu) + " " +
         std::to_string(params.n_gpu_layers) + " " + ts);
-    std::string ov;
-    for (const auto & o : params.tensor_buft_overrides) {
-        if (o.pattern) {
-            ov += std::string(o.pattern) + ";";
+    // a buffer override is its pattern AND where it sends the tensors ("exps=CPU" and "exps=CUDA1" place them differently)
+    auto overrides_sig = [](const std::vector<llama_model_tensor_buft_override> & ovs) {
+        std::string s;
+        for (const auto & o : ovs) {
+            if (o.pattern) {
+                s += std::string(o.pattern) + "=" + (o.buft ? ggml_backend_buft_name(o.buft) : "?") + ";";
+            }
+        }
+        return s;
+    };
+    add("overrides", overrides_sig(params.tensor_buft_overrides));
+    // more context settings the probes build with: each changes a compute buffer, a cache or a reserve size
+    add("ctx2", std::to_string(cp.n_ubatch_reserve) + " " + std::to_string(cp.n_rs_seq) + " " +
+        std::to_string(cp.n_outputs_max_per_seq) + " " + std::to_string((int) cp.pooling_type) + " " +
+        std::to_string((int) cp.attention_type) + " " + std::to_string(cp.op_offload) + " " +
+        std::to_string(cp.split_overlap) + " " + std::to_string(cp.moe_cache_size) + " " + std::to_string(cp.moe_cache_cpu_share));
+    // --override-kv changes the model's hyperparameters after the file is read (expert count, head counts, SWA ...)
+    std::string kvo;
+    for (const auto & o : params.kv_overrides) {
+        if (o.key[0] == 0) {
+            continue;   // the list ends with an empty key
+        }
+        kvo += std::string(o.key) + ":" + std::to_string((int) o.tag) + "=";
+        switch (o.tag) {
+            case LLAMA_KV_OVERRIDE_TYPE_INT:   kvo += std::to_string(o.val_i64); break;
+            case LLAMA_KV_OVERRIDE_TYPE_FLOAT: kvo += std::to_string(o.val_f64); break;
+            case LLAMA_KV_OVERRIDE_TYPE_BOOL:  kvo += o.val_bool ? "1" : "0"; break;
+            case LLAMA_KV_OVERRIDE_TYPE_STR:   kvo += std::string(o.val_str, strnlen(o.val_str, sizeof(o.val_str))); break;
+        }
+        kvo += ";";
+    }
+    add("kv_overrides", kvo);
+    // a separate draft model: where its weights go (its own devices, layers and overrides; see common_base_params_to_speculative)
+    std::string dd;
+    for (const auto d : params.speculative.draft.devices) {
+        if (d != nullptr) {
+            dd += std::string(ggml_backend_dev_name(d)) + ",";
         }
     }
-    add("overrides", ov);
+    add("draft_place", dd + " " + std::to_string(params.speculative.draft.n_gpu_layers) + " " +
+        overrides_sig(params.speculative.draft.tensor_buft_overrides));
     for (size_t j = 0; j < devs.size(); ++j) {
         add("dev" + std::to_string(j), std::string(ggml_backend_dev_description(devs[j])) + " " + std::to_string(total[j]));
     }
