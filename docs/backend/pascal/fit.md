@@ -105,11 +105,13 @@ entries are small text files named by the key hash, safe to delete).
 What it does: a context reserves its graph buffers at load, but some kernels (the indexer, the attention pre-passes)
 take scratch from the CUDA memory pool while they run, sized by the KV depth. No reserve sees it, so the planner did
 not count it: Qwen4 with the shared pool grew 0.8 GiB per GPU during a 700k-token prompt and a 4K image then ran out
-of memory at the planned pool. Now the two small probes (4096 and 16384 cells per stream) execute one reserve-shaped
-batch with the KV view at their full depth (`llama_probe_depth`), measure what it allocated, and every larger probe
-subtracts the line through those two measurements at its own size (larger probes do not execute: a failed device
-allocation would abort the load). The projection slope includes it too, since the small probes read the free memory
-after the batch. A cache hit (0203) runs both small probes, so it verifies against the same line.
+of memory at the planned pool. Now the 16384-cell probe (per stream) executes one reserve-shaped batch twice in its context
+(`llama_probe_depth`): with the KV view capped at 4096 cells, then at its full 16384, and measures what each
+allocated (the CUDA pool only grows, so the second reading includes the first). The 4096 probe is charged its
+measured scratch, so the projection slope includes it, and every larger probe subtracts the line through the two
+measurements at its own size (larger probes do not execute: a failed device allocation would abort the load). One
+context computes: a second probe context that computed after the first one crashed in the split (meta) backend.
+A cache hit (0203) runs the 16384 probe too, so it verifies against the same line.
 
 Is it firing: `kv-plan:   CUDA0 ... run-time scratch of a full-depth batch: A MiB @ 4096, B MiB @ 16384 -> C MiB at the
 chosen size (counted)`. Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).

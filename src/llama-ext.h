@@ -123,7 +123,7 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
     // dummy inputs, so the kernels' run-time scratch (CUDA-pool buffers that no graph reserve sizes) is allocated now;
     // the kv-plan reads the free memory before and after. Only for a context the planner knows fits (small probes):
     // a failed device allocation aborts. Returns false if the batch could not be built or computed.
-    LLAMA_API bool llama_probe_depth(struct llama_context * ctx);
+    LLAMA_API bool llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap);   // n_kv_cap 0: the full cache
 
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 

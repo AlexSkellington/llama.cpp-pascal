@@ -3622,11 +3622,13 @@ void ubatch_prepare_reserve(
 
 // local patch 0205: see llama_probe_depth. The reserve ubatch at the full KV view is the shape that runs at the deepest
 // point of a long prompt (the adaptive ubatch, 0175, shrinks to it there), so its scratch is the run-time peak.
-bool llama_context::probe_depth() {
+bool llama_context::probe_depth(uint32_t n_kv_cap) {
     if (!memory) {
         return false;
     }
+    llama_memory_reserve_cap_set(n_kv_cap);   // the KV view at n_kv_cap cells (0175's mechanism)
     const auto mctx = memory->init_full();
+    llama_memory_reserve_cap_set(0);
     if (!mctx) {
         return false;
     }
@@ -3651,7 +3653,6 @@ bool llama_context::probe_depth() {
         for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
             // every leaf the graph built (inputs, and index tensors some set_input fills without the INPUT flag);
             // weights and the KV cache live in other contexts
-            if (getenv("LLAMA_PROBE_DEPTH_DEBUG") && t->op == GGML_OP_NONE && (t->buffer == nullptr || t->view_src != nullptr)) LLAMA_LOG_WARN("probe_depth: skip %s buf %p view %p flags %d\n", t->name, (void *) t->buffer, (void *) t->view_src, t->flags);
             if (t->op != GGML_OP_NONE || t->buffer == nullptr || t->view_src != nullptr) {
                 continue;
             }
@@ -3660,7 +3661,6 @@ bool llama_context::probe_depth() {
                 zeros.assign(nb, 0);
             }
             ggml_backend_tensor_set(t, zeros.data(), 0, nb);
-            if (getenv("LLAMA_PROBE_DEPTH_DEBUG")) LLAMA_LOG_WARN("probe_depth: zero %s %s [%lld,%lld,%lld] flags %d buf %s\n", t->name, ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2], t->flags, ggml_backend_buffer_name(t->buffer));
         }
     }
     const auto status = graph_compute(gf, n_tokens > 1);
@@ -6154,8 +6154,8 @@ void llama_kv_layout(const struct llama_context * ctx, bool * kv_unified, uint32
     ctx->kv_layout(kv_unified, n_ctx_seq, lp0198_kv);
 }
 
-bool llama_probe_depth(struct llama_context * ctx) {
-    return ctx != nullptr && ctx->probe_depth();
+bool llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap) {
+    return ctx != nullptr && ctx->probe_depth(n_kv_cap);
 }
 
 size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots) {

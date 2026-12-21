@@ -219,7 +219,7 @@ struct llama_context {
     // bytes on dev that the 0085 per-shape schedulers created on the first decode of a shape (not reserved at load) can
     // take at this context size, for decode batches of 1..N tokens (N = the most lazy slots); 0 when there are none
     // local patch 0205: execute a reserve-shaped batch at the full KV depth (llama_probe_depth)
-    bool probe_depth();
+    bool probe_depth(uint32_t n_kv_cap = 0);
 
     size_t lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots);
 
