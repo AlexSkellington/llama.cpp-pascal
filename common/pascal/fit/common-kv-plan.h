@@ -393,7 +393,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 std::vector<int64_t> fv;
                 bool fits = probe(uint32_t(ce.n_ctx), fv);
                 for (size_t j = 0; fits && j < nd; ++j) {
-                    fits = fv[j] >= int64_t(params.fit_params_target[dev_idx[j]]) - 64*MiB;
+                    fits = fv[j] >= int64_t(params.fit_params_target[dev_idx[j]]);   // the margin (planning kept 64 MiB more)
                 }
                 if (fits) {
                     cparams.n_ctx = uint32_t(ce.n_ctx);
@@ -455,10 +455,13 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     std::vector<int64_t> freeV;
     bool verified = false;
     uint64_t n_fail = 0;   // local patch 0202: the smallest size that did not verify
+    // local patch 0203: planned sizes keep 64 MiB above the margin, a stored plan is reused down to the margin itself,
+    // so a few MiB of free-memory drift between loads (driver, other processes) never turns a stored plan stale
+    const int64_t headroom = 64*MiB;
     auto deficit_of = [&](const std::vector<int64_t> & fr) {
         int64_t deficit = 0;
         for (size_t j = 0; j < nd; ++j) {
-            const int64_t left = fr[j] - (free0[j] - avail[j]);   // free memory above the margin / util cap
+            const int64_t left = fr[j] - (free0[j] - avail[j]) - headroom;   // free memory above the margin / util cap
             if (left < 0) {
                 deficit = std::max<int64_t>(deficit, int64_t(double(-left) / slope[j]) + 1);
             }
@@ -483,6 +486,22 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     if (!verified) {
         LOG_WRN("kv-plan: could not verify a context size, keeping the default context size%s", "\n");
         return;
+    }
+    // local patch 0202: the projection can also land below the largest size (it is conservative where the compute
+    // buffers grow slower than the line); with no failure above the verified size, try 1.5x (up to the cap) so every
+    // load converges on the same largest size, whichever way the projection went
+    if (n_fail == 0 && n_ctx < n_cap) {
+        uint64_t up = std::min<uint64_t>(n_cap, n_ctx + n_ctx / 2);
+        up -= up % align;
+        std::vector<int64_t> fr_up;
+        if (up > n_ctx) {
+            if (probe(uint32_t(up), fr_up) && deficit_of(fr_up) == 0) {
+                n_ctx = up;
+                freeV = fr_up;
+            } else {
+                n_fail = up;
+            }
+        }
     }
     // local patch 0202 (Alex_C.T, 2026-12-21): the probes' straight line misses buffers that grow faster at large sizes
     // (the adaptive-ubatch prompt buffers: Qwen3.6, 4 slots, 1048576 cells need 2192 MiB of compute buffers per GPU),
