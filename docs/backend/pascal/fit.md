@@ -34,6 +34,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
 | 0206 | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | always on | NEW |
 | 0205 | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's operating point | default-on | NEW |
+| 0207 | with a projector, kv-plan counts the compute-buffer growth of one n_ubatch image batch at full depth (measured, not allocated) | always on with an mmproj | NEW |
 | 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
 | 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
@@ -130,3 +131,17 @@ Larger probes do not execute: a failed device allocation aborts under tensor spl
 
 Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
 Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).
+
+
+## An image at depth (0207, 2026-12-21)
+
+What it does: an image chunk is decoded as one ubatch (embedding batches skip the 0175 adaptive ubatch, which keeps text
+batches small at depth), so an image sent into a deep chat builds a compute graph of up to n_ubatch tokens over the
+whole KV. Qwen4 at 715776 cells grew its compute buffers by 2.5 GiB per GPU for a 4K image with 665k tokens in the pool
+and ran out of memory. With a projector configured, each probe measures the compute size of one n_ubatch batch at the
+full KV depth (`llama_fit_batch_growth_bytes`, a reserve measurement: nothing is allocated) and counts its growth over
+the buffers the context holds, or the 0206 shortfall if that is larger. The fit target stays as safety headroom on
+top of every measured allocation.
+
+Is it firing: `kv-plan: n_ctx N: compute buffers per GPU not held at load A MiB (0187e), image batch of U at full depth
+grows them by B MiB (0207); C MiB counted as used`.
