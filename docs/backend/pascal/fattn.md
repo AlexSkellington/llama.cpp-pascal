@@ -121,3 +121,6 @@ SageAttention-style K/V mean smoothing (no gain).
 =======
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fattn/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
 >>>>>>> origin/pascal
+
+Also measured 12-20 (Qwen3.8, 6 images x 3 questions vs the true-F32 projector): P.V with int16 P on DP2A was slower
+(4K prompt 16.1 vs 14.3 s) and not more precise (step KLD 0.0084 vs 0.0056): dropped.
