@@ -849,6 +849,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             return src_ss[0];
         }
+        if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
         GGML_ABORT("unsupported mul_mat split states: node=%s src0=%s axis=%d src1=%s axis=%d",
             tensor->name, tensor->src[0]->name, (int) src_ss[0].axis, tensor->src[1]->name, (int) src_ss[1].axis);
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
@@ -895,6 +896,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                         return {ggml_backend_meta_split_axis(dim), {0}, {1}, 1};
                     }
                 }
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("shape mismatch for %s", ggml_op_name(tensor->op));
             }
             case GGML_BACKEND_SPLIT_AXIS_MIRRORED:
@@ -902,6 +904,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return src_ss[0];
             }
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("fatal error");
                 //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             }
@@ -942,6 +945,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                     return {ggml_backend_meta_split_axis(dim), {0}, {1}, 1};
                 }
             }
+            if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
             GGML_ABORT("fatal error");
         }
         // permuted view: split the view dim that spans the src split axis, other dims must be inside one element of it or outside the span
@@ -980,6 +984,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return ret;
             }
         }
+        if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
         GGML_ABORT("view of permuted tensor not implemented");
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
     };
@@ -998,6 +1003,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return src_ss[0];
             }
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("fatal error");
                 //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             }
@@ -1018,6 +1024,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return src_ss[0];
             }
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("fatal error");
                 //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             }
@@ -1498,6 +1505,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 split_state = handle_generic(src_ss, /*scalar_only =*/ true);
             } break;
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("ggml op not implemented: %s", ggml_op_name(tensor->op));
                 split_state = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             } break;
