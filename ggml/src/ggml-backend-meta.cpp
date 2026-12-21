@@ -505,6 +505,7 @@ static std::atomic<uint64_t> g_meta_probe_epoch{0};
 static std::mutex            g_meta_probe_mtx;
 static std::set<std::string> g_meta_probe_hits;
 static std::vector<std::string> g_meta_probe_result;
+static std::vector<std::string> g_meta_probe_order;   // Alex_C.T: hits in the order the graph met them
 // Alex_C.T: an op rule's requirement on its sources. While the split ladder probe runs, a source may be the MIRRORED
 // placeholder of an earlier clash (already recorded), so the rule returns a placeholder too instead of aborting.
 #define ALEXCT_META_REQ(cond) do { if (!(cond)) { if (g_meta_probe_on.load(std::memory_order_relaxed)) { \
@@ -1229,8 +1230,6 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 for (size_t i = 0; i < GGML_MAX_SRC; i++) {
                     if (tensor->src[i] != nullptr && tensor->src[i] != tensor && src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
                         ggml_backend_meta_probe_record(tensor->src[i]);
-                        GGML_LOG_WARN("split ladder probe: '%s' is used on one device by node '%s' (%s), which meets data split "
-                                      "over the devices\n", tensor->src[i]->name, tensor->name, ggml_op_name(tensor->op));
                     }
                 }
                 return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};   // placeholder, dropped at the probe's end
@@ -3594,14 +3593,16 @@ ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, siz
 void ggml_backend_meta_probe_begin(void) {
     std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
     g_meta_probe_hits.clear();
+    g_meta_probe_order.clear();
     g_meta_probe_on.store(true, std::memory_order_relaxed);
 }
 
 size_t ggml_backend_meta_probe_end(void) {
     std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
     g_meta_probe_on.store(false, std::memory_order_relaxed);
-    g_meta_probe_result.assign(g_meta_probe_hits.begin(), g_meta_probe_hits.end());
+    g_meta_probe_result = g_meta_probe_order;   // graph order: the first entry is the most upstream clash
     g_meta_probe_hits.clear();
+    g_meta_probe_order.clear();
     g_meta_probe_epoch.fetch_add(1, std::memory_order_relaxed);
     g_meta_alloc_epoch.fetch_add(1, std::memory_order_relaxed);   // cached plans re-check their nodes
     return g_meta_probe_result.size();
