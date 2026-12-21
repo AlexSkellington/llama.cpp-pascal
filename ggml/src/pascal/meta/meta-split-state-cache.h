@@ -90,6 +90,23 @@ static void lp188_ss_prewarm(ggml_backend_meta_simple_tensor_container & stc, co
     }
 }
 
+// Alex_C.T 12-20: on an unsupported placement, print where the one-device data came from (each hop follows the first
+// one-device source), so a forced pin that leaks shows its path
+static void alexct_meta_trace_none(const ggml_tensor * t) {
+    for (int hop = 0; t != nullptr && hop < 32; hop++) {
+        GGML_LOG_ERROR("meta:   <- '%s' (%s) %s\n", t->name, ggml_op_name(t->op),
+            ggml_backend_meta_split_axis_name(ggml_backend_meta_get_split_state(t, /*assume_sync =*/ true).axis));
+        const ggml_tensor * next = nullptr;
+        for (int i = 0; i < GGML_MAX_SRC && next == nullptr; i++) {
+            const ggml_tensor * c = t->src[i];
+            if (c != nullptr && c != t && ggml_backend_meta_get_split_state(c, /*assume_sync =*/ true).axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                next = c;
+            }
+        }
+        t = next;
+    }
+}
+
 // split ladder probe: the names of the statically allocated (weight / cache) one-device tensors that src feeds from
 static void ggml_backend_meta_probe_record(const ggml_tensor * src) {
     std::vector<const ggml_tensor *> st = {src};

@@ -513,6 +513,7 @@ static std::vector<std::string> g_meta_probe_order;   // Alex_C.T: hits in the o
     GGML_LOG_ERROR("meta: unsupported split placement at node '%s' (%s): needs %s. A LLAMA_SPLIT_FORCE rule probably " \
         "mirrors or pins only part of a split group (attention, FFN); force the whole group, or leave it to the ladder\n", \
         tensor->name, ggml_op_name(tensor->op), #cond); \
+    for (int alexct_i = 0; alexct_i < GGML_MAX_SRC; alexct_i++) { if (tensor->src[alexct_i]) alexct_meta_trace_none(tensor->src[alexct_i]); } \
     GGML_ABORT("unsupported split placement"); } } while (0)
 
 struct ggml_backend_meta_buffer_context {
@@ -855,6 +856,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             return src_ss[0];
         }
         if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
+        alexct_meta_trace_none(tensor->src[1]);
         GGML_ABORT("unsupported mul_mat split states: node=%s src0=%s axis=%d src1=%s axis=%d",
             tensor->name, tensor->src[0]->name, (int) src_ss[0].axis, tensor->src[1]->name, (int) src_ss[1].axis);
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
