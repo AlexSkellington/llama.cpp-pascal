@@ -3730,6 +3730,13 @@ size_t llama_context::fit_unallocated() const {
         if (backend_buf_exp_size[i] > act) {
             n += backend_buf_exp_size[i] - act;
         }
+        if (lanes) {   // local patch 0090: lane 1 reserves the same on its own scheduler
+            const size_t act1 = lane_other.sched ?
+                ggml_backend_sched_get_buffer_size(lane_other.sched.get(), lane_other.backend_ptrs[i]) : 0;
+            if (backend_buf_exp_size[i] > act1) {
+                n += backend_buf_exp_size[i] - act1;
+            }
+        }
     }
     return n;
 }
