@@ -23,7 +23,10 @@ llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode
 // measured; one verification probe at the cached size still runs, so a stale entry can never load a pool that does
 // not fit. Log: "kv-plan cache: HIT / MISS / STALE / off". LLAMA_KV_PLAN_CACHE=0 turns it off,
 // LLAMA_KV_PLAN_CACHE_DIR moves it (default: <llama.cpp cache dir>/kv-plan).
+#include "build-info.h"
+#include <set>
 #if !defined(_WIN32)
+#include <dlfcn.h>
 #include <unistd.h>
 extern char ** environ;
 #endif
@@ -48,17 +51,40 @@ static std::string kvp_file_sig(const std::string & path) {
     return path + "#" + std::to_string(ec ? 0 : sz) + "#" + std::to_string(ec ? 0 : (long long) mt.time_since_epoch().count());
 }
 
+// the runtime: the executable and every loaded llama / ggml / backend library (size + mtime), so any rebuild is a new
+// key even when the build carries no commit id
+static std::string kvp_runtime_sig() {
+    std::set<std::string> files;
+#if !defined(_WIN32)
+    Dl_info di;
+    if (dladdr((void *) &llama_model_n_params, &di) && di.dli_fname) { files.insert(di.dli_fname); }
+    if (dladdr((void *) &ggml_backend_dev_count, &di) && di.dli_fname) { files.insert(di.dli_fname); }
+    for (size_t i = 0; i < ggml_backend_reg_count(); ++i) {
+        if (dladdr((void *) ggml_backend_reg_get(i), &di) && di.dli_fname) { files.insert(di.dli_fname); }
+    }
+#endif
+#if defined(__linux__)
+    char exe[4096] = {0};
+    const ssize_t n_exe = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n_exe > 0) {
+        exe[n_exe] = 0;
+        files.insert(exe);
+    }
+#endif
+    std::string s = llama_build_info();
+    for (const auto & f : files) {
+        s += " " + kvp_file_sig(f);
+    }
+    return s;
+}
+
+
 // everything the probes depend on except the free memory (checked separately)
 static std::string kvp_cache_key(const common_params & params, const llama_model * model, const llama_context_params & cp,
         const std::vector<ggml_backend_dev_t> & devs, const std::vector<int64_t> & total) {
     std::string k;
     auto add = [&](const std::string & name, const std::string & v) { k += name; k += '='; k += v; k += '\n'; };
-    char exe[4096] = {0};
-#if defined(__linux__)
-    const ssize_t n_exe = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    if (n_exe > 0) { exe[n_exe] = 0; }
-#endif
-    add("runtime", std::string(LLAMA_COMMIT) + " " + exe);
+    add("runtime", kvp_runtime_sig());
     add("model", kvp_file_sig(params.model.path));
     add("mmproj", kvp_file_sig(params.mmproj.path));
     add("draft", kvp_file_sig(params.speculative.draft.mparams.path));
