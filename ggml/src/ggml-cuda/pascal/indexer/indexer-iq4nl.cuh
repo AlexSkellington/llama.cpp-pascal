@@ -65,12 +65,13 @@ static __device__ __forceinline__ void lp174_partial(const uint32_t * wp, const 
     }
 }
 
-template <bool row8> // 0174c: rows 8-byte aligned -> 9 x uint2 loads, else 36 x uint16
+// 0174c: row8 = rows 8-byte aligned -> 9 x uint2 loads, else 36 x uint16. skip_masked (LLAMA_KV_PAGED) is a template
+// parameter so the default instance compiles as before 69d40d179 (a runtime flag cost ~3 % of a 125k decode step on sm_61)
+template <bool row8, bool skip_masked>
 static __global__ void lp174_indexer_rows_iq4nl(
         const float * __restrict__ Q, const char * __restrict__ K, const float * __restrict__ W, const half * __restrict__ M,
         float * __restrict__ dst, const int32_t * __restrict__ R, const int n_batch, const int n_kv,
-        const size_t nb1, const size_t nbq1, const size_t nbq2, const size_t nbk2, const size_t nbw1, const size_t nbm1,
-        const bool skip_masked) {
+        const size_t nb1, const size_t nbq1, const size_t nbq2, const size_t nbk2, const size_t nbw1, const size_t nbm1) {
     extern __shared__ float lp174_smem[];
     float4 * q_s = (float4 *) lp174_smem;                          // [n_batch][head][D/4]
     float  * w_s = lp174_smem + n_batch*LP174_NHEAD*LP174_D;       // [n_batch][head]
@@ -92,7 +93,7 @@ static __global__ void lp174_indexer_rows_iq4nl(
 
     // LLAMA_KV_PAGED: a pool that a token's mask hides scores -inf for that token without the dot products (the same
     // value: a finite score plus -inf), so in a batch of several sequences no token pays for the other sequences' pools
-    if (skip_masked) {
+    if constexpr (skip_masked) {
         bool any = false;
         for (int t = 0; t < n_batch; ++t) {
             const float mv = __half2float(((const half *) ((const char *) M + t*nbm1))[i_kv]);
@@ -124,7 +125,7 @@ static __global__ void lp174_indexer_rows_iq4nl(
     }
 
     for (int t = 0; t < n_batch; ++t) {
-        if (skip_masked) {
+        if constexpr (skip_masked) {
             const float mv = __half2float(((const half *) ((const char *) M + t*nbm1))[i_kv]);
             if (isinf(mv) && mv < 0.0f) {
                 ((float *) ((char *) dst + t*nb1))[i_kv] = -INFINITY;
