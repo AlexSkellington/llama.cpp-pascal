@@ -659,14 +659,22 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     auto get_tensor_config = [&]() -> tensor_config {
         // local patch 0180: LLAMA_SPLIT_FORCE="regex=axis;regex=axis" overrides the rules below for any model
         // (axis 0..3 = split along that dimension, m = mirrored); the first matching entry wins
-        // Alex_C.T 12-20: a pin (one device) skips post-norm vectors: they sit after the output projection, where a pinned
-        // block has synced back to mirrored; pinned, they leave the next block's input on one device (Qwen3.8: abort at
-        // ffn_gate). Mirrored they cost nothing.
-        const bool pin_skips = ggml_n_dims(tensor) == 1 && tensor_name.find("post") != std::string::npos &&
-            tensor_name.find("norm") != std::string::npos;
+        // Alex_C.T 12-20: what a pin (one device) does not take. A pinned block syncs back to mirrored where its last
+        // product meets one-device data (the meta backend's two-matmul rule), so (1) vectors (norms, biases, per-head
+        // scalars) are mirrored: a pinned norm makes the block's input one-device and its first products sync too early,
+        // and a block output that never meets a pinned product stays one-device (Qwen3.8: abort at ffn_gate); mirrored
+        // vectors cost nothing. (2) The MoE router keeps its default: pinned, the routing weights are one-device and
+        // the expert sum never syncs (Qwen4: abort at the next layer's input).
+        const bool pin_vec    = ggml_n_dims(tensor) == 1;
+        const bool pin_router = tensor_name.find("ffn_gate_inp") != std::string::npos;
         for (const auto & f : lp180_split_force()) {
             if (std::regex_match(tensor_name, f.first)) {
-                if (pin_skips && f.second == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                if (f.second == GGML_BACKEND_SPLIT_AXIS_NONE && (pin_vec || pin_router)) {
+                    if (pin_vec) {
+                        tensor_config tc_vec = get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+                        tc_vec.forced = true;
+                        return tc_vec;
+                    }
                     break;
                 }
                 tensor_config tc_forced = get_tensor_config_impl(f.second);
@@ -701,8 +709,9 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                 }
                 for (const auto & f : lp180_split_force()) {
                     if (std::regex_match(w, f.first)) {
-                        if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED || (f.second == GGML_BACKEND_SPLIT_AXIS_NONE && !pin_skips)) {
-                            tensor_config tc = get_tensor_config_impl(f.second);
+                        if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED || f.second == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                            tensor_config tc = get_tensor_config_impl(f.second == GGML_BACKEND_SPLIT_AXIS_NONE && pin_vec ?
+                                GGML_BACKEND_SPLIT_AXIS_MIRRORED : f.second);
                             tc.dev    = f.dev;
                             tc.forced = true;
                             return tc;
