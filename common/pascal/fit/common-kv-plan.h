@@ -1,5 +1,5 @@
 // 0112 / 0113 / 0167 / 0187f: measured KV capacity planning.
-// Alex_C.T Pascal fork, D5 category "fit". Fragment of common/common.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fit.md.
+// Alex_C.T Pascal fork, D5 category "fit" (0202 bisection of the verified size, 0203 plan cache: 12-21). Fragment of common/common.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fit.md.
 // local patch 0167: a separate draft model loaded by the kv-plan, taken over by common_speculative_init_result
 static struct {
     llama_model *    model = nullptr;
@@ -16,6 +16,162 @@ llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode
     return m;
 }
 
+// local patch 0203 (Alex_C.T, 2026-12-21): kv-plan result cache, for fast model switches. The plan builds probe
+// contexts (KV, compute buffers, decode slots, MTP context) to measure memory, 5-20 s a load on 2x P5000. Its result
+// depends only on the model files, the memory-relevant settings, the runtime, the devices and the free memory, so it is
+// stored under a key made of all of those and reused while every GPU has at least as much free memory as when it was
+// measured; one verification probe at the cached size still runs, so a stale entry can never load a pool that does
+// not fit. Log: "kv-plan cache: HIT / MISS / STALE / off". LLAMA_KV_PLAN_CACHE=0 turns it off,
+// LLAMA_KV_PLAN_CACHE_DIR moves it (default: <llama.cpp cache dir>/kv-plan).
+#if !defined(_WIN32)
+#include <unistd.h>
+extern char ** environ;
+#endif
+
+static bool kvp_cache_on() {
+    static const bool on = [] { const char * e = getenv("LLAMA_KV_PLAN_CACHE"); return !e || atoi(e) != 0; }();
+    return on;
+}
+
+static std::filesystem::path kvp_cache_dir() {
+    const char * e = getenv("LLAMA_KV_PLAN_CACHE_DIR");
+    return e && *e ? std::filesystem::path(e) : fs_get_cache_directory() / "kv-plan";
+}
+
+static std::string kvp_file_sig(const std::string & path) {
+    if (path.empty()) {
+        return "-";
+    }
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    const auto mt = std::filesystem::last_write_time(path, ec);
+    return path + "#" + std::to_string(ec ? 0 : sz) + "#" + std::to_string(ec ? 0 : (long long) mt.time_since_epoch().count());
+}
+
+// everything the probes depend on except the free memory (checked separately)
+static std::string kvp_cache_key(const common_params & params, const llama_model * model, const llama_context_params & cp,
+        const std::vector<ggml_backend_dev_t> & devs, const std::vector<int64_t> & total) {
+    std::string k;
+    auto add = [&](const std::string & name, const std::string & v) { k += name; k += '='; k += v; k += '\n'; };
+    char exe[4096] = {0};
+#if defined(__linux__)
+    const ssize_t n_exe = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n_exe > 0) { exe[n_exe] = 0; }
+#endif
+    add("runtime", std::string(LLAMA_COMMIT) + " " + exe);
+    add("model", kvp_file_sig(params.model.path));
+    add("mmproj", kvp_file_sig(params.mmproj.path));
+    add("draft", kvp_file_sig(params.speculative.draft.mparams.path));
+    add("n_params", std::to_string(llama_model_n_params(model)));
+    add("ctx", std::to_string(cp.n_seq_max) + " " + std::to_string(cp.n_batch) + " " + std::to_string(cp.n_ubatch) + " " +
+        std::to_string((int) cp.type_k) + " " + std::to_string((int) cp.type_v) + " " + std::to_string((int) cp.flash_attn_type) + " " +
+        std::to_string(cp.offload_kqv) + " " + std::to_string(cp.kv_unified) + " " + std::to_string(cp.swa_full) + " " +
+        std::to_string(cp.n_outputs_max) + " " + std::to_string((int) cp.ctx_type) + " " + std::to_string(cp.embeddings));
+    add("pool", std::to_string(params.kv_pool_sched) + " " + std::to_string(params.fit_params_util) + " " +
+        std::to_string(params.fit_params_lazy) + " " + std::to_string(params.n_parallel));
+    std::string tg;
+    for (size_t i = 0; i < params.fit_params_target.size(); ++i) {
+        tg += std::to_string(params.fit_params_target[i]) + ",";
+    }
+    add("margins", tg);
+    std::string sp;
+    for (const auto t : params.speculative.types) {
+        sp += std::to_string((int) t) + ",";
+    }
+    add("spec", sp + " " + std::to_string(params.speculative.draft.n_max) + " " + std::to_string(params.speculative.draft.n_ubatch) +
+        " " + std::to_string((int) params.speculative.draft.cache_type_k) + " " + std::to_string((int) params.speculative.draft.cache_type_v) +
+        " " + std::to_string(params.speculative.draft.kv_window));
+    std::string ts;
+    for (size_t i = 0; i < llama_max_devices(); ++i) {
+        ts += std::to_string(params.tensor_split[i]) + ",";
+    }
+    add("split", std::to_string((int) params.split_mode) + " " + std::to_string(params.main_gpu) + " " +
+        std::to_string(params.n_gpu_layers) + " " + ts);
+    std::string ov;
+    for (const auto & o : params.tensor_buft_overrides) {
+        if (o.pattern) {
+            ov += std::string(o.pattern) + ";";
+        }
+    }
+    add("overrides", ov);
+    for (size_t j = 0; j < devs.size(); ++j) {
+        add("dev" + std::to_string(j), std::string(ggml_backend_dev_description(devs[j])) + " " + std::to_string(total[j]));
+    }
+    std::vector<std::string> envs;   // every fork switch (LLAMA_* / GGML_*) can change a buffer size
+#if defined(_WIN32)
+    char ** env_list = _environ;
+#else
+    char ** env_list = environ;
+#endif
+    for (char ** e = env_list; e && *e; ++e) {
+        if ((strncmp(*e, "LLAMA_", 6) == 0 || strncmp(*e, "GGML_", 5) == 0) && strncmp(*e, "LLAMA_KV_PLAN_CACHE", 19) != 0 &&
+                strncmp(*e, "LLAMA_LOG", 9) != 0) {
+            envs.emplace_back(*e);
+        }
+    }
+    std::sort(envs.begin(), envs.end());
+    for (const auto & e : envs) {
+        add("env", e);
+    }
+    return k;
+}
+
+static std::string kvp_cache_hash(const std::string & key) {
+    uint64_t h = 1469598103934665603ULL;   // FNV-1a 64
+    for (unsigned char c : key) {
+        h ^= c;
+        h *= 1099511628211ULL;
+    }
+    char buf[17];
+    snprintf(buf, sizeof(buf), "%016llx", (unsigned long long) h);
+    return buf;
+}
+
+struct kvp_cache_entry {
+    uint64_t n_ctx    = 0;
+    uint64_t capacity = 0;
+    int64_t  plan_ms  = 0;
+    std::vector<int64_t> free0;
+};
+
+static bool kvp_cache_load(const std::string & hash, const std::string & key, kvp_cache_entry & e) {
+    std::ifstream f(kvp_cache_dir() / (hash + ".kvplan"));
+    if (!f) {
+        return false;
+    }
+    size_t nd = 0, key_len = 0;
+    f >> e.n_ctx >> e.capacity >> e.plan_ms >> nd;
+    e.free0.assign(nd, 0);
+    for (size_t j = 0; j < nd; ++j) {
+        f >> e.free0[j];
+    }
+    f >> key_len;
+    f.get();
+    std::string stored(key_len, '\0');
+    f.read(stored.data(), (std::streamsize) key_len);
+    return f && stored == key && e.n_ctx > 0;   // the full key is stored too: a hash collision is a miss
+}
+
+static void kvp_cache_store(const std::string & hash, const std::string & key, const kvp_cache_entry & e) {
+    std::error_code ec;
+    std::filesystem::create_directories(kvp_cache_dir(), ec);
+    const auto path = kvp_cache_dir() / (hash + ".kvplan");
+    const auto tmp  = path.string() + ".tmp";
+    {
+        std::ofstream f(tmp);
+        if (!f) {
+            LOG_WRN("kv-plan cache: cannot write %s%s", tmp.c_str(), "\n");
+            return;
+        }
+        f << e.n_ctx << " " << e.capacity << " " << e.plan_ms << " " << e.free0.size();
+        for (auto v : e.free0) {
+            f << " " << v;
+        }
+        f << "\n" << key.size() << "\n" << key;
+    }
+    std::filesystem::rename(tmp, path, ec);   // atomic: two servers planning at once never read half a file
+}
+
 // local patch 0112: measured KV capacity planning. Returns true if it chose cparams.n_ctx.
 static bool common_kv_plan_active(const common_params & params, const llama_model_params & mparams, const llama_context_params & cparams) {
     return cparams.n_ctx == 0 && params.fit_params && (mparams.split_mode == LLAMA_SPLIT_MODE_TENSOR || params.fit_params_util > 0.0f);
@@ -23,6 +179,7 @@ static bool common_kv_plan_active(const common_params & params, const llama_mode
 
 static void common_kv_plan(common_params & params, llama_model * model, llama_context_params & cparams, uint64_t * capacity = nullptr) {
     constexpr int64_t MiB = 1024*1024;
+    const int64_t t_plan_us = ggml_time_us();   // local patch 0203
     // the GPUs that hold the model: --device if given, else every GPU
     std::vector<ggml_backend_dev_t> devs;
     std::vector<size_t>             dev_idx;   // index in the ggml device list (the --fit-target index)
@@ -180,6 +337,61 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
 
     std::vector<int64_t> free0, total, freeA, freeB;
     read_free(free0, &total);
+
+    // local patch 0203: a stored plan for exactly this setup, verified with one probe
+    std::string kvp_key, kvp_hash;
+    if (!kvp_cache_on()) {
+        static bool said = false;
+        if (!said) {
+            LOG_INF("kv-plan cache: off (LLAMA_KV_PLAN_CACHE=0)%s", "\n");
+            said = true;
+        }
+    } else {
+        kvp_key  = kvp_cache_key(params, model, cparams, devs, total);
+        kvp_hash = kvp_cache_hash(kvp_key);
+        kvp_cache_entry ce;
+        if (kvp_cache_load(kvp_hash, kvp_key, ce)) {
+            bool enough = ce.free0.size() == nd;
+            size_t j_short = 0;
+            for (size_t j = 0; enough && j < nd; ++j) {
+                if (free0[j] < ce.free0[j] - 64*MiB) {
+                    enough  = false;
+                    j_short = j;
+                }
+            }
+            if (!enough) {
+                LOG_INF("kv-plan cache: STALE %s: %s has %" PRId64 " MiB free, %" PRId64 " MiB when the plan was measured; planning again%s",
+                    kvp_hash.c_str(), ggml_backend_dev_name(devs[j_short]), free0[j_short]/MiB,
+                    j_short < ce.free0.size() ? ce.free0[j_short]/MiB : int64_t(0), "\n");
+            } else {
+                std::vector<int64_t> fv;
+                bool fits = probe(uint32_t(ce.n_ctx), fv);
+                for (size_t j = 0; fits && j < nd; ++j) {
+                    fits = fv[j] >= int64_t(params.fit_params_target[dev_idx[j]]) - 64*MiB;
+                }
+                if (fits) {
+                    cparams.n_ctx = uint32_t(ce.n_ctx);
+                    params.n_ctx  = int32_t(ce.n_ctx);
+                    cparams.decode_slots_fixed = true;   // local patch 0187f, as below
+                    if (capacity) {
+                        *capacity = ce.capacity;
+                    }
+                    const int64_t ms = (ggml_time_us() - t_plan_us) / 1000;
+                    LOG_INF("kv-plan cache: HIT %s: n_ctx %" PRIu64 " (capacity %" PRIu64 " cells), one verification probe in %" PRId64
+                        " ms instead of the full plan (%" PRId64 " ms when measured)%s", kvp_hash.c_str(), ce.n_ctx, ce.capacity, ms, ce.plan_ms, "\n");
+                    if (cparams.kv_unified && params.kv_pool_sched) {
+                        LOG_INF("kv-plan: --kv-pool-sched: one shared pool of %" PRIu64 " cells for %u slot(s), any slot up to %u cells%s",
+                            ce.n_ctx, std::max<uint32_t>(1, cparams.n_seq_max), (uint32_t) std::min<uint64_t>(ce.n_ctx, n_train), "\n");
+                    }
+                    return;
+                }
+                LOG_INF("kv-plan cache: STALE %s: the stored n_ctx %" PRIu64 " no longer verifies; planning again%s", kvp_hash.c_str(), ce.n_ctx, "\n");
+            }
+        } else {
+            LOG_INF("kv-plan cache: MISS %s: planning (stored for the next load of this setup in %s)%s", kvp_hash.c_str(),
+                kvp_cache_dir().string().c_str(), "\n");
+        }
+    }
     const uint32_t nA = 4096 * n_streams, nB = 16384 * n_streams;
     if (!probe(nA, freeA) || !probe(nB, freeB)) {
         LOG_WRN("kv-plan: probe context creation failed, keeping the default context size%s", "\n");
@@ -216,28 +428,70 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     // verify on the devices and shrink until every GPU keeps its margin
     std::vector<int64_t> freeV;
     bool verified = false;
-    for (int it = 0; it < 4 && n_ctx >= align; ++it) {
-        if (!probe(uint32_t(n_ctx), freeV)) {
-            n_ctx = (n_ctx/2) - (n_ctx/2) % align;
-            continue;
-        }
+    uint64_t n_fail = 0;   // local patch 0202: the smallest size that did not verify
+    auto deficit_of = [&](const std::vector<int64_t> & fr) {
         int64_t deficit = 0;
         for (size_t j = 0; j < nd; ++j) {
-            const int64_t left = freeV[j] - (free0[j] - avail[j]);   // free memory above the margin / util cap
+            const int64_t left = fr[j] - (free0[j] - avail[j]);   // free memory above the margin / util cap
             if (left < 0) {
                 deficit = std::max<int64_t>(deficit, int64_t(double(-left) / slope[j]) + 1);
             }
         }
+        return deficit;
+    };
+    for (int it = 0; it < 4 && n_ctx >= align; ++it) {
+        if (!probe(uint32_t(n_ctx), freeV)) {
+            n_fail = n_ctx;
+            n_ctx = (n_ctx/2) - (n_ctx/2) % align;
+            continue;
+        }
+        const int64_t deficit = deficit_of(freeV);
         if (deficit == 0) {
             verified = true;
             break;
         }
+        n_fail = n_ctx;
         n_ctx = n_ctx > uint64_t(deficit) + align ? n_ctx - deficit - align : 0;
         n_ctx -= n_ctx % align;
     }
     if (!verified) {
         LOG_WRN("kv-plan: could not verify a context size, keeping the default context size%s", "\n");
         return;
+    }
+    // local patch 0202 (Alex_C.T, 2026-12-21): the probes' straight line misses buffers that grow faster at large sizes
+    // (the adaptive-ubatch prompt buffers: Qwen3.6, 4 slots, 1048576 cells need 2192 MiB of compute buffers per GPU),
+    // so the first verified size can be far below the largest one (halving left 2.5 GiB free per GPU). Bisect between
+    // the verified size and the one that failed until they are within ~1.5 %.
+    if (n_fail > n_ctx + align) {
+        const uint64_t n_first = n_ctx;
+        uint64_t lo = n_ctx, hi = n_fail;
+        auto lazy_ok = lazy_last;
+        auto shapes_ok = lazy_shapes;
+        std::vector<int64_t> fr;
+        for (int it = 0; it < 8; ++it) {
+            const uint64_t step = std::max<uint64_t>(align, lo / 64);
+            if (hi - lo <= step) {
+                break;
+            }
+            uint64_t mid = lo + (hi - lo) / 2;
+            mid -= mid % align;
+            if (mid <= lo) {
+                break;
+            }
+            if (probe(uint32_t(mid), fr) && deficit_of(fr) == 0) {
+                lo = mid;
+                freeV = fr;
+                lazy_ok = lazy_last;
+                shapes_ok = lazy_shapes;
+            } else {
+                hi = mid;
+            }
+        }
+        lazy_last   = lazy_ok;
+        lazy_shapes = shapes_ok;
+        n_ctx = lo;
+        LOG_INF("kv-plan: bisected the verified size %" PRIu64 " -> %" PRIu64 " cells (%" PRIu64 " does not fit the margins or "
+            "cannot be built)%s", n_first, n_ctx, hi, "\n");
     }
     if (cparams.kv_unified && params.kv_pool_sched) {
         const char * refine = getenv("LLAMA_KV_POOL_REFINE");
@@ -271,6 +525,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     cparams.n_ctx = uint32_t(n_ctx);
     params.n_ctx  = int32_t(n_ctx);
     cparams.decode_slots_fixed = true;   // local patch 0187f: the KV was sized with the decode slots reserved
+    if (!kvp_hash.empty()) {   // local patch 0203
+        kvp_cache_entry ce;
+        ce.n_ctx    = n_ctx;
+        ce.capacity = n_best;
+        ce.plan_ms  = (ggml_time_us() - t_plan_us) / 1000;
+        ce.free0    = free0;
+        kvp_cache_store(kvp_hash, kvp_key, ce);
+        LOG_INF("kv-plan cache: stored %s (plan took %" PRId64 " ms)%s", kvp_hash.c_str(), ce.plan_ms, "\n");
+    }
 
     LOG_INF("kv-plan: context size from measured probe contexts (n_ctx %u and %u%s, K %s / V %s); projections, not live-workload measurements%s",
         nA, nB, model_sep ? " + separate draft model and context" : spec_mtp ? " + MTP context" : "", ggml_type_name(cparams.type_k), ggml_type_name(cparams.type_v), "\n");
