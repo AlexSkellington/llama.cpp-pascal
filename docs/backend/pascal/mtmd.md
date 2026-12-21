@@ -70,3 +70,11 @@ The rule also gives about 60 MiB less VRAM per GPU and files about 100 MB smalle
 ## Status
 
 - Layout: not moved yet (D5 waits for #67 to #70 to merge).
+
+### Patch embedding on DP4A (pix8, 2026-12-20)
+
+`mmprojpad.py --all --had32 --pix8`: the patch kernel is stored 2D Q8_0 with the image normalization folded in
+(W / 255 std, constant part into `v.patch_embd.bias`); `v.alexct_pix_scale` / `v.alexct_pix_shift` turn the
+normalized pixels back into u - 128, which int8 holds exactly, and `build_patch_conv` runs a patch gather + DP4A
+matmul. Qwen3.8: step KLD vs the true-F32 projector 0.0056 -> 0.0048 (best of all arms), image prompt unchanged.
+Projectors without the pix tensors keep the F32 im2col conv (`build_conv_2d_f32`, no F16 anywhere).

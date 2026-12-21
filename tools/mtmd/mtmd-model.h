@@ -1166,6 +1166,8 @@ struct mtmd_model {
     ggml_tensor * class_embedding = nullptr;
     ggml_tensor * class_position_embedding = nullptr;
     ggml_tensor * patch_embeddings_0 = nullptr;
+    ggml_tensor * alexct_pix_scale = nullptr; // Alex_C.T pix8 (scripts/pascal/mmprojpad.py --pix8): normalized pixel -> u - 128
+    ggml_tensor * alexct_pix_shift = nullptr;
     ggml_tensor * patch_embeddings_1 = nullptr;  // additional patch kernel; interpretation is model-specific (Qwen2VL, Nemotron Omni)
     ggml_tensor * patch_bias = nullptr;
     ggml_tensor * position_embeddings = nullptr;
