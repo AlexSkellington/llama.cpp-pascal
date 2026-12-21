@@ -11,6 +11,10 @@ What (all other tensors and the whole KV block byte-identical):
   * --all (input = the BF16/F16 projector): every other float matmul weight with rows of 32k values -> Q8_0 as well
     (with --had32 rotated too); any other F16/BF16 tensor (patch kernel, tables) becomes lossless F32. A Q8_0 patch
     kernel was tested and rejected (2026-12-20): pixel patches are smooth, int8 pixels cost embedding precision.
+  * --pix8: the patch embedding runs on DP4A from exact int8 pixels. The kernel [KW, KH, IC, OC] becomes 2D
+    [KW*KH*IC, OC] Q8_0 of W / (255 std_c); its constant part sum W (128/255 - mean_c) / std_c goes into
+    v.patch_embd.bias; v.alexct_pix_scale / v.alexct_pix_shift [1, 1, 3] (255 std_c, 255 mean_c - 128) let the graph
+    turn the normalized pixels back into u - 128 (8-bit pixels, exact in int8 up to the resize's fractions).
   * --had32: every rewritten weight row is rotated per 32-value block by the orthonormal Sylvester Hadamard H32 before
     Q8_0 (W -> W H) and the key clip.vision.alexct_had32 (string array: the rotated tensor names) is added. The runtime
     rotates the activations the same way (GGML_HINT_ALEXCT_SRC1_HAD32, CUDA only), so W x = (W H)(H x) while the int8
@@ -31,6 +35,7 @@ SZ = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
 src, out = sys.argv[1:3]
 do_had = "--had32" in sys.argv[3:]
 do_all = "--all" in sys.argv[3:]   # build from a BF16/F16 source: every float matmul weight -> Q8_0 (rotated with --had32)
+do_pix8 = "--pix8" in sys.argv[3:]   # patch embedding on DP4A from exact int8 pixels (see the docstring)
 H32 = np.array([[1.0]])
 while H32.shape[0] < 32:
     H32 = np.block([[H32, H32], [H32, -H32]])
@@ -45,6 +50,8 @@ def had32(rows):
     if not do_had:
         return rows
     return (rows.astype(np.float64).reshape(-1, 32) @ H32).astype(np.float32).reshape(rows.shape)
+
+
 f = open(src, "rb")
 
 
@@ -60,7 +67,8 @@ def skip(t):
     if t == 8:
         f.seek(rd("Q"), 1)
     elif t == 9:
-        et = rd("I"); n = rd("Q")
+        et = rd("I")
+        n = rd("Q")
         if et in SZ:
             f.seek(SZ[et] * n, 1)
         else:
@@ -101,30 +109,46 @@ def q8_0(x):
 
 def selftest():
     # q8_0 round trip error <= d/2 per value, zeros stay zero
-    r = np.random.default_rng(0).standard_normal(64 * 32).astype(np.float32); r[:32] = 0
+    r = np.random.default_rng(0).standard_normal(64 * 32).astype(np.float32)
+    r[:32] = 0
     b = np.frombuffer(q8_0(r), dtype=np.uint8).reshape(-1, 34)
-    d = b[:, :2].copy().view(np.float16).astype(np.float32).ravel(); q = b[:, 2:].view(np.int8).astype(np.float32)
+    d = b[:, :2].copy().view(np.float16).astype(np.float32).ravel()
+    q = b[:, 2:].view(np.int8).astype(np.float32)
     deq = (q * d[:, None]).ravel()
     assert np.all(deq[:32] == 0) and np.all(np.abs(deq - r).reshape(-1, 32) <= d[:, None] * 0.56 + 1e-6)  # d is stored as F16
 
 
 selftest()
 assert f.read(4) == b"GGUF"
-ver = rd("I"); n_t = rd("Q"); n_kv = rd("Q")
+ver = rd("I")
+n_t = rd("Q")
+n_kv = rd("Q")
 kv0 = f.tell()
 align = 32
+kvf = {}
 for _ in range(n_kv):
-    key = rstr(); t = rd("I")
+    key = rstr()
+    t = rd("I")
     if key == b"general.alignment":
         align = rd("I") if t == 4 else rd("Q")
+    elif key in (b"clip.vision.image_mean", b"clip.vision.image_std") and t == 9:
+        et = rd("I")
+        n = rd("Q")
+        assert et == 6, et
+        kvf[key] = np.array(struct.unpack("<%df" % n, f.read(4 * n)), dtype=np.float64)
     else:
         skip(t)
 kv1 = f.tell()
 infos = {}
 order = []
 for _ in range(n_t):
-    name = rstr().decode(); nd = rd("I"); dims = [rd("Q") for _ in range(nd)]; ty = rd("I"); off = rd("Q")
-    infos[name] = (dims, ty, off); order.append(name)
+    name = rstr().decode()
+    nd = rd("I")
+    dims = [rd("Q") for _ in range(nd)]
+    ty = rd("I")
+    off = rd("Q")
+    infos[name] = (dims, ty, off)
+    order.append(name)
 data0 = (f.tell() + align - 1) // align * align
 
 
@@ -183,6 +207,30 @@ if do_all:   # every other float matmul weight (rows of 32k values) -> Q8_0; loo
         dims, ty, _ = infos[name]
         plan[name] = (dims, F32, lambda name=name, ty=ty: to_f32(raw(name), ty).tobytes())
     log.append(f"--all: {len(rot)} matmul weights -> Q8_0, {len(left)} F16/BF16 tensors -> F32 ({', '.join(left[:3])})")
+if do_pix8:
+    mean, std = kvf[b"clip.vision.image_mean"], kvf[b"clip.vision.image_std"]
+    kern = [n for n in ("v.patch_embd.weight", "v.patch_embd.weight.1") if n in infos]
+    bias_add = None
+    for name in kern:
+        dims, ty, _ = infos[name]
+        KW, KH, IC, OC = dims
+        assert len(dims) == 4 and ty in (F32, F16, BF16) and IC == len(std) and (KW * KH * IC) % 32 == 0, dims
+        W = to_f32(raw(name), ty).astype(np.float64).reshape(OC, IC, KH, KW)
+        c = ((128.0 / 255.0 - mean) / std)[None, :, None, None]
+        b = (W * c).sum(axis=(1, 2, 3))
+        bias_add = b if bias_add is None else bias_add + b
+        Wq = (W / (255.0 * std)[None, :, None, None]).reshape(OC, IC * KH * KW).astype(np.float32)
+        plan[name] = ([KW * KH * IC, OC], Q8_0, lambda Wq=Wq: q8_0(Wq))
+        log.append(f"{name} {dims} -> [{KW * KH * IC}, {OC}] Q8_0 (pix8)")
+    bn = "v.patch_embd.bias"
+    bdims, bty, _ = infos[bn]
+    assert bty == F32 and bdims == [OC], (bdims, bty)
+    plan[bn] = (bdims, F32, lambda bn=bn, bias_add=bias_add: (to_f32(raw(bn), F32).astype(np.float64) + bias_add).astype(np.float32).tobytes())
+    for nm, val in (("v.alexct_pix_scale", 255.0 * std), ("v.alexct_pix_shift", 255.0 * mean - 128.0)):
+        infos[nm] = ([1, 1, len(std)], F32, 0)
+        order.append(nm)
+        plan[nm] = ([1, 1, len(std)], F32, lambda val=val: val.astype(np.float32).tobytes())
+    log.append(f"pix8: bias folded, scale {np.round(255 * std, 3).tolist()}, shift {np.round(255 * mean - 128, 3).tolist()}")
 if not do_had:
     rot = []
 
@@ -206,8 +254,9 @@ if rot:   # tells the runtime which matmuls take rotated activations: string arr
     log.append(f"clip.vision.alexct_had32 = {len(rot)} tensor names")
 tmp = out + ".part"
 with open(tmp, "wb") as o:
-    o.write(b"GGUF" + struct.pack("<IQQ", ver, n_t, n_kv + (1 if rot else 0)))
-    f.seek(kv0); o.write(f.read(kv1 - kv0) + extra)
+    o.write(b"GGUF" + struct.pack("<IQQ", ver, len(order), n_kv + (1 if rot else 0)))
+    f.seek(kv0)
+    o.write(f.read(kv1 - kv0) + extra)
     o.write(ti)
     o.write(b"\0" * ((-o.tell()) % align))
     base = o.tell()
@@ -217,6 +266,6 @@ with open(tmp, "wb") as o:
         assert len(data) == nbytes(nd, nt), (name, len(data), nbytes(nd, nt))
         o.write(data)
 os.replace(tmp, out)
-print(f"{src}: {len(plan)} tensors rewritten ({len(log)} rules); {os.path.getsize(src)/2**20:.1f} -> {os.path.getsize(out)/2**20:.1f} MiB")
-for l in (log if len(log) <= 4 else log[:2] + ["..."] + log[-2:]):
-    print("  ", l)
+sys.stdout.write(f"{src}: {len(plan)} tensors rewritten ({len(log)} rules); {os.path.getsize(src) / 2**20:.1f} -> {os.path.getsize(out) / 2**20:.1f} MiB\n")
+for line in (log if len(log) <= 4 else log[:2] + ["..."] + log[-2:]):
+    sys.stdout.write(f"   {line}\n")

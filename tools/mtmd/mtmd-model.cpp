@@ -1850,6 +1850,8 @@ struct mtmd_model_loader {
         model.patch_bias = get_tensor(TN_PATCH_BIAS, false);
         model.patch_embeddings_0 = get_tensor(TN_PATCH_EMBD,   has_patch_embd);
         model.patch_embeddings_1 = get_tensor(TN_PATCH_EMBD_1, false);
+        model.alexct_pix_scale   = get_tensor("v.alexct_pix_scale", false); // Alex_C.T pix8
+        model.alexct_pix_shift   = get_tensor("v.alexct_pix_shift", false);
 
         model.norm_embd_w = get_tensor(mtmd_format(TN_NORM_EMBD, "weight"), false);
         model.norm_embd_b = get_tensor(mtmd_format(TN_NORM_EMBD, "bias"),   false);

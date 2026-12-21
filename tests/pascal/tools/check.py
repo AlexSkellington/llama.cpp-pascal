@@ -20,9 +20,9 @@ def main():
     parser.add_argument("--check", choices=["memcheck", "racecheck"])
     args = parser.parse_args()
     here = Path(__file__).resolve().parent
-    root = here.parents[1]
+    root = here.parents[2]
     cuda = root / "ggml/src/ggml-cuda"
-    tile = (cuda / "fattn-tile.cuh").read_text()
+    tile = (cuda / "pascal/fattn/fattn-tile-lpt.cuh").read_text()  # the lp111 kernels moved there in D5
     convert = (cuda / "convert.cu").read_text()
     kernels = {
         "pair": (section(tile, "// local patch 0111: low-bit KV on", "// any supported type ->")
@@ -35,7 +35,7 @@ def main():
             exe = str(Path(tmp) / name)
             subprocess.run([args.nvcc, "-I" + tmp, "-I" + str(cuda), "-Iggml/include", "-Iggml/src",
                             "-Iinclude", "-arch=sm_61", "--use_fast_math", "-std=c++17",
-                            "--extended-lambda", "-O3", "-Xptxas=-v", str(here / (name + ".cu")),
+                            "--extended-lambda", "-O3", "-Xptxas=-v", str(root / "tests/pascal" / {"pair": "fattn", "wide": "mmq"}[name] / (name + ".cu")),
                             "-o", exe], cwd=root, check=True)
             cmd = ["compute-sanitizer", "--tool", args.check, "--error-exitcode", "3"] if args.check else []
             subprocess.run(cmd + [exe] + ([str(args.limit)] if args.limit else []), check=True)
