@@ -3651,6 +3651,7 @@ bool llama_context::probe_depth() {
         for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
             // every leaf the graph built (inputs, and index tensors some set_input fills without the INPUT flag);
             // weights and the KV cache live in other contexts
+            if (getenv("LLAMA_PROBE_DEPTH_DEBUG") && t->op == GGML_OP_NONE && (t->buffer == nullptr || t->view_src != nullptr)) LLAMA_LOG_WARN("probe_depth: skip %s buf %p view %p flags %d\n", t->name, (void *) t->buffer, (void *) t->view_src, t->flags);
             if (t->op != GGML_OP_NONE || t->buffer == nullptr || t->view_src != nullptr) {
                 continue;
             }
@@ -3659,6 +3660,7 @@ bool llama_context::probe_depth() {
                 zeros.assign(nb, 0);
             }
             ggml_backend_tensor_set(t, zeros.data(), 0, nb);
+            if (getenv("LLAMA_PROBE_DEPTH_DEBUG")) LLAMA_LOG_WARN("probe_depth: zero %s %s [%lld,%lld,%lld] flags %d buf %s\n", t->name, ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2], t->flags, ggml_backend_buffer_name(t->buffer));
         }
     }
     const auto status = graph_compute(gf, n_tokens > 1);
