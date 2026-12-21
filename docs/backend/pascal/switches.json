@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 6de595869",
+  "tree": "pascal c2363dbda",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2297,6 +2297,17 @@
    "source": "code (arg help)"
   },
   {
+   "name": "LLAMA_ARG_SPEC_DRAFT_N_ADAPT_GOODPUT",
+   "kind": "CLI env alias",
+   "default": "as --spec-draft-n-adapt-goodput",
+   "category": "spec",
+   "patch": "SPEC-N-ADAPT",
+   "meaning": "env form of --spec-draft-n-adapt-goodput: adaptive draft length rule, implies --spec-draft-n-adapt: per sequence, the length with the most tokens per time, from the acceptance of each draft position and the measured round time",
+   "read_at": [],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
    "name": "LLAMA_ARG_SPEC_SELECT",
    "kind": "CLI env alias",
    "default": "as --spec-select",
@@ -2317,7 +2328,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2039"
+    "common/speculative.cpp:2051"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2330,7 +2341,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2042"
+    "common/speculative.cpp:2054"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2343,7 +2354,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:3507"
+    "common/speculative.cpp:3576"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2356,7 +2367,7 @@
    "patch": "0137",
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
-    "common/speculative.cpp:29"
+    "common/speculative.cpp:30"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2383,7 +2394,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:139",
-    "common/speculative.cpp:3628"
+    "common/speculative.cpp:3697"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2397,8 +2408,8 @@
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:137",
-    "common/speculative.cpp:2120",
-    "common/speculative.cpp:3627"
+    "common/speculative.cpp:2138",
+    "common/speculative.cpp:3696"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2518,10 +2529,36 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:2719"
+    "common/speculative.cpp:2788"
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "LLAMA_SPEC_N_ADAPT_GP",
+   "kind": "env",
+   "default": "0.85,0.03,0.40,0.70,0.05",
+   "category": "spec",
+   "patch": "SPEC-N-ADAPT",
+   "meaning": "--spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time",
+   "read_at": [
+    "common/speculative.cpp:2128"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_SPEC_N_ADAPT_TRACE",
+   "kind": "env",
+   "default": "off",
+   "category": "spec",
+   "patch": "SPEC-N-ADAPT",
+   "meaning": "--spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length)",
+   "read_at": [
+    "common/speculative.cpp:2126"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "LLAMA_SPEC_SYNC_DFT",
