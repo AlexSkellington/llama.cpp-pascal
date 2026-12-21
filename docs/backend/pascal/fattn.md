@@ -104,4 +104,23 @@ Full rows in [switches.md](switches.md#fattn).
 
 ## Status
 
+<<<<<<< HEAD
+- Layout: not moved yet (D5 waits for #67 to #70 to merge).
+
+## ViT attention on DP4A (Alex_C.T, 2026-12-20)
+
+`ggml-cuda/pascal/fattn/alexct-vit-fattn.cuh`: flash attention for F32 Q/K/V with head size 64 / 72 / 80 (SigLIP-style
+vision encoders), dispatch family `BEST_FATTN_KERNEL_ALEXCT_VIT`; mtmd keeps F32 K/V for those head sizes (no F16).
+Q and K rows are rotated by R = H8 x DCT (Q.K exact), int8 with one scale per row; V int8 per key row, transposed per
+64-key tile; register-tiled DP4A for Q.K and P.V, online softmax in FP32.
+
+Measured on Qwen3.8 (2x P5000, one 4K image): attention 12.0 -> 6.8 s GPU time, image prompt 16.8 -> 14.1 s.
+Accepted cost (user 12-20, speed and VRAM over precision): projector embedding relL2 vs the true-F32 projector
+5.8 -> 8.8 %, step KLD 0.0051 -> 0.0056. Tried and dropped: V rotation, two-digit int8 P (slower than the FP32 tile),
+SageAttention-style K/V mean smoothing (no gain).
+=======
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fattn/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+>>>>>>> origin/pascal
+
+Also measured 12-20 (Qwen3.8, 6 images x 3 questions vs the true-F32 projector): P.V with int16 P on DP2A was slower
+(4K prompt 16.1 vs 14.3 s) and not more precise (step KLD 0.0084 vs 0.0056): dropped.

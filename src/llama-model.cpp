@@ -27,6 +27,8 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
+#include <mutex>
 #include <cassert>
 #include <cfloat>
 #include <cstdint>
@@ -522,8 +524,9 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     const bool is_inkling2  = ud->model->arch == LLM_ARCH_INKLING2 || ud->model->arch == LLM_ARCH_INKLING2_LOOP;
     // local patch 0179: split the Qwen4 shared expert like DSv4 / GLM5-next (gate/up by rows, down by columns: a partial
     // sum that joins the routed experts' partial before the one FFN all-reduce) instead of mirroring it on every device.
-    // LLAMA_QWEN4_SPLIT_SHEXP=0 keeps it mirrored.
-    static const bool lp179 = [] { const char * e = getenv("LLAMA_QWEN4_SPLIT_SHEXP"); return !e || atoi(e) != 0; }();
+    // LLAMA_SPLIT_SHEXP=0 keeps it mirrored (old name LLAMA_QWEN4_SPLIT_SHEXP). The switch is the same for every model;
+    // the models whose graph adds the shared expert's partial sum before the all-reduce are listed here.
+    static const bool lp179 = llama_env_flag("LLAMA_SPLIT_SHEXP", "LLAMA_QWEN4_SPLIT_SHEXP", true);
     const bool is_qwen4_shexp_split = lp179 && ud->model->arch == LLM_ARCH_QWEN4EXP;
 
     // a per-output-channel scale indexes the weight's ne[1], so it splits on ne[0] to match
@@ -606,6 +609,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         uint32_t il;
         size_t   rotation; // when assigning tensor slices, rotate how the rounding is done for more even allocation
         int      dev = -1; // GGML_BACKEND_SPLIT_AXIS_NONE: device index, -1 = follow the rotation
+        bool     forced = false; // from LLAMA_SPLIT_FORCE: the placement ladder leaves it as is
     };
 
     auto get_tensor_config_impl = [&](
@@ -655,16 +659,72 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     auto get_tensor_config = [&]() -> tensor_config {
         // local patch 0180: LLAMA_SPLIT_FORCE="regex=axis;regex=axis" overrides the rules below for any model
         // (axis 0..3 = split along that dimension, m = mirrored); the first matching entry wins
+        // Alex_C.T 12-20: what a pin (one device) does not take. A pinned block syncs back to mirrored where its last
+        // product meets one-device data (the meta backend's two-matmul rule), so (1) vectors (norms, biases, per-head
+        // scalars) are mirrored: a pinned norm makes the block's input one-device and its first products sync too early,
+        // and a block output that never meets a pinned product stays one-device (Qwen3.8: abort at ffn_gate); mirrored
+        // vectors cost nothing. (2) The MoE router keeps its default: pinned, the routing weights are one-device and
+        // the expert sum never syncs (Qwen4: abort at the next layer's input).
+        const bool pin_vec    = ggml_n_dims(tensor) == 1 && tensor_name.compare(0, 6, "cache_") != 0;   // weights only: recurrent state caches are 1-D
+        const bool pin_router = tensor_name.find("ffn_gate_inp") != std::string::npos;
         for (const auto & f : lp180_split_force()) {
             if (std::regex_match(tensor_name, f.first)) {
+                if (f.second == GGML_BACKEND_SPLIT_AXIS_NONE && (pin_vec || pin_router)) {
+                    if (pin_vec) {
+                        tensor_config tc_vec = get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+                        tc_vec.forced = true;
+                        return tc_vec;
+                    }
+                    break;
+                }
                 tensor_config tc_forced = get_tensor_config_impl(f.second);
                 tc_forced.dev = f.dev;
+                tc_forced.forced = true;
                 return tc_forced;
             }
         }
+        // Alex_C.T 12-20: a forced mirror or pin covers the whole mixer of its layer (attn_*, ssm_*, indexer.*) and the
+        // layer's caches. A half-mirrored mixer computes garbage (Qwen4: attn_qkv_gate mirrored, ssm_* split: KLD 11.6)
+        // or meets a head-split cache in flash attention. A tensor's own rule still wins; split axes stay per tensor.
+        if (!lp180_split_force().empty()) {
+            auto is_mixer = [](const std::string & n, size_t off) {
+                return n.compare(off, 5, "attn_") == 0 || n.compare(off, 4, "ssm_") == 0 || n.compare(off, 8, "indexer.") == 0;
+            };
+            std::string pre;
+            if (tensor_name.compare(0, 4, "blk.") == 0) {
+                const size_t e = tensor_name.find('.', 4);
+                if (e != std::string::npos && is_mixer(tensor_name, e + 1)) {
+                    pre = tensor_name.substr(0, e + 1);
+                }
+            } else if (tensor_name.compare(0, 6, "cache_") == 0) {
+                const size_t li = tensor_name.rfind("_l");
+                if (li != std::string::npos && li + 2 < tensor_name.size() && isdigit((unsigned char) tensor_name[li + 2])) {
+                    pre = "blk." + std::to_string(ud->model->layer_phys(std::stoull(tensor_name.substr(li + 2)))) + ".";
+                }
+            }
+            for (const auto & tw : pre.empty() ? decltype(ud->model->tensors_by_name){} : ud->model->tensors_by_name) {
+                const std::string & w = tw.first;
+                if (w.compare(0, pre.size(), pre) != 0 || !is_mixer(w, pre.size())) {
+                    continue;
+                }
+                for (const auto & f : lp180_split_force()) {
+                    if (std::regex_match(w, f.first)) {
+                        if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED || f.second == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                            tensor_config tc = get_tensor_config_impl(f.second == GGML_BACKEND_SPLIT_AXIS_NONE && pin_vec ?
+                                GGML_BACKEND_SPLIT_AXIS_MIRRORED : f.second);
+                            tc.dev    = f.dev;
+                            tc.forced = true;
+                            return tc;
+                        }
+                        break;   // the first matching entry wins, as for the tensor itself
+                    }
+                }
+            }
+        }
         if (ud->model->arch == LLM_ARCH_HRM_TEXT || ud->model->arch == LLM_ARCH_METIS16) {
-            // aliased cache slots cannot satisfy the meta-split invariants, so replicate all tensors
-            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0, -1};
+            // aliased cache slots cannot satisfy the meta-split invariants, so replicate all tensors (and keep them
+            // off the placement ladder: forced)
+            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, tensor, 0, 0, -1, true};
         }
         if (is_dsv4) {
             if (std::regex_match(tensor_name, pattern_kv_cache) ||
@@ -715,11 +775,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
 
         // the qsa indexer has one key head and its projections are mirrored, so its cache cannot be split
         if (std::regex_match(tensor_name, pattern_idx_cache)) {
-            // LLAMA_QWEN4_IDX_UNMIRROR=1: the cache of a layer is on one device, the devices take turns by layer
-            static const bool idx_unmirror = [] { const char * e = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); return e && atoi(e) != 0; }();
-            if (idx_unmirror && ud->model->arch == LLM_ARCH_QWEN4EXP) {
-                return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_NONE);
-            }
+            // the placement ladder may put it on one device per layer instead (see llama_split_prefer_layer)
             return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
 
@@ -1199,6 +1255,43 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     ggml_backend_meta_split_state split_state;
     memset(&split_state, 0, sizeof(split_state));
     tensor_config tc = get_tensor_config();
+    // placement ladder, the same rule for every model: a per-layer cache the rules mirror because it cannot be split goes
+    // to one device per layer instead (the devices take turns by layer), unless the context's probe found that the graph
+    // needs that group of caches on every device (llama_context: the probe tries this placement on the model's own
+    // decode and prefill graphs, and names each cache whose one-device data meets data split over the devices).
+    // Weights are placed before any graph exists and keep the rules' placement.
+    if (tensor_name.compare(0, 6, "cache_") == 0) {
+        const std::string group = llama_model::split_ladder_group(tensor_name);
+        auto & lad = *ud->model->split_ladder;
+        std::lock_guard<std::mutex> lock(lad.mtx);
+        const bool layer = !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
+            llama_split_prefer_layer() && lad.denied.count(group) == 0;
+        if (layer) {
+            tc.axis = GGML_BACKEND_SPLIT_AXIS_NONE;
+            tc.dev  = -1;
+            lad.layer.insert(tensor_name);
+        } else {
+            lad.layer.erase(tensor_name);
+        }
+    }
+    // LLAMA_SPLIT_REPORT=2 also names where every cache tensor goes (the weights are in llama_meta_split_report), once
+    if (tensor_name.compare(0, 6, "cache_") == 0) {
+        static const int report = [] { const char * e = getenv("LLAMA_SPLIT_REPORT"); return e ? atoi(e) : 1; }();
+        if (report >= 2) {
+            static std::mutex mtx;
+            static std::set<std::string> seen;
+            std::lock_guard<std::mutex> lock(mtx);
+            if (seen.insert(tensor_name).second) {
+                const int dev = tc.axis == GGML_BACKEND_SPLIT_AXIS_NONE ? (tc.dev >= 0 ? tc.dev : int(tc.rotation % ud->n_devices)) : -1;
+                const char * rung = tc.axis >= 0 && tc.axis < GGML_MAX_DIMS ? "split" :
+                    tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED ? "mirrored" :
+                    tc.axis == GGML_BACKEND_SPLIT_AXIS_NONE ? (tc.dev >= 0 ? "pinned" : "layer") : "other";
+                LLAMA_LOG_WARN("%s: split report (0180): cache %s [%s] %s%s%s\n", __func__, tensor_name.c_str(),
+                        ggml_backend_meta_split_axis_name(tc.axis), rung, dev >= 0 ? " on device " : "",
+                        dev >= 0 ? std::to_string(dev).c_str() : "");
+            }
+        }
+    }
     split_state.axis = tc.axis;
     if (split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS) {
         const int64_t blck_size = ggml_blck_size(tc.tensor_axis_0->type);
@@ -1268,6 +1361,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     GGML_UNUSED(userdata);
 }
 
+#include "pascal/meta/llama-split-ladder.h"   // D5 fragment: placement ladder (LLAMA_SPLIT_LADDER)
 // local patch 0180: after the weights are placed, report what is split and what every device holds in full, so a
 // mirrored weight never goes unnoticed. LLAMA_SPLIT_REPORT=0 off, 1 (default) totals + the largest mirrored groups,
 // 2 every group.
@@ -1281,9 +1375,12 @@ void llama_meta_split_report(const llama_model & model) {
     if (ud.n_devices < 2 || ud.model != &model) {
         return;
     }
-    struct group { size_t n = 0; size_t bytes = 0; std::string state; };
+    // every group names its rung of the placement ladder: split (over all devices), layer (whole tensor on one device,
+    // the devices taking turns by layer), mirrored (a copy on every device), pinned dN (whole tensor on device N in every
+    // layer, LLAMA_SPLIT_FORCE "regex=dN"), host (system memory), other (e.g. a partial sum)
+    struct group { size_t n = 0; size_t bytes = 0; std::string kind; std::set<int> devs; };
     std::map<std::string, group> groups;
-    size_t b_split = 0, b_mirr = 0, b_host = 0, b_other = 0, n_split = 0, n_mirr = 0;
+    size_t b_split = 0, b_layer = 0, b_mirr = 0, b_host = 0, b_other = 0, n_split = 0, n_layer = 0, n_mirr = 0;
     static const std::regex blk_re("blk\\.\\d+\\.");
     for (const auto & it : model.tensors_by_name) {
         const ggml_tensor * t = it.second;
@@ -1291,40 +1388,61 @@ void llama_meta_split_report(const llama_model & model) {
             continue;
         }
         const size_t nb = ggml_nbytes(t);
-        std::string state;
+        std::string kind;
+        int dev = -1;
         if (t->buffer != nullptr && ggml_backend_buffer_is_host(t->buffer)) {
             b_host += nb;
-            state = "host";
+            kind = "host";
         } else {
             const ggml_backend_meta_split_state st = llama_meta_device_get_split_state(t, &ud);
             if (st.axis >= 0 && st.axis < GGML_MAX_DIMS) {
                 b_split += nb; n_split++;
+                kind = "split";
             } else if (st.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
                 b_mirr += nb; n_mirr++;
+                kind = "mirrored";
+            } else if (st.axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                b_layer += nb; n_layer++;
+                kind = "one";
+                for (size_t j = 0; j < ud.n_devices; j++) {
+                    if (st.ne[j] != 0) {
+                        dev = int(j);
+                    }
+                }
             } else {
                 b_other += nb;
+                kind = "other";
             }
-            state = ggml_backend_meta_split_axis_name(st.axis);
         }
-        group & g = groups[std::regex_replace(it.first, blk_re, "blk.N.") + " [" + state + "]"];
+        group & g = groups[std::regex_replace(it.first, blk_re, "blk.N.") + "|" + kind];
         g.n++;
         g.bytes += nb;
-        g.state = state;
+        g.kind = kind;
+        if (dev >= 0) {
+            g.devs.insert(dev);
+        }
     }
     const double MiB = 1024.0*1024.0;
-    LLAMA_LOG_INFO("%s: split report (0180): split %.1f MiB in %zu tensors (%.1f MiB per device), MIRRORED %.1f MiB in %zu tensors "
-        "(%.1f MiB on EVERY device), other %.1f MiB, host %.1f MiB\n", __func__, b_split/MiB, n_split, b_split/MiB/ud.n_devices,
-        b_mirr/MiB, n_mirr, b_mirr/MiB, b_other/MiB, b_host/MiB);
+    // WARN, not INFO: llama-perplexity and the router children filter INFO out, and a mirrored weight should never go unseen
+    LLAMA_LOG_WARN("%s: split report (0180): split %.1f MiB in %zu tensors (%.1f MiB per device), layer %.1f MiB in %zu tensors "
+        "(one device each), MIRRORED %.1f MiB in %zu tensors (%.1f MiB on EVERY device), other %.1f MiB, host %.1f MiB\n",
+        __func__, b_split/MiB, n_split, b_split/MiB/ud.n_devices, b_layer/MiB, n_layer, b_mirr/MiB, n_mirr, b_mirr/MiB,
+        b_other/MiB, b_host/MiB);
     std::vector<std::pair<std::string, group>> v(groups.begin(), groups.end());
     std::sort(v.begin(), v.end(), [](const auto & a, const auto & b) { return a.second.bytes > b.second.bytes; });
     int shown = 0;
     for (const auto & g : v) {
-        const bool mirr = g.second.state == ggml_backend_meta_split_axis_name(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        const bool mirr = g.second.kind == "mirrored";
         if (level < 2 && (!mirr || shown >= 8 || g.second.bytes < 1024*1024)) {
             continue;
         }
         shown++;
-        LLAMA_LOG_INFO("%s:   %-48s x%-4zu %9.1f MiB\n", __func__, g.first.c_str(), g.second.n, g.second.bytes/MiB);
+        std::string rung = g.second.kind;
+        if (rung == "one") {
+            rung = g.second.devs.size() > 1 ? "layer" : "pinned d" + std::to_string(g.second.devs.empty() ? 0 : *g.second.devs.begin());
+        }
+        const std::string name = g.first.substr(0, g.first.rfind('|'));
+        LLAMA_LOG_WARN("%s:   %-48s x%-4zu %9.1f MiB  %s\n", __func__, name.c_str(), g.second.n, g.second.bytes/MiB, rung.c_str());
     }
 }
 
@@ -2105,24 +2223,24 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     LLAMA_LOG_INFO("%s: loading model tensors, this can take a while... (load_mode = %s)\n",
         __func__, load_mode_name);
 
-    // opt-in (LLAMA_QWEN4_PLE_UVA=1): keep the Qwen4 PLE table in pinned host memory that the GPU reads in place
-    // (UVA, zero copy) and gather its rows on the GPU, instead of the CPU gather plus a copy of the rows
+    // opt-in (LLAMA_PLE_UVA=1, old name LLAMA_QWEN4_PLE_UVA): keep a model's per-layer token embedding (PLE) table in
+    // pinned host memory that the GPU reads in place (UVA, zero copy) and gather its rows on the GPU, instead of the CPU
+    // gather plus a copy of the rows. Any model with a PLE table; the loader checks that the GPU can gather its type.
     {
-        const char * env = getenv("LLAMA_QWEN4_PLE_UVA");
-        if (env && atoi(env) != 0 && arch == LLM_ARCH_QWEN4EXP) {
+        if (llama_env_flag("LLAMA_PLE_UVA", "LLAMA_QWEN4_PLE_UVA", false)) {
             ggml_backend_reg_t cuda_reg = ggml_backend_reg_by_name("CUDA");
             using buft_fn_t = ggml_backend_buffer_type_t (*)(void);
             auto * fn = cuda_reg ? (buft_fn_t) ggml_backend_reg_get_proc_address(cuda_reg, "ggml_backend_cuda_host_mapped_buffer_type") : nullptr;
             if (!fn || devices.empty()) {
-                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA needs the CUDA backend and a GPU, ignored\n", __func__);
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA needs the CUDA backend and a GPU, ignored\n", __func__);
             } else if (split_mode != LLAMA_SPLIT_MODE_LAYER && split_mode != LLAMA_SPLIT_MODE_NONE && split_mode != LLAMA_SPLIT_MODE_TENSOR) {
-                LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
                 if (split_mode == LLAMA_SPLIT_MODE_TENSOR) {
                     // the meta device of a tensor split only accepts meta buffer types, so the scheduler runs the PLE
                     // get_rows on the CPU backend; the table is still kept whole in pinned host memory (not read lazily)
-                    LLAMA_LOG_WARN("%s: LLAMA_QWEN4_PLE_UVA under -sm tensor: the PLE table is kept whole in pinned host memory, "
+                    LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA under -sm tensor: the PLE table is kept whole in pinned host memory, "
                             "but its rows are gathered by the CPU (the split device does not read the mapped buffer)\n", __func__);
                 }
             }
@@ -2324,7 +2442,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                     t->buffer = buf; // set dummy buffer for weights so that the backend scheduler won't try to allocate them
                 }
             } else if (buft == ml.ple_uva_buft && ml.ple_uva_buf) {
-                // LLAMA_QWEN4_PLE_UVA: the PLE table goes into the pinned buffer create_tensor() allocated for it
+                // LLAMA_PLE_UVA: the PLE table goes into the pinned buffer create_tensor() allocated for it
                 buf = ml.ple_uva_buf.release();
                 ggml_tallocr talloc = ggml_tallocr_new(buf);
                 for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {

@@ -480,6 +480,14 @@ extern "C" {
     // each of them); SIZE_MAX if buft is not a meta buffer type
     GGML_API size_t ggml_backend_meta_buft_min_free(ggml_backend_buffer_type_t buft);
 
+    // split ladder probe (Alex_C.T Pascal fork): between begin and end, a meta-backend graph in which a tensor held on one
+    // device (split state NONE) meets data split over the devices does not abort; the probe records the names of the
+    // statically allocated one-device tensors (weights, caches) involved. end returns their count (names via
+    // ggml_backend_meta_probe_name, valid until the next end) and drops every split state the probe computed.
+    GGML_API void         ggml_backend_meta_probe_begin(void);
+    GGML_API size_t       ggml_backend_meta_probe_end(void);
+    GGML_API const char * ggml_backend_meta_probe_name(size_t i);
+
     //
     // Utils
     //
