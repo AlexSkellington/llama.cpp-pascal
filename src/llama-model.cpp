@@ -667,27 +667,39 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                 return tc_forced;
             }
         }
-        // Alex_C.T 12-20: a cache follows the weights that write and read it. When LLAMA_SPLIT_FORCE mirrors a layer's
-        // Q/K/V projection, its K/V arrive mirrored and flash attention cannot meet a head-split cache, so the layer's
-        // caches are mirrored too (forced: the ladder leaves them alone)
-        if (tensor_name.compare(0, 6, "cache_") == 0 && !lp180_split_force().empty()) {
-            const size_t li = tensor_name.rfind("_l");
-            if (li != std::string::npos && li + 2 < tensor_name.size() && isdigit((unsigned char) tensor_name[li + 2])) {
-                const std::string pre = "blk." + std::to_string(ud->model->layer_phys(std::stoull(tensor_name.substr(li + 2)))) + ".";
-                for (const char * suf : {"attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_qkv.weight"}) {
-                    const std::string w = pre + suf;
-                    if (ud->model->get_tensor(w.c_str()) == nullptr) {
-                        continue;
-                    }
-                    for (const auto & f : lp180_split_force()) {
-                        if (std::regex_match(w, f.first)) {
-                            if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
-                                tensor_config tc = get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-                                tc.forced = true;
-                                return tc;
-                            }
-                            break;   // the first matching entry wins, as for the weight itself
+        // Alex_C.T 12-20: a forced mirror or pin covers the whole mixer of its layer (attn_*, ssm_*, indexer.*) and the
+        // layer's caches. A half-mirrored mixer computes garbage (Qwen4: attn_qkv_gate mirrored, ssm_* split: KLD 11.6)
+        // or meets a head-split cache in flash attention. A tensor's own rule still wins; split axes stay per tensor.
+        if (!lp180_split_force().empty()) {
+            auto is_mixer = [](const std::string & n, size_t off) {
+                return n.compare(off, 5, "attn_") == 0 || n.compare(off, 4, "ssm_") == 0 || n.compare(off, 8, "indexer.") == 0;
+            };
+            std::string pre;
+            if (tensor_name.compare(0, 4, "blk.") == 0) {
+                const size_t e = tensor_name.find('.', 4);
+                if (e != std::string::npos && is_mixer(tensor_name, e + 1)) {
+                    pre = tensor_name.substr(0, e + 1);
+                }
+            } else if (tensor_name.compare(0, 6, "cache_") == 0) {
+                const size_t li = tensor_name.rfind("_l");
+                if (li != std::string::npos && li + 2 < tensor_name.size() && isdigit((unsigned char) tensor_name[li + 2])) {
+                    pre = "blk." + std::to_string(ud->model->layer_phys(std::stoull(tensor_name.substr(li + 2)))) + ".";
+                }
+            }
+            for (const auto & tw : pre.empty() ? decltype(ud->model->tensors_by_name){} : ud->model->tensors_by_name) {
+                const std::string & w = tw.first;
+                if (w.compare(0, pre.size(), pre) != 0 || !is_mixer(w, pre.size())) {
+                    continue;
+                }
+                for (const auto & f : lp180_split_force()) {
+                    if (std::regex_match(w, f.first)) {
+                        if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED || f.second == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                            tensor_config tc = get_tensor_config_impl(f.second);
+                            tc.dev    = f.dev;
+                            tc.forced = true;
+                            return tc;
                         }
+                        break;   // the first matching entry wins, as for the tensor itself
                     }
                 }
             }
