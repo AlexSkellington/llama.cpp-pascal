@@ -407,14 +407,22 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         // and read that memory as free; it is allocated on the first batch. Qwen4 with the shared pool: ~600 MiB per GPU
         // let the 0202 search climb from the projected 639k cells to 764k-879k, where a 4K image at depth ran out of
         // memory (643072 passed). Count what the contexts expect but do not hold.
+        // local patch 0207: with a projector, an image chunk is decoded as one ubatch of up to n_ubatch tokens at the KV
+        // depth of the chat it lands in (embedding batches skip the 0175 adaptive ubatch); Qwen4 at 715776 cells grew its
+        // compute buffers by 2.5 GiB per GPU for a 4K image with 665k tokens in the pool and ran out of memory. Count
+        // that growth instead when it is larger (both are measured against the buffers the context holds).
         {
             const size_t unalloc = llama_fit_unallocated_bytes(ctx) + (ctx_dft ? llama_fit_unallocated_bytes(ctx_dft) : 0);
-            if (unalloc > 0) {
+            const bool   vision  = !params.mmproj.path.empty() && !params.no_mmproj;
+            const size_t img     = vision ? llama_fit_batch_growth_bytes(ctx, cparams.n_ubatch) : 0;
+            const size_t extra   = std::max(unalloc, img);
+            if (extra > 0) {
                 for (size_t j = 0; j < nd; ++j) {
-                    fr[j] -= int64_t(unalloc);
+                    fr[j] -= int64_t(extra);
                 }
-                LOG_INF("kv-plan: n_ctx %u: %.0f MiB of compute buffers per GPU not held at load (0187e), counted as used%s",
-                    n_ctx, unalloc / 1048576.0, "\n");
+                LOG_INF("kv-plan: n_ctx %u: compute buffers per GPU not held at load %.0f MiB (0187e), image batch of %u at full "
+                    "depth grows them by %.0f MiB (0207); %.0f MiB counted as used%s", n_ctx, unalloc / 1048576.0,
+                    cparams.n_ubatch, img / 1048576.0, extra / 1048576.0, "\n");
             }
         }
         // local patch 0187f: the decode slots the probe could not reserve are built on demand while decoding; count

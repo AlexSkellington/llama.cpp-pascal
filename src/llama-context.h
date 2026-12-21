@@ -688,6 +688,8 @@ private:
 public:
     // local patch 0206: see llama_fit_unallocated_bytes
     size_t fit_unallocated() const;
+    // local patch 0207: see llama_fit_batch_growth_bytes
+    size_t fit_batch_growth(uint32_t n_tokens);
     // local patch 0205: see llama_probe_depth
     bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens);
     uint32_t probe_depth_ubatch() const;

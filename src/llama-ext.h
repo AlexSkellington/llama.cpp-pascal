@@ -123,6 +123,12 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
 // (0187e released a buffer to measure a larger reserve, then refused it); they are allocated on the first batch.
 LLAMA_API size_t llama_fit_unallocated_bytes(struct llama_context * ctx);
 
+// local patch 0207 (Alex_C.T, fit): bytes per GPU of the split by which one ubatch of n_tokens at the full KV depth
+// would grow the compute buffers the context holds (measured, not allocated). Image chunks are decoded as one ubatch
+// (embedding batches skip the 0175 adaptive ubatch), so with a projector this is what an image at depth allocates.
+// Resets the scheduler: call it on a probe context, after reading its free memory.
+LLAMA_API size_t llama_fit_batch_growth_bytes(struct llama_context * ctx, uint32_t n_tokens);
+
 // local patch 0205 (Alex_C.T, fit): execute one batch of the adaptive ubatch's operating shape with the KV view capped at
 // n_kv_cap cells (0 = the full cache) and zeroed inputs, so the kernels' run-time scratch (CUDA-pool buffers no graph
 // reserve sizes) is allocated now and the kv-plan can read it. Only for a context known to fit: a failed device
