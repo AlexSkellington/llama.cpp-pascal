@@ -409,7 +409,7 @@ PLE_RAM_MARGIN = 8 << 30  # free host RAM kept beyond the pinned PLE table
 def ple_table_bytes(path):
     """Size of per_layer_token_embd.weight in the gguf (all shards), or None if it can't be read."""
     try:
-        sys.path.insert(0, os.path.join(HERE, "..", "gguf-py"))
+        sys.path.insert(0, os.path.join(HERE, "..", "..", "gguf-py"))
         import glob
         from gguf import GGUFReader
         files = [path]
@@ -1770,7 +1770,7 @@ def make_text():
     TEXT = os.path.join(OUT, "text.txt")
     if os.path.exists(TEXT):
         return
-    docs = os.path.join(HERE, "..", "docs")
+    docs = os.path.join(HERE, "..", "..", "docs")
     parts = []
     for root, _, files in sorted(os.walk(docs)):
         for fn in sorted(files):
