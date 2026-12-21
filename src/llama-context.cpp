@@ -3802,35 +3802,6 @@ uint32_t llama_context::probe_depth_kv(uint32_t n_ctx) const {
     return cparams.n_ubatch_kvu > 0 ? GGML_PAD(n_ctx / std::max<uint32_t>(1, cparams.n_seq_max), 256) : n_ctx;
 }
 
-// local patch 0207: see llama_fit_batch_growth_bytes. Split (meta) buffers only, like fit_unallocated.
-size_t llama_context::fit_batch_growth(uint32_t n_tokens) {
-    if (!memory || n_tokens == 0) {
-        return 0;
-    }
-    const size_t nb = backend_ptrs.size();
-    std::vector<size_t> held(nb, 0), sz(nb, 0);
-    for (size_t i = 0; i < nb; ++i) {
-        held[i] = ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]);
-    }
-    const auto mctx = memory->init_full();
-    auto * const save_active = sched_active;
-    sched_active = nullptr;
-    const bool ok = mctx && graph_reserve(n_tokens, 1, 1, mctx.get(), true, sz.data()) != nullptr;
-    sched_active = save_active;
-    sched_need_reserve = true;
-    size_t n = 0;
-    for (size_t i = 0; ok && i < nb; ++i) {
-        if (ggml_backend_meta_buft_min_free(backend_buft[i]) != SIZE_MAX && sz[i] > held[i]) {
-            n += sz[i] - held[i];
-        }
-    }
-    return n;
-}
-
-size_t llama_fit_batch_growth_bytes(struct llama_context * ctx, uint32_t n_tokens) {
-    return ctx ? ctx->fit_batch_growth(n_tokens) : 0;
-}
-
 size_t llama_fit_unallocated_bytes(struct llama_context * ctx) {
     return ctx ? ctx->fit_unallocated() : 0;
 }
