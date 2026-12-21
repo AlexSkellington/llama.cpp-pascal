@@ -494,7 +494,7 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
                 "the indexer cache must track the attention cache cell for cell");
     }
 
-    // LLAMA_QWEN4_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
+    // LLAMA_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
     // after the CPU token gather, at the head of the first GPU split, instead of beside the token gather.
     // Under -sm tensor the split backend cannot read that buffer, so the scheduler runs the gather on the CPU:
     // keep the default order there, or the CPU gather lands between two GPU parts and adds a graph split.
@@ -1010,10 +1010,11 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // flash attention requires an f16 mask
     const ggml_type type_mask = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
 
-    // LLAMA_QWEN4_IDX_UNMIRROR=1: the indexer cache of a layer is on one device only (see llama_meta_device_get_split_state).
-    // That device scores and picks, the pick list is copied to the other devices, and every device builds the mask.
-    // The other devices do not have the scores: a pick is live when its pool is visible, which is what pool_mask holds.
-    static const bool idx_unmirror = [] { const char * e = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); return e && atoi(e) != 0; }();
+    // when the placement ladder put this layer's indexer cache on one device (llama_model::tensor_on_one_device, see
+    // llama_split_prefer_layer): that device scores and picks, the pick list is
+    // copied to the other devices, and every device builds the mask. The other devices do not have the scores: a pick is
+    // live when its pool is visible, which is what pool_mask holds.
+    const bool idx_unmirror = model.tensor_on_one_device("cache_idx_k_l" + std::to_string(il));
 
     // local patch 0176: score and select per chunk (the chunk list of build_layer_attn); the pooling above is shared
     if (chunks != nullptr && !chunks->empty() && cparams.fused_top_k_mask && !lp173_rows) {
@@ -1057,7 +1058,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // same whatever the other sequences hold. See build_attn_qsa for the gather.
     if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && chunks == nullptr) {
         // logged by the first real ubatch (llama_kv_paged_log), so a test can tell which path runs
-        llama_kv_paged_note(idx_unmirror ? "LLAMA_QWEN4_IDX_UNMIRROR is set" : !cparams.flash_attn ? "flash attention is off" :
+        llama_kv_paged_note(idx_unmirror ? "an indexer cache is on one device (LLAMA_SPLIT_LADDER=layer)" : !cparams.flash_attn ? "flash attention is off" :
                             !cparams.kv_unified || mctx_hyb->get_n_stream() != 1 ? "the KV cache is not unified (add --kv-unified)" : nullptr);
     }
     // the gather pays only when the pool holds more than the kept cells: with a short pool span (one short chat alone)
@@ -1120,7 +1121,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         return sel;
     }
 
-    GGML_ASSERT(!idx_unmirror && "LLAMA_QWEN4_IDX_UNMIRROR needs the fused top-k mask");
+    GGML_ASSERT(!idx_unmirror && "an indexer cache on one device (LLAMA_SPLIT_LADDER=layer) needs the fused top-k mask");
 
     // the top blocks, then the incomplete tail with n_kv for missing cells
     ggml_tensor * sel_idx = ggml_get_rows(ctx0, inp_kpool->pool_idxs,

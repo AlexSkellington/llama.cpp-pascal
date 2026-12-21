@@ -5548,7 +5548,7 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
         return (void *)ggml_backend_cuda_comm_init_rank;
     }
 #endif // GGML_USE_NCCL
-    if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_type") == 0) {   // LLAMA_QWEN4_PLE_UVA
+    if (strcmp(name, "ggml_backend_cuda_host_mapped_buffer_type") == 0) {   // LLAMA_PLE_UVA
         return (void *)ggml_backend_cuda_host_mapped_buffer_type;
     }
     if (strcmp(name, "ggml_backend_register_host_buffer") == 0) {

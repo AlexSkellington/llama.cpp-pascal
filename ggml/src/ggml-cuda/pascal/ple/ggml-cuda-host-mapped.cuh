@@ -1,6 +1,6 @@
 // mapped host buffer type (UVA zero copy) for large gather tables.
 // Alex_C.T Pascal fork, D5 category "ple". Fragment of ggml/src/ggml-cuda/ggml-cuda.cu: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/ple.md.
-// mapped host buffer type (opt-in, LLAMA_QWEN4_PLE_UVA in llama): pinned host memory that the CUDA kernels read
+// mapped host buffer type (opt-in, LLAMA_PLE_UVA in llama): pinned host memory that the CUDA kernels read
 // in place through UVA (zero copy), so a large gather table such as the Qwen4 PLE table stays in system RAM while
 // the GPU gathers its rows over PCIe. Nothing allocates this type unless the caller asks for it by name.
 

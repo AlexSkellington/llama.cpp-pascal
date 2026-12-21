@@ -9,6 +9,8 @@
 
 #include <map>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -695,8 +697,8 @@ struct llama_device {
 };
 
 struct llama_meta_device_get_split_state_userdata {
-    size_t                     n_devices;
-    const struct llama_model * model;
+    size_t                     n_devices = 0;
+    const struct llama_model * model     = nullptr;
     std::vector<ggml_backend_dev_t> split_devices; // selected physical devices in tensor-split order
     std::vector<float>         auto_split; // memory-weighted default split for unequal GPUs; empty = equal split
 };
@@ -707,6 +709,13 @@ std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t
 
 struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const struct ggml_tensor * tensor, void * userdata);
 void llama_meta_split_report(const struct llama_model & model); // local patch 0180
+
+// placement ladder under -sm tensor, the same for every model: a tensor is split along an axis when the split rules can
+// split it; a per-layer cache they cannot split goes to one device per layer (the devices take turns by layer) when the
+// context's probe finds the model's graphs can keep it there, else it is mirrored on every device; LLAMA_SPLIT_FORCE
+// "regex=dN" pins a tensor to one device. LLAMA_SPLIT_LADDER=layer (the default) takes the per-layer step; =mirror keeps
+// such caches mirrored. LLAMA_QWEN4_IDX_UNMIRROR=1|0 is the old name of =layer|mirror and still works.
+bool llama_split_prefer_layer();
 
 struct llama_prec_policy {
     // the key is the weight tensor `res->src[0]`, stores the recommended accumulation type of the op
@@ -1040,6 +1049,18 @@ struct llama_model {
 
     uint32_t n_gpu_layers() const;
     llama_split_mode split_mode() const;
+
+    // placement ladder (see llama_split_prefer_layer): true when this tensor sits on one device per layer
+    bool tensor_on_one_device(const std::string & name) const;
+    // the ladder's record: which per-layer caches were placed on one device, and which groups of caches (the name with
+    // its layer number dropped, e.g. "cache_idx_k_l") the context's probe found the graph needs on every device
+    struct split_ladder_state {
+        std::mutex            mtx;
+        std::set<std::string> layer;    // names placed on one device per layer, as allocated now
+        std::set<std::string> denied;   // groups that stay mirrored
+    };
+    std::shared_ptr<split_ladder_state> split_ladder = std::make_shared<split_ladder_state>();
+    static std::string split_ladder_group(const std::string & name);
     bool no_alloc() const;
 
     std::map<ggml_backend_buffer_type_t, size_t> memory_breakdown() const;
