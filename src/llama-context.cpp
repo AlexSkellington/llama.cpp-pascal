@@ -3640,16 +3640,29 @@ bool llama_context::probe_depth() {
         ggml_backend_sched_reset(sched.get());
         return false;
     }
-    // the same ubatch graph_reserve built the graph for
-    const auto save_n_outputs = this->n_outputs;
-    this->n_outputs = n_tokens;
-    llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
-    llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens / n_seqs, n_seqs);
-    ubatch_prepare_reserve(ubatch, n_tokens, sampling.samplers, cparams.n_outputs_max_per_seq);
-    gf_res_reserve->set_inputs(&ubatch);
+    // every input zero: a reserve memory context has no slot info for a real batch (set_input_k_idxs needs it), and zeros
+    // are always in bounds (row 0 for the KV write indices, token 0, position 0) while a zero mask attends to every cell,
+    // the most work at this depth. Only the planner's small probes run this, so the inputs are small.
+    {
+        std::unordered_set<ggml_tensor *> seen;
+        std::vector<uint8_t> zeros;
+        for (int i = 0; i < ggml_graph_n_nodes(gf); ++i) {
+            ggml_tensor * node = ggml_graph_node(gf, i);
+            for (int k = 0; k < GGML_MAX_SRC; ++k) {
+                ggml_tensor * t = node->src[k];
+                if (t == nullptr || !(t->flags & GGML_TENSOR_FLAG_INPUT) || t->buffer == nullptr || !seen.insert(t).second) {
+                    continue;
+                }
+                const size_t nb = ggml_nbytes(t);
+                if (zeros.size() < nb) {
+                    zeros.assign(nb, 0);
+                }
+                ggml_backend_tensor_set(t, zeros.data(), 0, nb);
+            }
+        }
+    }
     const auto status = graph_compute(gf, n_tokens > 1);
     ggml_backend_sched_synchronize(sched.get());
-    this->n_outputs = save_n_outputs;
     ggml_backend_sched_reset(sched.get());
     for (auto & res : gf_res_prev) {
         res->reset();
