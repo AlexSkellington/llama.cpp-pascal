@@ -218,6 +218,9 @@ struct llama_context {
 
     // bytes on dev that the 0085 per-shape schedulers created on the first decode of a shape (not reserved at load) can
     // take at this context size, for decode batches of 1..N tokens (N = the most lazy slots); 0 when there are none
+    // local patch 0205: execute a reserve-shaped batch at the full KV depth (llama_probe_depth)
+    bool probe_depth();
+
     size_t lazy_slots_size(ggml_backend_dev_t dev, int32_t * n_slots);
 
     void kv_layout(bool * kv_unified, uint32_t * n_ctx_seq, uint32_t * lp0198_kv) const {
@@ -684,9 +687,6 @@ private:
                                       ggml_gallocr_t arena = nullptr);
     // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
     static bool            lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
-
-    // local patch 0205: execute a reserve-shaped batch at the full KV depth (llama_probe_depth)
-    bool probe_depth();
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;
