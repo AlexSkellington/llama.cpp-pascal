@@ -1229,6 +1229,8 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 for (size_t i = 0; i < GGML_MAX_SRC; i++) {
                     if (tensor->src[i] != nullptr && tensor->src[i] != tensor && src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
                         ggml_backend_meta_probe_record(tensor->src[i]);
+                        GGML_LOG_WARN("split ladder probe: '%s' is used on one device by node '%s' (%s), which meets data split "
+                                      "over the devices\n", tensor->src[i]->name, tensor->name, ggml_op_name(tensor->op));
                     }
                 }
                 return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};   // placeholder, dropped at the probe's end
