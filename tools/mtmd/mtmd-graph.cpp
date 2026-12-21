@@ -345,7 +345,7 @@ ggml_tensor * mtmd_graph::build_vit(
 // returns tensor with shape [n_embd, n_patches]
 ggml_tensor * mtmd_graph::build_inp() {
     ggml_tensor * inp_raw = build_inp_raw();
-    ggml_tensor * inp = ggml_conv_2d(ctx0, model.patch_embeddings_0, inp_raw, patch_size, patch_size, 0, 0, 1, 1);
+    ggml_tensor * inp = build_patch_conv(model.patch_embeddings_0, inp_raw);
     inp = ggml_reshape_3d(ctx0, inp, n_patches, n_embd, n_batch);
     inp = ggml_cont(ctx0, ggml_transpose(ctx0, inp));
     if (model.patch_bias) {
@@ -353,6 +353,38 @@ ggml_tensor * mtmd_graph::build_inp() {
         cb(inp, "patch_bias", -1);
     }
     return inp;
+}
+
+ggml_tensor * mtmd_graph::build_conv_2d_f32(ggml_tensor * a, ggml_tensor * b,
+                                            int s0, int s1, int p0, int p1, int d0, int d1) const {
+    const ggml_type im2col_type = a->type == GGML_TYPE_F16 ? GGML_TYPE_F16 : GGML_TYPE_F32;
+    ggml_tensor * im2col = ggml_im2col(ctx0, a, b, s0, s1, p0, p1, d0, d1, true, im2col_type); // [N, OH, OW, IC * KH * KW]
+
+    ggml_tensor * result = ggml_mul_mat(ctx0,
+        ggml_reshape_2d(ctx0, im2col, im2col->ne[0], im2col->ne[3] * im2col->ne[2] * im2col->ne[1]),
+        ggml_reshape_2d(ctx0, a, (a->ne[0] * a->ne[1] * a->ne[2]), a->ne[3]));
+
+    result = ggml_reshape_4d(ctx0, result, im2col->ne[1], im2col->ne[2], im2col->ne[3], a->ne[3]); // [OC, N, OH, OW]
+    result = ggml_cont(ctx0, ggml_permute(ctx0, result, 0, 1, 3, 2)); // [N, OC, OH, OW]
+
+    return result;
+}
+
+ggml_tensor * mtmd_graph::build_patch_conv(ggml_tensor * kernel, ggml_tensor * inp) const {
+    if (!ggml_is_quantized(kernel->type)) {
+        return build_conv_2d_f32(kernel, inp, patch_size, patch_size, 0, 0, 1, 1);
+    }
+    const int64_t p = patch_size, C = inp->ne[2], ow = inp->ne[0] / p, oh = inp->ne[1] / p;
+    GGML_ASSERT(ggml_n_dims(kernel) == 2 && kernel->ne[0] == p * p * C && model.alexct_pix_scale && model.alexct_pix_shift);
+    GGML_ASSERT(inp->ne[0] % p == 0 && inp->ne[1] % p == 0 && inp->ne[3] == 1);
+    ggml_tensor * t = ggml_add(ctx0, ggml_mul(ctx0, inp, model.alexct_pix_scale), model.alexct_pix_shift); // u - 128
+    t = ggml_reshape_4d(ctx0, ggml_cont(ctx0, t), p, ow, p, oh * C);                // [kw, ow, kh, oh + oh*c]
+    t = ggml_cont(ctx0, ggml_permute(ctx0, t, 0, 2, 1, 3));                        // [kw, kh, ow, oh + oh*c]
+    t = ggml_reshape_4d(ctx0, t, p * p, ow, oh, C);
+    t = ggml_cont(ctx0, ggml_permute(ctx0, t, 0, 2, 3, 1));                        // [kw*kh, c, ow, oh]
+    t = build_mm(kernel, ggml_reshape_2d(ctx0, t, p * p * C, ow * oh));            // [OC, ow*oh]
+    t = ggml_reshape_3d(ctx0, t, kernel->ne[1], ow, oh);
+    return ggml_cont(ctx0, ggml_permute(ctx0, t, 2, 0, 1, 3));                     // [ow, oh, OC]
 }
 
 ggml_tensor * mtmd_graph::build_inp_raw(int channels) {
@@ -375,8 +407,8 @@ ggml_tensor * mtmd_graph::build_inp_temporal_merge() {
     if (n_batch == 1) {
         // still image input
         return ggml_add(ctx0,
-            ggml_conv_2d(ctx0, model.patch_embeddings_0, inp_raw, patch_size, patch_size, 0, 0, 1, 1),
-            ggml_conv_2d(ctx0, model.patch_embeddings_1, inp_raw, patch_size, patch_size, 0, 0, 1, 1));
+            build_patch_conv(model.patch_embeddings_0, inp_raw),
+            build_patch_conv(model.patch_embeddings_1, inp_raw));
     } else if (n_batch == 2) {
         // 2 frames input (video input)
         ggml_tensor * inp_0 = ggml_view_3d(ctx0, inp_raw,
@@ -385,8 +417,8 @@ ggml_tensor * mtmd_graph::build_inp_temporal_merge() {
                                     img.nx(), img.ny(), 3, nb1, nb2,
                                     nb2 * 3); // move to the second frame
         return ggml_add(ctx0,
-            ggml_conv_2d(ctx0, model.patch_embeddings_0, inp_0, patch_size, patch_size, 0, 0, 1, 1),
-            ggml_conv_2d(ctx0, model.patch_embeddings_1, inp_1, patch_size, patch_size, 0, 0, 1, 1));
+            build_patch_conv(model.patch_embeddings_0, inp_0),
+            build_patch_conv(model.patch_embeddings_1, inp_1));
     } else {
         GGML_ASSERT(false && "n_batch > 2 is not supported");
     }
@@ -587,8 +619,13 @@ ggml_tensor * mtmd_graph::build_attn(
     if (flash_attn_type == MTMD_FLASH_ATTN_TYPE_ENABLED) {
         ggml_tensor * v = ggml_permute(ctx0, v_cur, 0, 2, 1, 3);
 
-        k = ggml_cast(ctx0, k, GGML_TYPE_F16);
-        v = ggml_cast(ctx0, v, GGML_TYPE_F16);
+        // Alex_C.T (Pascal): these head sizes keep F32 K/V, which CUDA runs on the DP4A ViT attention
+        // (ggml-cuda/pascal/fattn/alexct-vit-fattn.cuh) and the CPU reads as is; others keep the upstream F16 copies
+        const int64_t dh = k->ne[0];
+        if (!(dh == 64 || dh == 72 || dh == 80)) {
+            k = ggml_cast(ctx0, k, GGML_TYPE_F16);
+            v = ggml_cast(ctx0, v, GGML_TYPE_F16);
+        }
         // mask must be f16 here, use build_inp_attn_mask()
         GGML_ASSERT(!kq_mask || kq_mask->type == GGML_TYPE_F16);
 
