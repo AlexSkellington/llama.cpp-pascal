@@ -32,6 +32,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | default-on | KEEP |
 | 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
+| 0206 | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | always on | NEW |
 | 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
 | 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
@@ -97,3 +98,19 @@ Is it firing: every load logs one of
 
 Switches: `LLAMA_KV_PLAN_CACHE` (default on, `0` = off), `LLAMA_KV_PLAN_CACHE_DIR` (default `<llama.cpp cache dir>/kv-plan`;
 entries are small text files named by the key hash, safe to delete).
+
+
+## Compute buffers a probe does not hold count as used (0206, 2026-12-21)
+
+What it does: under tensor split, 0187e measures a larger compute reserve by first releasing the buffer that has to
+grow, and refuses the reserve when the GPUs cannot hold it. A large probe context can then hold no compute buffer at
+all, although it expects one (its adaptive-ubatch shapes run in it); the buffer is allocated on the first batch. The
+probe read that memory as free, and the 0202 search climbed past the measured projection: Qwen4 with the shared pool
+planned 763648-878848 cells against a projected 639444 (about 600 MiB per GPU, 120k cells), and a 4K image at depth
+then ran out of memory (643072 passed the same stress test). Each probe now subtracts what its contexts expect but do
+not hold (`llama_fit_unallocated_bytes`: expected minus allocated, split buffers only) from every GPU's free memory.
+Counting the refused reserve itself instead was tried and is wrong: it is a worst-case graph the adaptive ubatch never
+runs (3.4 GiB at 645k cells; counting it planned 374016 cells).
+
+Is it firing: `kv-plan: n_ctx N: M MiB of compute buffers per GPU not held at load (0187e), counted as used` on the
+probes it affects. No switch (it is a correctness fix to the planner).

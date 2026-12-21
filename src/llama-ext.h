@@ -119,6 +119,10 @@ LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_c
 // bytes on dev that the per-shape decode schedulers which a context creates on the first decode of a shape (local patch
 // 0085, not reserved at load: MTP draft contexts, and main contexts without 0187) can take at the context size, for decode
 // batches of 1..n_slots tokens; 0 when the context has none. n_slots (optional) receives the number of shapes counted.
+// local patch 0206 (Alex_C.T, fit): bytes per GPU of the split that the context's compute buffers expect but do not hold
+// (0187e released a buffer to measure a larger reserve, then refused it); they are allocated on the first batch.
+LLAMA_API size_t llama_fit_unallocated_bytes(struct llama_context * ctx);
+
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
 // Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example
