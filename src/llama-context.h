@@ -685,6 +685,9 @@ private:
     // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
     static bool            lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
 
+    // local patch 0205: execute a reserve-shaped batch at the full KV depth (llama_probe_depth)
+    bool probe_depth();
+
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;
 

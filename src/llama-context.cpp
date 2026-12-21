@@ -3620,6 +3620,45 @@ void ubatch_prepare_reserve(
     }
 }
 
+// local patch 0205: see llama_probe_depth. The reserve ubatch at the full KV view is the shape that runs at the deepest
+// point of a long prompt (the adaptive ubatch, 0175, shrinks to it there), so its scratch is the run-time peak.
+bool llama_context::probe_depth() {
+    if (!memory) {
+        return false;
+    }
+    const auto mctx = memory->init_full();
+    if (!mctx) {
+        return false;
+    }
+    const uint32_t n_seqs   = 1;
+    const uint32_t n_tokens = std::max<uint32_t>(1, std::min(cparams.n_ubatch_res, cparams.n_ubatch));
+    ggml_cgraph * gf = graph_reserve(n_tokens, n_seqs, n_tokens, mctx.get());
+    if (gf == nullptr) {
+        return false;
+    }
+    if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
+        ggml_backend_sched_reset(sched.get());
+        return false;
+    }
+    // the same ubatch graph_reserve built the graph for
+    const auto save_n_outputs = this->n_outputs;
+    this->n_outputs = n_tokens;
+    llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
+    llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens / n_seqs, n_seqs);
+    ubatch_prepare_reserve(ubatch, n_tokens, sampling.samplers, cparams.n_outputs_max_per_seq);
+    gf_res_reserve->set_inputs(&ubatch);
+    const auto status = graph_compute(gf, n_tokens > 1);
+    ggml_backend_sched_synchronize(sched.get());
+    this->n_outputs = save_n_outputs;
+    ggml_backend_sched_reset(sched.get());
+    for (auto & res : gf_res_prev) {
+        res->reset();
+    }
+    gf_res_prev_active = nullptr;
+    sched_need_reserve = true;
+    return status == GGML_STATUS_SUCCESS;
+}
+
 ggml_cgraph * llama_context::graph_reserve(
         uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only, size_t * sizes) {
     LLAMA_LOG_DEBUG("%s: reserving a graph for ubatch with n_tokens = %4u, n_seqs = %2u, n_outputs = %4u\n", __func__, n_tokens, n_seqs, n_outputs);
@@ -6098,6 +6137,10 @@ llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * c
 
 void llama_kv_layout(const struct llama_context * ctx, bool * kv_unified, uint32_t * n_ctx_seq, uint32_t * lp0198_kv) {
     ctx->kv_layout(kv_unified, n_ctx_seq, lp0198_kv);
+}
+
+bool llama_probe_depth(struct llama_context * ctx) {
+    return ctx != nullptr && ctx->probe_depth();
 }
 
 size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots) {
