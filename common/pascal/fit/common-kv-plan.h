@@ -363,6 +363,21 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
         read_free(fr, nullptr);
+        // local patch 0206 (Alex_C.T, 2026-12-21): under tensor split 0187e releases a compute buffer to measure a larger
+        // reserve and refuses that one when the GPUs cannot hold it, so a large probe can hold no compute buffer at all
+        // and read that memory as free; it is allocated on the first batch. Qwen4 with the shared pool: ~600 MiB per GPU
+        // let the 0202 search climb from the projected 639k cells to 764k-879k, where a 4K image at depth ran out of
+        // memory (643072 passed). Count what the contexts expect but do not hold.
+        {
+            const size_t unalloc = llama_fit_unallocated_bytes(ctx) + (ctx_dft ? llama_fit_unallocated_bytes(ctx_dft) : 0);
+            if (unalloc > 0) {
+                for (size_t j = 0; j < nd; ++j) {
+                    fr[j] -= int64_t(unalloc);
+                }
+                LOG_INF("kv-plan: n_ctx %u: %.0f MiB of compute buffers per GPU not held at load (0187e), counted as used%s",
+                    n_ctx, unalloc / 1048576.0, "\n");
+            }
+        }
         // local patch 0187f: the decode slots the probe could not reserve are built on demand while decoding; count
         // them always (not only with --fit-lazy), so a larger pool shrinks the KV and never the decode reservation
         std::vector<int64_t> main_short(nd, 0);
