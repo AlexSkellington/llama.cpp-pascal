@@ -3644,36 +3644,19 @@ bool llama_context::probe_depth() {
     // are always in bounds (row 0 for the KV write indices, token 0, position 0) while a zero mask attends to every cell,
     // the most work at this depth. Only the planner's small probes run this, so the inputs are small.
     {
-        std::unordered_set<ggml_tensor *> seen;
+        // the original inputs live in the graph's context; after the split the nodes read the scheduler's per-backend
+        // copies of them (refilled from the originals at compute time), so walk the context, not the node sources
         std::vector<uint8_t> zeros;
-        for (int i = 0; i < ggml_graph_n_nodes(gf); ++i) {
-            ggml_tensor * node = ggml_graph_node(gf, i);
-            for (int k = 0; k < GGML_MAX_SRC; ++k) {
-                ggml_tensor * t = node->src[k];
-                while (t != nullptr && t->view_src != nullptr && !(t->flags & GGML_TENSOR_FLAG_INPUT)) {
-                    t = t->view_src;   // an input used through a view (the KV write indices of SET_ROWS): fill its base
-                }
-                if (t == nullptr || !(t->flags & GGML_TENSOR_FLAG_INPUT) || t->buffer == nullptr || !seen.insert(t).second) {
-                    continue;
-                }
-                const size_t nb = ggml_nbytes(t);
-                if (zeros.size() < nb) {
-                    zeros.assign(nb, 0);
-                }
-                ggml_backend_tensor_set(t, zeros.data(), 0, nb);
+        ggml_context * gctx = gf_res_reserve->get_ctx();
+        for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
+            if (!(t->flags & GGML_TENSOR_FLAG_INPUT) || t->buffer == nullptr || t->view_src != nullptr) {
+                continue;
             }
-        }
-    }
-    if (getenv("LLAMA_PROBE_DEPTH_DEBUG")) {   // local patch 0205: debug dump of the KV writes
-        for (int i = 0; i < ggml_graph_n_nodes(gf); ++i) {
-            ggml_tensor * n = ggml_graph_node(gf, i);
-            if (n->op != GGML_OP_SET_ROWS) continue;
-            ggml_tensor * ix = n->src[1]; ggml_tensor * b = ix; while (b->view_src) b = b->view_src;
-            LLAMA_LOG_WARN("probe_depth: SET_ROWS %s dst %s [%lld,%lld,%lld,%lld] src0 [%lld,%lld,%lld,%lld] idx %s %s [%lld,%lld,%lld] base %s flags %d buf %s\n",
-                n->name, n->src[2] ? n->src[2]->name : (n->view_src ? n->view_src->name : "-"), (long long) n->ne[0], (long long) n->ne[1], (long long) n->ne[2], (long long) n->ne[3],
-                (long long) n->src[0]->ne[0], (long long) n->src[0]->ne[1], (long long) n->src[0]->ne[2], (long long) n->src[0]->ne[3],
-                ix->name, ggml_type_name(ix->type), (long long) ix->ne[0], (long long) ix->ne[1], (long long) ix->ne[2], b->name, b->flags,
-                b->buffer ? ggml_backend_buffer_name(b->buffer) : "null");
+            const size_t nb = ggml_nbytes(t);
+            if (zeros.size() < nb) {
+                zeros.assign(nb, 0);
+            }
+            ggml_backend_tensor_set(t, zeros.data(), 0, nb);
         }
     }
     const auto status = graph_compute(gf, n_tokens > 1);
