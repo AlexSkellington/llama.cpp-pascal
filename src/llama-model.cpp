@@ -659,8 +659,16 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     auto get_tensor_config = [&]() -> tensor_config {
         // local patch 0180: LLAMA_SPLIT_FORCE="regex=axis;regex=axis" overrides the rules below for any model
         // (axis 0..3 = split along that dimension, m = mirrored); the first matching entry wins
+        // Alex_C.T 12-20: a pin (one device) skips post-norm vectors: they sit after the output projection, where a pinned
+        // block has synced back to mirrored; pinned, they leave the next block's input on one device (Qwen3.8: abort at
+        // ffn_gate). Mirrored they cost nothing.
+        const bool pin_skips = ggml_n_dims(tensor) == 1 && tensor_name.find("post") != std::string::npos &&
+            tensor_name.find("norm") != std::string::npos;
         for (const auto & f : lp180_split_force()) {
             if (std::regex_match(tensor_name, f.first)) {
+                if (pin_skips && f.second == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                    break;
+                }
                 tensor_config tc_forced = get_tensor_config_impl(f.second);
                 tc_forced.dev = f.dev;
                 tc_forced.forced = true;
@@ -693,7 +701,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
                 }
                 for (const auto & f : lp180_split_force()) {
                     if (std::regex_match(w, f.first)) {
-                        if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED || f.second == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                        if (f.second == GGML_BACKEND_SPLIT_AXIS_MIRRORED || (f.second == GGML_BACKEND_SPLIT_AXIS_NONE && !pin_skips)) {
                             tensor_config tc = get_tensor_config_impl(f.second);
                             tc.dev    = f.dev;
                             tc.forced = true;
