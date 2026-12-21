@@ -570,6 +570,8 @@ private:
 
     bool sched_need_reserve = true;
 
+    void split_ladder_probe(const llama_context_params & params);   // placement ladder (see llama-context.cpp)
+
     // whether the reserve graph has a logits tensor, set in sched_reserve()
     // true until then, because the first output_reserve() runs before any graph is reserved
     bool graph_has_logits = true;

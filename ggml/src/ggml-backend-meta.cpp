@@ -495,6 +495,27 @@ struct ggml_backend_meta_simple_tensor_container {
 // re-check their node fingerprints when it moves
 static std::atomic<uint64_t> g_meta_alloc_epoch{1};
 
+// split ladder probe (ggml_backend_meta_probe_begin/end): while on, a tensor computed on one device (split state NONE)
+// that meets a source split over the devices, or one on another device, does not abort. The probe records the names of
+// the statically allocated one-device tensors it came from and goes on with a MIRRORED placeholder, so a caller can try
+// a placement and learn which one-device tensors the graph cannot keep on one device. Its end clears the split-state
+// cache and graph shadows of every compute buffer (g_meta_probe_epoch), so nothing the placeholders produced outlives it.
+static std::atomic<bool>     g_meta_probe_on{false};
+static std::atomic<uint64_t> g_meta_probe_epoch{0};
+static std::mutex            g_meta_probe_mtx;
+static std::set<std::string> g_meta_probe_hits;
+static std::vector<std::string> g_meta_probe_result;
+static std::vector<std::string> g_meta_probe_order;   // Alex_C.T: hits in the order the graph met them
+// Alex_C.T: an op rule's requirement on its sources. While the split ladder probe runs, a source may be the MIRRORED
+// placeholder of an earlier clash (already recorded), so the rule returns a placeholder too instead of aborting.
+#define ALEXCT_META_REQ(cond) do { if (!(cond)) { if (g_meta_probe_on.load(std::memory_order_relaxed)) { \
+    return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } \
+    GGML_LOG_ERROR("meta: unsupported split placement at node '%s' (%s): needs %s. A LLAMA_SPLIT_FORCE rule probably " \
+        "mirrors or pins only part of a split group (attention, FFN); force the whole group, or leave it to the ladder\n", \
+        tensor->name, ggml_op_name(tensor->op), #cond); \
+    for (int alexct_i = 0; alexct_i < GGML_MAX_SRC; alexct_i++) { if (tensor->src[alexct_i]) alexct_meta_trace_none(tensor->src[alexct_i]); } \
+    GGML_ABORT("unsupported split placement"); } } while (0)
+
 struct ggml_backend_meta_buffer_context {
     // Most tensors are stored statically in their own buffer. Graph tensors and
     // external views get per-graph shadow containers keyed by cgraph uid: a
@@ -528,6 +549,21 @@ struct ggml_backend_meta_buffer_context {
         split_state_cache;
 
     int debug;
+
+    uint64_t probe_epoch = g_meta_probe_epoch.load(std::memory_order_relaxed);   // split ladder probe
+
+    // a probe ended since this buffer last resolved a split state: drop what the probe's placeholders produced
+    void check_probe_epoch() {
+        const uint64_t e = g_meta_probe_epoch.load(std::memory_order_relaxed);
+        if (e != probe_epoch) {
+            probe_epoch = e;
+            split_state_cache.clear();
+            for (auto & g : stc_graphs) {
+                g.second->reset();
+            }
+            stc_active = nullptr;
+        }
+    }
 
     ggml_backend_meta_buffer_context(
             ggml_backend_meta_simple_tensor_container & stc_static,
@@ -663,6 +699,11 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     // However, in a broader ggml context with arbitrary ggml graphs this can lead to unexpected results.
     const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(tensor->buffer);
     ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) tensor->buffer->context;
+    if (ggml_backend_buffer_get_usage(tensor->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+        // only compute buffers can hold what a probe's placeholders produced; a weight or cache keeps the split state
+        // it was allocated with (its callback is not asked again)
+        buf_ctx->check_probe_epoch();
+    }
 
     auto split_states_equal = [&](const ggml_backend_meta_split_state & a, const ggml_backend_meta_split_state & b) -> bool {
         if (a.axis != b.axis) {
@@ -718,6 +759,15 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         if (scalar_only && ret.axis >= 0 && ret.axis < GGML_MAX_DIMS) {
             ret = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
         }
+        if (ret.axis == GGML_BACKEND_SPLIT_AXIS_UNKNOWN && g_meta_probe_on.load(std::memory_order_relaxed)) {
+            // probe: a one-device source that met a split one is named; the placeholder is dropped at the probe's end
+            for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                if (tensor->src[i] != nullptr && tensor->src[i] != tensor && src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                    ggml_backend_meta_probe_record(tensor->src[i]);
+                }
+            }
+            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
+        }
         if (ret.axis == GGML_BACKEND_SPLIT_AXIS_UNKNOWN) {   // debug (0153 bring-up): name the op before aborting
             GGML_LOG_ERROR("meta split UNKNOWN: op %s name %s scalar_only %d\n", ggml_op_name(tensor->op), tensor->name, (int) scalar_only);
             for (size_t i = 0; i < GGML_MAX_SRC; i++) {
@@ -727,13 +777,13 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
             }
         }
-        GGML_ASSERT(ret.axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
+        ALEXCT_META_REQ(ret.axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
         return ret;
     };
 
     // Some ops process data on a per-row bases:
     auto handle_per_row = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_0);
+        ALEXCT_META_REQ(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_0);
         return src_ss[0];
     };
 
@@ -747,18 +797,28 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
            (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && (src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_PARTIAL)))) {
             return src_ss[0]; // GGML_OP_ADD_ID
         }
-        GGML_ASSERT(tensor->src[2] == nullptr || src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        // split x mirrored of the same extent on the split axis: the result is split like the split operand, and each
+        // device reads its own slice of the mirrored one (ggml_backend_meta_sliced_operand_axis, init_tensor_impl)
+        if (tensor->src[2] == nullptr) {
+            for (int k = 0; k < 2; k++) {
+                if (ggml_backend_meta_sliced_operand_axis(tensor, 1 - k, src_ss[k], src_ss[1 - k]) >= 0 &&
+                        tensor->ne[src_ss[k].axis] == tensor->src[k]->ne[src_ss[k].axis]) {
+                    return src_ss[k];
+                }
+            }
+        }
+        ALEXCT_META_REQ(tensor->src[2] == nullptr || src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return handle_generic(src_ss, /*scalar_only =*/ false);
     };
 
     auto handle_concat = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
         const ggml_backend_meta_split_axis concat_axis = ggml_backend_meta_split_axis(ggml_get_op_params_i32(tensor, 0));
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis >= 0 && src_ss[1].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(concat_axis != src_ss[1].axis);
+            ALEXCT_META_REQ(concat_axis != src_ss[1].axis);
             return src_ss[1];
         }
         if (src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(concat_axis != src_ss[0].axis);
+            ALEXCT_META_REQ(concat_axis != src_ss[0].axis);
             return src_ss[0];
         }
         if (src_ss[0].axis == src_ss[1].axis && src_ss[0].axis != concat_axis) {
@@ -782,12 +842,12 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             return src_ss[1];
         }
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_0) {
-            GGML_ASSERT(split_states_equal(src_ss[0], src_ss[1]));
+            ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[1]));
             return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
         }
         if (src_ss[0].axis == src_ss[1].axis && src_ss[0].axis >= GGML_BACKEND_SPLIT_AXIS_2 &&
                 src_ss[0].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(split_states_equal(src_ss[0], src_ss[1]));
+            ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[1]));
             return src_ss[0];
         }
         // batched matmul with the batches split across devices and a replicated activation
@@ -795,6 +855,8 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             return src_ss[0];
         }
+        if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
+        alexct_meta_trace_none(tensor->src[1]);
         GGML_ABORT("unsupported mul_mat split states: node=%s src0=%s axis=%d src1=%s axis=%d",
             tensor->name, tensor->src[0]->name, (int) src_ss[0].axis, tensor->src[1]->name, (int) src_ss[1].axis);
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
@@ -836,11 +898,12 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                         return {ggml_backend_meta_split_axis(dim), {0}, {uint32_t(base_ne_out/base_ne_in)}, 1};
                     }
                     if (base_ne_out > base_ne_in) {
-                        GGML_ASSERT(src_ss[0].n_segments == 1);
-                        GGML_ASSERT(src_ss[0].nr[0]      == 1);
+                        ALEXCT_META_REQ(src_ss[0].n_segments == 1);
+                        ALEXCT_META_REQ(src_ss[0].nr[0]      == 1);
                         return {ggml_backend_meta_split_axis(dim), {0}, {1}, 1};
                     }
                 }
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("shape mismatch for %s", ggml_op_name(tensor->op));
             }
             case GGML_BACKEND_SPLIT_AXIS_MIRRORED:
@@ -848,6 +911,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return src_ss[0];
             }
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("fatal error");
                 //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             }
@@ -888,6 +952,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                     return {ggml_backend_meta_split_axis(dim), {0}, {1}, 1};
                 }
             }
+            if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
             GGML_ABORT("fatal error");
         }
         // permuted view: split the view dim that spans the src split axis, other dims must be inside one element of it or outside the span
@@ -926,6 +991,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return ret;
             }
         }
+        if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
         GGML_ABORT("view of permuted tensor not implemented");
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
     };
@@ -936,7 +1002,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             case GGML_BACKEND_SPLIT_AXIS_1:
             case GGML_BACKEND_SPLIT_AXIS_2:
             case GGML_BACKEND_SPLIT_AXIS_3: {
-                GGML_ASSERT(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
+                ALEXCT_META_REQ(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
                 return {ggml_backend_meta_split_axis(tensor->op_params[src_ss[0].axis]), {0}, {src_ss[0].nr[0]}, 1};
             }
             case GGML_BACKEND_SPLIT_AXIS_MIRRORED:
@@ -944,6 +1010,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return src_ss[0];
             }
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("fatal error");
                 //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             }
@@ -954,7 +1021,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         switch (src_ss[0].axis) {
             case GGML_BACKEND_SPLIT_AXIS_0:
             case GGML_BACKEND_SPLIT_AXIS_1: {
-                GGML_ASSERT(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
+                ALEXCT_META_REQ(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
                 return {ggml_backend_meta_split_axis(int(src_ss[0].axis) ^ 1), {0}, {src_ss[0].nr[0]}, 1};
             }
             case GGML_BACKEND_SPLIT_AXIS_2:
@@ -964,6 +1031,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 return src_ss[0];
             }
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("fatal error");
                 //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             }
@@ -978,53 +1046,58 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     auto handle_set_rows = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-        GGML_ASSERT(split_states_equal(src_ss[0], src_ss[2]));
+        // Alex_C.T: mirrored rows written into a cache split along axis 0 (heads): each device writes its slice
+        if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
+                src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[2].n_segments == 1 && src_ss[2].nr[0] == 1) {
+            return src_ss[2];
+        }
+        ALEXCT_META_REQ(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[2]));
         return src_ss[0];
     };
 
     auto handle_rope = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return src_ss[0];
     };
 
     auto handle_pad = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(tensor->op_params[2*src_ss[0].axis + 0] == 0);
-            GGML_ASSERT(tensor->op_params[2*src_ss[0].axis + 1] == 0);
+            ALEXCT_META_REQ(tensor->op_params[2*src_ss[0].axis + 0] == 0);
+            ALEXCT_META_REQ(tensor->op_params[2*src_ss[0].axis + 1] == 0);
         }
         return src_ss[0];
     };
 
     auto handle_flash_attn_ext = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(tensor->src[3] == nullptr || src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(tensor->src[3] == nullptr || src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
 
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
-            GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
             return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
         }
 
-        GGML_ASSERT(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_2);
+        ALEXCT_META_REQ(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_2);
         const bool kv_split = src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_2 &&
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_2;
         const bool kv_mirrored = src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED;
-        GGML_ASSERT(kv_split || kv_mirrored);
-        GGML_ASSERT(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_0);
-        GGML_ASSERT(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(kv_split || kv_mirrored);
+        ALEXCT_META_REQ(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_0);
+        ALEXCT_META_REQ(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return {GGML_BACKEND_SPLIT_AXIS_1, {0}, {1}, 1};
     };
 
     auto handle_lightning_indexer = [&](
             const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
         for (size_t i = 0; i < 4; i++) {
-            GGML_ASSERT(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
         return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
     };
@@ -1048,24 +1121,24 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
                 src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             for (int i = 6; replay && i < 10; i++) {
-                GGML_ASSERT(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+                ALEXCT_META_REQ(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
             }
             return src_ss[0];
         }
         if (replay) {
-            GGML_ASSERT(src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
-            GGML_ASSERT(src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_1);
-            GGML_ASSERT(src_ss[8].axis == GGML_BACKEND_SPLIT_AXIS_1);
-            GGML_ASSERT(src_ss[9].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
+            ALEXCT_META_REQ(src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_1);
+            ALEXCT_META_REQ(src_ss[8].axis == GGML_BACKEND_SPLIT_AXIS_1);
+            ALEXCT_META_REQ(src_ss[9].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
-        GGML_ASSERT(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_1);
         // state shape is [S_v, S_v, H_v, n_seqs] (s0 only); the heads dim is its own axis 2,
         // so a head-aligned split on the input cache lands on axis 2 here.
-        GGML_ASSERT(src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_2 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_1 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_0);
+        ALEXCT_META_REQ(src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_2 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_1 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_0);
         return {GGML_BACKEND_SPLIT_AXIS_0, {0}, {1}, 1};
     };
 
@@ -1132,6 +1205,39 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             GGML_ASSERT(src_ss[i].axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
         }
 
+        // split ladder probe: the rule the NONE check below applies, over every source (the check stops at the first
+        // split source, so a one-device source after it would reach the op's own rule): a one-device source may meet
+        // only MIRRORED sources and sources on the same device. Strict on purpose: a tensor the probe names stays
+        // mirrored, which is the placement without the ladder.
+        if (g_meta_probe_on.load(std::memory_order_relaxed)) {
+            bool any_none = false;
+            bool clash    = false;
+            ggml_backend_meta_split_state ref = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
+            for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                if (tensor->src[i] == nullptr || tensor->src[i] == tensor) {
+                    continue;
+                }
+                if (src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                    if (!any_none) {
+                        ref = src_ss[i];
+                        any_none = true;
+                    } else if (!split_states_equal(src_ss[i], ref)) {
+                        clash = true;
+                    }
+                } else if (src_ss[i].axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+                    clash = true;
+                }
+            }
+            if (any_none && clash) {
+                for (size_t i = 0; i < GGML_MAX_SRC; i++) {
+                    if (tensor->src[i] != nullptr && tensor->src[i] != tensor && src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
+                        ggml_backend_meta_probe_record(tensor->src[i]);
+                    }
+                }
+                return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};   // placeholder, dropped at the probe's end
+            }
+        }
+
         bool has_none_axis = false;
         bool all_axes_none_or_mirrored = true;
         ggml_backend_meta_split_state single_dev_ss = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
@@ -1154,7 +1260,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
         if (has_none_axis) {
             // if at least one NONE, then all other sources must be NONE with same dev or MIRRORED:
-            GGML_ASSERT(all_axes_none_or_mirrored);
+            ALEXCT_META_REQ(all_axes_none_or_mirrored);
             if (tensor->flags & GGML_TENSOR_FLAG_BCAST) {
                 return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
             }
@@ -1166,11 +1272,11 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
             } else if (tensor->op == GGML_OP_CPY) {
                 // a cast is a copy into itself
-                GGML_ASSERT(tensor->src[1] == tensor || src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
+                ALEXCT_META_REQ(tensor->src[1] == tensor || src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
             } else if (tensor->op == GGML_OP_SET_ROWS) {
-                GGML_ASSERT(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
+                ALEXCT_META_REQ(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
             } else if (tensor->op == GGML_OP_SET || tensor->op == GGML_OP_ACC) {
-                GGML_ASSERT(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
+                ALEXCT_META_REQ(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
             }
             return single_dev_ss;
         }
@@ -1411,6 +1517,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 split_state = handle_generic(src_ss, /*scalar_only =*/ true);
             } break;
             default: {
+                if (g_meta_probe_on.load(std::memory_order_relaxed)) { return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } // Alex_C.T probe
                 GGML_ABORT("ggml op not implemented: %s", ggml_op_name(tensor->op));
                 split_state = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
             } break;
@@ -1453,7 +1560,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
                 first_src_split_by_axis = false;
             }
-            GGML_ASSERT(!first_src_split_by_axis);
+            ALEXCT_META_REQ(!first_src_split_by_axis);
         }
         return split_state;
     };
@@ -1704,6 +1811,34 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
                 t_ij->src[i] = t_ij;
             } else if (t_ij->src[i] != nullptr && ggml_backend_buffer_is_meta(t_ij->src[i]->buffer)) {
                 t_ij->src[i] = ggml_backend_meta_buffer_simple_tensor(tensor->src[i], j);
+                // split x mirrored (see ggml_backend_meta_sliced_operand_axis): this device's slice of the mirrored operand
+                const int a = split_dim >= 0 && split_dim < GGML_MAX_DIMS && ggml_backend_meta_is_elementwise_bin(tensor) ?
+                    ggml_backend_meta_sliced_operand_axis(tensor, i, split_state,
+                        ggml_backend_meta_get_split_state(stc, tensor->src[i], /*assume_sync =*/ true)) : -1;
+                ggml_tensor * full = t_ij->src[i];
+                if (a >= 0 && full != nullptr && full->ne[a] != ne[a]) {
+                    int64_t off = 0;
+                    for (size_t k = 0; k < j; k++) {
+                        off += split_state.ne[k];
+                    }
+                    int64_t vne[GGML_MAX_DIMS];
+                    for (int d = 0; d < GGML_MAX_DIMS; d++) {
+                        vne[d] = full->ne[d];
+                    }
+                    vne[a] = ne[a];
+                    GGML_ASSERT(off + vne[a] <= full->ne[a]);
+                    ggml_tensor * v = ggml_view_4d(simple_ctx, full, vne[0], vne[1], vne[2], vne[3],
+                            full->nb[1], full->nb[2], full->nb[3], size_t(off) * full->nb[a]);
+                    if (v == nullptr) {
+                        GGML_LOG_ERROR("%s: shadow container exhausted for a slice of '%s'\n", __func__, tensor->src[i]->name);
+                        return GGML_STATUS_ALLOC_FAILED;
+                    }
+                    ggml_format_name(v, "%s (slice)", tensor->src[i]->name);
+                    if (full->buffer != nullptr && full->data != nullptr) {
+                        ggml_backend_view_init(v);
+                    }
+                    t_ij->src[i] = v;
+                }
             }
         }
 
@@ -2319,15 +2454,46 @@ static ggml_backend_buffer_t ggml_backend_meta_buffer_type_alloc_buffer_n(ggml_b
             }
         }
         if (!meta_buf_ctx->bufs[i]) {
-            // name the device and the size, so a load that ran out of memory says so (12-16: --kv-unified child, mmproj)
-            size_t need = 0;
+            // split ladder fix: out of memory on one device is an error the caller reports (the model loader and the
+            // caches throw "unable to allocate"), not an abort. Name the device, the size and the largest tensors with
+            // their placement, so a MIRRORED copy that does not fit is visible: LLAMA_SPLIT_FORCE can move it.
+            size_t need = 0, need_mirr = 0;
+            std::vector<std::pair<size_t, const ggml_tensor *>> big;
             for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
-                need += ggml_backend_buft_get_alloc_size(simple_buft, t);
+                const size_t sz = ggml_backend_buft_get_alloc_size(simple_buft, t);
+                need += sz;
+                big.emplace_back(sz, t);
             }
-            GGML_LOG_ERROR("%s: could not allocate %.2f MiB on %s (part %zu of a split buffer): out of device memory?\n",
-                    __func__, need/1048576.0, ggml_backend_buft_name(simple_buft), i);
+            const size_t n_shown = std::min<size_t>(big.size(), 8);
+            std::partial_sort(big.begin(), big.begin() + n_shown, big.end(),
+                    [](const auto & a, const auto & b) { return a.first > b.first; });
+            std::map<const ggml_tensor *, const ggml_tensor *> meta_of;   // simple tensor -> meta tensor
+            for (int k = 0; k < n_tensors; k++) {
+                meta_of[ggml_backend_meta_buffer_simple_tensor(tensors[k], i)] = tensors[k];
+            }
+            for (const auto & b : big) {
+                const auto it = meta_of.find(b.second);
+                if (it != meta_of.end() && ggml_backend_meta_get_split_state(meta_buf_ctx->stc_static, it->second,
+                            /*assume_sync =*/ true).axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+                    need_mirr += b.first;
+                }
+            }
+            GGML_LOG_ERROR("%s: out of device memory: could not allocate %.2f MiB on %s (part %zu of a split buffer, "
+                    "%.2f MiB of it MIRRORED on every device). Largest tensors on that device:\n",
+                    __func__, need/1048576.0, ggml_backend_buft_name(simple_buft), i, need_mirr/1048576.0);
+            for (size_t k = 0; k < n_shown; k++) {
+                const auto it = meta_of.find(big[k].second);
+                const char * where = it == meta_of.end() ? "?" : ggml_backend_meta_split_axis_name(
+                        ggml_backend_meta_get_split_state(meta_buf_ctx->stc_static, it->second, /*assume_sync =*/ true).axis);
+                GGML_LOG_ERROR("%s:   %-48s %9.2f MiB  [%s]\n", __func__, big[k].second->name, big[k].first/1048576.0, where);
+            }
+            for (int k = 0; k < n_tensors; k++) {
+                tensors[k]->buffer = nullptr;
+                tensors[k]->data   = nullptr;
+            }
+            ggml_backend_buffer_free(meta_buf);
+            return nullptr;
         }
-        GGML_ASSERT(meta_buf_ctx->bufs[i]);
         meta_buf->size = std::max(meta_buf->size, ggml_backend_buffer_get_size(meta_buf_ctx->bufs[i].get()));
     }
     return meta_buf;
@@ -3424,4 +3590,27 @@ ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, siz
     GGML_ASSERT(ggml_backend_is_meta(meta_backend));
     const ggml_backend_meta_context * backend_ctx = (const ggml_backend_meta_context *) meta_backend->context;
     return backend_ctx->backend_configs[index].backend;
+}
+
+void ggml_backend_meta_probe_begin(void) {
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    g_meta_probe_hits.clear();
+    g_meta_probe_order.clear();
+    g_meta_probe_on.store(true, std::memory_order_relaxed);
+}
+
+size_t ggml_backend_meta_probe_end(void) {
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    g_meta_probe_on.store(false, std::memory_order_relaxed);
+    g_meta_probe_result = g_meta_probe_order;   // graph order: the first entry is the most upstream clash
+    g_meta_probe_hits.clear();
+    g_meta_probe_order.clear();
+    g_meta_probe_epoch.fetch_add(1, std::memory_order_relaxed);
+    g_meta_alloc_epoch.fetch_add(1, std::memory_order_relaxed);   // cached plans re-check their nodes
+    return g_meta_probe_result.size();
+}
+
+const char * ggml_backend_meta_probe_name(size_t i) {
+    std::lock_guard<std::mutex> lock(g_meta_probe_mtx);
+    return i < g_meta_probe_result.size() ? g_meta_probe_result[i].c_str() : nullptr;
 }
