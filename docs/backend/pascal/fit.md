@@ -32,6 +32,8 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | default-on | KEEP |
 | 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
+| 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
+| 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
 | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | opt-in | NEEDS HARDWARE |
 | KV-POOL-SCHED | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool | opt-in | NEEDS HARDWARE |
@@ -67,3 +69,31 @@ Full rows in [switches.md](switches.md#fit).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fit/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+
+## Fast model switching and the largest pool (0202, 0203; 2026-12-21)
+
+What they do:
+
+- **0202, bisection.** The planner projects the pool size from two probe contexts (4k and 16k cells per stream) along a
+  straight line, then verifies it. Buffers that grow faster than that line at large sizes (the adaptive-ubatch prompt
+  buffers) can make the projected size fail. The old fallback halved it: Qwen3.6 with 4 slots went from 1048576 to
+  524288 cells with 2.5 GiB still free per GPU. The planner now bisects between the largest size that verified and the
+  smallest that did not, to within ~1.5 %, so the pool is the largest the GPUs hold with the margin kept.
+- **0203, plan cache.** The probes cost 5-20 s per load on 2x P5000, on every load and every model switch. The result is
+  stored under a key made of everything the probes depend on, and reused while every GPU has at least as much free
+  memory as when it was measured. The key covers the model, projector and draft files (path, size, mtime), the
+  memory-relevant context and speculative settings, the margins, split, devices, every `LLAMA_*` / `GGML_*` switch and
+  the runtime build. One verification probe at the stored size still runs, so a stale entry can never load a pool that
+  does not fit.
+
+Is it firing: every load logs one of
+
+- `kv-plan cache: HIT <key>: n_ctx N (capacity C cells), one verification probe in X ms instead of the full plan (Y ms when measured)`
+- `kv-plan cache: MISS <key>: planning (stored for the next load ...)`, then `kv-plan cache: stored <key> (plan took Y ms)`
+- `kv-plan cache: STALE <key>: ...` (less free memory than when measured, or the stored size no longer verifies)
+- `kv-plan cache: off (LLAMA_KV_PLAN_CACHE=0)`
+- 0202: `kv-plan: bisected the verified size A -> B cells (C does not fit the margins or cannot be built)`
+
+Switches: `LLAMA_KV_PLAN_CACHE` (default on, `0` = off), `LLAMA_KV_PLAN_CACHE_DIR` (default `<llama.cpp cache dir>/kv-plan`;
+entries are small text files named by the key hash, safe to delete).
