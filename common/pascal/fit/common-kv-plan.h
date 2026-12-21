@@ -199,8 +199,6 @@ static void kvp_cache_store(const std::string & hash, const std::string & key, c
     std::filesystem::rename(tmp, path, ec);   // atomic: two servers planning at once never read half a file
 }
 
-static inline bool ctx_dft_ok_for_depth(llama_context * ctx) { return ctx != nullptr; }
-
 // local patch 0112: measured KV capacity planning. Returns true if it chose cparams.n_ctx.
 static bool common_kv_plan_active(const common_params & params, const llama_model_params & mparams, const llama_context_params & cparams) {
     return cparams.n_ctx == 0 && params.fit_params && (mparams.split_mode == LLAMA_SPLIT_MODE_TENSOR || params.fit_params_util > 0.0f);
@@ -348,25 +346,28 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
         read_free(fr, nullptr);
-        if (depth_on && ctx_dft_ok_for_depth(ctx)) {   // local patch 0205
-            const bool measure = n_ctx <= 16384u * n_streams;   // the small probes: they fit by construction
-            if (measure) {
-                std::vector<int64_t> before = fr;
-                if (llama_probe_depth(ctx)) {
-                    read_free(fr, nullptr);
-                    std::vector<int64_t> used(nd, 0);
-                    for (size_t j = 0; j < nd; ++j) {
-                        used[j] = std::max<int64_t>(0, before[j] - fr[j]);
-                    }
-                    if (scr_a.empty() || n_ctx == scr_na) {
-                        scr_a = used;
-                        scr_na = n_ctx;
-                    } else {
-                        scr_b = used;
+        if (depth_on && ctx != nullptr) {   // local patch 0205
+            if (scr_b.empty() && n_ctx == 16384u * n_streams) {
+                // the second small probe fits by construction: run the depth batch at a 4096-cell view, then at the full
+                // view, in this one context (the CUDA pool only grows, so the second reading includes the first)
+                std::vector<int64_t> before = fr, mid;
+                if (llama_probe_depth(ctx, 4096u * n_streams)) {
+                    read_free(mid, nullptr);
+                    if (llama_probe_depth(ctx, 0)) {
+                        read_free(fr, nullptr);
+                        scr_a.assign(nd, 0);
+                        scr_b.assign(nd, 0);
+                        for (size_t j = 0; j < nd; ++j) {
+                            scr_a[j] = std::max<int64_t>(0, before[j] - mid[j]);
+                            scr_b[j] = std::max<int64_t>(scr_a[j], before[j] - fr[j]);
+                        }
+                        scr_na = 4096u * n_streams;
                         scr_nb = n_ctx;
+                    } else {
+                        fr = before;
                     }
                 }
-            } else {
+            } else if (!scr_b.empty() && n_ctx > scr_nb) {
                 for (size_t j = 0; j < nd; ++j) {
                     fr[j] -= scratch_at(n_ctx, j);
                 }
@@ -469,6 +470,11 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     if (!probe(nA, freeA) || !probe(nB, freeB)) {
         LOG_WRN("kv-plan: probe context creation failed, keeping the default context size%s", "\n");
         return;
+    }
+    if (!scr_a.empty() && scr_na == nA) {   // local patch 0205
+        for (size_t j = 0; j < nd; ++j) {
+            freeA[j] -= scr_a[j];
+        }
     }
     std::vector<int64_t> avail(nd), fixedA(nd);
     std::vector<double>  slope(nd);
