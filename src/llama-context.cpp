@@ -3626,6 +3626,8 @@ bool llama_context::probe_depth(uint32_t n_kv_cap) {
     if (!memory) {
         return false;
     }
+    // graph_reserve and graph_compute work on sched_cur() (a 0085 slot may be active after load): allocate, sync and
+    // reset that one too, or the graph runs on a scheduler that never allocated it
     llama_memory_reserve_cap_set(n_kv_cap);   // the KV view at n_kv_cap cells (0175's mechanism)
     const auto mctx = memory->init_full();
     llama_memory_reserve_cap_set(0);
@@ -3638,8 +3640,8 @@ bool llama_context::probe_depth(uint32_t n_kv_cap) {
     if (gf == nullptr) {
         return false;
     }
-    if (!ggml_backend_sched_alloc_graph(sched.get(), gf)) {
-        ggml_backend_sched_reset(sched.get());
+    if (!ggml_backend_sched_alloc_graph(sched_cur(), gf)) {
+        ggml_backend_sched_reset(sched_cur());
         return false;
     }
     // every input zero: a reserve memory context has no slot info for a real batch (set_input_k_idxs needs it), and zeros
@@ -3664,8 +3666,8 @@ bool llama_context::probe_depth(uint32_t n_kv_cap) {
         }
     }
     const auto status = graph_compute(gf, n_tokens > 1);
-    ggml_backend_sched_synchronize(sched.get());
-    ggml_backend_sched_reset(sched.get());
+    ggml_backend_sched_synchronize(sched_cur());
+    ggml_backend_sched_reset(sched_cur());
     for (auto & res : gf_res_prev) {
         res->reset();
     }
