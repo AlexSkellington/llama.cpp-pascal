@@ -3649,7 +3649,9 @@ bool llama_context::probe_depth() {
         std::vector<uint8_t> zeros;
         ggml_context * gctx = gf_res_reserve->get_ctx();
         for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
-            if (!(t->flags & GGML_TENSOR_FLAG_INPUT) || t->buffer == nullptr || t->view_src != nullptr) {
+            // every leaf the graph built (inputs, and index tensors some set_input fills without the INPUT flag);
+            // weights and the KV cache live in other contexts
+            if (t->op != GGML_OP_NONE || t->buffer == nullptr || t->view_src != nullptr) {
                 continue;
             }
             const size_t nb = ggml_nbytes(t);
