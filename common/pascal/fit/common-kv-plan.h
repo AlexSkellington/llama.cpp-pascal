@@ -335,6 +335,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     static const bool depth_on = [] { const char * e = getenv("LLAMA_KV_PLAN_DEPTH"); return !e || atoi(e) != 0; }();
     std::vector<int64_t> scr_a, scr_b;
     uint32_t scr_ka = 0, scr_kb = 0, scr_n = 0;   // the two KV lengths measured, in the context of scr_n cells
+    double   scr_kv_per_cell = 1.0;               // operating KV length per context cell (1/n_seq under the kvu reserve)
     auto scratch_at = [&](uint32_t kv, size_t j) -> int64_t {
         const double per = scr_kb > scr_ka ? std::max(0.0, double(scr_b[j] - scr_a[j]) / double(scr_kb - scr_ka)) : 0.0;
         return std::max<int64_t>(scr_b[j], int64_t(double(scr_b[j]) + per * (double(kv) - double(scr_kb))));
@@ -392,6 +393,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                     scr_ka = std::min(ka, n_ctx);
                     scr_kb = std::min(kb, n_ctx);
                     scr_n  = n_ctx;
+                    scr_kv_per_cell = double(llama_probe_depth_kv(ctx, n_ctx)) / double(n_ctx);
                 }
             } else if (!scr_b.empty() && n_ctx > scr_n) {
                 const uint32_t kv = llama_probe_depth_kv(ctx, n_ctx);
@@ -684,7 +686,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     if (!scr_b.empty()) {   // local patch 0205
         for (size_t j = 0; j < nd; ++j) {
             LOG_INF("kv-plan:   %-8s run-time scratch: %" PRId64 " MiB @ KV %u, %" PRId64 " MiB @ KV %u -> %" PRId64 " MiB at the chosen size (counted)%s",
-                ggml_backend_dev_name(devs[j]), scr_a[j]/MiB, scr_ka, scr_b[j]/MiB, scr_kb, scratch_at(n_ctx > 0 ? uint32_t(n_ctx) : 0, j)/MiB, "\n");
+                ggml_backend_dev_name(devs[j]), scr_a[j]/MiB, scr_ka, scr_b[j]/MiB, scr_kb, scratch_at(uint32_t(double(n_ctx) * scr_kv_per_cell), j)/MiB, "\n");
         }
     }
     if (params.fit_params_lazy) {
