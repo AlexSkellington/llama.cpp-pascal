@@ -390,7 +390,10 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                     kvp_hash.c_str(), ggml_backend_dev_name(devs[j_short]), free0[j_short]/MiB,
                     j_short < ce.free0.size() ? ce.free0[j_short]/MiB : int64_t(0), "\n");
             } else {
+                // the first context a process builds carries one-time allocations that stay (Qwen3.6: +80 MiB, more at a
+                // large first size); the plan measured with them in place, so build a small one first, then verify
                 std::vector<int64_t> fv;
+                probe(4096u * n_streams, fv);
                 bool fits = probe(uint32_t(ce.n_ctx), fv);
                 for (size_t j = 0; fits && j < nd; ++j) {
                     fits = fv[j] >= int64_t(params.fit_params_target[dev_idx[j]]);   // the margin (planning kept 64 MiB more)
