@@ -16,6 +16,10 @@
 //   that decides while only one length is timed. R (a checkpoint replay, a resampled token) is what a round with a
 //   rejected token takes on top. A round is timed from its draft start to the next draft start of the same sequence;
 //   the times are shared by all sequences.
+// Changing the length costs time of its own (graphs of the new verify width and draft chain, 2x P5000 Qwen4: ~45 ms
+// a change, 12-21). The first timed round after a change teaches that cost (and not T); a candidate length is scored
+// with it spread over `horizon` rounds (twice away from the base length: a change is usually followed by one back; once
+// back to it), so short exploratory changes that cannot pay back are not made.
 // A position is estimated with the one before it as a prior worth k_prev rounds. A position that is not drafted any
 // more keeps its counts while they decay, so its estimate moves toward the one of the position before it: a length
 // left after a bad patch is tried again once the earlier positions look good.
@@ -26,19 +30,22 @@ struct common_draft_n_goodput {
         float cost  = 0.40f; // prior time of one draft token / time of a round without draft
         float prior = 0.70f; // prior acceptance of the first draft position
         float ema   = 0.05f; // weight of a new round time
+        float horizon = 24.0f; // rounds a length change is expected to last (its cost is spread over them)
     };
 
-    // LLAMA_SPEC_N_ADAPT_GP="decay,hyst,cost,prior,ema" overrides the config (tuning aid, missing fields keep the default)
+    // LLAMA_SPEC_N_ADAPT_GP="decay,hyst,cost,prior,ema,horizon" overrides the config (tuning aid, missing fields keep
+    // the default)
     static config config_from_env(const char * e) {
         config c;
         if (e) {
-            float v[5] = { c.decay, c.hyst, c.cost, c.prior, c.ema };
-            sscanf(e, "%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4]);
-            c.decay = std::clamp(v[0], 0.0f, 1.0f);
-            c.hyst  = std::max(v[1], 0.0f);
-            c.cost  = std::max(v[2], 0.0f);
-            c.prior = std::clamp(v[3], 0.0f, 1.0f);
-            c.ema   = std::clamp(v[4], 0.01f, 1.0f);
+            float v[6] = { c.decay, c.hyst, c.cost, c.prior, c.ema, c.horizon };
+            sscanf(e, "%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+            c.decay   = std::clamp(v[0], 0.0f, 1.0f);
+            c.hyst    = std::max(v[1], 0.0f);
+            c.cost    = std::max(v[2], 0.0f);
+            c.prior   = std::clamp(v[3], 0.0f, 1.0f);
+            c.ema     = std::clamp(v[4], 0.01f, 1.0f);
+            c.horizon = std::max(v[5], 1.0f);
         }
         return c;
     }
@@ -60,6 +67,8 @@ struct common_draft_n_goodput {
     // decayed sums over the timed rounds with every token accepted: weight, len, len^2, time, len x time
     float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, st0 = 0.0f, st1 = 0.0f;
     float t_rej = 0.0f; // extra time (us) of a round with a rejected token
+    float t_sw  = 0.0f; // extra time (us) of the first round after a length change
+    int32_t last_len = 0; // length of the last timed round
 
     void init(uint32_t n_seq, int32_t lo, int32_t hi, const config & c) {
         cfg   = c;
@@ -71,6 +80,8 @@ struct common_draft_n_goodput {
         }
         s0 = s1 = s2 = st0 = st1 = 0.0f;
         t_rej = 0.0f;
+        t_sw  = 0.0f;
+        last_len = 0;
     }
 
     // a new request: the acceptance is learned again, the round times are kept
@@ -129,9 +140,28 @@ struct common_draft_n_goodput {
         return t > 0.0f ? expected(st, len) / t : 0.0f;
     }
 
+    // goodput of changing to len: the change cost spread over the horizon, twice for a change away from the base length
+    // (there and, usually, back), once for the change back to it (a wrong length must not be kept because leaving it
+    // costs too)
+    float goodput_after_change(const seq_state & st, int32_t len) const {
+        const float n_changes = len == n_min ? 1.0f : 2.0f;
+        const float t = round_time(len) + (1.0f - p_full(st, len)) * t_rej + n_changes * t_sw / cfg.horizon;
+        return t > 0.0f ? expected(st, len) / t : 0.0f;
+    }
+
     // a round of length len took us (rejected: a draft token was rejected)
     void learn_time(int32_t len, float us, bool rejected) {
         if (len < 1 || len > n_max || us <= 0.0f) {
+            return;
+        }
+        const bool changed = last_len > 0 && len != last_len;
+        last_len = len;
+        if (changed) {   // the first round of a new length: its extra time is the change cost
+            if (s0 > 0.0f) {
+                const float t = round_time(len);
+                const float x = std::clamp(us - t, 0.0f, 8.0f * t);
+                t_sw = t_sw > 0.0f ? t_sw + 0.2f * (x - t_sw) : x;
+            }
             return;
         }
         if (rejected) {
@@ -180,7 +210,7 @@ struct common_draft_n_goodput {
         float   g_best = goodput(st, st.n);
         const float g_cur = g_best;
         for (int32_t l = n_min; l <= n_max; ++l) {
-            const float g = goodput(st, l);
+            const float g = l == st.n ? goodput(st, l) : goodput_after_change(st, l);
             if (g > g_best) {
                 best   = l;
                 g_best = g;
