@@ -665,7 +665,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         // and a block output that never meets a pinned product stays one-device (Qwen3.8: abort at ffn_gate); mirrored
         // vectors cost nothing. (2) The MoE router keeps its default: pinned, the routing weights are one-device and
         // the expert sum never syncs (Qwen4: abort at the next layer's input).
-        const bool pin_vec    = ggml_n_dims(tensor) == 1;
+        const bool pin_vec    = ggml_n_dims(tensor) == 1 && tensor_name.compare(0, 6, "cache_") != 0;   // weights only: recurrent state caches are 1-D
         const bool pin_router = tensor_name.find("ffn_gate_inp") != std::string::npos;
         for (const auto & f : lp180_split_force()) {
             if (std::regex_match(tensor_name, f.first)) {
