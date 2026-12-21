@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 33e60ddfc",
+  "tree": "pascal 6de595869",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1468,7 +1468,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2103",
+    "src/llama-context.cpp:2127",
     "src/models/qwen4exp.cpp:986"
    ],
    "origin": "pascal",
@@ -1482,7 +1482,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2103",
+    "src/llama-context.cpp:2127",
     "src/models/qwen4exp.cpp:988"
    ],
    "origin": "pascal",
@@ -1717,7 +1717,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2795"
+    "ggml/src/ggml-backend-meta.cpp:2819"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1756,7 +1756,7 @@
    "patch": "0150",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1177"
+    "src/llama-model.cpp:1231"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1769,7 +1769,7 @@
    "patch": "0153",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:829"
+    "src/llama-model.cpp:883"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1795,7 +1795,7 @@
    "patch": "PLE-UVA",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2176"
+    "src/llama-model.cpp:2230"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1834,8 +1834,8 @@
    "patch": "0180",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1225",
-    "src/llama-model.cpp:1315"
+    "src/llama-model.cpp:1279",
+    "src/llama-model.cpp:1369"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1979,7 +1979,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:913"
+    "src/llama-context.cpp:915"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1992,7 +1992,7 @@
    "patch": "0085, 0185",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:907"
+    "src/llama-context.cpp:909"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2005,7 +2005,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:940"
+    "src/llama-context.cpp:942"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2018,7 +2018,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:917"
+    "src/llama-context.cpp:919"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2122,7 +2122,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2092"
+    "src/llama-context.cpp:2116"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2187,7 +2187,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:3660"
+    "src/llama-context.cpp:3684"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2675,7 +2675,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4030"
+    "src/llama-context.cpp:4054"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2688,7 +2688,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4061"
+    "src/llama-context.cpp:4085"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2701,7 +2701,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:3978"
+    "src/llama-context.cpp:4002"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2847,7 +2847,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2293"
+    "src/llama-context.cpp:2317"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2860,7 +2860,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4053"
+    "src/llama-context.cpp:4077"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2873,7 +2873,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2196"
+    "src/llama-context.cpp:2220"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2886,7 +2886,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:3685"
+    "src/llama-context.cpp:3709"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3031,7 +3031,7 @@
    "patch": "PLE-UVA",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2176"
+    "src/llama-model.cpp:2230"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
