@@ -3664,6 +3664,18 @@ bool llama_context::probe_depth() {
             }
         }
     }
+    if (getenv("LLAMA_PROBE_DEPTH_DEBUG")) {   // local patch 0205: debug dump of the KV writes
+        for (int i = 0; i < ggml_graph_n_nodes(gf); ++i) {
+            ggml_tensor * n = ggml_graph_node(gf, i);
+            if (n->op != GGML_OP_SET_ROWS) continue;
+            ggml_tensor * ix = n->src[1]; ggml_tensor * b = ix; while (b->view_src) b = b->view_src;
+            LLAMA_LOG_WARN("probe_depth: SET_ROWS %s dst %s [%lld,%lld,%lld,%lld] src0 [%lld,%lld,%lld,%lld] idx %s %s [%lld,%lld,%lld] base %s flags %d buf %s\n",
+                n->name, n->src[2] ? n->src[2]->name : (n->view_src ? n->view_src->name : "-"), (long long) n->ne[0], (long long) n->ne[1], (long long) n->ne[2], (long long) n->ne[3],
+                (long long) n->src[0]->ne[0], (long long) n->src[0]->ne[1], (long long) n->src[0]->ne[2], (long long) n->src[0]->ne[3],
+                ix->name, ggml_type_name(ix->type), (long long) ix->ne[0], (long long) ix->ne[1], (long long) ix->ne[2], b->name, b->flags,
+                b->buffer ? ggml_backend_buffer_name(b->buffer) : "null");
+        }
+    }
     const auto status = graph_compute(gf, n_tokens > 1);
     ggml_backend_sched_synchronize(sched.get());
     ggml_backend_sched_reset(sched.get());
