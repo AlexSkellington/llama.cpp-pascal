@@ -505,6 +505,10 @@ static std::atomic<uint64_t> g_meta_probe_epoch{0};
 static std::mutex            g_meta_probe_mtx;
 static std::set<std::string> g_meta_probe_hits;
 static std::vector<std::string> g_meta_probe_result;
+// Alex_C.T: an op rule's requirement on its sources. While the split ladder probe runs, a source may be the MIRRORED
+// placeholder of an earlier clash (already recorded), so the rule returns a placeholder too instead of aborting.
+#define ALEXCT_META_REQ(cond) do { if (!(cond)) { if (g_meta_probe_on.load(std::memory_order_relaxed)) { \
+    return ggml_backend_meta_split_state{GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1}; } GGML_ASSERT(cond); } } while (0)
 
 struct ggml_backend_meta_buffer_context {
     // Most tensors are stored statically in their own buffer. Graph tensors and
@@ -767,13 +771,13 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
             }
         }
-        GGML_ASSERT(ret.axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
+        ALEXCT_META_REQ(ret.axis != GGML_BACKEND_SPLIT_AXIS_UNKNOWN);
         return ret;
     };
 
     // Some ops process data on a per-row bases:
     auto handle_per_row = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_0);
+        ALEXCT_META_REQ(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_0);
         return src_ss[0];
     };
 
@@ -797,18 +801,18 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
             }
         }
-        GGML_ASSERT(tensor->src[2] == nullptr || src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(tensor->src[2] == nullptr || src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return handle_generic(src_ss, /*scalar_only =*/ false);
     };
 
     auto handle_concat = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
         const ggml_backend_meta_split_axis concat_axis = ggml_backend_meta_split_axis(ggml_get_op_params_i32(tensor, 0));
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis >= 0 && src_ss[1].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(concat_axis != src_ss[1].axis);
+            ALEXCT_META_REQ(concat_axis != src_ss[1].axis);
             return src_ss[1];
         }
         if (src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(concat_axis != src_ss[0].axis);
+            ALEXCT_META_REQ(concat_axis != src_ss[0].axis);
             return src_ss[0];
         }
         if (src_ss[0].axis == src_ss[1].axis && src_ss[0].axis != concat_axis) {
@@ -832,12 +836,12 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             return src_ss[1];
         }
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_0) {
-            GGML_ASSERT(split_states_equal(src_ss[0], src_ss[1]));
+            ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[1]));
             return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
         }
         if (src_ss[0].axis == src_ss[1].axis && src_ss[0].axis >= GGML_BACKEND_SPLIT_AXIS_2 &&
                 src_ss[0].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(split_states_equal(src_ss[0], src_ss[1]));
+            ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[1]));
             return src_ss[0];
         }
         // batched matmul with the batches split across devices and a replicated activation
@@ -886,8 +890,8 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                         return {ggml_backend_meta_split_axis(dim), {0}, {uint32_t(base_ne_out/base_ne_in)}, 1};
                     }
                     if (base_ne_out > base_ne_in) {
-                        GGML_ASSERT(src_ss[0].n_segments == 1);
-                        GGML_ASSERT(src_ss[0].nr[0]      == 1);
+                        ALEXCT_META_REQ(src_ss[0].n_segments == 1);
+                        ALEXCT_META_REQ(src_ss[0].nr[0]      == 1);
                         return {ggml_backend_meta_split_axis(dim), {0}, {1}, 1};
                     }
                 }
@@ -986,7 +990,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             case GGML_BACKEND_SPLIT_AXIS_1:
             case GGML_BACKEND_SPLIT_AXIS_2:
             case GGML_BACKEND_SPLIT_AXIS_3: {
-                GGML_ASSERT(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
+                ALEXCT_META_REQ(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
                 return {ggml_backend_meta_split_axis(tensor->op_params[src_ss[0].axis]), {0}, {src_ss[0].nr[0]}, 1};
             }
             case GGML_BACKEND_SPLIT_AXIS_MIRRORED:
@@ -1004,7 +1008,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         switch (src_ss[0].axis) {
             case GGML_BACKEND_SPLIT_AXIS_0:
             case GGML_BACKEND_SPLIT_AXIS_1: {
-                GGML_ASSERT(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
+                ALEXCT_META_REQ(src_ss[0].n_segments == 1 || src_ss[0].nr[0] == 1);
                 return {ggml_backend_meta_split_axis(int(src_ss[0].axis) ^ 1), {0}, {src_ss[0].nr[0]}, 1};
             }
             case GGML_BACKEND_SPLIT_AXIS_2:
@@ -1028,53 +1032,53 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     auto handle_set_rows = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-        GGML_ASSERT(split_states_equal(src_ss[0], src_ss[2]));
+        ALEXCT_META_REQ(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[2]));
         return src_ss[0];
     };
 
     auto handle_rope = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return src_ss[0];
     };
 
     auto handle_pad = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS) {
-            GGML_ASSERT(tensor->op_params[2*src_ss[0].axis + 0] == 0);
-            GGML_ASSERT(tensor->op_params[2*src_ss[0].axis + 1] == 0);
+            ALEXCT_META_REQ(tensor->op_params[2*src_ss[0].axis + 0] == 0);
+            ALEXCT_META_REQ(tensor->op_params[2*src_ss[0].axis + 1] == 0);
         }
         return src_ss[0];
     };
 
     auto handle_flash_attn_ext = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
-        GGML_ASSERT(tensor->src[3] == nullptr || src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(tensor->src[3] == nullptr || src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
 
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
-            GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
-            GGML_ASSERT(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
             return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
         }
 
-        GGML_ASSERT(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_2);
+        ALEXCT_META_REQ(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_2);
         const bool kv_split = src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_2 &&
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_2;
         const bool kv_mirrored = src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED;
-        GGML_ASSERT(kv_split || kv_mirrored);
-        GGML_ASSERT(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_0);
-        GGML_ASSERT(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+        ALEXCT_META_REQ(kv_split || kv_mirrored);
+        ALEXCT_META_REQ(tensor->src[4] == nullptr || src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_0);
+        ALEXCT_META_REQ(tensor->src[6] == nullptr || src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(tensor->src[7] == nullptr || src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return {GGML_BACKEND_SPLIT_AXIS_1, {0}, {1}, 1};
     };
 
     auto handle_lightning_indexer = [&](
             const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
         for (size_t i = 0; i < 4; i++) {
-            GGML_ASSERT(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
         return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
     };
@@ -1098,24 +1102,24 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
                 src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             for (int i = 6; replay && i < 10; i++) {
-                GGML_ASSERT(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+                ALEXCT_META_REQ(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
             }
             return src_ss[0];
         }
         if (replay) {
-            GGML_ASSERT(src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
-            GGML_ASSERT(src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_1);
-            GGML_ASSERT(src_ss[8].axis == GGML_BACKEND_SPLIT_AXIS_1);
-            GGML_ASSERT(src_ss[9].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
+            ALEXCT_META_REQ(src_ss[6].axis == GGML_BACKEND_SPLIT_AXIS_1);
+            ALEXCT_META_REQ(src_ss[7].axis == GGML_BACKEND_SPLIT_AXIS_1);
+            ALEXCT_META_REQ(src_ss[8].axis == GGML_BACKEND_SPLIT_AXIS_1);
+            ALEXCT_META_REQ(src_ss[9].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
-        GGML_ASSERT(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_1);
-        GGML_ASSERT(src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_1);
+        ALEXCT_META_REQ(src_ss[4].axis == GGML_BACKEND_SPLIT_AXIS_1);
         // state shape is [S_v, S_v, H_v, n_seqs] (s0 only); the heads dim is its own axis 2,
         // so a head-aligned split on the input cache lands on axis 2 here.
-        GGML_ASSERT(src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_2 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_1 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_0);
+        ALEXCT_META_REQ(src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_2 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_1 || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_0);
         return {GGML_BACKEND_SPLIT_AXIS_0, {0}, {1}, 1};
     };
 
@@ -1237,7 +1241,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
         if (has_none_axis) {
             // if at least one NONE, then all other sources must be NONE with same dev or MIRRORED:
-            GGML_ASSERT(all_axes_none_or_mirrored);
+            ALEXCT_META_REQ(all_axes_none_or_mirrored);
             if (tensor->flags & GGML_TENSOR_FLAG_BCAST) {
                 return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
             }
@@ -1249,11 +1253,11 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
             } else if (tensor->op == GGML_OP_CPY) {
                 // a cast is a copy into itself
-                GGML_ASSERT(tensor->src[1] == tensor || src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
+                ALEXCT_META_REQ(tensor->src[1] == tensor || src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
             } else if (tensor->op == GGML_OP_SET_ROWS) {
-                GGML_ASSERT(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
+                ALEXCT_META_REQ(src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
             } else if (tensor->op == GGML_OP_SET || tensor->op == GGML_OP_ACC) {
-                GGML_ASSERT(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
+                ALEXCT_META_REQ(src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_NONE);
             }
             return single_dev_ss;
         }
@@ -1536,7 +1540,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 }
                 first_src_split_by_axis = false;
             }
-            GGML_ASSERT(!first_src_split_by_axis);
+            ALEXCT_META_REQ(!first_src_split_by_axis);
         }
         return split_state;
     };
