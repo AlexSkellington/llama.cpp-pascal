@@ -190,6 +190,19 @@ static ggml_prec ggml_cuda_mmq_get_prec_src1(const ggml_type type, const ggml_pr
 }
 
 // Tile width in ne11 (dense) / ne12 (MoE) direction with the fewest tiles that fits into shared memory, 0 if there is none.
+// Alex_C.T 0211: IQ1_S/IQ2_XS/IQ2_S have 128-row tiles and, as their row fallback, 64-row tiles. The 64-row tile wins (P5000) when 128-row tiles
+// give each SM at most one block, and for narrow single-column launches up to 3 blocks per SM unless both sizes fill the SMs evenly.
+static bool Alex_C_T_small_tiles(const ggml_type type, const int64_t nrows, const int64_t ncols, const int nsm, const int cc) {
+    if ((type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    const int64_t J     = type == GGML_TYPE_IQ1_S ? (ncols <= 80 ? 80 : 64) : 48;
+    const int64_t tiles = ((nrows + 127) / 128) * ((ncols + J - 1) / J);
+    const int64_t per_sm_128 = (tiles + nsm - 1) / nsm;
+    const int64_t per_sm_64  = (2*tiles + nsm - 1) / nsm;
+    return per_sm_128 == 1 || (ncols <= 40 && per_sm_128 <= 3 && per_sm_64 != 4);
+}
+
 static int ggml_cuda_mmq_get_J_best(
         const ggml_type type, const int64_t ncols, const bool fallback, const int cc, const size_t smpbo, const ggml_prec prec_src1,
         int * nthreads_best = nullptr, const bool is_moe = false, const bool ktp_q6_jcap = false) {
@@ -213,7 +226,7 @@ static int ggml_cuda_mmq_get_J_best(
         }
 
         // Alex_C.T 0211: the 2-row J = 64 tile of IQ2_XS/IQ2_S only wins where it saves a whole 4-row J <= 48 tile (P5000).
-        if ((type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S) && cc == GGML_CUDA_CC_DP4A && J == 64 && ncols > 64 && (ncols <= 96 || ncols > 128)) {
+        if ((type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S) && cc == GGML_CUDA_CC_DP4A && !fallback && J == 64 && ncols > 64 && (ncols <= 96 || ncols > 128)) {
             continue;
         }
 
@@ -332,7 +345,9 @@ static bool lab_mmq_mul_mat_q(
     const int64_t s03 = src0->nb[3] / ts_src0;
     const int64_t s3  =  dst->nb[3] / ts_dst;
 
-    const bool fallback = ggml_cuda_mmq_needs_fallback(ne01);
+    const bool small_tiles = !ids && !fusion_device.gate &&
+        Alex_C_T_small_tiles(src0->type, ne01, ne11, ggml_cuda_info().devices[ggml_cuda_get_device()].nsm, cc);
+    const bool fallback = small_tiles || ggml_cuda_mmq_needs_fallback(ne01);
 
     // With fusion dst is the GLU output or the scale node, not a MUL_MAT; the src1 precision requested by the fused MUL_MATs is in the fusion args.
     ggml_prec prec_src1 = ggml_cuda_mmq_get_prec_src1(src0->type, fusion ? fusion->prec_src1 : ggml_prec_get_src(dst, 1), cc);
@@ -461,7 +476,7 @@ static bool lab_mmq_mul_mat_q(
             ne00, ne01, ne1, s01, ne11, s1,
             ne02, ne12, s02, s12, s2,
             ne03, ne13, s03, s13, s3,
-            ntj, J_best, fusion_device};
+            ntj, J_best, fusion_device, small_tiles};
         ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
         return reused_pack;
     }
