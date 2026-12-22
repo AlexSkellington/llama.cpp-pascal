@@ -581,7 +581,7 @@ static __device__ __forceinline__ float warp_reduce_sum(float x) {
 }
 
 // GGML_CUDA_DISPATCH_TRACE > 0: notes each place where quantized data is converted to F16/F32 instead of read by a DP4A
-// kernel (first 4096 notes); tests/pascal-62/dispatch_diff.py ignores these lines
+// kernel (first 4096 notes); tests/pascal/tools/dispatch_diff.py ignores these lines
 static inline void ggml_cuda_trace_unpack(const char * where, const ggml_tensor * dst, const ggml_tensor * q) {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
     static int notes = 0;
@@ -594,6 +594,7 @@ static inline void ggml_cuda_trace_unpack(const char * where, const ggml_tensor 
             dst->src[1] ? (long long) dst->src[1]->ne[1] : -1LL);
 }
 
+#include "pascal/mmvq/common-packed-reduce.cuh"   // D5 fragment: packed warp sum (GGML_CUDA_NO_PACKED_REDUCE turns it off)
 template<int width = WARP_SIZE, bool only_lane0_is_used = false>
 static __device__ __forceinline__ float2 warp_reduce_sum(float2 a) {
     a.x = warp_reduce_sum_impl<float, width, only_lane0_is_used>(a.x);

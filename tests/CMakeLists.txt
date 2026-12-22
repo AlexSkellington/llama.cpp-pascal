@@ -195,7 +195,7 @@ if (NOT WIN32 OR NOT BUILD_SHARED_LIBS)
     llama_build_and_test(test-chat.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     target_include_directories(test-chat PRIVATE ${PROJECT_SOURCE_DIR}/tools/server)
     target_link_libraries(test-chat PRIVATE server-context)
-    llama_build_and_test(test-chat-tool-injection.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
+    llama_build_and_test(pascal/server/test-chat-tool-injection.cpp  LABEL behavior  WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})
     target_include_directories(test-chat-tool-injection PRIVATE ${PROJECT_SOURCE_DIR}/tools/server)
     target_link_libraries(test-chat-tool-injection PRIVATE server-context)
     llama_build_and_test(test-server-component.cpp  LABEL behavior)
@@ -299,8 +299,8 @@ set_tests_properties(test-llama-context PROPERTIES
 )
 
 llama_build(test-fusion.cpp)
-llama_build(test-cuda-host-mapped.cpp) # LLAMA_QWEN4_PLE_UVA: gather from mapped pinned host memory
-llama_build(test-fattn-v8t-masked.cpp) # local patch 0201: hidden keys never change the DP4A prefill output
+llama_build(pascal/ple/test-cuda-host-mapped.cpp) # LLAMA_QWEN4_PLE_UVA: gather from mapped pinned host memory
+llama_build(pascal/fattn/test-fattn-v8t-masked.cpp) # local patch 0201: hidden keys never change the DP4A prefill output
 
 llama_build_and_test(test-chat-peg-parser.cpp peg-parser/simple-tokenize.cpp  LABEL behavior)
 llama_build_and_test(test-jinja.cpp  LABEL behavior)
@@ -360,8 +360,11 @@ set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-
 llama_build_and_test(test-thread-safety.cpp  LABEL "main backend"  ARGS -m "${MODEL_DEST}" -ngl 99 -p "The meaning of life is" -n 128 -c 256 -ub 32 -np 4 -t 2)
 set_tests_properties(test-thread-safety PROPERTIES FIXTURES_REQUIRED test-download-model)
 
-llama_build_and_test(test-kv-pool-fit.cpp  LABEL behavior)
-llama_build_and_test(test-decode-reserve.cpp  LABEL behavior)
+llama_build_and_test(pascal/ubatch/test-ub-profile.cpp  LABEL behavior)
+llama_build_and_test(pascal/meta/test-meta-split-gate.cpp LABEL behavior)
+llama_build_and_test(pascal/fit/test-kv-pool-fit.cpp  LABEL behavior)
+llama_build_and_test(pascal/fit/test-decode-reserve.cpp  LABEL behavior)
+llama_build_and_test(pascal/spec/test-draft-n-goodput.cpp  LABEL behavior)
 llama_build_and_test(test-arg-parser.cpp  LABEL behavior)
 llama_build_and_test(test-quantize-target.cpp  LABEL "main behavior backend"  LINK llama)
 llama_build_and_test(test-model-resolution.cpp  LABEL behavior)
@@ -407,7 +410,7 @@ if (NOT GGML_BACKEND_DL AND GGML_CPU)
     llama_build_and_test(test-quantize-fns.cpp  LABEL "main behavior"  LINK ggml)
     llama_build_and_test(test-quantize-perf.cpp  LABEL "main behavior backend"  LINK ggml)
     llama_build_and_test(test-rope.cpp  LABEL "main behavior backend"  LINK ggml)
-    llama_build_and_test(test-get-rows-raw.cpp  LABEL "main behavior backend")
+    llama_build_and_test(pascal/ple/test-get-rows-raw.cpp  LABEL "main behavior backend")
     llama_build_and_test(test-col2im-1d.cpp  LABEL "main behavior backend"  LINK ggml)
     llama_build_and_test(test-conv-1d.cpp  LABEL "main behavior backend"  LINK ggml)
     llama_build_and_test(test-gelu-quick.cpp  LABEL "main behavior backend"  LINK ggml)

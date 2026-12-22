@@ -4,6 +4,7 @@
 #include "fattn-tile.cuh"
 #include "fattn-vec.cuh"
 #include "fattn.cuh"
+#include "pascal/fattn/alexct-vit-fattn.cuh" // Alex_C.T: DP4A ViT attention
 
 #if !defined(GGML_USE_MUSA)
 
@@ -553,6 +554,7 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
 // Best FlashAttention kernel for a specific GPU:
 enum best_fattn_kernel {
     BEST_FATTN_KERNEL_NONE    =   0,
+    BEST_FATTN_KERNEL_ALEXCT_VIT = 50, // Alex_C.T: F32 Q/K/V, DP4A (pascal/fattn/alexct-vit-fattn.cuh)
     BEST_FATTN_KERNEL_TILE    = 200,
     BEST_FATTN_KERNEL_VEC     = 100,
     BEST_FATTN_KERNEL_MMA_F16 = 400,
@@ -592,6 +594,10 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
 
     if (!ggml_validate_flash_attn_ext_indexed_bias(dst)) {
         return BEST_FATTN_KERNEL_NONE;
+    }
+
+    if (alexct_vit_fattn_applies(device, dst)) {
+        return BEST_FATTN_KERNEL_ALEXCT_VIT;
     }
 
     // with kv_rows the kernel iterates over the mask columns
@@ -843,6 +849,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
             need_f16_K = K->type == GGML_TYPE_F32 || f16_fallback;
             need_f16_V = V->type == GGML_TYPE_F32 || f16_fallback;
         } break;
+        case BEST_FATTN_KERNEL_ALEXCT_VIT: // reads F32 Q/K/V directly, no F16 copies
         case BEST_FATTN_KERNEL_NONE:
             break;
     }
@@ -858,6 +865,9 @@ void ggml_cuda_flash_attn_ext(ggml_backend_cuda_context & ctx, ggml_tensor * dst
     switch (ggml_cuda_get_best_fattn_kernel(ggml_cuda_get_device(), dst)) {
         case BEST_FATTN_KERNEL_NONE:
             GGML_ABORT("fatal error");
+        case BEST_FATTN_KERNEL_ALEXCT_VIT:
+            ggml_cuda_flash_attn_ext_alexct_vit(ctx, dst);
+            break;
         case BEST_FATTN_KERNEL_TILE:
             ggml_cuda_flash_attn_ext_tile(ctx, dst);
             break;

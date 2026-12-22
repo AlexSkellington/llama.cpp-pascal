@@ -83,7 +83,7 @@ struct llama_model_loader {
     bool no_alloc;
     bool load_mtp;
 
-    // opt-in (LLAMA_QWEN4_PLE_UVA=1): buffer type for the PLE table, pinned host memory the GPU gathers from in place
+    // opt-in (LLAMA_PLE_UVA=1): buffer type for the PLE table, pinned host memory the GPU gathers from in place
     // nullptr = off; set by llama_model::load_tensors before the create_tensor() calls
     ggml_backend_buffer_type_t ple_uva_buft = nullptr;
     // the pinned buffer of the PLE table, created in create_tensor() before the lazy decision so that a failed

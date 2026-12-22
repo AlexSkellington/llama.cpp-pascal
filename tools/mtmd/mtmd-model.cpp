@@ -371,6 +371,16 @@ struct mtmd_model_loader {
             get_u32(mtmd_format(KEY_N_HEAD,         prefix), hparams.n_head);
             get_u32(mtmd_format(KEY_N_EMBD_HEAD,    prefix), hparams.n_embd_head, false);
             get_u32(mtmd_format(KEY_N_FF,           prefix), hparams.n_ff);
+            {   // Alex_C.T: names of the weights rotated by scripts/pascal/mmprojpad.py --had32
+                const int k = gguf_find_key(ctx_gguf.get(), mtmd_format("clip.%s.alexct_had32", prefix).c_str());
+                if (k >= 0) {
+                    GGML_ASSERT(gguf_get_kv_type(ctx_gguf.get(), k) == GGUF_TYPE_ARRAY && gguf_get_arr_type(ctx_gguf.get(), k) == GGUF_TYPE_STRING);
+                    for (size_t j = 0; j < gguf_get_arr_n(ctx_gguf.get(), k); j++) {
+                        hparams.alexct_had32.insert(gguf_get_arr_str(ctx_gguf.get(), k, j));
+                    }
+                    LOG_INF("%s: Alex_C.T Hadamard-32 rotated weights: %zu\n", __func__, hparams.alexct_had32.size());
+                }
+            }
             get_u32(mtmd_format(KEY_N_BLOCK,        prefix), hparams.n_layer);
             get_u32(mtmd_format(KEY_PROJ_DIM,       prefix), hparams.projection_dim);
             get_f32(mtmd_format(KEY_LAYER_NORM_EPS, prefix), hparams.eps);
@@ -1840,6 +1850,8 @@ struct mtmd_model_loader {
         model.patch_bias = get_tensor(TN_PATCH_BIAS, false);
         model.patch_embeddings_0 = get_tensor(TN_PATCH_EMBD,   has_patch_embd);
         model.patch_embeddings_1 = get_tensor(TN_PATCH_EMBD_1, false);
+        model.alexct_pix_scale   = get_tensor("v.alexct_pix_scale", false); // Alex_C.T pix8
+        model.alexct_pix_shift   = get_tensor("v.alexct_pix_shift", false);
 
         model.norm_embd_w = get_tensor(mtmd_format(TN_NORM_EMBD, "weight"), false);
         model.norm_embd_b = get_tensor(mtmd_format(TN_NORM_EMBD, "bias"),   false);

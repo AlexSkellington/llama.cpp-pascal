@@ -19,6 +19,10 @@
 #include <optional>
 #include <algorithm>
 #include <thread>
+#if defined(__linux__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <mutex>
 #include <condition_variable>
 #include <cstring>
@@ -1148,6 +1152,58 @@ std::vector<server_model_meta> server_models::get_all_meta() {
     return result;
 }
 
+
+// local patch 0204 (Alex_C.T, 2026-12-21; D5 category "server"): fast model switching. When the router is asked for a
+// model that is not loaded, a background thread reads its files (model, projector, draft) into the page cache while
+// the previous model unloads and the new process starts, so a model that fell out of the cache loads at page-cache
+// speed instead of disk speed. Log: "router prefetch: ...". LLAMA_ROUTER_PREFETCH=0 turns it off (Linux only).
+static void router_prefetch_files(const std::string & name, const std::vector<std::string> & args) {
+#if defined(__linux__)
+    static const bool on = [] { const char * e = getenv("LLAMA_ROUTER_PREFETCH"); return !e || atoi(e) != 0; }();
+    if (!on) {
+        return;
+    }
+    std::vector<std::string> files;
+    for (size_t i = 0; i + 1 < args.size(); ++i) {
+        const std::string & a = args[i];
+        if (a == "-m" || a == "--model" || a == "--mmproj" || a == "-md" || a == "--model-draft" || a == "--spec-draft-model") {
+            std::error_code ec;
+            if (std::filesystem::is_regular_file(args[i + 1], ec)) {
+                files.push_back(args[i + 1]);
+            }
+        }
+    }
+    if (files.empty()) {
+        return;
+    }
+    std::thread([name, files]() {
+        const int64_t t0 = ggml_time_ms();
+        uint64_t bytes = 0;
+        std::vector<char> buf(16u << 20);
+        for (const auto & f : files) {
+            const int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC);
+            if (fd < 0) {
+                continue;
+            }
+            posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+            posix_fadvise(fd, 0, 0, POSIX_FADV_WILLNEED);
+            ssize_t n;
+            while ((n = read(fd, buf.data(), buf.size())) > 0) {
+                bytes += uint64_t(n);
+            }
+            close(fd);
+        }
+        SRV_INF("router prefetch: %s: %zu file(s), %.1f GiB in the page cache after %.1f s (local patch 0204)\n", name.c_str(),
+            files.size(), double(bytes) / (1u << 30), double(ggml_time_ms() - t0) / 1000.0);
+    }).detach();
+    SRV_INF("router prefetch: reading %zu file(s) of %s into the page cache while the previous model unloads (local patch 0204)\n",
+        files.size(), name.c_str());
+#else
+    (void) name;
+    (void) args;
+#endif
+}
+
 void server_models::load(const std::string & name) {
     load(name, load_options{});
 }
@@ -1164,6 +1220,17 @@ void server_models::load(const std::string & name, const load_options & opts) {
             throw std::runtime_error("model name=" + name + " is not found");
         }
         if (opts.role == SERVER_ROLE_INSTANCE) {
+            {   // local patch 0204: start reading the files before the previous model is stopped
+                std::vector<std::string> pf_args;
+                {
+                    std::lock_guard<std::mutex> lk_pf(mutex);
+                    auto it = mapping.find(name);
+                    if (it != mapping.end() && it->second.meta.status == SERVER_MODEL_STATUS_UNLOADED) {
+                        pf_args = it->second.meta.args;
+                    }
+                }
+                router_prefetch_files(name, pf_args);
+            }
             sched->make_room(name);
         }
     }
