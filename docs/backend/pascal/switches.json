@@ -3126,6 +3126,17 @@
    ],
    "origin": "pascal",
    "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_MMVQ_LOWBIT",
+   "kind": "env",
+   "default": "off",
+   "category": "mmvq",
+   "patch": "alex-c-t-lowbit",
+   "meaning": "=1: dense MMVQ uses the Alex_C_T dot products for IQ2_XXS/XS/S and IQ3_XXS/S (sign masks from one lookup, signed dot as two dp4a); results bit-identical",
+   "read_at": [],
+   "origin": "pascal",
+   "source": "code"
   }
  ],
  "base": "115deee8e"
