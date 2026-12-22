@@ -32,6 +32,8 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | default-on | KEEP |
 | 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
+| 0206 | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | always on | NEW |
+| 0205 | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length | default-on | NEW |
 | 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
 | 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
@@ -97,3 +99,38 @@ Is it firing: every load logs one of
 
 Switches: `LLAMA_KV_PLAN_CACHE` (default on, `0` = off), `LLAMA_KV_PLAN_CACHE_DIR` (default `<llama.cpp cache dir>/kv-plan`;
 entries are small text files named by the key hash, safe to delete).
+
+
+## Compute buffers a probe does not hold count as used (0206, 2026-12-21)
+
+What it does: under tensor split, 0187e measures a larger compute reserve by first releasing the buffer that has to
+grow, and refuses the reserve when the GPUs cannot hold it. A large probe context can then hold no compute buffer at
+all, although it expects one (its adaptive-ubatch shapes run in it); the buffer is allocated on the first batch. The
+probe read that memory as free, and the 0202 search climbed past the measured projection: Qwen4 with the shared pool
+planned 763648-878848 cells against a projected 639444 (about 600 MiB per GPU, 120k cells), and a 4K image at depth
+then ran out of memory (643072 passed the same stress test). Each probe now subtracts what its contexts expect but do
+not hold (`llama_fit_unallocated_bytes`: expected minus allocated, split buffers only) from every GPU's free memory.
+Counting the refused reserve itself instead was tried and is wrong: it is a worst-case graph the adaptive ubatch never
+runs (3.4 GiB at 645k cells; counting it planned 374016 cells).
+
+Is it firing: `kv-plan: n_ctx N: M MiB of compute buffers per GPU not held at load (0187e), counted as used` on the
+probes it affects. No switch (it is a correctness fix to the planner).
+
+
+## Run-time scratch at the operating point (0205, 2026-12-21)
+
+What it does: kernels take scratch from the CUDA memory pool while they run (the indexer and attention), sized by
+ubatch x KV length, and no graph reserve sees it. Under --kv-unified on an indexer model the adaptive ubatch (0175) runs
+the reserve ubatch at one sequence's share of the pool, so that product, and the scratch, grows with the pool. Qwen4
+(shared pool, 4 slots) used about 1.5 GiB per GPU after load during a deep prompt with a 4K image at 643072 cells. The
+16384-cell probe (it fits by construction) now executes that operating ubatch with the KV view at a quarter and at four
+times its operating KV length (`llama_probe_depth`, inputs zeroed: always in bounds), reads what each allocated, and
+every larger probe counts the line through the two readings at its full KV length: a batch in a shared pool runs over
+every chat's cells (counting it at the operating length, a quarter of the pool, left 83 MiB of the fit target in the
+Qwen4 worst-case stress at 715776 cells).
+Larger probes do not execute: a failed device allocation aborts under tensor split. Only indexer models under
+--kv-unified measure: elsewhere the reserves cover the deepest batch and the fit target covers the constant scratch
+(measuring it too cut Qwen3.8 from a stress-proven 564992 cells to 377856).
+
+Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
+Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).

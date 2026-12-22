@@ -2271,6 +2271,18 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
         if (!ggml_backend_sched_alloc_graph(sched_cur(), gf)) {
             LLAMA_LOG_ERROR("%s: failed to allocate graph\n", __func__);
+            // name what made the graph too large: its tensors of at least 64 MiB, the first 40
+            LLAMA_LOG_ERROR("%s: the graph: n_tokens %u, embd input %d, n_outputs %d, pos0 %d, lane %d\n", __func__, ubatch.n_tokens,
+                    ubatch.embd != nullptr, (int) n_outputs, ubatch.pos ? (int) ubatch.pos[0] : -1, lane_active);
+            for (int j = 0, n_log = 0; j < ggml_graph_n_nodes(gf) && n_log < 40; ++j) {
+                const ggml_tensor * t = ggml_graph_node(gf, j);
+                if (t->view_src == nullptr && ggml_nbytes(t) >= 64u*1048576u) {
+                    LLAMA_LOG_ERROR("%s:   %-28s %-18s %s [%lld, %lld, %lld, %lld] %.0f MiB\n", __func__, t->name, ggml_op_desc(t),
+                            ggml_type_name(t->type), (long long) t->ne[0], (long long) t->ne[1], (long long) t->ne[2],
+                            (long long) t->ne[3], ggml_nbytes(t) / 1048576.0);
+                    n_log++;
+                }
+            }
             ret = GGML_STATUS_ALLOC_FAILED;
             return nullptr;
         }
@@ -3699,6 +3711,108 @@ ggml_cgraph * llama_context::graph_reserve(
     }
 
     return gf;
+}
+
+// local patch 0206: a refused 0187e reserve has already released the buffer it wanted to grow, so the context holds
+// less than its expectation (backend_buf_exp_size) until the first batch allocates it. Only split (meta) buffers count:
+// they take their size on every GPU of the split, the unit the kv-plan subtracts.
+size_t llama_context::fit_unallocated() const {
+    size_t n = 0;
+    for (size_t i = 0; i < backend_ptrs.size() && i < backend_buf_exp_size.size(); ++i) {
+        if (ggml_backend_meta_buft_min_free(backend_buft[i]) == SIZE_MAX) {
+            continue;
+        }
+        const size_t act = ggml_backend_sched_get_buffer_size(sched.get(), backend_ptrs[i]);
+        if (backend_buf_exp_size[i] > act) {
+            n += backend_buf_exp_size[i] - act;
+        }
+    }
+    return n;
+}
+
+// local patch 0205 (Alex_C.T, fit): one batch of the adaptive ubatch's operating shape at a KV view of n_kv_cap cells
+bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
+    if (!memory || n_tokens == 0) {
+        return false;
+    }
+    llama_memory_reserve_cap_set(n_kv_cap);   // the KV view at n_kv_cap cells (0175's mechanism), 0 = the full cache
+    const auto mctx = memory->init_full();
+    llama_memory_reserve_cap_set(0);
+    if (!mctx) {
+        return false;
+    }
+    // the main scheduler throughout: graph_reserve works on it and graph_compute runs sched_cur(), which a 0085 slot left
+    // active by the load would otherwise make a different one
+    auto * const save_active = sched_active;
+    sched_active = nullptr;
+    // size the compute buffers for this shape (fails cleanly under 0187e), then build a fresh graph and allocate it once,
+    // as decode does: a graph the scheduler has already split has its cross-backend inputs rewritten to the copies
+    bool ok = graph_reserve(n_tokens, 1, n_tokens, mctx.get()) != nullptr;
+    ggml_status status = GGML_STATUS_FAILED;
+    if (ok) {
+        ggml_backend_sched_reset(sched.get());
+        llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
+        llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens, 1);
+        ubatch_prepare_reserve(ubatch, n_tokens, sampling.samplers, cparams.n_outputs_max_per_seq);
+        auto * res = gf_res_reserve.get();
+        res->reset();
+        const auto save_n_outputs = this->n_outputs;
+        this->n_outputs = n_tokens;
+        ggml_cgraph * gf = model.build_graph(graph_params(res, ubatch, mctx.get(), ctx_type_to_graph_type(cparams.ctx_type)));
+        this->n_outputs = save_n_outputs;
+        ok = gf != nullptr && ggml_backend_sched_alloc_graph(sched.get(), gf);
+        if (ok) {
+            // every leaf the graph built gets zeros: inputs (a reserve memory context has no slot info for set_inputs) and
+            // index tensors some set_input fills without the INPUT flag. Zeros are always in bounds (row 0 for the KV
+            // write indices, token 0, position 0) and a zero mask attends to every cell, the most work at this depth.
+            std::vector<uint8_t> zeros;
+            ggml_context * gctx = res->get_ctx();
+            for (ggml_tensor * t = ggml_get_first_tensor(gctx); t != nullptr; t = ggml_get_next_tensor(gctx, t)) {
+                if (t->op != GGML_OP_NONE || t->buffer == nullptr || t->view_src != nullptr) {
+                    continue;
+                }
+                const size_t nb = ggml_nbytes(t);
+                if (zeros.size() < nb) {
+                    zeros.assign(nb, 0);
+                }
+                ggml_backend_tensor_set(t, zeros.data(), 0, nb);
+            }
+            status = graph_compute(gf, n_tokens > 1);
+            ggml_backend_sched_synchronize(sched.get());
+        }
+    }
+    ggml_backend_sched_reset(sched.get());
+    for (auto & r : gf_res_prev) {
+        r->reset();
+    }
+    gf_res_prev_active = nullptr;
+    sched_active = save_active;
+    sched_need_reserve = true;
+    return ok && status == GGML_STATUS_SUCCESS;
+}
+
+bool llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap) {
+    return ctx != nullptr && ctx->probe_depth_kv(ctx->n_ctx()) != 0 && ctx->probe_depth(n_kv_cap, ctx->probe_depth_ubatch());
+}
+
+uint32_t llama_context::probe_depth_ubatch() const {
+    // the ubatch the compute buffers are sized for: the deep operating point of the adaptive ubatch (0175) under
+    // --kv-unified on an indexer model, otherwise the reserve ubatch at the full cache
+    return std::max<uint32_t>(1, cparams.n_ubatch_kvu > 0 ? cparams.n_ubatch_kvu : std::min(cparams.n_ubatch_res, cparams.n_ubatch));
+}
+
+uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_ctx) {
+    // the KV length of that operating point for a context of n_ctx cells; 0 = the measurement does not apply (no indexer
+    // under --kv-unified: the reserves cover the deepest batch, and the fit target covers the pool's constant scratch)
+    return ctx == nullptr ? 0 : ctx->probe_depth_kv(n_ctx);
+}
+
+uint32_t llama_context::probe_depth_kv(uint32_t n_ctx) const {
+    return cparams.n_ubatch_kvu > 0 ? GGML_PAD(n_ctx / std::max<uint32_t>(1, cparams.n_seq_max), 256) : 0;
+}
+
+size_t llama_fit_unallocated_bytes(struct llama_context * ctx) {
+    return ctx ? ctx->fit_unallocated() : 0;
 }
 
 // local patch 0187e: under tensor split a compute buffer is a meta buffer, which takes its size on every GPU of the split.
