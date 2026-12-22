@@ -3713,10 +3713,6 @@ ggml_cgraph * llama_context::graph_reserve(
     return gf;
 }
 
-// local patch 0187e: under tensor split a compute buffer is a meta buffer, which takes its size on every GPU of the split.
-// Measure the plan first (the 0187b discipline) and refuse a buffer that the GPUs cannot hold, so that context creation
-// fails cleanly instead of trying it (the kv-plan probes of --fit on create contexts at extrapolated sizes and shrink
-// when one fails). Without a meta buffer type nothing is measured. LLAMA_LP0187E_LOG=1 logs every check.
 // local patch 0206: a refused 0187e reserve has already released the buffer it wanted to grow, so the context holds
 // less than its expectation (backend_buf_exp_size) until the first batch allocates it. Only split (meta) buffers count:
 // they take their size on every GPU of the split, the unit the kv-plan subtracts.
@@ -3819,6 +3815,10 @@ size_t llama_fit_unallocated_bytes(struct llama_context * ctx) {
     return ctx ? ctx->fit_unallocated() : 0;
 }
 
+// local patch 0187e: under tensor split a compute buffer is a meta buffer, which takes its size on every GPU of the split.
+// Measure the plan first (the 0187b discipline) and refuse a buffer that the GPUs cannot hold, so that context creation
+// fails cleanly instead of trying it (the kv-plan probes of --fit on create contexts at extrapolated sizes and shrink
+// when one fails). Without a meta buffer type nothing is measured. LLAMA_LP0187E_LOG=1 logs every check.
 bool llama_context::lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx) {
     static const bool log_all = [] { const char * e = getenv("LLAMA_LP0187E_LOG"); return e && atoi(e) != 0; }();
 
