@@ -1560,6 +1560,7 @@ struct mmq_args {
     int64_t ntj;
     int J_best; // Tile width in ne11(dense)/ne12(MoE) direction to use for optimal performance.
     ggml_cuda_mm_fusion_args_device fusion = {}; // gate != nullptr selects the fused gate/up/GLU path
+    bool small_tiles = false; // Alex_C.T 0211: take the fallback tiles although nrows_x does not need them
 };
 
 static size_t mmq_get_nbytes_shared(const ggml_cuda_mmq_config & config, const int cc) {
@@ -1800,7 +1801,7 @@ static void mul_mat_q_switch_fusion(ggml_backend_cuda_context & ctx, const mmq_a
 
 template <ggml_type type, ggml_prec prec_src1>
 void mul_mat_q_case(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
-    if (ggml_cuda_mmq_needs_fallback(args.nrows_x)) {
+    if (args.small_tiles || ggml_cuda_mmq_needs_fallback(args.nrows_x)) {
         constexpr bool fallback = true;
         mul_mat_q_switch_fusion<type, fallback, prec_src1>(ctx, args, stream);
     } else {

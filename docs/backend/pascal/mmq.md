@@ -19,7 +19,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0070 | 0068 extended to IQ4_XS | default-on | MERGE INTO 0068 |
 | 0118 | MMQ dst offsets 32-bit assert (revert of upstream #32374) | default-on | KEEP |
 | 0210 | Alex_C.T: launches with fewer tiles than SMs are split into equal K ranges, so tiny mat-muls use the whole card (128 rows x 64 columns x 2048: about 2.4x faster); large launches and MoE launches are unchanged | default-on | NEW |
-| 0211 | Alex_C.T: first IQ1_M prefill kernel and exact int8 IQ1_S tiles (8x the weight is an integer, so no src1 sums); 4-row tiles for IQ1_S, IQ2_XS, IQ2_S and Q3_K at the widths where they measured faster on a P5000 | default-on | NEW |
+| 0211 | Alex_C.T: first IQ1_M prefill kernel and exact int8 IQ1_S tiles (8x the weight is an integer, so no src1 sums); 4-row tiles for IQ1_S, IQ2_XS and IQ2_S, with the 2-row tiles kept for the launch sizes where they measured faster on a P5000 | default-on | NEW |
 | IQ4XS-WIDE | opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT) | new | NEEDS HARDWARE |
 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | default-on | KEEP |
 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | opt-in | REMOVE AFTER PROOF |
