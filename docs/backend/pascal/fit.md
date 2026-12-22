@@ -33,7 +33,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
 | 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
 | 0206 | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | always on | NEW |
-| 0205 | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's operating point | default-on | NEW |
+| 0205 | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length | default-on | NEW |
 | 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
 | 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
 | FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
@@ -125,7 +125,9 @@ the reserve ubatch at one sequence's share of the pool, so that product, and the
 (shared pool, 4 slots) used about 1.5 GiB per GPU after load during a deep prompt with a 4K image at 643072 cells. The
 16384-cell probe (it fits by construction) now executes that operating ubatch with the KV view at a quarter and at four
 times its operating KV length (`llama_probe_depth`, inputs zeroed: always in bounds), reads what each allocated, and
-every larger probe counts the line through the two readings at its own operating KV length (`llama_probe_depth_kv`).
+every larger probe counts the line through the two readings at its full KV length: a batch in a shared pool runs over
+every chat's cells (counting it at the operating length, a quarter of the pool, left 83 MiB of the fit target in the
+Qwen4 worst-case stress at 715776 cells).
 Larger probes do not execute: a failed device allocation aborts under tensor split.
 
 Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
