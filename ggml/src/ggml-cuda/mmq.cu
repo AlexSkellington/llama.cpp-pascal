@@ -90,6 +90,9 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
         case GGML_TYPE_IQ1_S:
             mul_mat_q_case<GGML_TYPE_IQ1_S, GGML_PREC_Q8>(ctx, args, stream);
             break;
+        case GGML_TYPE_IQ1_M:
+            mul_mat_q_case<GGML_TYPE_IQ1_M, GGML_PREC_Q8>(ctx, args, stream);
+            break;
         case GGML_TYPE_IQ2_XXS:
             mul_mat_q_case<GGML_TYPE_IQ2_XXS, GGML_PREC_Q8>(ctx, args, stream);
             break;
@@ -196,7 +199,12 @@ static int ggml_cuda_mmq_get_J_best(
         // local patch 0032: the mid-J rows serve single-tile verify batches only. Without this, prefill chunks of types
         // whose widest tile was 64 (Q8_0, IQ4_XS/NL, IQ3_S) picked J=72 (15 tiles instead of 16) and ran 2-13% slower.
         if ((J == 56 || J == 72 || (J == 80 && (type == GGML_TYPE_Q8_0 || type == GGML_TYPE_IQ4_XS ||
-                                               type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ3_S))) && ncols > J) {
+                                               type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ1_S))) && ncols > J) {
+            continue;
+        }
+
+        // Alex_C.T 0211: the 2-row J = 64 tile of IQ2_XS/IQ2_S only wins where it saves a whole 4-row J <= 48 tile (P5000).
+        if ((type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S) && cc == GGML_CUDA_CC_DP4A && J == 64 && ncols > 64 && (ncols <= 96 || ncols > 128)) {
             continue;
         }
 
@@ -710,6 +718,9 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
         case GGML_TYPE_MXFP4:
         case GGML_TYPE_NVFP4:
             mmq_supported = true;
+            break;
+        case GGML_TYPE_IQ1_M: // Alex_C.T 0211: tiles are only configured for Pascal DP4A
+            mmq_supported = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A;
             break;
         default:
             mmq_supported = false;
