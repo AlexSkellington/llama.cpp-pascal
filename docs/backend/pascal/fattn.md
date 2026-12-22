@@ -56,6 +56,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0130 | DP4A prefill tiles with ncols2<8 (GQA 6) use min 2 blocks/SM (no spills) | build-time | KEEP |
 | 0162 | one predicate (lp31_decode_eligible) shared by the 0031 launcher and the allocator, so no unused F16 reserve on the 0031 route | default-on | MERGE INTO 0031 |
 | 0196 | IQ4_NL decode on the 0111 DP4A route from 1024 KV rows (gate bypass) | reverted | ARCHIVE |
+| 0209 | DP4A prefill tiles without register spills: GQA-8 loop state in shared memory by hand (CUDA 12.9 cannot spill there), packed P loaded from shared memory, P.V in two passes; fixed-length tile copy loops for every GQA | always on | NEW |
 | FATTN-VEC-PACKED-KQ | build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers for one column | new | NEEDS HARDWARE |
 | GGML_CUDA_PASCAL_DUAL_KV_STAGING | opt-out for #32/#34/#35 staged Q8 prefill | default-on | KEEP |
 | GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL | opt-out for #37 staged IQ4_NL-V prefill | default-on | KEEP |
