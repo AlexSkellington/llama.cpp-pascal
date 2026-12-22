@@ -39,6 +39,7 @@
 #include "ggml-cuda/im2col.cuh"
 #include "ggml-cuda/mmf.cuh"
 #include "ggml-cuda/mmq.cuh"
+#include "ggml-cuda/pascal/mmq/alex-c-t-dp2a.cuh"   // Alex_C.T: opt-in DP2A prefill matmul
 #include "ggml-cuda/mmq-few.cuh"
 #include "ggml-cuda/mmvf.cuh"
 #include "ggml-cuda/mmvq.cuh"
@@ -2789,6 +2790,11 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     // MMVQ, MMQ and MMVF (BF16 and FP8 weights) also read a BF16 src1, MMF only an F32 src1
     if (bad_padding_clear || (src1->type != GGML_TYPE_F32 && src1->type != GGML_TYPE_BF16) || dst->type != GGML_TYPE_F32) {
         ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);
+        return false;
+    }
+
+    // Alex_C.T: opt-in DP2A prefill (GGML_CUDA_DP2A_PREFILL), int16 activations; returns false when it does not apply
+    if (ggml_cuda_alex_c_t_dp2a_mul_mat(ctx, src0, src1, dst)) {
         return false;
     }
 
