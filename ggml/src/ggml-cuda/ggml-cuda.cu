@@ -40,6 +40,7 @@
 #include "ggml-cuda/mmf.cuh"
 #include "ggml-cuda/mmq.cuh"
 #include "ggml-cuda/pascal/mmq/alex-c-t-dp2a.cuh"   // Alex_C.T: opt-in DP2A prefill matmul
+#include "ggml-cuda/pascal/tq/tq.cuh"   // Alex_C.T GGML_CUDA_TQ: TQ1_0 / TQ2_0
 #include "ggml-cuda/mmq-few.cuh"
 #include "ggml-cuda/mmvf.cuh"
 #include "ggml-cuda/mmvq.cuh"
@@ -5009,6 +5010,10 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_IQ4_XS:
                     case GGML_TYPE_BF16:
                         return true;
+                    case GGML_TYPE_TQ1_0:
+                    case GGML_TYPE_TQ2_0:
+                        // Alex_C.T GGML_CUDA_TQ: MMVQ for small batches, dequantize + cuBLAS above (no MMQ, no MUL_MAT_ID yet)
+                        return ggml_cuda_tq_enabled() && op->op == GGML_OP_MUL_MAT && a->ne[0] % QK_K == 0;
                     default:
                         return false;
                 }
@@ -5049,6 +5054,9 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_IQ4_XS:
                     case GGML_TYPE_IQ4_NL:
                         return true;
+                    case GGML_TYPE_TQ1_0:
+                    case GGML_TYPE_TQ2_0:
+                        return ggml_cuda_tq_enabled();   // Alex_C.T GGML_CUDA_TQ
                     case GGML_TYPE_MXFP4:
                         // 32-value sub-blocks, the row size does not guarantee
                         // the QK_K super-blocks the get_rows kernel iterates on
