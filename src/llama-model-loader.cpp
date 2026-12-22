@@ -1507,7 +1507,7 @@ struct ggml_tensor * llama_model_loader::create_tensor(
         return NULL;
     }
 
-    // LLAMA_QWEN4_PLE_UVA: the whole PLE table goes to mapped pinned host memory, so it is not read lazily;
+    // LLAMA_PLE_UVA: the whole PLE table goes to mapped pinned host memory, so it is not read lazily;
     // a type the GPU cannot gather keeps the default path
     if (ple_uva_buft && tn.tensor == LLM_TENSOR_PER_LAYER_TOKEN_EMBD && tn.suffix != nullptr && strcmp(tn.suffix, "weight") == 0) {
         ggml_tensor probe = *cur;

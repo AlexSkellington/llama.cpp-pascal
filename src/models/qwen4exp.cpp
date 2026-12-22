@@ -494,7 +494,7 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
                 "the indexer cache must track the attention cache cell for cell");
     }
 
-    // LLAMA_QWEN4_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
+    // LLAMA_PLE_UVA: a PLE table in a buffer the GPU reads in place is gathered on the GPU, so it is expanded
     // after the CPU token gather, at the head of the first GPU split, instead of beside the token gather.
     // In tensor mode, keep the old order unless the split device can read the mapping.
     const auto ple_buft = model.per_layer_tok_embd && model.per_layer_tok_embd->buffer
@@ -781,11 +781,20 @@ ggml_tensor * llama_model_qwen4exp::graph::build_norm_gated(
     return ggml_mul(ctx0, normalized, gated);
 }
 
-// upstream PR #33873, opt-in here: LLAMA_QSA_PREFIX_BYPASS=1 replaces the QSA indexer of every layer by a causal mask
+// upstream PR #33873, on here since 2026-12-20 (LLAMA_QSA_PREFIX_BYPASS=0 off): replaces the QSA indexer of every layer by a causal mask
 // in cell order while all live pools fit in indexer_top_k (the selection then keeps every causal cell anyway)
 static bool qsa_prefix_bypass() {
-    static const bool on = [] { const char * e = getenv("LLAMA_QSA_PREFIX_BYPASS"); return e && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_QSA_PREFIX_BYPASS"); return !e || atoi(e) != 0; }();
     return on;
+}
+
+// local patch 0208 (Alex_C.T): the bypass masks the whole KV span, [n_kv, n_tokens], where the indexer path costs what the
+// chat holds. With one KV cache per sequence the span is the chat; in a shared pool (--kv-unified) it is every chat, so
+// a short chat next to a 665k one built masks over 670k cells that no reserve measures (2.5 GiB, out of memory). Take
+// the bypass only while the span is at most twice the cells the top-k keeps.
+static bool qsa_want_prefix(bool by_order, bool causal, uint32_t n_pool, uint32_t top_k, uint32_t kpool, uint32_t n_kv) {
+    return qsa_prefix_bypass() && by_order && causal && n_pool > 0 && n_pool - 1 <= top_k / kpool &&
+           n_kv <= std::max<uint32_t>(1024, 2*top_k);
 }
 
 // QSA k-pool inputs, shared by the QSA layers: blocks of compress_ratio cells in sequence order, see llama_memory_hybrid_idx
@@ -813,7 +822,7 @@ public:
         }
 
         const uint32_t n_pool = mctx->get_n_kpool();
-        const bool want_prefix = qsa_prefix_bypass() && by_order && params.cparams.causal_attn && n_pool > 0 && n_pool - 1 <= top_k / kpool;
+        const bool want_prefix = qsa_want_prefix(by_order, params.cparams.causal_attn, n_pool, top_k, kpool, idx->get_n_kv());
 
         bool res = true;
 
@@ -860,8 +869,8 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
 
     const uint32_t kpool       = hparams.indexer_kpool;
     const uint32_t n_pool      = mctx_hyb->get_n_kpool();
-    const bool     want_prefix = qsa_prefix_bypass() && hparams.indexer_kpool_by_order && cparams.causal_attn &&
-                                 n_pool > 0 && n_pool - 1 <= hparams.indexer_top_k / kpool;
+    const bool     want_prefix = qsa_want_prefix(hparams.indexer_kpool_by_order, cparams.causal_attn, n_pool,
+                                                 hparams.indexer_top_k, kpool, mctx_idx->get_n_kv());
 
     auto inp = std::make_unique<llm_graph_input_kpool>(mctx_hyb, kpool, hparams.indexer_top_k, hparams.indexer_kpool_by_order);
 
@@ -974,7 +983,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // the older pools come from the rows earlier ubatches wrote
     ggml_tensor * scattered = kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep);
     ggml_build_forward_expand(gf, scattered);
-    // upstream PR #33873, opt-in here (LLAMA_QSA_PREFIX_BYPASS=1, see build_inp_kpool): while every live pool fits in
+    // upstream PR #33873, on by default here (LLAMA_QSA_PREFIX_BYPASS=0 off, see build_inp_kpool): while every live pool fits in
     // indexer_top_k the selection keeps every causal cell, so the raw and pooled keys are still written (later
     // ubatches past indexer_top_k stay exact) but the indexer Q projection, scoring, top-k and mask scatter are skipped
     if (inp_kpool->prefix_mask) {
@@ -1010,10 +1019,11 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // flash attention requires an f16 mask
     const ggml_type type_mask = cparams.flash_attn ? GGML_TYPE_F16 : GGML_TYPE_F32;
 
-    // LLAMA_QWEN4_IDX_UNMIRROR=1: the indexer cache of a layer is on one device only (see llama_meta_device_get_split_state).
-    // That device scores and picks, the pick list is copied to the other devices, and every device builds the mask.
-    // The other devices do not have the scores: a pick is live when its pool is visible, which is what pool_mask holds.
-    static const bool idx_unmirror = [] { const char * e = getenv("LLAMA_QWEN4_IDX_UNMIRROR"); return e && atoi(e) != 0; }();
+    // when the placement ladder put this layer's indexer cache on one device (llama_model::tensor_on_one_device, see
+    // llama_split_prefer_layer): that device scores and picks, the pick list is
+    // copied to the other devices, and every device builds the mask. The other devices do not have the scores: a pick is
+    // live when its pool is visible, which is what pool_mask holds.
+    const bool idx_unmirror = model.tensor_on_one_device("cache_idx_k_l" + std::to_string(il));
 
     // local patch 0176: score and select per chunk (the chunk list of build_layer_attn); the pooling above is shared
     if (chunks != nullptr && !chunks->empty() && cparams.fused_top_k_mask && !lp173_rows) {
@@ -1057,7 +1067,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // same whatever the other sequences hold. See build_attn_qsa for the gather.
     if (paged_idx != nullptr && llama_kv_paged() && lp173_rows && chunks == nullptr) {
         // logged by the first real ubatch (llama_kv_paged_log), so a test can tell which path runs
-        llama_kv_paged_note(idx_unmirror ? "LLAMA_QWEN4_IDX_UNMIRROR is set" : !cparams.flash_attn ? "flash attention is off" :
+        llama_kv_paged_note(idx_unmirror ? "an indexer cache is on one device (LLAMA_SPLIT_LADDER=layer)" : !cparams.flash_attn ? "flash attention is off" :
                             !cparams.kv_unified || mctx_hyb->get_n_stream() != 1 ? "the KV cache is not unified (add --kv-unified)" : nullptr);
     }
     // the gather pays only when the pool holds more than the kept cells: with a short pool span (one short chat alone)
@@ -1120,7 +1130,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
         return sel;
     }
 
-    GGML_ASSERT(!idx_unmirror && "LLAMA_QWEN4_IDX_UNMIRROR needs the fused top-k mask");
+    GGML_ASSERT(!idx_unmirror && "an indexer cache on one device (LLAMA_SPLIT_LADDER=layer) needs the fused top-k mask");
 
     // the top blocks, then the incomplete tail with n_kv for missing cells
     ggml_tensor * sel_idx = ggml_get_rows(ctx0, inp_kpool->pool_idxs,
@@ -1343,7 +1353,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     // indexer reads the same block input as q/k/v; no cache or no ratio means dense
     const bool qsa = inp_kpool != nullptr && hparams.dsv4_compress_ratios[il] > 0;
 
-    // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (default 256, 0 = off) selects and attends per chunk of
+    // local patch 0176: a ubatch above LLAMA_QSA_CHUNK tokens (0 = off, the default since 0176d) selects and attends per chunk of
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
     // 0176d: opt-in (default 0 = off). Chunked prefill gains +3.5..10 % at 16-32k KV but loses 1-2 % on cold prompts and
     // lowered sampled MTP acceptance by ~0.025 on both boxes (12 legs each); set LLAMA_QSA_CHUNK=256 to use it

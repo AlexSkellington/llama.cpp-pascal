@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llama.h"
+#include "pascal/ubatch/llama-ub-profile.h"
 #include "llama-ext.h"
 #include "llama-cparams.h"
 #include "llama-graph.h"
@@ -569,6 +570,8 @@ private:
 
     bool sched_need_reserve = true;
 
+    void split_ladder_probe(const llama_context_params & params);   // placement ladder (see llama-context.cpp)
+
     // whether the reserve graph has a logits tensor, set in sched_reserve()
     // true until then, because the first output_reserve() runs before any graph is reserved
     bool graph_has_logits = true;
@@ -613,6 +616,7 @@ private:
     std::vector<size_t>                     backend_buf_exp_size; // expected buffer sizes
 
     // local patch 0175: (ubatch, largest n_kv bound it fits at; UINT32_MAX = any), ascending; empty = adaptive ubatch off
+    std::vector<llama_ub_speed_row> ub_speed_rows;
     std::vector<std::pair<uint32_t, uint32_t>> ub_table;
     std::vector<std::pair<uint32_t, uint32_t>> ub_table1;    // 0175c: batches of one sequence in a non-unified cache
     std::vector<size_t>                        ub_ref_size;  // the reserved compute buffer of each backend
@@ -680,6 +684,15 @@ private:
                                       ggml_gallocr_t arena = nullptr);
     // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
     static bool            lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
+
+public:
+    // local patch 0206: see llama_fit_unallocated_bytes
+    size_t fit_unallocated() const;
+    // local patch 0205: see llama_probe_depth
+    bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens);
+    uint32_t probe_depth_ubatch() const;
+    uint32_t probe_depth_kv(uint32_t n_ctx) const;
+private:
 
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;

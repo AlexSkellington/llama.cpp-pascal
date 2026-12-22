@@ -175,6 +175,67 @@ int main() {
         GGML_ASSERT(kv.seq_pos_max(0) == 4);
     }
 
+    // split streams: prepare() restores each stream's head from that stream's old head
+    // (it restored v_heads[strm[s]] from v_heads_old[s], so a ubatch on stream 1 only got stream 0's head)
+    {
+        std::unique_ptr<llama_model> model(llama_model_create(LLM_ARCH_LLAMA, llama_model_default_params()));
+        init_model(*model, 1);
+
+        llama_kv_cache kv(*model, false, model->hparams, GGML_TYPE_F16, GGML_TYPE_F16,
+                false, false, false, 64, 2, 0, LLAMA_SWA_TYPE_NONE, nullptr, nullptr, nullptr, nullptr);
+
+        struct ub_data {
+            llama_seq_id                seq_id;
+            std::vector<llama_token>    token;
+            std::vector<llama_pos>      pos;
+            std::vector<int32_t>        n_seq_id;
+            std::vector<llama_seq_id *> seq_ids;
+            llama_ubatch                ubatch = {};
+
+            ub_data(llama_seq_id s, llama_pos p0, uint32_t n) : seq_id(s), token(n, 1), pos(n), n_seq_id(n, 1), seq_ids(n, &seq_id) {
+                std::iota(pos.begin(), pos.end(), p0);
+                ubatch.n_tokens     = n;
+                ubatch.n_seq_tokens = n;
+                ubatch.n_seqs       = 1;
+                ubatch.n_seqs_unq   = 1;
+                ubatch.n_pos        = 1;
+                ubatch.token        = token.data();
+                ubatch.pos          = pos.data();
+                ubatch.n_seq_id     = n_seq_id.data();
+                ubatch.seq_id       = seq_ids.data();
+                ubatch.seq_id_unq   = &seq_id;
+            }
+        };
+
+        // stream 0 holds 23 cells, its head moves past them
+        {
+            ub_data d(0, 0, 23);
+            const auto sinfo = kv.find_slot(d.ubatch, false);
+            GGML_ASSERT(!sinfo.empty() && sinfo.head() == 0);
+            kv.apply_ubatch(sinfo, d.ubatch);
+        }
+
+        // a ubatch on stream 1 only: prepare() and the following find_slot() must agree, at cell 0 of stream 1
+        {
+            ub_data d(1, 0, 16);
+            const auto sinfos = kv.prepare({ d.ubatch });
+            GGML_ASSERT(sinfos.size() == 1 && sinfos[0].head() == 0);
+            const auto sinfo = kv.find_slot(d.ubatch, false);
+            GGML_ASSERT(!sinfo.empty());
+            GGML_ASSERT(sinfo.head() == sinfos[0].head());
+            kv.apply_ubatch(sinfo, d.ubatch);
+        }
+
+        // stream 0 still continues after its own cells
+        {
+            ub_data d(0, 23, 4);
+            const auto sinfos = kv.prepare({ d.ubatch });
+            GGML_ASSERT(sinfos.size() == 1 && sinfos[0].head() == 23);
+            const auto sinfo = kv.find_slot(d.ubatch, false);
+            GGML_ASSERT(!sinfo.empty() && sinfo.head() == 23);
+        }
+    }
+
     llama_backend_free();
     return 0;
 }

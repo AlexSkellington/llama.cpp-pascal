@@ -116,13 +116,25 @@ LLAMA_API ggml_backend_dev_t llama_model_get_device(const struct llama_model * m
 
 LLAMA_API llama_memory_breakdown llama_get_memory_breakdown(const struct llama_context * ctx);
 
+// local patch 0206 (Alex_C.T, fit): bytes per GPU of the split that the context's compute buffers expect but do not hold
+// (0187e released a buffer to measure a larger reserve, then refused it); they are allocated on the first batch.
+LLAMA_API size_t llama_fit_unallocated_bytes(struct llama_context * ctx);
+
+// local patch 0205 (Alex_C.T, fit): execute one batch of the adaptive ubatch's operating shape with the KV view capped at
+// n_kv_cap cells (0 = the full cache) and zeroed inputs, so the kernels' run-time scratch (CUDA-pool buffers no graph
+// reserve sizes) is allocated now and the kv-plan can read it. Only for a context known to fit: a failed device
+// allocation aborts under tensor split. llama_probe_depth_kv: that operating point's KV length for n_ctx cells,
+// 0 when the measurement does not apply (only indexer models under --kv-unified; llama_probe_depth then returns false).
+LLAMA_API bool     llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap);
+LLAMA_API uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_ctx);
+
 // bytes on dev that the per-shape decode schedulers which a context creates on the first decode of a shape (local patch
 // 0085, not reserved at load: MTP draft contexts, and main contexts without 0187) can take at the context size, for decode
 // batches of 1..n_slots tokens; 0 when the context has none. n_slots (optional) receives the number of shapes counted.
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
 // Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example
-// "CUDA_Host_Mapped" when LLAMA_QWEN4_PLE_UVA took effect, "CPU" or "CPU_Mapped" otherwise), *bytes its size and
+// "CUDA_Host_Mapped" when LLAMA_PLE_UVA took effect, "CPU" or "CPU_Mapped" otherwise), *bytes its size and
 // *lazy whether its rows are read lazily from the file. nullptr when the model has no PLE table. Lets a test see
 // whether the switch took effect without depending on the log level or on resident memory.
 LLAMA_API const char * llama_model_ple_buft_name(const struct llama_model * model, size_t * bytes, bool * lazy);
