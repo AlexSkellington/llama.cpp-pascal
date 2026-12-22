@@ -3,88 +3,20 @@
 //
 // The same integer block sums as vec_dot_{iq2_xxs,iq2_xs,iq2_s,iq3_xxs,iq3_s}_q8_1 in vecdotq.cuh, computed with
 // fewer instructions, followed by the same scale arithmetic, so the float result of every call is bit-identical:
-// - signs: one 8-byte lookup gives both byte masks of a sign byte (0xFF where the value is negative), in place of
-//   __vcmpne4, which sm_61 emulates in several instructions;
+// - signs: the byte mask (0xFF where the value is negative) is built in registers: each byte of the sign word holds
+//   at most one set bit, adding 0x7F7F7F7F moves "nonzero" into the byte's top bit without carries, and one PRMT in
+//   sign-replicate mode spreads that bit over the byte. This replaces __vcmpne4, which sm_61 emulates in several
+//   instructions (a table lookup measured slower on a P5000);
 // - signed dot: (g ^ m) - m is -g where m = 0xFF, so dp4a(g ^ m, u) + dp4a(m & 0x01010101, u) = dp4a((g ^ m) - m, u)
 //   exactly, with two native dp4a in place of the emulated __vsub4 and one dp4a;
-// - grid and sign tables are read through the read-only data cache (__ldg).
+// - grid tables are read through the read-only data cache (__ldg), as the original code already does.
 
-// byte masks of a sign byte s: .x byte i = 0xFF if bit i is set, .y byte i = 0xFF if bit 4+i is set
-static const __device__ uint2 alex_c_t_sign_mask8[256] = {
-    {0x00000000u, 0x00000000u}, {0x000000FFu, 0x00000000u}, {0x0000FF00u, 0x00000000u}, {0x0000FFFFu, 0x00000000u},
-    {0x00FF0000u, 0x00000000u}, {0x00FF00FFu, 0x00000000u}, {0x00FFFF00u, 0x00000000u}, {0x00FFFFFFu, 0x00000000u},
-    {0xFF000000u, 0x00000000u}, {0xFF0000FFu, 0x00000000u}, {0xFF00FF00u, 0x00000000u}, {0xFF00FFFFu, 0x00000000u},
-    {0xFFFF0000u, 0x00000000u}, {0xFFFF00FFu, 0x00000000u}, {0xFFFFFF00u, 0x00000000u}, {0xFFFFFFFFu, 0x00000000u},
-    {0x00000000u, 0x000000FFu}, {0x000000FFu, 0x000000FFu}, {0x0000FF00u, 0x000000FFu}, {0x0000FFFFu, 0x000000FFu},
-    {0x00FF0000u, 0x000000FFu}, {0x00FF00FFu, 0x000000FFu}, {0x00FFFF00u, 0x000000FFu}, {0x00FFFFFFu, 0x000000FFu},
-    {0xFF000000u, 0x000000FFu}, {0xFF0000FFu, 0x000000FFu}, {0xFF00FF00u, 0x000000FFu}, {0xFF00FFFFu, 0x000000FFu},
-    {0xFFFF0000u, 0x000000FFu}, {0xFFFF00FFu, 0x000000FFu}, {0xFFFFFF00u, 0x000000FFu}, {0xFFFFFFFFu, 0x000000FFu},
-    {0x00000000u, 0x0000FF00u}, {0x000000FFu, 0x0000FF00u}, {0x0000FF00u, 0x0000FF00u}, {0x0000FFFFu, 0x0000FF00u},
-    {0x00FF0000u, 0x0000FF00u}, {0x00FF00FFu, 0x0000FF00u}, {0x00FFFF00u, 0x0000FF00u}, {0x00FFFFFFu, 0x0000FF00u},
-    {0xFF000000u, 0x0000FF00u}, {0xFF0000FFu, 0x0000FF00u}, {0xFF00FF00u, 0x0000FF00u}, {0xFF00FFFFu, 0x0000FF00u},
-    {0xFFFF0000u, 0x0000FF00u}, {0xFFFF00FFu, 0x0000FF00u}, {0xFFFFFF00u, 0x0000FF00u}, {0xFFFFFFFFu, 0x0000FF00u},
-    {0x00000000u, 0x0000FFFFu}, {0x000000FFu, 0x0000FFFFu}, {0x0000FF00u, 0x0000FFFFu}, {0x0000FFFFu, 0x0000FFFFu},
-    {0x00FF0000u, 0x0000FFFFu}, {0x00FF00FFu, 0x0000FFFFu}, {0x00FFFF00u, 0x0000FFFFu}, {0x00FFFFFFu, 0x0000FFFFu},
-    {0xFF000000u, 0x0000FFFFu}, {0xFF0000FFu, 0x0000FFFFu}, {0xFF00FF00u, 0x0000FFFFu}, {0xFF00FFFFu, 0x0000FFFFu},
-    {0xFFFF0000u, 0x0000FFFFu}, {0xFFFF00FFu, 0x0000FFFFu}, {0xFFFFFF00u, 0x0000FFFFu}, {0xFFFFFFFFu, 0x0000FFFFu},
-    {0x00000000u, 0x00FF0000u}, {0x000000FFu, 0x00FF0000u}, {0x0000FF00u, 0x00FF0000u}, {0x0000FFFFu, 0x00FF0000u},
-    {0x00FF0000u, 0x00FF0000u}, {0x00FF00FFu, 0x00FF0000u}, {0x00FFFF00u, 0x00FF0000u}, {0x00FFFFFFu, 0x00FF0000u},
-    {0xFF000000u, 0x00FF0000u}, {0xFF0000FFu, 0x00FF0000u}, {0xFF00FF00u, 0x00FF0000u}, {0xFF00FFFFu, 0x00FF0000u},
-    {0xFFFF0000u, 0x00FF0000u}, {0xFFFF00FFu, 0x00FF0000u}, {0xFFFFFF00u, 0x00FF0000u}, {0xFFFFFFFFu, 0x00FF0000u},
-    {0x00000000u, 0x00FF00FFu}, {0x000000FFu, 0x00FF00FFu}, {0x0000FF00u, 0x00FF00FFu}, {0x0000FFFFu, 0x00FF00FFu},
-    {0x00FF0000u, 0x00FF00FFu}, {0x00FF00FFu, 0x00FF00FFu}, {0x00FFFF00u, 0x00FF00FFu}, {0x00FFFFFFu, 0x00FF00FFu},
-    {0xFF000000u, 0x00FF00FFu}, {0xFF0000FFu, 0x00FF00FFu}, {0xFF00FF00u, 0x00FF00FFu}, {0xFF00FFFFu, 0x00FF00FFu},
-    {0xFFFF0000u, 0x00FF00FFu}, {0xFFFF00FFu, 0x00FF00FFu}, {0xFFFFFF00u, 0x00FF00FFu}, {0xFFFFFFFFu, 0x00FF00FFu},
-    {0x00000000u, 0x00FFFF00u}, {0x000000FFu, 0x00FFFF00u}, {0x0000FF00u, 0x00FFFF00u}, {0x0000FFFFu, 0x00FFFF00u},
-    {0x00FF0000u, 0x00FFFF00u}, {0x00FF00FFu, 0x00FFFF00u}, {0x00FFFF00u, 0x00FFFF00u}, {0x00FFFFFFu, 0x00FFFF00u},
-    {0xFF000000u, 0x00FFFF00u}, {0xFF0000FFu, 0x00FFFF00u}, {0xFF00FF00u, 0x00FFFF00u}, {0xFF00FFFFu, 0x00FFFF00u},
-    {0xFFFF0000u, 0x00FFFF00u}, {0xFFFF00FFu, 0x00FFFF00u}, {0xFFFFFF00u, 0x00FFFF00u}, {0xFFFFFFFFu, 0x00FFFF00u},
-    {0x00000000u, 0x00FFFFFFu}, {0x000000FFu, 0x00FFFFFFu}, {0x0000FF00u, 0x00FFFFFFu}, {0x0000FFFFu, 0x00FFFFFFu},
-    {0x00FF0000u, 0x00FFFFFFu}, {0x00FF00FFu, 0x00FFFFFFu}, {0x00FFFF00u, 0x00FFFFFFu}, {0x00FFFFFFu, 0x00FFFFFFu},
-    {0xFF000000u, 0x00FFFFFFu}, {0xFF0000FFu, 0x00FFFFFFu}, {0xFF00FF00u, 0x00FFFFFFu}, {0xFF00FFFFu, 0x00FFFFFFu},
-    {0xFFFF0000u, 0x00FFFFFFu}, {0xFFFF00FFu, 0x00FFFFFFu}, {0xFFFFFF00u, 0x00FFFFFFu}, {0xFFFFFFFFu, 0x00FFFFFFu},
-    {0x00000000u, 0xFF000000u}, {0x000000FFu, 0xFF000000u}, {0x0000FF00u, 0xFF000000u}, {0x0000FFFFu, 0xFF000000u},
-    {0x00FF0000u, 0xFF000000u}, {0x00FF00FFu, 0xFF000000u}, {0x00FFFF00u, 0xFF000000u}, {0x00FFFFFFu, 0xFF000000u},
-    {0xFF000000u, 0xFF000000u}, {0xFF0000FFu, 0xFF000000u}, {0xFF00FF00u, 0xFF000000u}, {0xFF00FFFFu, 0xFF000000u},
-    {0xFFFF0000u, 0xFF000000u}, {0xFFFF00FFu, 0xFF000000u}, {0xFFFFFF00u, 0xFF000000u}, {0xFFFFFFFFu, 0xFF000000u},
-    {0x00000000u, 0xFF0000FFu}, {0x000000FFu, 0xFF0000FFu}, {0x0000FF00u, 0xFF0000FFu}, {0x0000FFFFu, 0xFF0000FFu},
-    {0x00FF0000u, 0xFF0000FFu}, {0x00FF00FFu, 0xFF0000FFu}, {0x00FFFF00u, 0xFF0000FFu}, {0x00FFFFFFu, 0xFF0000FFu},
-    {0xFF000000u, 0xFF0000FFu}, {0xFF0000FFu, 0xFF0000FFu}, {0xFF00FF00u, 0xFF0000FFu}, {0xFF00FFFFu, 0xFF0000FFu},
-    {0xFFFF0000u, 0xFF0000FFu}, {0xFFFF00FFu, 0xFF0000FFu}, {0xFFFFFF00u, 0xFF0000FFu}, {0xFFFFFFFFu, 0xFF0000FFu},
-    {0x00000000u, 0xFF00FF00u}, {0x000000FFu, 0xFF00FF00u}, {0x0000FF00u, 0xFF00FF00u}, {0x0000FFFFu, 0xFF00FF00u},
-    {0x00FF0000u, 0xFF00FF00u}, {0x00FF00FFu, 0xFF00FF00u}, {0x00FFFF00u, 0xFF00FF00u}, {0x00FFFFFFu, 0xFF00FF00u},
-    {0xFF000000u, 0xFF00FF00u}, {0xFF0000FFu, 0xFF00FF00u}, {0xFF00FF00u, 0xFF00FF00u}, {0xFF00FFFFu, 0xFF00FF00u},
-    {0xFFFF0000u, 0xFF00FF00u}, {0xFFFF00FFu, 0xFF00FF00u}, {0xFFFFFF00u, 0xFF00FF00u}, {0xFFFFFFFFu, 0xFF00FF00u},
-    {0x00000000u, 0xFF00FFFFu}, {0x000000FFu, 0xFF00FFFFu}, {0x0000FF00u, 0xFF00FFFFu}, {0x0000FFFFu, 0xFF00FFFFu},
-    {0x00FF0000u, 0xFF00FFFFu}, {0x00FF00FFu, 0xFF00FFFFu}, {0x00FFFF00u, 0xFF00FFFFu}, {0x00FFFFFFu, 0xFF00FFFFu},
-    {0xFF000000u, 0xFF00FFFFu}, {0xFF0000FFu, 0xFF00FFFFu}, {0xFF00FF00u, 0xFF00FFFFu}, {0xFF00FFFFu, 0xFF00FFFFu},
-    {0xFFFF0000u, 0xFF00FFFFu}, {0xFFFF00FFu, 0xFF00FFFFu}, {0xFFFFFF00u, 0xFF00FFFFu}, {0xFFFFFFFFu, 0xFF00FFFFu},
-    {0x00000000u, 0xFFFF0000u}, {0x000000FFu, 0xFFFF0000u}, {0x0000FF00u, 0xFFFF0000u}, {0x0000FFFFu, 0xFFFF0000u},
-    {0x00FF0000u, 0xFFFF0000u}, {0x00FF00FFu, 0xFFFF0000u}, {0x00FFFF00u, 0xFFFF0000u}, {0x00FFFFFFu, 0xFFFF0000u},
-    {0xFF000000u, 0xFFFF0000u}, {0xFF0000FFu, 0xFFFF0000u}, {0xFF00FF00u, 0xFFFF0000u}, {0xFF00FFFFu, 0xFFFF0000u},
-    {0xFFFF0000u, 0xFFFF0000u}, {0xFFFF00FFu, 0xFFFF0000u}, {0xFFFFFF00u, 0xFFFF0000u}, {0xFFFFFFFFu, 0xFFFF0000u},
-    {0x00000000u, 0xFFFF00FFu}, {0x000000FFu, 0xFFFF00FFu}, {0x0000FF00u, 0xFFFF00FFu}, {0x0000FFFFu, 0xFFFF00FFu},
-    {0x00FF0000u, 0xFFFF00FFu}, {0x00FF00FFu, 0xFFFF00FFu}, {0x00FFFF00u, 0xFFFF00FFu}, {0x00FFFFFFu, 0xFFFF00FFu},
-    {0xFF000000u, 0xFFFF00FFu}, {0xFF0000FFu, 0xFFFF00FFu}, {0xFF00FF00u, 0xFFFF00FFu}, {0xFF00FFFFu, 0xFFFF00FFu},
-    {0xFFFF0000u, 0xFFFF00FFu}, {0xFFFF00FFu, 0xFFFF00FFu}, {0xFFFFFF00u, 0xFFFF00FFu}, {0xFFFFFFFFu, 0xFFFF00FFu},
-    {0x00000000u, 0xFFFFFF00u}, {0x000000FFu, 0xFFFFFF00u}, {0x0000FF00u, 0xFFFFFF00u}, {0x0000FFFFu, 0xFFFFFF00u},
-    {0x00FF0000u, 0xFFFFFF00u}, {0x00FF00FFu, 0xFFFFFF00u}, {0x00FFFF00u, 0xFFFFFF00u}, {0x00FFFFFFu, 0xFFFFFF00u},
-    {0xFF000000u, 0xFFFFFF00u}, {0xFF0000FFu, 0xFFFFFF00u}, {0xFF00FF00u, 0xFFFFFF00u}, {0xFF00FFFFu, 0xFFFFFF00u},
-    {0xFFFF0000u, 0xFFFFFF00u}, {0xFFFF00FFu, 0xFFFFFF00u}, {0xFFFFFF00u, 0xFFFFFF00u}, {0xFFFFFFFFu, 0xFFFFFF00u},
-    {0x00000000u, 0xFFFFFFFFu}, {0x000000FFu, 0xFFFFFFFFu}, {0x0000FF00u, 0xFFFFFFFFu}, {0x0000FFFFu, 0xFFFFFFFFu},
-    {0x00FF0000u, 0xFFFFFFFFu}, {0x00FF00FFu, 0xFFFFFFFFu}, {0x00FFFF00u, 0xFFFFFFFFu}, {0x00FFFFFFu, 0xFFFFFFFFu},
-    {0xFF000000u, 0xFFFFFFFFu}, {0xFF0000FFu, 0xFFFFFFFFu}, {0xFF00FF00u, 0xFFFFFFFFu}, {0xFF00FFFFu, 0xFFFFFFFFu},
-    {0xFFFF0000u, 0xFFFFFFFFu}, {0xFFFF00FFu, 0xFFFFFFFFu}, {0xFFFFFF00u, 0xFFFFFFFFu}, {0xFFFFFFFFu, 0xFFFFFFFFu}
-};
-
-static __device__ __forceinline__ uint2 alex_c_t_sign_masks(const uint32_t s8) {
-    return __ldg(&alex_c_t_sign_mask8[s8 & 0xFF]);
-}
-
-// the 8 signs of a 7-bit ksigns index (the 8th is the parity), as in unpack_ksigns
-static __device__ __forceinline__ uint32_t alex_c_t_ksigns8(const uint32_t v7) {
-    const uint32_t v = v7 & 0x7F;
-    return v ^ ((__popc(v) & 1) << 7);
+// x has at most one set bit per byte: 0xFF in every byte of x that is nonzero, 0x00 elsewhere
+static __device__ __forceinline__ int alex_c_t_byte_mask(const uint32_t x) {
+    const uint32_t t = x + 0x7F7F7F7Fu;   // top bit of each byte set iff the byte was nonzero (no carry: at most 0xFF)
+    uint32_t m;
+    asm("prmt.b32 %0, %1, 0, 0xBA98;" : "=r"(m) : "r"(t));   // selector bit 3: replicate each byte's top bit
+    return (int) m;
 }
 
 static __device__ __forceinline__ int alex_c_t_signed_dp4a(const int g, const int m, const int u, const int sumi) {
@@ -104,9 +36,9 @@ static __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1_alex_c_t(
 #pragma unroll
     for (int k0 = 0; k0 < 8; k0 += 2) {
         const uint2 grid_pos = __ldg(&((const uint2 *) iq2xxs_grid)[aux8[k0/2]]);
-        const uint2 m = alex_c_t_sign_masks(alex_c_t_ksigns8(aux32 >> (7 * k0 / 2)));
-        sumi = alex_c_t_signed_dp4a(grid_pos.x, m.x, get_int_b4(bq8_1[iqs/2].qs, k0 + 0), sumi);
-        sumi = alex_c_t_signed_dp4a(grid_pos.y, m.y, get_int_b4(bq8_1[iqs/2].qs, k0 + 1), sumi);
+        const uint32_t signs = unpack_ksigns(aux32 >> (7 * k0 / 2));
+        sumi = alex_c_t_signed_dp4a(grid_pos.x, alex_c_t_byte_mask(signs & 0x08040201), get_int_b4(bq8_1[iqs/2].qs, k0 + 0), sumi);
+        sumi = alex_c_t_signed_dp4a(grid_pos.y, alex_c_t_byte_mask(signs & 0x80402010), get_int_b4(bq8_1[iqs/2].qs, k0 + 1), sumi);
     }
 
     const int ls = aux32 >> 27 | 1;
@@ -130,7 +62,8 @@ static __device__ __forceinline__ float vec_dot_iq2_xs_q8_1_alex_c_t(
 #pragma unroll
     for (int l0 = 0; l0 < 8; l0 += 2) {
         const uint2 grid_pos = __ldg(&((const uint2 *) iq2xs_grid)[q2[l0/2] & 0x1FF]);
-        const uint2 m = alex_c_t_sign_masks(alex_c_t_ksigns8(q2[l0/2] >> 9));
+        const uint32_t signs = unpack_ksigns(q2[l0/2] >> 9);
+        const uint2 m = make_uint2(alex_c_t_byte_mask(signs & 0x08040201), alex_c_t_byte_mask(signs & 0x80402010));
         const int u0 = get_int_b4(bq8_1[iqs/2].qs, l0 + 0);
         const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
         if (l0 < 4) {
@@ -167,7 +100,9 @@ static __device__ __forceinline__ float vec_dot_iq2_s_q8_1_alex_c_t(
 #pragma unroll
     for (int l0 = 0; l0 < 8; l0 += 2) {
         const uint2 grid_pos = __ldg(&((const uint2 *) iq2s_grid)[qs[l0/2] | ((qh << (8-l0)) & 0x300)]);
-        const uint2 m = alex_c_t_sign_masks(signs_packed_8[l0/2]);
+        const uint32_t sp = signs_packed_8[l0/2];
+        const uint2 m = make_uint2(alex_c_t_byte_mask(((sp & 0x03) << 7) | ((sp & 0x0C) << 21)),
+                                   alex_c_t_byte_mask(((sp & 0x30) << 3) | ((sp & 0xC0) << 17)));
         const int u0 = get_int_b4(bq8_1[iqs/2].qs, l0 + 0);
         const int u1 = get_int_b4(bq8_1[iqs/2].qs, l0 + 1);
         if (l0 < 4) {
@@ -198,7 +133,8 @@ static __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1_alex_c_t(
     for (int l0 = 0; l0 < 8; l0 += 2) {
         const int g0 = __ldg(&iq3xxs_grid[q3[l0 + 0]]);
         const int g1 = __ldg(&iq3xxs_grid[q3[l0 + 1]]);
-        const uint2 m = alex_c_t_sign_masks(alex_c_t_ksigns8(aux32 >> (7*l0/2)));
+        const uint32_t signs = unpack_ksigns(aux32 >> (7*l0/2));
+        const uint2 m = make_uint2(alex_c_t_byte_mask(signs & 0x08040201), alex_c_t_byte_mask(signs & 0x80402010));
         sumi = alex_c_t_signed_dp4a(g0, m.x, get_int_b4(bq8_1[iqs/2].qs, l0 + 0), sumi);
         sumi = alex_c_t_signed_dp4a(g1, m.y, get_int_b4(bq8_1[iqs/2].qs, l0 + 1), sumi);
     }
@@ -227,7 +163,9 @@ static __device__ __forceinline__ float vec_dot_iq3_s_q8_1_alex_c_t(
     for (int l0 = 0; l0 < 8; l0 += 2) {
         const int g0 = __ldg(&iq3s_grid[qs[l0 + 0] | ((qh << (8 - l0)) & 0x100)]);
         const int g1 = __ldg(&iq3s_grid[qs[l0 + 1] | ((qh << (7 - l0)) & 0x100)]);
-        const uint2 m = alex_c_t_sign_masks(signs_packed_8[l0/2]);
+        const uint32_t sp = signs_packed_8[l0/2];
+        const uint2 m = make_uint2(alex_c_t_byte_mask(((sp & 0x03) << 7) | ((sp & 0x0C) << 21)),
+                                   alex_c_t_byte_mask(((sp & 0x30) << 3) | ((sp & 0xC0) << 17)));
         sumi = alex_c_t_signed_dp4a(g0, m.x, get_int_b4(bq8_1[iqs/2].qs, l0 + 0), sumi);
         sumi = alex_c_t_signed_dp4a(g1, m.y, get_int_b4(bq8_1[iqs/2].qs, l0 + 1), sumi);
     }
