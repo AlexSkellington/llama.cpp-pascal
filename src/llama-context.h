@@ -685,6 +685,15 @@ private:
     // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
     static bool            lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint32_t n_ctx);
 
+public:
+    // local patch 0206: see llama_fit_unallocated_bytes
+    size_t fit_unallocated() const;
+    // local patch 0205: see llama_probe_depth
+    bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens);
+    uint32_t probe_depth_ubatch() const;
+    uint32_t probe_depth_kv(uint32_t n_ctx) const;
+private:
+
     // host buffer for the model output (logits and embeddings)
     ggml_backend_buffer_ptr buf_output;
 
