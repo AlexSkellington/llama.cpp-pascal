@@ -128,7 +128,9 @@ times its operating KV length (`llama_probe_depth`, inputs zeroed: always in bou
 every larger probe counts the line through the two readings at its full KV length: a batch in a shared pool runs over
 every chat's cells (counting it at the operating length, a quarter of the pool, left 83 MiB of the fit target in the
 Qwen4 worst-case stress at 715776 cells).
-Larger probes do not execute: a failed device allocation aborts under tensor split.
+Larger probes do not execute: a failed device allocation aborts under tensor split. Only indexer models under
+--kv-unified measure: elsewhere the reserves cover the deepest batch and the fit target covers the constant scratch
+(measuring it too cut Qwen3.8 from a stress-proven 564992 cells to 377856).
 
 Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
 Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).

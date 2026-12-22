@@ -126,7 +126,8 @@ LLAMA_API size_t llama_fit_unallocated_bytes(struct llama_context * ctx);
 // local patch 0205 (Alex_C.T, fit): execute one batch of the adaptive ubatch's operating shape with the KV view capped at
 // n_kv_cap cells (0 = the full cache) and zeroed inputs, so the kernels' run-time scratch (CUDA-pool buffers no graph
 // reserve sizes) is allocated now and the kv-plan can read it. Only for a context known to fit: a failed device
-// allocation aborts under tensor split. llama_probe_depth_kv: that operating point's KV length for n_ctx cells.
+// allocation aborts under tensor split. llama_probe_depth_kv: that operating point's KV length for n_ctx cells,
+// 0 when the measurement does not apply (only indexer models under --kv-unified; llama_probe_depth then returns false).
 LLAMA_API bool     llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap);
 LLAMA_API uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_ctx);
 
