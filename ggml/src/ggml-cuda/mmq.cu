@@ -23,6 +23,15 @@ bool ggml_cuda_mmq_row_innermost_enabled() {
     return on;
 }
 
+// Alex_C.T 0210: split small launches over all SMs, on by default; GGML_CUDA_ALEX_C_T_SPLIT=0 keeps one block per tile.
+bool Alex_C_T_split_enabled() {
+    static const bool on = [] {
+        const char * e = getenv("GGML_CUDA_ALEX_C_T_SPLIT");
+        return e == nullptr || atoi(e) != 0;
+    }();
+    return on;
+}
+
 static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
     switch (args.type_x) {
         case GGML_TYPE_Q1_0:
