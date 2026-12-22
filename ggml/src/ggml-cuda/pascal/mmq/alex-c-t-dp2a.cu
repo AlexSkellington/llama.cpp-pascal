@@ -35,86 +35,89 @@ static __device__ __forceinline__ int alex_c_t_dp2a_hi(const int a, const int w,
 #endif
 }
 
-// one warp per 32 values: scale = max |x| / 32767, q = round(x / scale)
-static __global__ void alex_c_t_quantize_q16(const float * __restrict__ x, block_q16_alex_c_t * __restrict__ y,
-        const int64_t ne10, const int64_t s11, const int64_t n_blocks) {
-    const int64_t ib = ((int64_t) blockIdx.x * blockDim.x + threadIdx.x) / WARP_SIZE;
+// one warp per 32 values: scale = max |x| / 32767, q = round(x / scale). Values and scales go to separate arrays
+// (q [N][K] int16, d [N][K/32]) so that the matmul reads a column's 128-value stage as four 16-byte loads.
+static __global__ void alex_c_t_quantize_q16(const float * __restrict__ x, int16_t * __restrict__ q, float * __restrict__ d,
+        const int ne10, const int s11, const int n_blocks) {
+    const int ib = (blockIdx.x * blockDim.x + threadIdx.x) / WARP_SIZE;
     if (ib >= n_blocks) {
         return;
     }
-    const int lane = threadIdx.x % WARP_SIZE;
-    const int64_t nb_row = ne10 / QK16_ALEX_C_T;
-    const int64_t col = ib / nb_row;
-    const int64_t kb  = ib % nb_row;
-    const float v = x[col * s11 + kb * QK16_ALEX_C_T + lane];
+    const int lane   = threadIdx.x % WARP_SIZE;
+    const int nb_row = ne10 / QK16_ALEX_C_T;
+    const int col    = ib / nb_row;
+    const int kb     = ib - col * nb_row;
+    const float v = x[(int64_t) col * s11 + kb * QK16_ALEX_C_T + lane];
     float amax = fabsf(v);
 #pragma unroll
     for (int off = WARP_SIZE / 2; off > 0; off >>= 1) {
         amax = fmaxf(amax, __shfl_xor_sync(0xFFFFFFFF, amax, off, WARP_SIZE));
     }
-    const float d  = amax / 32767.0f;
-    const int   q  = amax == 0.0f ? 0 : max(-32767, min(32767, __float2int_rn(v / d)));
-    block_q16_alex_c_t & b = y[ib];
-    b.qs[lane] = (int16_t) q;
+    const float scale = amax / 32767.0f;
+    const int   qv    = amax == 0.0f ? 0 : max(-32767, min(32767, __float2int_rn(v / scale)));
+    q[(int64_t) ib * QK16_ALEX_C_T + lane] = (int16_t) qv;
     if (lane == 0) {
-        b.d = d;
+        d[ib] = scale;
     }
 }
 
 static __global__ void __launch_bounds__(ACT_DP2A_THREADS, 2) alex_c_t_mul_mat_dp2a_q8_0(
-        const char * __restrict__ w, const block_q16_alex_c_t * __restrict__ a, float * __restrict__ dst,
-        const int M, const int N, const int K, const int64_t nb01, const int64_t ldd) {
+        const char * __restrict__ w, const int16_t * __restrict__ aq, const float * __restrict__ ad, float * __restrict__ dst,
+        const int M, const int N, const int K, const int nb01, const int ldd) {
     __shared__ int   w_qs[ACT_DP2A_TM][ACT_DP2A_TK/4 + 1];
     __shared__ float w_d [ACT_DP2A_TM][ACT_DP2A_KB];
     __shared__ int   a_qs[ACT_DP2A_TN][ACT_DP2A_TK/2 + 1];
     __shared__ float a_d [ACT_DP2A_TN][ACT_DP2A_KB];
 
     const int tid  = threadIdx.x;
-    const int tr   = tid % WARP_SIZE;               // rows tr + 32*i
-    const int tc   = (tid / WARP_SIZE) * 8;         // columns tc .. tc+7
+    const int tr   = tid % WARP_SIZE;               // compute: rows tr + 32*i
+    const int tc   = (tid / WARP_SIZE) * 8;         // compute: columns tc .. tc+7
     const int row0 = blockIdx.x * ACT_DP2A_TM;
     const int col0 = blockIdx.y * ACT_DP2A_TN;
-    const int nb_k = K / QK8_0;                     // blocks per weight row and per activation column
+    const int nb_k = K / QK8_0;
+
+    // loads: thread -> (weight row lr, blocks 2*lh and 2*lh+1) and (activation column lc, block lb). Rows and columns
+    // past the matrix are clamped to its last one, so the loops have no bounds tests; their results are never written.
+    const int lr = tid >> 1;
+    const int lh = tid & 1;
+    const int lc = tid >> 2;
+    const int lb = tid & 3;
+    const char    * w_row = w  + min(row0 + lr, M - 1) * nb01 + 2*lh * (int) sizeof(block_q8_0);
+    const int       a_col = min(col0 + lc, N - 1);
+    const int4    * a_row = (const int4 *) (aq + a_col * K) + 4*lb;   // 4 x 16 bytes = this thread's 32 values
+    const float   * d_row = ad + a_col * nb_k + lb;
 
     float acc[4][8] = {{0.0f}};
 
     for (int k0 = 0; k0 < K; k0 += ACT_DP2A_TK) {
         const int kb0 = k0 / QK8_0;
-
-        // weights: 128 rows x 4 blocks x 8 words; the Q8_0 quants are 2-byte aligned
-        for (int idx = tid; idx < ACT_DP2A_TM * ACT_DP2A_KB * 8; idx += ACT_DP2A_THREADS) {
-            const int j   = idx % 8;
-            const int b   = (idx / 8) % ACT_DP2A_KB;
-            const int r   = idx / (8 * ACT_DP2A_KB);
-            int v = 0;
-            if (row0 + r < M) {
-                const block_q8_0 * bx = (const block_q8_0 *) (w + (int64_t) (row0 + r) * nb01) + kb0 + b;
-                const uint16_t * q16 = (const uint16_t *) bx->qs;
-                v = (int) q16[2*j] | ((int) q16[2*j + 1] << 16);
-                if (j == 0) {
-                    w_d[r][b] = __half2float(bx->d);
-                }
-            } else if (j == 0) {
-                w_d[r][b] = 0.0f;
+        {
+            // two consecutive Q8_0 blocks, 68 bytes from a 4-byte aligned start: d0 | qs0 (2-byte aligned) | d1 | qs1
+            const unsigned * src = (const unsigned *) (w_row + kb0 * (int) sizeof(block_q8_0));
+            unsigned v[17];
+#pragma unroll
+            for (int i = 0; i < 17; ++i) {
+                v[i] = __ldg(src + i);
             }
-            w_qs[r][b*8 + j] = v;
+#pragma unroll
+            for (int j = 0; j < 8; ++j) {
+                w_qs[lr][2*lh*8 + j]     = (int) __byte_perm(v[j], v[j + 1], 0x5432);
+                w_qs[lr][2*lh*8 + 8 + j] = (int) v[9 + j];
+            }
+            w_d[lr][2*lh + 0] = __half2float(__ushort_as_half((unsigned short) (v[0] & 0xFFFF)));
+            w_d[lr][2*lh + 1] = __half2float(__ushort_as_half((unsigned short) (v[8] >> 16)));
         }
-        // activations: 64 columns x 4 blocks x 16 words
-        for (int idx = tid; idx < ACT_DP2A_TN * ACT_DP2A_KB * 16; idx += ACT_DP2A_THREADS) {
-            const int j = idx % 16;
-            const int b = (idx / 16) % ACT_DP2A_KB;
-            const int c = idx / (16 * ACT_DP2A_KB);
-            int v = 0;
-            if (col0 + c < N) {
-                const block_q16_alex_c_t * by = a + (int64_t) (col0 + c) * nb_k + kb0 + b;
-                v = ((const int *) by->qs)[j];
-                if (j == 0) {
-                    a_d[c][b] = by->d;
-                }
-            } else if (j == 0) {
-                a_d[c][b] = 0.0f;
+        {
+            const int4 * src = a_row + k0 / 8;   // 8 int16 per int4
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const int4 t = __ldg(src + i);
+                a_qs[lc][lb*16 + 4*i + 0] = t.x;
+                a_qs[lc][lb*16 + 4*i + 1] = t.y;
+                a_qs[lc][lb*16 + 4*i + 2] = t.z;
+                a_qs[lc][lb*16 + 4*i + 3] = t.w;
             }
-            a_qs[c][b*16 + j] = v;
+            a_d[lc][lb] = __ldg(d_row + kb0);
         }
         __syncthreads();
 
@@ -162,7 +165,7 @@ static __global__ void __launch_bounds__(ACT_DP2A_THREADS, 2) alex_c_t_mul_mat_d
         for (int i = 0; i < 4; ++i) {
             const int row = row0 + tr + 32*i;
             if (row < M) {
-                dst[(int64_t) col * ldd + row] = acc[i][jc];
+                dst[col * ldd + row] = acc[i][jc];
             }
         }
     }
@@ -197,18 +200,26 @@ bool ggml_cuda_alex_c_t_dp2a_mul_mat(ggml_backend_cuda_context & ctx, const ggml
             ggml_cuda_info().devices[ctx.device].cc < 610 || GGML_CUDA_CC_IS_AMD(ggml_cuda_info().devices[ctx.device].cc)) {
         return false;
     }
+    // 32-bit index math in the kernels: weights, activations and output must each stay below 2^31 bytes; the Q8_0
+    // pairs are read as 32-bit words, so rows and the base need 4-byte alignment
+    const int64_t nb01 = src0->nb[1];
+    const int64_t ldd  = dst->nb[1] / sizeof(float);
+    if (M * nb01 >= INT32_MAX || N * K * (int64_t) sizeof(int16_t) >= INT32_MAX || N * ldd >= INT32_MAX ||
+            nb01 % 4 != 0 || (uintptr_t) src0->data % 4 != 0) {
+        return false;
+    }
     cudaStream_t stream = ctx.stream();
     const int64_t n_blocks = N * (K / QK16_ALEX_C_T);
-    ggml_cuda_pool_alloc<block_q16_alex_c_t> q(ctx.pool(), n_blocks);
+    ggml_cuda_pool_alloc<int16_t> q(ctx.pool(), N * K);
+    ggml_cuda_pool_alloc<float>   d(ctx.pool(), n_blocks);
     {
-        const int64_t threads = n_blocks * WARP_SIZE;
-        const int64_t grid = (threads + 255) / 256;
-        alex_c_t_quantize_q16<<<grid, 256, 0, stream>>>((const float *) src1->data, q.get(), K,
-                src1->nb[1] / sizeof(float), n_blocks);
+        const int64_t grid = (n_blocks * WARP_SIZE + 255) / 256;
+        alex_c_t_quantize_q16<<<grid, 256, 0, stream>>>((const float *) src1->data, q.get(), d.get(), (int) K,
+                (int) (src1->nb[1] / sizeof(float)), (int) n_blocks);
     }
     const dim3 grid((M + ACT_DP2A_TM - 1) / ACT_DP2A_TM, (N + ACT_DP2A_TN - 1) / ACT_DP2A_TN, 1);
-    alex_c_t_mul_mat_dp2a_q8_0<<<grid, ACT_DP2A_THREADS, 0, stream>>>((const char *) src0->data, q.get(),
-            (float *) dst->data, (int) M, (int) N, (int) K, src0->nb[1], dst->nb[1] / sizeof(float));
+    alex_c_t_mul_mat_dp2a_q8_0<<<grid, ACT_DP2A_THREADS, 0, stream>>>((const char *) src0->data, q.get(), d.get(),
+            (float *) dst->data, (int) M, (int) N, (int) K, (int) nb01, (int) ldd);
     CUDA_CHECK(cudaGetLastError());
     return true;
 #endif
