@@ -3796,7 +3796,7 @@ bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
 }
 
 bool llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap) {
-    return ctx != nullptr && ctx->probe_depth(n_kv_cap, ctx->probe_depth_ubatch());
+    return ctx != nullptr && ctx->probe_depth_kv(ctx->n_ctx()) != 0 && ctx->probe_depth(n_kv_cap, ctx->probe_depth_ubatch());
 }
 
 uint32_t llama_context::probe_depth_ubatch() const {
@@ -3806,12 +3806,13 @@ uint32_t llama_context::probe_depth_ubatch() const {
 }
 
 uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_ctx) {
-    // the KV length of that operating point for a context of n_ctx cells
-    return ctx == nullptr ? n_ctx : ctx->probe_depth_kv(n_ctx);
+    // the KV length of that operating point for a context of n_ctx cells; 0 = the measurement does not apply (no indexer
+    // under --kv-unified: the reserves cover the deepest batch, and the fit target covers the pool's constant scratch)
+    return ctx == nullptr ? 0 : ctx->probe_depth_kv(n_ctx);
 }
 
 uint32_t llama_context::probe_depth_kv(uint32_t n_ctx) const {
-    return cparams.n_ubatch_kvu > 0 ? GGML_PAD(n_ctx / std::max<uint32_t>(1, cparams.n_seq_max), 256) : n_ctx;
+    return cparams.n_ubatch_kvu > 0 ? GGML_PAD(n_ctx / std::max<uint32_t>(1, cparams.n_seq_max), 256) : 0;
 }
 
 size_t llama_fit_unallocated_bytes(struct llama_context * ctx) {

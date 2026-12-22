@@ -334,6 +334,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     // each larger probe's full KV length, counts as used: a batch in a shared pool runs over every chat's cells.
     // LLAMA_KV_PLAN_DEPTH=0 turns it off.
     static const bool depth_on = [] { const char * e = getenv("LLAMA_KV_PLAN_DEPTH"); return !e || atoi(e) != 0; }();
+    bool depth_applies = false;   // set by the first probe: an indexer model under --kv-unified
     std::vector<int64_t> scr_a, scr_b;
     uint32_t scr_ka = 0, scr_kb = 0, scr_n = 0;   // the two KV lengths measured, in the context of scr_n cells
     auto scratch_at = [&](uint32_t kv, size_t j) -> int64_t {
@@ -378,7 +379,8 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         }
         read_free(fr, nullptr);
         // local patch 0205: measure in the 16384 probe (it fits by construction), count at larger ones
-        if (depth_on && ctx != nullptr) {
+        depth_applies = depth_on && llama_probe_depth_kv(ctx, n_ctx) != 0;
+        if (depth_applies) {
             if (scr_b.empty() && n_ctx == 16384u * n_streams) {
                 const uint32_t ka = llama_probe_depth_kv(ctx, n_ctx) / 4, kb = 4 * llama_probe_depth_kv(ctx, n_ctx);
                 std::vector<int64_t> before = fr, mid, after;
@@ -480,7 +482,9 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 // large first size); the plan measured with them in place, so build a small one first, then verify
                 std::vector<int64_t> fv;
                 probe(4096u * n_streams, fv);
-                probe(16384u * n_streams, fv);   // local patch 0205: measures the scratch line
+                if (depth_applies) {
+                    probe(16384u * n_streams, fv);   // local patch 0205: measures the scratch line
+                }
                 bool fits = probe(uint32_t(ce.n_ctx), fv);
                 for (size_t j = 0; fits && j < nd; ++j) {
                     fits = fv[j] >= int64_t(params.fit_params_target[dev_idx[j]]);   // the margin (planning kept 64 MiB more)
