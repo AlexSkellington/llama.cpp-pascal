@@ -1334,6 +1334,23 @@ struct ggml_cuda_type_traits<GGML_TYPE_IQ4_XS> {
     static constexpr int bs = sizeof(block_iq4_xs);
 };
 
+// Alex_C.T GGML_CUDA_TQ (pascal/tq/tq.cuh): qi counts the 8 blocks of 32 values that one MMVQ call each handles
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_TQ1_0> {
+    static constexpr int qk = QK_K;
+    static constexpr int qr = 1;
+    static constexpr int qi = QK_K/32;
+    static constexpr int bs = sizeof(block_tq1_0);
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_TQ2_0> {
+    static constexpr int qk = QK_K;
+    static constexpr int qr = 1;
+    static constexpr int qi = QK_K/32;
+    static constexpr int bs = sizeof(block_tq2_0);
+};
+
 template<>
 struct ggml_cuda_type_traits<GGML_TYPE_IQ3_S> {
     static constexpr int qk = QK_K;
