@@ -86,19 +86,26 @@ What they do:
   stored under a key made of everything the probes depend on, and reused while every GPU has at least as much free
   memory as when it was measured. The key covers the model, projector and draft files (path, size, mtime), the
   memory-relevant context and speculative settings, the margins, split, devices, every `LLAMA_*` / `GGML_*` switch and
-  the runtime build. One verification probe at the stored size still runs, so a stale entry can never load a pool that
-  does not fit.
+  the runtime build.
+- **0213, plan next to the model.** The stored plan is a small text file beside the GGUF (`<model>.gguf.<key>.kvplan`,
+  the newest 4 per model are kept), and a load that finds it with nothing changed and enough free memory starts without
+  any probe. Before trusting it, the start leaves a `.starting` marker that goes away when the server is ready: if a
+  start dies, the next one verifies the size with one probe first. If the context cannot be created at the stored size,
+  the entry is dropped and measured again in the same start. The key also covers the NVIDIA driver version; API keys are
+  never written. Test: `tests/pascal/fit/test-kv-plan-file.cpp`.
 
 Is it firing: every load logs one of
 
+- `kv-plan cache: HIT <key>: n_ctx N (capacity C cells) from <file>, nothing changed, no probe (Y ms when measured)`
 - `kv-plan cache: HIT <key>: n_ctx N (capacity C cells), one verification probe in X ms instead of the full plan (Y ms when measured)`
 - `kv-plan cache: MISS <key>: planning (stored for the next load ...)`, then `kv-plan cache: stored <key> (plan took Y ms)`
 - `kv-plan cache: STALE <key>: ...` (less free memory than when measured, or the stored size no longer verifies)
 - `kv-plan cache: off (LLAMA_KV_PLAN_CACHE=0)`
 - 0202: `kv-plan: bisected the verified size A -> B cells (C does not fit the margins or cannot be built)`
 
-Switches: `LLAMA_KV_PLAN_CACHE` (default on, `0` = off), `LLAMA_KV_PLAN_CACHE_DIR` (default `<llama.cpp cache dir>/kv-plan`;
-entries are small text files named by the key hash, safe to delete).
+Switches: `LLAMA_KV_PLAN_CACHE` (default on, `0` = off), `LLAMA_KV_PLAN_CACHE_DIR` (default: next to the model, or
+`<llama.cpp cache dir>/kv-plan` when that folder is read-only; entries are small text files named by the key hash, safe to
+delete), `LLAMA_KV_PLAN_CACHE_VERIFY=1` (always verify with one probe).
 
 
 ## Compute buffers a probe does not hold count as used (0206, 2026-12-21)

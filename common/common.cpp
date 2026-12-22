@@ -1402,6 +1402,21 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
     }
 
     llama_context * lctx = llama_init_from_model(model, cparams);
+    if (lctx == NULL && g_kvp_trusted) {   // Alex_C.T 0213: the stored plan did not hold: drop it and measure again, once
+        COM_WRN("%s", "kv-plan cache: the stored context size could not be created, planning again\n");
+        std::error_code ec;
+        std::filesystem::remove(g_kvp_file, ec);
+        common_kv_plan_started();
+        llama_context_params cp = cparams;
+        cp.n_ctx      = 0;
+        cp.samplers   = nullptr;
+        cp.n_samplers = 0;
+        params.n_ctx  = 0;
+        common_kv_plan(params, model, cp);
+        cparams.n_ctx              = cp.n_ctx;
+        cparams.decode_slots_fixed = cp.decode_slots_fixed;
+        lctx = llama_init_from_model(model, cparams);
+    }
     if (lctx == NULL) {
         COM_ERR("failed to create context with model '%s'\n", params.model.path.c_str());
         return;
