@@ -1138,6 +1138,19 @@ static __device__ __forceinline__ void lp123_issue(const void * __restrict__ K_h
     }
 }
 
+// Alex_C.T: alexct shared-memory loop state of the GQA-8 DP4A prefill tiles (0209). ptxas (CUDA 12.9, the last toolkit for sm_61) can only spill to
+// local memory (device memory behind L1/L2); its shared-memory spilling starts with CUDA 13. So the values that are idle in the dot products
+// are kept in shared memory by hand: 4.3 KB per block, 26.6 KB in total (31.6 KB staged). Keep it under 32 KB: three blocks share 96 KB per SM.
+//   int4 [0] = K, V pointers  [1] = mask, live-tile flag pointers  [2] = sequence, head0, col_Q_0  [3] = KV end, number of flags
+//   then per warp {KQ_max of its 4 columns (equal in all lanes), warp index}, then per lane {KQ_sum of its 4 columns}
+static constexpr int alexct_st_warp = 4;
+static constexpr __host__ __device__ bool alexct_smem_state(bool kv_q8, int DV, int nbatch_fa, int cpw) {
+    return !kv_q8 && DV == 256 && nbatch_fa == 32 && cpw == 4;
+}
+static __device__ __forceinline__ const void * alexct_ptr(const int4 * st, const int i) {
+    return ((const void * const *) st)[i];
+}
+
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
 template <int warp_size, int nwarps, int ncols1, int ncols2, int DKQ, int DV, int nbatch_fa, int nbatch_K,
     bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool dual_staging, int kt, int vt, typename T_vec_dot, typename T_KQ, typename T_acc>
@@ -1160,7 +1173,8 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         const int k_VKQ_0,
         const int k_VKQ_max,
         const int col_Q_0,
-        uint16_t * pf_lo = nullptr, uint16_t * pf_hi = nullptr, uint16_t * pf_d = nullptr, const int k_next = 0) {
+        uint16_t * pf_lo = nullptr, uint16_t * pf_hi = nullptr, uint16_t * pf_d = nullptr, const int k_next = 0,
+        int4 * const alexct_st = nullptr) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
     constexpr bool stage_values = dual_staging;
 #else
@@ -1185,10 +1199,11 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     static_assert(cpw % KQ_cs == 0, "bad KQ_cs");
     const int k_VKQ_sup = k_VKQ_max - k_VKQ_0; // k supremum, only smaller k values have valid KV data
 
+    constexpr bool alexct_ns = ncols2 == 8 && alexct_smem_state(kv_q8, DV, nbatch_fa, cpw); // KQ_max, KQ_sum and the tile pointers live in alexct_st
     float KQ_max_new[cpw];
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
-        KQ_max_new[jc0] = stage_values ? -INFINITY : KQ_max[jc0];
+        KQ_max_new[jc0] = stage_values || alexct_ns ? -INFINITY : KQ_max[jc0];
     }
 
     float KQ_acc[nbatch_fa/(np*warp_size) * cpw] = {0.0f}; // Accumulators for KQ matrix multiplication.
@@ -1240,9 +1255,13 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         }
     } else if constexpr (lp73) {
         constexpr int tile_i4 = (words*nbatch_fa + (k_aff ? 2 : 1)*(DKQ/32)*nbatch_fa)/4; // 0111: + m' rows
-        const int4 * const src = (const int4 *) ((const int *) K_h2 + int64_t(k_VKQ_0/nbatch_fa)*(tile_i4*4));
-        for (int e = threadIdx.y*warp_size+threadIdx.x; e < tile_i4; e += nwarps*warp_size) {
-            ((int4 *) KV_tmp)[e] = src[e];
+        const int4 * const src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 0) : K_h2) + int64_t(k_VKQ_0/nbatch_fa)*(tile_i4*4));
+#pragma unroll
+        for (int e0 = 0; e0 < tile_i4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
+            const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
+            if (e0 + nwarps*warp_size <= tile_i4 || e < tile_i4) {
+                ((int4 *) KV_tmp)[e] = src[e];
+            }
         }
     } else if constexpr (kt == GGML_TYPE_Q8_0) {
     for (int t = threadIdx.y*warp_size+threadIdx.x; t < nbatch_fa*words; t += nwarps*warp_size) {
@@ -1309,11 +1328,16 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
     if constexpr (stage_values) {
         constexpr int values_per_tile = (nbatch_fa/4 + 1)*DV;
-        const int4 * const value_src = (const int4 *) ((const int *) V_h2 + int64_t(k_VKQ_0/nbatch_fa)*values_per_tile);
-        for (int e = threadIdx.y*warp_size + threadIdx.x; e < values_per_tile/4; e += nwarps*warp_size) {
-            staged_V[e] = value_src[e];
+        const int4 * const value_src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 1) : V_h2) + int64_t(k_VKQ_0/nbatch_fa)*values_per_tile);
+#pragma unroll
+        for (int e0 = 0; e0 < values_per_tile/4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
+            const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
+            if (e0 + nwarps*warp_size <= values_per_tile/4 || e < values_per_tile/4) {
+                staged_V[e] = value_src[e];
+            }
         }
     }
+    const half * const maskp = alexct_ns ? (const half *) alexct_ptr(alexct_st, 2) : mask;
     // Apply logit softcap + mask, update KQ_max:
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
@@ -1336,8 +1360,8 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             }
 
             if (!oob_check || i_KQ < k_VKQ_sup) {
-                KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] += (ncols2 > 1 || mask) ?
-                    slope*__half2float(mask[j*stride_mask + k_VKQ_0 + i_KQ]) : 0.0f;
+                KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] += (ncols2 > 1 || maskp) ?
+                    slope*__half2float(maskp[j*stride_mask + k_VKQ_0 + i_KQ]) : 0.0f;
 
                 const float score = KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0];
                 KQ_max_new[jc0] = fmaxf(KQ_max_new[jc0], stage_values ? score : score + FATTN_KQ_MAX_OFFSET);
@@ -1366,6 +1390,18 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     constexpr bool lp50 = (!kv_q8 && DV == 256 && DVp == DV && np == 1 && nbatch_fa == 32 && cpw == 4 && warp_size == 32); // local patch 0050
     float P50[cpw];
     float P50_max[cpw];
+    const int alexct_w = alexct_st_warp + 2*threadIdx.y, alexct_l = alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x;
+    if constexpr (alexct_ns) {
+        const float4 m4 = *(const float4 *) (alexct_st + alexct_w), s4 = *(const float4 *) (alexct_st + alexct_l);
+        KQ_max[0] = m4.x; KQ_max[1] = m4.y; KQ_max[2] = m4.z; KQ_max[3] = m4.w;
+        KQ_sum[0] = s4.x; KQ_sum[1] = s4.y; KQ_sum[2] = s4.z; KQ_sum[3] = s4.w;
+        if constexpr (!stage_values) {
+#pragma unroll
+            for (int jc = 0; jc < cpw; ++jc) {
+                KQ_max_new[jc] = fmaxf(KQ_max[jc], KQ_max_new[jc]);
+            }
+        }
+    }
     // Calculate KQ softmax, write to shared KQ buffer, re-scale VKQ accumulators:
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; jc0 += KQ_cs) {
@@ -1427,6 +1463,12 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
 
 
+    if constexpr (alexct_ns) {
+        if (threadIdx.x == 0) {
+            *(float4 *) (alexct_st + alexct_w) = make_float4(KQ_max[0], KQ_max[1], KQ_max[2], KQ_max[3]);
+        }
+        *(float4 *) (alexct_st + alexct_l) = make_float4(KQ_sum[0], KQ_sum[1], KQ_sum[2], KQ_sum[3]);
+    }
     // local patch 0050: DP4A P.V with P from registers and the pre-pass V8T tile
     if constexpr (lp50) {
         constexpr int nkg = nbatch_fa/4;                 // 8 groups of 4 keys
@@ -1435,9 +1477,13 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         float * const Vsd = (float *) V_tile + nkg*DV;    // [DV]
         if constexpr (!stage_values) {
             const int tid = threadIdx.y*warp_size + threadIdx.x;
-            const int4 * src = (const int4 *) ((const int *) V_h2 + int64_t(k_VKQ_0/nbatch_fa)*(nkg*DV + DV));
-            for (int e = tid; e < (nkg*DV + DV)/4; e += nwarps*warp_size) {
-                V_tile[e] = src[e];
+            const int4 * src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 1) : V_h2) + int64_t(k_VKQ_0/nbatch_fa)*(nkg*DV + DV));
+#pragma unroll
+            for (int e0 = 0; e0 < (nkg*DV + DV)/4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
+                const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
+                if (e0 + nwarps*warp_size <= (nkg*DV + DV)/4 || e < (nkg*DV + DV)/4) {
+                    V_tile[e] = src[e];
+                }
             }
         }
         // P (lane = key) -> int8 per (column, tile), packed 4 keys per int: lane 4*kg holds the pack of group kg
@@ -1454,6 +1500,57 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             const int v3 = __shfl_down_sync(0xffffffff, v0, 3);
             pk[jc] = v0 | (v1 << 8) | (v2 << 16) | (v3 << 24);
         }
+        if constexpr (ncols2 == 8) {
+        // Alex_C.T: alexct P.V without spills (0209). The packed P of a warp goes through shared memory (KQ is free on this path), so one
+        // 128-bit load replaces 4 shuffles, and the value dims run in two passes: one pass would hold 2*cpw*DV/64 int sums
+        // next to as many float accumulators, more than the 80 registers of a 3-block tile. Same integer sums, same bits.
+        static_assert(cpw == 4 && nwarps*nkg*4 <= ncols*nbatch_fa, "alexct P.V: packed P must fit in KQ");
+        if constexpr (stage_values) {
+            __syncthreads(); // the K tile is done in every warp: packed P reuses its space, which keeps three blocks per SM
+        }
+        int4 * const PK = (int4 *) (stage_values ? (void *) KV_tmp : (void *) KQ) + threadIdx.y*nkg;
+        if (threadIdx.x % 4 == 0) {
+            PK[threadIdx.x/4] = make_int4(pk[0], pk[1], pk[2], pk[3]);
+        }
+        __syncthreads();
+        constexpr int pv_step = (DV/64)/2;
+#pragma unroll
+        for (int p0 = 0; p0 < DV/64; p0 += pv_step) {
+            int acc[pv_step][cpw][2];
+#pragma unroll
+            for (int i = 0; i < pv_step; ++i) {
+#pragma unroll
+                for (int jc = 0; jc < cpw; ++jc) {
+                    acc[i][jc][0] = 0;
+                    acc[i][jc][1] = 0;
+                }
+            }
+#pragma unroll
+            for (int kg = 0; kg < nkg; ++kg) {
+                const long long pl = ((const volatile long long *) (PK + kg))[0], ph = ((const volatile long long *) (PK + kg))[1];
+                const int pb[4] = {int(pl), int(pl >> 32), int(ph), int(ph >> 32)};
+#pragma unroll
+                for (int i = 0; i < pv_step; ++i) {
+                    const long long vl = *(const volatile long long *) (V8T + kg*DV + 64*(p0 + i) + 2*threadIdx.x); // volatile: passes stay in order
+                    const int2 v = make_int2(int(vl), int(vl >> 32));
+#pragma unroll
+                    for (int jc = 0; jc < cpw; ++jc) {
+                        acc[i][jc][0] = ggml_cuda_dp4a(pb[jc], v.x, acc[i][jc][0]);
+                        acc[i][jc][1] = ggml_cuda_dp4a(pb[jc], v.y, acc[i][jc][1]);
+                    }
+                }
+            }
+#pragma unroll
+            for (int i = 0; i < pv_step; ++i) {
+                const float2 sd = *(const float2 *) (Vsd + 64*(p0 + i) + 2*threadIdx.x);
+#pragma unroll
+                for (int jc = 0; jc < cpw; ++jc) {
+                    VKQ[jc*((DVp/2)/warp_size) + p0 + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
+                    VKQ[jc*((DVp/2)/warp_size) + p0 + i].y += ps[jc]*sd.y*float(acc[i][jc][1]);
+                }
+            }
+        }
+        } else {
         __syncthreads();
         int acc[DV/64][cpw][2];
 #pragma unroll
@@ -1489,6 +1586,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
                 VKQ[jc*((DVp/2)/warp_size) + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
                 VKQ[jc*((DVp/2)/warp_size) + i].y += ps[jc]*sd.y*float(acc[i][jc][1]);
             }
+        }
         }
         __syncthreads();
         return;
@@ -1721,9 +1819,27 @@ static __global__ void lpdp4a_tile(
 #else
     __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
     __shared__ float KV_tmp[(DKQ/4+(lp111_aff(kt) ? 2 : 1)*DKQ/32)*(nbatch_fa+1)];       // 0111: + m' rows
-    __shared__ float KQ[ncols * nbatch_fa];
+    __align__(16) __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #endif // FAST_FP16_AVAILABLE
+
+    constexpr bool alexct_ns = ncols2 == 8 && alexct_smem_state(kv_q8, DV, nbatch_fa, cpw);
+    __shared__ int4 alexct_st[alexct_ns ? alexct_st_warp + 2*nwarps + nwarps*warp_size : 1];
+    if constexpr (alexct_ns) {
+        if (threadIdx.x == 0) {
+            if (threadIdx.y == 0) {
+                ((const void **) alexct_st)[0] = K_h2;
+                ((const void **) alexct_st)[1] = V_h2;
+                ((const void **) alexct_st)[2] = maskh;
+                ((const void **) alexct_st)[3] = KV_rows_ptr && !fold_gqa ? (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*((ne11 + 31)/32) : nullptr;
+                alexct_st[2] = make_int4(sequence, head0, col_Q_0, 0);
+                alexct_st[3] = make_int4(KV_max ? KV_max[sequence*gridDim.x + blockIdx.x] : ne11, (ne11 + 31)/32, 0, 0);
+            }
+            *(float4 *) (alexct_st + alexct_st_warp + 2*threadIdx.y) = make_float4(-FLT_MAX/2.0f, -FLT_MAX/2.0f, -FLT_MAX/2.0f, -FLT_MAX/2.0f);
+            alexct_st[alexct_st_warp + 2*threadIdx.y + 1] = make_int4(threadIdx.y, 0, 0, 0);
+        }
+        *(float4 *) (alexct_st + alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x) = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    }
 
     float KQ_max[cpw];
 #pragma unroll
@@ -1772,15 +1888,17 @@ static __global__ void lpdp4a_tile(
     const uint8_t * lp172 = KV_rows_ptr && !fold_gqa ?
         (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*lp172_n32 : nullptr;
     auto lp172_next = [&](int k) -> int {
-        if (lp172 == nullptr) {
+        const uint8_t * const live = alexct_ns ? (const uint8_t *) alexct_ptr(alexct_st, 3) : lp172;
+        if (live == nullptr) {
             return k;
         }
-        for (; k < k_VKQ_max; k += gridDim.y*nbatch_fa) {
+        const int k_end = alexct_ns ? alexct_st[3].x : k_VKQ_max, n32 = alexct_ns ? alexct_st[3].y : lp172_n32;
+        for (; k < k_end; k += gridDim.y*nbatch_fa) {
             bool any = false;
 #pragma unroll
             for (int i = 0; i < nbatch_fa/32; ++i) {
                 const int t = k/32 + i;
-                any |= t < lp172_n32 && lp172[t] != 0;
+                any |= t < n32 && live[t] != 0;
             }
             if (any) {
                 break;
@@ -1795,14 +1913,14 @@ static __global__ void lpdp4a_tile(
             constexpr bool oob_check = false;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
             k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa);
         }
         if (k_VKQ_0 < k_VKQ_max) {
             constexpr bool oob_check = true;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
         }
     } else if constexpr (lp123_on<kv_q8, kt, ncols2, nbatch_fa, nwarps, DKQ, dual_staging>()) {
         // local patch 0123: same loop with the raw K of the next tile in flight (0172: the next live tile)
@@ -1823,14 +1941,24 @@ static __global__ void lpdp4a_tile(
         }
     } else {
         // Branch without out-of-bounds checks.
-        for (int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa); k_VKQ_0 < k_VKQ_max; k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa)) {
+        for (int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa); k_VKQ_0 < (alexct_ns ? alexct_st[3].x : k_VKQ_max); k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa)) {
             constexpr bool oob_check = false;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
         }
     }
 
+    // Alex_C.T: fresh copies from shared memory, or the output addresses computed from them would stay live through the whole KV loop
+    int seq_t = sequence, head0_t = head0, col_t = col_Q_0, ty_t = threadIdx.y;
+    if constexpr (alexct_ns) {
+        const int4 u4 = alexct_st[2];
+        const float4 m4 = *(const float4 *) (alexct_st + alexct_st_warp + 2*threadIdx.y);
+        const float4 s4 = *(const float4 *) (alexct_st + alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x);
+        seq_t = u4.x; head0_t = u4.y; col_t = u4.z; ty_t = alexct_st[alexct_st_warp + 2*threadIdx.y + 1].x;
+        KQ_max[0] = m4.x; KQ_max[1] = m4.y; KQ_max[2] = m4.z; KQ_max[3] = m4.w;
+        KQ_sum[0] = s4.x; KQ_sum[1] = s4.y; KQ_sum[2] = s4.z; KQ_sum[3] = s4.w;
+    }
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
         KQ_sum[jc0] = warp_reduce_sum<warp_size>(KQ_sum[jc0]);
@@ -1906,8 +2034,8 @@ static __global__ void lpdp4a_tile(
     if (sinks && blockIdx.y == 0) {
 #pragma unroll
         for (int jc0 = 0; jc0 < cpw; ++jc0) {
-            const int jc = jc0 + (threadIdx.y/np)*cpw;
-            const float sink = ((const float *) sinks)[head0 + jc % ncols2];
+            const int jc = jc0 + (ty_t/np)*cpw;
+            const float sink = ((const float *) sinks)[head0_t + jc % ncols2];
 
             float KQ_max_new_j = fmaxf(KQ_max[jc0], sink);
             const float KQ_max_scale = expf(KQ_max[jc0] - KQ_max_new_j);
@@ -1935,19 +2063,19 @@ static __global__ void lpdp4a_tile(
     // Write back results:
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
-        const int jc = jc0 + (threadIdx.y/np)*cpw;
+        const int jc = jc0 + (ty_t/np)*cpw;
 
         const int j = jc / ncols2_eff;
         const int c = jc % ncols2_eff;
 
-        if (fold_gqa ? (jc >= ncols_valid || col_Q_0 + j >= int(ne01.z))
-                     : (ncols1 > 1 && col_Q_0 + j >= int(ne01.z))) {
+        if (fold_gqa ? (jc >= ncols_valid || col_t + j >= int(ne01.z))
+                     : (ncols1 > 1 && col_t + j >= int(ne01.z))) {
             return;
         }
 
         const float scale = gridDim.y == 1 ? 1.0f/KQ_sum[jc0] : 1.0f;
 
-        const int j_dst_unrolled = ((sequence*int(ne01.z) + col_Q_0 + j)*ne02 + head0 + c)*gridDim.y + blockIdx.y;
+        const int j_dst_unrolled = ((seq_t*int(ne01.z) + col_t + j)*ne02 + head0_t + c)*gridDim.y + blockIdx.y;
 
 #ifdef FAST_FP16_AVAILABLE
         constexpr int cpy_ne_D = cpy_ne/2 < (DVp/2)/warp_size ? cpy_ne/2 : (DVp/2)/warp_size;
