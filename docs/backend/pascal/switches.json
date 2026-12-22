@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal dc45633f8",
+  "tree": "pascal 9cc4aa39c",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -514,8 +514,8 @@
    "patch": "0024",
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2088",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2271"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2215",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2398"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -528,7 +528,7 @@
    "patch": "0024",
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2093"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2220"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -541,7 +541,7 @@
    "patch": "0027",
    "meaning": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2023"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2150"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -554,7 +554,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2231"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2358"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -567,7 +567,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2233"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2360"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -580,7 +580,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2232"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2359"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -593,8 +593,8 @@
    "patch": "0067",
    "meaning": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2272",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2908"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2399",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3035"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -607,7 +607,7 @@
    "patch": "0071",
    "meaning": "q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2006"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2133"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -646,7 +646,7 @@
    "patch": "0111",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2195"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2322"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -659,7 +659,7 @@
    "patch": "0201",
    "meaning": "hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2444"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2571"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -672,7 +672,7 @@
    "patch": "GGML_CUDA_PASCAL_DUAL_KV_STAGING, PR#32",
    "meaning": "opt-out for #32/#34/#35 staged Q8 prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2694"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2821"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -685,7 +685,7 @@
    "patch": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL, PR#37",
    "meaning": "opt-out for #37 staged IQ4_NL-V prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2752"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2879"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -698,7 +698,7 @@
    "patch": "0111",
    "meaning": "opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2579"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2706"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -711,8 +711,8 @@
    "patch": "0111, GGML_CUDA_PASCAL_Q8_SHORT_TILES, PR#30",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2135",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2303"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2262",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2430"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -725,8 +725,8 @@
    "patch": "0111, GGML_CUDA_PASCAL_Q8_VERIFY_TILES, PR#31",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2151",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2307"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2278",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2434"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -739,7 +739,7 @@
    "patch": "PR#32",
    "meaning": "opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2639"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2766"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -752,7 +752,7 @@
    "patch": "fused-q8",
    "meaning": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2061"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2188"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -765,7 +765,7 @@
    "patch": "0051, fused-q8",
    "meaning": "head 512 on the fused q8_0 FP32 tile (Gemma task models)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2073"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2200"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -778,7 +778,7 @@
    "patch": "fused-q8",
    "meaning": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2068"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2195"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1756,7 +1756,7 @@
    "patch": "0150",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1231"
+    "src/llama-model.cpp:1232"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1769,7 +1769,7 @@
    "patch": "0153",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:883"
+    "src/llama-model.cpp:884"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1795,7 +1795,7 @@
    "patch": "PLE-UVA",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2230"
+    "src/llama-model.cpp:2231"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1808,7 +1808,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:529"
+    "src/llama-model.cpp:530"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1821,7 +1821,7 @@
    "patch": "0180",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:449"
+    "src/llama-model.cpp:450"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1834,8 +1834,8 @@
    "patch": "0180",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1279",
-    "src/llama-model.cpp:1369"
+    "src/llama-model.cpp:1280",
+    "src/llama-model.cpp:1370"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1848,7 +1848,7 @@
    "patch": "",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:491"
+    "src/llama-model.cpp:492"
    ],
    "origin": "#67",
    "source": "code (read by eye)"
@@ -2832,7 +2832,7 @@
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
     "ggml/src/ggml-cuda/fattn-common.cuh:1691",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2168"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2295"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2858,7 +2858,7 @@
    "patch": "0027, 0111, fa-trace-flags",
    "meaning": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2017"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2144"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3055,7 +3055,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:529"
+    "src/llama-model.cpp:530"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -3068,7 +3068,7 @@
    "patch": "PLE-UVA",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2230"
+    "src/llama-model.cpp:2231"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -3126,6 +3126,71 @@
    ],
    "origin": "pascal",
    "source": "code"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD",
+   "kind": "env",
+   "default": "off",
+   "category": "other",
+   "patch": "direct-load",
+   "meaning": "GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:26"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_QD",
+   "kind": "env",
+   "default": "8",
+   "category": "other",
+   "patch": "direct-load",
+   "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:193"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_CHUNK_MB",
+   "kind": "env",
+   "default": "8",
+   "category": "other",
+   "patch": "direct-load",
+   "meaning": "direct loader: size of one read and one ring slot, MiB",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:192"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_ALIGN",
+   "kind": "env",
+   "default": "4096",
+   "category": "other",
+   "patch": "direct-load",
+   "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:191"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_LOAD_HASH",
+   "kind": "env",
+   "default": "off",
+   "category": "diag",
+   "patch": "direct-load",
+   "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:388"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
   }
  ],
  "base": "115deee8e"
