@@ -325,6 +325,19 @@
    "source": "ledger"
   },
   {
+   "name": "GGML_CUDA_ALEX_C_T_SPLIT",
+   "kind": "env",
+   "default": "1",
+   "category": "mmq",
+   "patch": "0210",
+   "meaning": "Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T)",
+   "read_at": [
+    "ggml/src/ggml-cuda/mmq.cu:29"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
    "name": "GGML_CUDA_KTP_MMQ_Q5",
    "kind": "env",
    "default": "1",

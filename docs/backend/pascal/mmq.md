@@ -18,6 +18,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | default-on | KEEP |
 | 0070 | 0068 extended to IQ4_XS | default-on | MERGE INTO 0068 |
 | 0118 | MMQ dst offsets 32-bit assert (revert of upstream #32374) | default-on | KEEP |
+| 0210 | Alex_C.T: launches with fewer tiles than SMs are split into equal K ranges, so tiny mat-muls use the whole card (128 rows x 64 columns x 2048: about 2.4x faster); large launches and MoE launches are unchanged | default-on | NEW |
 | 0211 | Alex_C.T: first IQ1_M prefill kernel and exact int8 IQ1_S tiles (8x the weight is an integer, so no src1 sums); 4-row tiles for IQ1_S, IQ2_XS, IQ2_S and Q3_K at the widths where they measured faster on a P5000 | default-on | NEW |
 | IQ4XS-WIDE | opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT) | new | NEEDS HARDWARE |
 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | default-on | KEEP |
@@ -30,6 +31,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 
 Full rows in [switches.md](switches.md#mmq).
 
+- `GGML_CUDA_ALEX_C_T_SPLIT` (1): Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T)
 - `GGML_CUDA_KTP_MMQ_Q5` (1): kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize
 - `GGML_CUDA_KTP_MMQ_Q6` (1): kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize
 - `GGML_CUDA_KTP_MMQ_Q8` (1): kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize
