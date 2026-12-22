@@ -1476,7 +1476,6 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         int   * const V8T = (int *) V_tile;              // [nkg][DV]
         float * const Vsd = (float *) V_tile + nkg*DV;    // [DV]
         if constexpr (!stage_values) {
-            const int tid = threadIdx.y*warp_size + threadIdx.x;
             const int4 * src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 1) : V_h2) + int64_t(k_VKQ_0/nbatch_fa)*(nkg*DV + DV));
 #pragma unroll
             for (int e0 = 0; e0 < (nkg*DV + DV)/4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
