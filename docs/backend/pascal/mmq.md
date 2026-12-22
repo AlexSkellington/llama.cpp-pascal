@@ -5,6 +5,7 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/mmq/
 ## Fork-only files that move here
 
 - `tests/pascal/mmq/wide.cu`
+- `tests/pascal/mmq/opbench.cpp`
 
 ## Patches
 
@@ -17,6 +18,7 @@ From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | default-on | KEEP |
 | 0070 | 0068 extended to IQ4_XS | default-on | MERGE INTO 0068 |
 | 0118 | MMQ dst offsets 32-bit assert (revert of upstream #32374) | default-on | KEEP |
+| 0211 | Alex_C.T: first IQ1_M prefill kernel and exact int8 IQ1_S tiles (8x the weight is an integer, so no src1 sums); 4-row tiles for IQ1_S, IQ2_XS, IQ2_S and Q3_K at the widths where they measured faster on a P5000 | default-on | NEW |
 | IQ4XS-WIDE | opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT) | new | NEEDS HARDWARE |
 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | default-on | KEEP |
 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | opt-in | REMOVE AFTER PROOF |
