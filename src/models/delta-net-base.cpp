@@ -1,4 +1,5 @@
 #include "models.h"
+#include "ggml-pascal.h"
 
 #include "llama-impl.h"
 #include "llama-memory-recurrent.h"
@@ -183,11 +184,12 @@ ggml_tensor * llm_build_delta_net_base::build_conv_state_replay(
     // history tail copied back through a transposed view) beats upstream's channels-first concat + transposed copy
     // (P5000, Qwen3.6 16k prefill: concat 300 ms + transpose 282 ms vs 242 ms; decode keeps 0025's packed concat).
     // LLAMA_CONV_REPLAY_TIME_MAJOR=0: upstream layout.
-    static const bool time_major = [] { const char * e = getenv("LLAMA_CONV_REPLAY_TIME_MAJOR"); return !(e && atoi(e) == 0); }();
+    static const bool time_major = [] { const char * e = getenv("LLAMA_CONV_REPLAY_TIME_MAJOR"); return PASCAL_ON("0119", !(e && atoi(e) == 0)); }();
 
     ggml_tensor * conv_input = nullptr;
     ggml_tensor * tail       = nullptr;
     if (time_major) {
+        PASCAL_FIRED("0119");
         // [n_conv + n_seq_tokens, channels, n_seqs]: the window after the kept pending tokens, then the new tokens
         conv_input = ggml_concat(ctx0, ggml_transpose(ctx0, ggml_get_rows(ctx0, hist, win_cols)), ggml_transpose(ctx0, x), 0);
         cb(conv_input, "conv_input", il);

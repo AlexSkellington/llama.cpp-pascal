@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include "llama-memory-hybrid-idx.h"
+#include "ggml-pascal.h"
 
 #include "llama-impl.h"
 #include "llama-batch.h"
@@ -85,7 +86,7 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
 static constexpr uint32_t IDX_POOLED_SPARE = 64;
 
 static bool idx_pooled_compact_env() {
-    static const bool on = [] { const char * e = getenv("LLAMA_IDX_POOLED_COMPACT"); return e != nullptr && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_IDX_POOLED_COMPACT"); return PASCAL_ON("IDX-POOLED-COMPACT", e != nullptr && atoi(e) != 0); }();
     return on;
 }
 
@@ -115,6 +116,7 @@ bool llama_memory_hybrid_idx::idx_pooled_compact_check(const llama_hparams & hp,
         LLAMA_LOG_WARN("%s: LLAMA_IDX_POOLED_COMPACT ignored: %s\n", __func__, why);
         return false;
     }
+    PASCAL_FIRED("IDX-POOLED-COMPACT");
 
     return true;
 }
@@ -843,10 +845,11 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
     st.n_new       = 0;
     // 0171: the per-cell marks live in mem and are shared by every context, a fresh generation per build
     // (a context builds once per ubatch; its is_new entries of earlier builds carry older generations, so stay unmarked)
-    static const bool lp171 = [] { const char * e = getenv("LLAMA_LP171"); return e == nullptr || atoi(e) != 0; }();
+    static const bool lp171 = [] { const char * e = getenv("LLAMA_LP171"); return PASCAL_ON("0171", e == nullptr || atoi(e) != 0); }();
     std::vector<uint32_t> * rgp = nullptr;
     if (lp171) {
         auto & mk = mem->kpool_marks();
+        PASCAL_FIRED("0171");
         if (++mk.generation == 0) {
             std::fill(mk.rep_gen.begin(), mk.rep_gen.end(), 0);
             std::fill(st.is_new.begin(),  st.is_new.end(),  0);

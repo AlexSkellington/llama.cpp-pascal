@@ -1,4 +1,5 @@
 #include "mtmd-subcontext.h"
+#include "ggml-pascal.h"
 #include "mtmd-graph.h"
 #include "models/models.h"
 #include "mtmd-audio.h"
@@ -94,7 +95,8 @@ mtmd_backends::mtmd_backends(ggml_backend_dev_t device, int n_threads, int max_n
         }
         if (ggml_backend_is_meta(backend)) {   // local patch 0165: the split projector reduces in exact FP32
             const char * e = getenv("MTMD_LP165");
-            if (!(e && atoi(e) == 0) && ggml_backend_meta_set_exact_allreduce(backend, true)) {
+            if (PASCAL_ON("0165", !(e && atoi(e) == 0)) && ggml_backend_meta_set_exact_allreduce(backend, true)) {
+                PASCAL_FIRED("0165");
                 LOG_INF("%s: tensor-split projector: FP32 all-reduce (0165)\n", __func__);
             }
         }

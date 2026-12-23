@@ -2913,12 +2913,13 @@ private:
         {
             static const bool skip_restored = [] {
                 const char * e = getenv("LLAMA_CKPT_SKIP_RESTORED");
-                return e == nullptr || atoi(e) != 0;
+                return PASCAL_ON("0093", e == nullptr || atoi(e) != 0);
             }();
             const int64_t n_tokens_new = slot.prompt.n_tokens() - n_tokens_cur;
             if (skip_restored && slot.lab_ckpt_restored >= 0 && n_tokens_new == slot.lab_ckpt_restored) {
                 for (const auto & c : slot.prompt.checkpoints) {
                     if (c->n_tokens == n_tokens_new) {
+                        PASCAL_FIRED("0093");
                         slot.lab_ckpt_restored = -1;
                         return;
                     }
@@ -3279,7 +3280,7 @@ private:
                     }
 
                     // --kv-pool-sched: start only when the prompt fits in the shared pool, else wait in the queue
-                    if (params_base.kv_pool_sched && !kvp_admit(*slot, task, child_slots)) {
+                    if (params_base.kv_pool_sched && PASCAL_ON("KV-POOL-SCHED", true) && !kvp_admit(*slot, task, child_slots)) {
                         queue_tasks.defer(std::move(task));
                         break;
                     }
@@ -4235,10 +4236,12 @@ private:
         if (!generating.empty()) {
             static const int32_t budget = [] {
                 const char * e = getenv("LLAMA_GEN_PROMPT_BUDGET");
-                return e ? atoi(e) : 0; // default OFF; -1 = one ubatch, N = N tokens
+                const int32_t n = e ? atoi(e) : 0; // default OFF; -1 = one ubatch, N = N tokens
+                return PASCAL_ON("0136", n != 0) ? (n != 0 ? n : -1) : 0;
             }();
             const int32_t b = budget < 0 ? n_ubatch : budget;
             if (b > 0) {
+                PASCAL_FIRED("0136");
                 n_batch_prompt = std::min(n_batch, std::max(b, batch.size() + 1));
             }
         }
@@ -4790,13 +4793,14 @@ private:
                             // Local patch 0121 avoids an extra split and recurrent-state copy in tensor-parallel prefill.
                             // Keep both checkpoints by default for the other split modes.
                             static const char * ckpt_deep_env = getenv("LLAMA_CKPT_DEEP");
-                            const bool ckpt_deep = ckpt_deep_env != nullptr
+                            const bool ckpt_deep = !PASCAL_ON("0121", true) || (ckpt_deep_env != nullptr
                                 ? atoi(ckpt_deep_env) != 0
-                                : params_base.split_mode != LLAMA_SPLIT_MODE_TENSOR;
+                                : params_base.split_mode != LLAMA_SPLIT_MODE_TENSOR);
 
                             bool should_break = false;
                             for (int offset : checkpoint_offsets) {
                                 if (!ckpt_deep && offset != 4) {
+                                    PASCAL_FIRED("0121");
                                     continue;
                                 }
                                 const int n_last = std::min(n_batch, offset);
@@ -4981,8 +4985,9 @@ private:
             // local patch 0200: a decode-sized target batch with no draft round before it can start while the draft context
             // still runs its catch-up decode. Both decodes hold kernels in which the GPUs wait for each other, so they must
             // not overlap. A draft round has already waited for it, then this costs nothing
-            static const bool lp200 = [] { const char * e = getenv("LLAMA_SPEC_SYNC_DFT"); return !(e && atoi(e) == 0); }();
+            static const bool lp200 = [] { const char * e = getenv("LLAMA_SPEC_SYNC_DFT"); return PASCAL_ON("0200", !(e && atoi(e) == 0)); }();
             if (lp200 && spec && ctx_dft && batch.view.size() <= 8) {
+                PASCAL_FIRED("0200");
                 llama_synchronize(ctx_dft);
             }
             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
@@ -5758,7 +5763,8 @@ std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
         vllm_mm_scope vllm_mm(ctx_server.mctx, data); // local patch 0055: mm_processor_kwargs / media_io_kwargs
         mtmd_helper_init_opt vllm_init_opt = ctx_server.init_opt;
         vllm_mm.apply(vllm_init_opt);
-        if (!params.chat_input_special && chat_session.has_template()) {
+        if (!params.chat_input_special && PASCAL_ON("NO-CHAT-INPUT-SPECIAL", true) && chat_session.has_template()) {
+            PASCAL_FIRED("NO-CHAT-INPUT-SPECIAL");
             // --no-chat-input-special: the text of the messages is tokenized without parsing special tokens
             inputs.push_back(tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, chat_session.prompt(), files,
                 json_value(data, "add_special_tokens", true), vllm_init_opt));
@@ -7740,7 +7746,7 @@ std::unique_ptr<server_res_generator> server_routes::handle_count_tokens(const s
 
     // TODO @ngxson : refactor this code block, move this to server-common and reuse it in other places
     size_t n_tokens;
-    if (!params.chat_input_special && session.has_template()) {
+    if (!params.chat_input_special && PASCAL_ON("NO-CHAT-INPUT-SPECIAL", true) && session.has_template()) {
         n_tokens = tokenize_chat_prompt(ctx_server.vocab, ctx_server.mctx, session.prompt(), files, true, ctx_server.init_opt, true).size();
     } else if (ctx_server.mctx != nullptr) {
         if (!prompt.is_string()) {

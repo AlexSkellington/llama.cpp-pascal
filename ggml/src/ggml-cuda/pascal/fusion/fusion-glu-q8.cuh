@@ -49,18 +49,21 @@
 
     if (ggml_cuda_gdn_fuse_enabled() && node->op == GGML_OP_GET_ROWS) {
         if (int n = ggml_cuda_try_fuse_ssm_conv_hist(cuda_ctx, cgraph, i)) {
+            PASCAL_FIRED("upstream-33868");
             return n;
         }
     }
 
     if (ggml_cuda_gdn_fuse_enabled() && node->op == GGML_OP_CONCAT) {
         if (int n = ggml_cuda_try_fuse_ssm_conv_state(cuda_ctx, cgraph, i)) {
+            PASCAL_FIRED("upstream-33868");
             return n;
         }
     }
 
     if (ggml_cuda_gdn_fuse_enabled() && node->op == GGML_OP_RMS_NORM) {
         if (int n = ggml_cuda_try_fuse_gdn_prologue(cuda_ctx, cgraph, i)) {
+            PASCAL_FIRED("upstream-33868");
             return n;
         }
     }

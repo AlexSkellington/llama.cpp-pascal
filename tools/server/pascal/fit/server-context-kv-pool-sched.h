@@ -33,7 +33,10 @@
     // Count a partially verified draft even if the remaining budget has changed.
     static int32_t kvp_next_batch(const server_slot & slot) {
         const int32_t limit = std::max(0, slot.get_n_draft_max());
-        const int32_t draft = std::min(limit, common_speculative_n_max(slot.spec));
+        const int32_t draft = PASCAL_ON("KV-POOL-SPEC-RESERVE", true) ? std::min(limit, common_speculative_n_max(slot.spec)) : limit;
+        if (draft < limit) {
+            PASCAL_FIRED("KV-POOL-SPEC-RESERVE");
+        }
         return 1 + std::max<int32_t>(draft, slot.spec_draft.size());
     }
 
@@ -140,6 +143,7 @@
 
         if (kvp_waiting_logged.insert(task.id).second) {
             n_kvp_queued++;
+            PASCAL_FIRED("KV-POOL-SCHED");
             SRV_INF("kv-pool: request %d queued, its prompt needs %d cells, %d of %d are committed by other slots (watermark %d)\n",
                     task.id, need, other, pool, wm);
         }
@@ -172,6 +176,7 @@
         slot.mem.seq_rm(slot.id, -1, -1);
         slot.kvp_swapped = true;
         n_kvp_swaps++;
+        PASCAL_FIRED("KV-POOL-SCHED");
         SLT_INF(slot, "kv-pool: swapped out request %d (%d cells, %.1f MiB to host RAM in %.1f ms) to keep the pool within %d cells\n",
                 slot.task ? slot.task->id : -1, slot.prompt.n_tokens(), (n_tgt + n_dft) / 1048576.0,
                 (ggml_time_us() - t_start) / 1000.0, kvp_pool());
@@ -211,7 +216,7 @@
 
     // called before the batch of an iteration is built
     void kvp_schedule() {
-        if (!params_base.kv_pool_sched) {
+        if (!params_base.kv_pool_sched || !PASCAL_ON("KV-POOL-SCHED", true)) {
             return;
         }
         const int32_t pool = kvp_pool();

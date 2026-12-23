@@ -8,6 +8,9 @@ a switch and a probe (PASCAL_FIRED in the code, see ggml/include/ggml-pascal.h):
   python3 scripts/pascal/patches.py --update   rewrite the patch tables in the category pages from patches.json
   python3 scripts/pascal/patches.py --todo     list what each older patch still lacks
 
+A patch inside a GPU kernel cannot be switched while the server runs: its switch is "build: -D<macro>" (pass it with
+-DCMAKE_CUDA_FLAGS=-D<macro>) and PASCAL_FIRED counts the launches of that kernel. "no_switch" says why a row has none.
+
 "todo" in a row names the parts an older patch still lacks. The number of open parts may only go down (max_todo), so a
 new patch has to be complete.
 """
@@ -40,7 +43,7 @@ def needs_all(p):
 def lacks(p, on, fired):
     out = [] if p["name"] and p["name"] != p["id"] else ["name"]
     out += [] if len(p["description"]) >= 30 else ["description"]
-    out += [] if p["switch"] or p["id"] in on else ["switch"]
+    out += [] if p["switch"] or p["id"] in on or p.get("no_switch") else ["switch"]
     return out + ([] if p["id"] in fired else ["probe"])
 
 
@@ -49,7 +52,10 @@ def rows(patches, on, fired):
     for p in patches:
         sw = [f"`{s}`" for s in p["switch"]]
         if p["id"] in on:
-            sw.append(f"`LLAMA_PASCAL_{'ON' if p['state'] == 'opt-in' else 'OFF'}={p['id']}`")
+            opt_in = p["state"] == "opt-in" and not any(s.startswith("--") for s in p["switch"])
+            sw.append(f"`LLAMA_PASCAL_{'ON' if opt_in else 'OFF'}={p['id']}`")
+        if p.get("no_switch"):
+            sw.append("none, " + p["no_switch"])
         state = f"part of {p['part_of']}" if p.get("part_of") else p["state"]
         cells = (p["id"], p["name"], p["description"], ", ".join(sw) or "-", "yes" if p["id"] in fired else "-", state)
         out += "| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |\n"
@@ -64,6 +70,11 @@ def main():
     ids = [p["id"] for p in patches]
     bad = [f"{i} is listed twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
     bad += [f"{i} is used in the code but not in patches.json" for i in sorted((on | fired) - set(ids))]
+    for p in patches:
+        for s in p["switch"]:
+            macro = re.match(r"build: -D(\w+)", s)
+            if macro and subprocess.run(["git", "-C", str(ROOT), "grep", "-qw", macro[1], "--", *CODE]).returncode:
+                bad.append(f"{p['id']}: build switch {macro[1]} is not in the code")
     count = 0
     for p in patches:
         want = lacks(p, on, fired) if needs_all(p) else []

@@ -18,7 +18,7 @@
 bool ggml_cuda_mmq_row_innermost_enabled() {
     static const bool on = [] {
         const char * e = getenv("GGML_CUDA_MMQ_ROW_INNERMOST");
-        return e == nullptr || atoi(e) != 0;
+        return PASCAL_ON("row-innermost", e == nullptr || atoi(e) != 0);
     }();
     return on;
 }
@@ -213,7 +213,8 @@ static int ggml_cuda_mmq_get_J_best(
             continue;
         }
         // local patch 0013: only the MoE caller caps Pascal J; dense/fusion callers keep wide tiles.
-        if (is_moe && J > 64 && GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_VOLTA) {
+        if (is_moe && J > 64 && GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_VOLTA && PASCAL_ON("0013", true)) {
+            PASCAL_FIRED("0013");
             continue;
         }
         // local patch 0032: the mid-J rows serve single-tile verify batches only. Without this, prefill chunks of types
@@ -269,6 +270,23 @@ struct ktp_moe_pack {
     size_t  nbytes      = 0;
     explicit ktp_moe_pack(ggml_cuda_pool & pool) : ids_src1(pool), ids_dst(pool), tile_spec(pool), q8(pool) {}
 };
+
+// counts the patches that are compiled into the batch kernels, once per launch
+static void mmq_count_built_in(const ggml_type type, const int cc) {
+    if (cc != GGML_CUDA_CC_DP4A) {
+        return;
+    }
+#ifndef PASCAL_BUILD_OFF_0117
+    if (type == GGML_TYPE_Q2_K || type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_Q6_K) {
+        PASCAL_FIRED("0117");
+    }
+#endif
+#ifndef PASCAL_BUILD_OFF_q4i128
+    if (type == GGML_TYPE_Q4_0) {
+        PASCAL_FIRED("q4i128");
+    }
+#endif
+}
 
 static bool lab_mmq_mul_mat_q(
         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
@@ -370,12 +388,13 @@ static bool lab_mmq_mul_mat_q(
     //   GGML_CUDA_KTP_MMQ_Q6=0: Q6_K with K <= 256 keeps J up to 128.
     bool ktp_q6_jcap = false;
     if (!ids && prec_src1 == GGML_PREC_Q8 && cc == 610) {
-        static const bool ktp_q8 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q8"); return !(e && e[0] == '0'); }();
-        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return !(e && e[0] == '0'); }();
-        static const bool ktp_q6 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q6"); return !(e && e[0] == '0'); }();
+        static const bool ktp_q8 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q8"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
+        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
+        static const bool ktp_q6 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q6"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
         if ((ktp_q8 && src0->type == GGML_TYPE_Q8_0 && fallback) ||
             (ktp_q5 && src0->type == GGML_TYPE_Q5_K && ne01 >= 4096)) {
             prec_src1 = GGML_PREC_Q8_KTP;
+            PASCAL_FIRED("kt-prefill");
         }
         ktp_q6_jcap = ktp_q6 && src0->type == GGML_TYPE_Q6_K && ne00 <= 256;
     }
@@ -410,9 +429,10 @@ static bool lab_mmq_mul_mat_q(
             // twice. On sm_61 with deep rows (K >= 1408) widen the target ~1.5x. Tile width only: the Pascal DP4A configs of
             // the affected types have no stream-k, so every output is still summed by one thread in the same k order.
             // The 0013 MoE cap (J <= 64) still applies, so prefill ubatches of 2048 with 8 of 256 experts are unchanged.
-            static const bool pf_moe_jwide = [] { const char * e = getenv("GGML_CUDA_PF_MOE_JWIDE"); return e && atoi(e) != 0; }();
+            static const bool pf_moe_jwide = [] { const char * e = getenv("GGML_CUDA_PF_MOE_JWIDE"); return PASCAL_ON("pf-moe-jwide", e && atoi(e) != 0); }();
             if (pf_moe_jwide && cc == GGML_CUDA_CC_DP4A && ne02 >= 32 && ne00 >= 1408 && ncols_opt >= 8) {
                 ncols_opt = std::min<int64_t>(ne12, (ncols_opt*3 + 1) / 2);
+                PASCAL_FIRED("pf-moe-jwide");
             }
         }
 
@@ -480,6 +500,7 @@ static bool lab_mmq_mul_mat_q(
             ne02, ne12, s02, s12, s2,
             ne03, ne13, s03, s13, s3,
             ntj, J_best, fusion_device, small_tiles};
+        mmq_count_built_in(src0->type, ggml_cuda_info().devices[ctx.device].cc);
         ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
         return reused_pack;
     }
@@ -594,6 +615,7 @@ static bool lab_mmq_mul_mat_q(
         ne03, ne13, s03, s13, s3,
         ntj, J_best, fusion_device};
 
+    mmq_count_built_in(src0->type, ggml_cuda_info().devices[ctx.device].cc);
     ggml_cuda_mul_mat_q_switch_type(ctx, args, stream, prec_src1);
     return false;
 }
@@ -638,6 +660,9 @@ bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, 
     ggml_cuda_pool_alloc<char> pack(ctx.pool());
     lab_mmq_mul_mat_q(ctx, first->src[0], x, nullptr, first, nullptr, false, &pack);
     const bool hit = lab_mmq_mul_mat_q(ctx, second->src[0], x, nullptr, second, nullptr, false, &pack);
+    if (hit) {
+        PASCAL_FIRED("lab-mmq-pack");
+    }
     static const bool trace = getenv("GGML_CUDA_LAB_MMQ_PACK_TRACE") != nullptr;
     if (trace) {
         fprintf(stderr, "LAB_MMQ_REUSE gpu=%d hit=%d q=%lld k=%lld layout=%d first=%s second=%s\n",

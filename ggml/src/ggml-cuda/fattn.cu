@@ -800,9 +800,12 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         } else {
             // local patch 0079: the lab tile / DP4A kernels read q8_0 directly and beat the vec kernel for 1- and
             // 2-token batches too (-17..-76% on the P5000); keep vec only where the tile path would need F16 copies.
-            static const bool lp79 = [] { const char * e = getenv("GGML_CUDA_LP0079"); return !(e && atoi(e) == 0); }();
+            static const bool lp79 = [] { const char * e = getenv("GGML_CUDA_LP0079"); return PASCAL_ON("0079", !(e && atoi(e) == 0)); }();
             const bool lp79_tile = lp79 && (ggml_cuda_fattn_tile_fused_q8(dst, ggml_cuda_info().devices[device].cc) ||
                 lp111_decode_eligible(dst, ggml_cuda_info().devices[device].cc)); // local patch 0111
+            if (Q->ne[1] <= 2 && lp79_tile) {
+                PASCAL_FIRED("0079");
+            }
             if (Q->ne[1] <= 2 && !lp79_tile) {
                 return BEST_FATTN_KERNEL_VEC;
             }
@@ -830,12 +833,15 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
         case BEST_FATTN_KERNEL_TILE: {
             static const bool reserve_native_prefill = [] {
                 const char * e = getenv("GGML_CUDA_LP0108");
-                return e && atoi(e) != 0;
+                return PASCAL_ON("0108", e && atoi(e) != 0);
             }();
             const int cc = ggml_cuda_info().devices[device].cc;
             // the indexed bias runs on the upstream tile kernel, which needs the F16 copies (see ggml_cuda_flash_attn_ext_tile_case)
             const bool reads_quantized_cache = !ggml_flash_attn_ext_has_indexed_bias(dst) && (ggml_cuda_fattn_tile_fused_q8(dst, cc) || lp111_decode_eligible(dst, cc) || lp31_decode_eligible(dst, cc) || // 0162
                 (reserve_native_prefill && (lp27_prefill_eligible(dst, cc) || lp111_prefill_eligible(dst, cc)))); // 0111
+            if (reserve_native_prefill && reads_quantized_cache && Q->ne[1] >= 128) {
+                PASCAL_FIRED("0108");
+            }
             need_f16_K = !reads_quantized_cache;
             need_f16_V = need_f16_K;
             break;

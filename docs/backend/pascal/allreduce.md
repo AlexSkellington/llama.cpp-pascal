@@ -8,14 +8,14 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0029 | direct-small-all-reduce | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `GGML_CUDA_LP0029`, `GGML_CUDA_LP0029_BLOCKS`, `GGML_CUDA_LP0029_MAX` | - | default-on |
-| 0077 | int8-all-reduce | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `GGML_CUDA_LP0077`, `GGML_CUDA_LP0077_BLOCKS`, `GGML_CUDA_LP0077_MAX`, `GGML_CUDA_LP0077_MODE` | - | default-on |
+| 0029 | direct-small-all-reduce | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `GGML_CUDA_LP0029`, `GGML_CUDA_LP0029_BLOCKS`, `GGML_CUDA_LP0029_MAX`, `LLAMA_PASCAL_OFF=0029` | yes | default-on |
+| 0077 | int8-all-reduce | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `GGML_CUDA_LP0077`, `GGML_CUDA_LP0077_BLOCKS`, `GGML_CUDA_LP0077_MAX`, `GGML_CUDA_LP0077_MODE`, `LLAMA_PASCAL_OFF=0077` | yes | default-on |
 | 0077b |  | 0077 enabled for dense models too, quantisation mode per architecture | `GGML_CUDA_LP0077_MODE` | - | part of 0077 |
 | 0081 |  | 16-byte (float4) P2P payload in the 0029 kernel | `GGML_CUDA_LP0081` | - | part of 0029 |
-| 0091 | copy-engine-all-reduce | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | `GGML_CUDA_LP0091` | - | opt-in |
-| 0165 | exact-vision-all-reduce | exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8) | `MTMD_LP165` | - | default-on |
-| 0182 | spin-then-yield-wait | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `GGML_CUDA_SCHED`, `GGML_META_LP170_PURE_US`, `GGML_META_LP170_YIELD` | - | default-on |
-| 0199 | all-reduce-timeout | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `GGML_CUDA_LP0199`, `GGML_CUDA_LP0199_TEST` | - | default-on |
+| 0091 | copy-engine-all-reduce | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | `GGML_CUDA_LP0091`, `LLAMA_PASCAL_ON=0091` | yes | opt-in |
+| 0165 | exact-vision-all-reduce | exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8) | `MTMD_LP165`, `LLAMA_PASCAL_OFF=0165` | yes | default-on |
+| 0182 | spin-then-yield-wait | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `GGML_CUDA_SCHED`, `GGML_META_LP170_PURE_US`, `GGML_META_LP170_YIELD`, `LLAMA_PASCAL_OFF=0182` | yes | default-on |
+| 0199 | all-reduce-timeout | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `GGML_CUDA_LP0199`, `GGML_CUDA_LP0199_TEST`, `LLAMA_PASCAL_OFF=0199` | yes | default-on |
 
 ## Switches
 

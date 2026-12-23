@@ -1,4 +1,5 @@
 #include "ggml.h"
+#include "ggml-pascal.h"
 #include "ggml-cpp.h"
 #include "gguf.h"
 
@@ -1381,7 +1382,8 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
                 params.sampling.logit_bias_eog.begin(), params.sampling.logit_bias_eog.end());
     }
 
-    if (common_kv_plan_active(params, mparams, cparams)) {
+    if (common_kv_plan_active(params, mparams, cparams) && PASCAL_ON("0112", true)) {
+        PASCAL_FIRED("0112");
         uint64_t capacity = 0;
         common_kv_plan(params, model, cparams, &capacity);          // local patch 0112
         common_kv_plan_slots(params, model, cparams, capacity);     // local patch 0113 (may add slots)

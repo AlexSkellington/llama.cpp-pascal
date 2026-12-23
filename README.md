@@ -98,8 +98,8 @@ switch and their state.
 
 ## See what is running, or turn it off
 
-Patches have an id, a name, a switch and a counter. The counter shows whether a patch fired on your model. Older patches
-are still being moved to this system; the category pages show which ones have it.
+Every patch has an id, a name, a description, a switch and a counter. The counter shows whether the patch fired on your
+model. The list only holds patches whose code your model reached, so a patch that is missing there did not run.
 
 ```bash
 # what fired in a running server
@@ -110,6 +110,13 @@ LLAMA_PASCAL_REPORT=1 ./build/bin/llama-cli -m model.gguf -p "Hello" -n 32
 
 # turn patches off by id, for example to find the cause of a problem
 LLAMA_PASCAL_OFF=0210,0068 ./build/bin/llama-server -m model.gguf -ngl 99
+```
+
+Patches inside a GPU kernel cannot be switched while the program runs. They have a build switch instead, shown in the
+tables of the category pages. This builds without patch 0036:
+
+```bash
+cmake -B build -DCMAKE_CUDA_FLAGS=-DPASCAL_BUILD_OFF_0036
 ```
 
 All environment switches, with defaults, are in [switches.md](docs/backend/pascal/switches.md).
