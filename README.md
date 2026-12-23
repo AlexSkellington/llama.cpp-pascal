@@ -27,7 +27,21 @@ Prompts had about 2,600 words. Writing speed depends on the text, because the dr
 
 ## Install
 
-### What you need
+### Download
+
+**[Download for Linux x64](https://github.com/AlexSkellington/llama.cpp-pascal/releases/latest/download/llama.cpp-pascal-linux-x64.tar.xz)** (745 MB, CUDA and NCCL included, no CUDA Toolkit needed) · [all versions](https://github.com/AlexSkellington/llama.cpp-pascal/releases)
+
+```bash
+curl -LO https://github.com/AlexSkellington/llama.cpp-pascal/releases/latest/download/llama.cpp-pascal-linux-x64.tar.xz
+tar xf llama.cpp-pascal-linux-x64.tar.xz
+cd llama.cpp-pascal
+./bin/llama-server -m model.gguf -ngl 99
+```
+
+It needs a Pascal card with compute capability 6.1 (GP102 to GP108), NVIDIA driver 580, a CPU with AVX2 and glibc 2.38 or newer
+(Ubuntu 24.04, Debian 13). To update, download it again. On an older system, build it yourself:
+
+### What you need to build
 
 - Linux (tested) and a Pascal card with a DP4A unit: compute capability 6.1 (GP102 to GP108)
 - NVIDIA driver 580, the last branch that supports Pascal
@@ -48,7 +62,7 @@ cmake --build build -j --target llama-server llama-cli
 With one card, use `-DGGML_CUDA_NCCL=OFF`. The CUDA kernels take several minutes to compile.
 Other systems and backends build as in upstream: see [docs/build.md](docs/build.md).
 
-### Update
+### Update your build
 
 ```bash
 git pull
