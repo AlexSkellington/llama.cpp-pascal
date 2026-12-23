@@ -117,6 +117,8 @@ extern "C" {
     // local patch 0066: per-device part of a meta tensor and its split state
     GGML_API struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index);
     GGML_API struct ggml_backend_meta_split_state ggml_backend_meta_tensor_split_state(const struct ggml_tensor * tensor);
+    // Alex_C.T direct loader: number of per-device parts of a meta buffer, 0 if it is not one
+    GGML_API size_t ggml_backend_meta_buffer_n_parts(ggml_backend_buffer_t buf);
 
     //
     // Backend (stream)
