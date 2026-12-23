@@ -2508,6 +2508,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             gp_time(dparams);
         }
 
+        // the adaptive length is chosen from round times with one chat; several chats share a batch, so they use the base length
+        const bool adapt_shared = n_adapt_min > 0 &&
+            std::count_if(dparams.begin(), dparams.end(), [](const common_speculative_draft_params & dp) { return dp.drafting; }) > 1;
+
         batch.clear();
 
         // keep track of which sequences are still drafting
@@ -2529,7 +2533,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 PASCAL_FIRED("0138");
             }
             if (n_adapt_min > 0) {
-                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], n_adapt[seq_id]);
+                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], adapt_shared ? n_adapt_min : n_adapt[seq_id]);
                 PASCAL_FIRED("SPEC-N-ADAPT");
                 n_adapt_last[seq_id] = 0;
             }
