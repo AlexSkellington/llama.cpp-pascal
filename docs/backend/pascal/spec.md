@@ -69,6 +69,13 @@ Full rows in [switches.md](switches.md#spec).
 
 `--spec-draft-n-adapt` moves the MTP draft length of each sequence between `--spec-draft-n-adapt-min` and `--spec-draft-n-max` (for MTP2 to MTP5: `--spec-draft-n-adapt --spec-draft-n-adapt-min 2 --spec-draft-n-max 5`). It has three rules:
 
+The first rounds of a fresh server are slow (236 ms instead of 18 on 2x P5000). A round that is much faster than the learned times
+therefore replaces them, otherwise every length looks equally fast and prose keeps the long drafts of an easy first answer.
+
+The defaults suit models whose draft tokens cost about 40 % of a round. Where they are cheaper (19 % on a dense 27B and a 35B MoE model),
+`LLAMA_SPEC_N_ADAPT_GP="0.85,0.08,0.20"` finds the long drafts sooner: code +17 %, reasoning +17 %, edits +15 % on the MoE model with
+2 to 6 tokens, prose unchanged. On a model with dearer draft tokens the same values cost 12 % on code.
+
 With several chats drafting at the same time every chat uses the base length: the round times are measured with one chat, and
 several chats share a batch. On 2x P5000 with four chats this gives +33 to +38 % on a dense 27B model (3 to 5 tokens).
 
