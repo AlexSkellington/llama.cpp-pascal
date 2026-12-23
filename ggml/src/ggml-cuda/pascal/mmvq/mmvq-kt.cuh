@@ -58,7 +58,7 @@ static constexpr bool kt_compiled(ggml_type type, int ncols, int nw, int rpb, in
     return false;
 }
 static bool kt_on() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_KT_MMVQ"); return !e || atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_KT_MMVQ"); return PASCAL_ON("kt", !e || atoi(e) != 0); }();
     return on;
 }
 // local patch pf-rpb (opt-in, sm_61): GGML_CUDA_PF_DENSE_RPB=r1,r2,r3 sets the rows per block of dense IQ4_XS MMVQ with
@@ -77,10 +77,11 @@ static int pf_dense_rpb(int ncols) {
 }
 
 static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
-    if (type == GGML_TYPE_Q8_0 && kblocks == 8 && nrows >= 1024 && ncols >= 1 && ncols <= 3) { // local patch 0166
+    if (type == GGML_TYPE_Q8_0 && kblocks == 8 && PASCAL_ON("0166", true) && nrows >= 1024 && ncols >= 1 && ncols <= 3) { // local patch 0166
         static const int env_rpb = [] { const char * e = getenv("GGML_CUDA_LP166_RPB"); return e ? atoi(e) : -1; }();
         const int rpb = env_rpb >= 0 ? env_rpb : LP166_DEFAULT_RPB(ncols);
         if (rpb == 1 || rpb == 2 || rpb == 4 || rpb == 8) {
+            PASCAL_FIRED("0166");
             return {1, rpb, 1};
         }
         if (rpb == 0) {
@@ -88,17 +89,19 @@ static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows) {
         }
     }
     if (type == GGML_TYPE_IQ4_XS) { // local patch kd-kt: GGML_CUDA_KD_KT=0 restores the unmodified IQ4_XS dispatch
-        static const bool kd_kt = [] { const char * e = getenv("GGML_CUDA_KD_KT"); return !e || atoi(e) != 0; }();
+        static const bool kd_kt = [] { const char * e = getenv("GGML_CUDA_KD_KT"); return PASCAL_ON("kd-kt", !e || atoi(e) != 0); }();
         if (!kd_kt) {
             return {0, 0, 1};
         }
         const int pf_rpb = pf_dense_rpb(ncols);
         if (kblocks >= 8 && (pf_rpb == 1 || pf_rpb == 2 || pf_rpb == 4 || (pf_rpb == 8 && ncols == 1)) && nrows % pf_rpb == 0) { // local patch pf-rpb
+            PASCAL_FIRED("pf-rpb");
             return {4, pf_rpb, 1};
         }
     }
     for (const kt_entry & e : kt_table) {
         if (e.type == type && e.ncols == ncols && e.kblocks == kblocks && nrows >= e.mmin && nrows <= e.mmax) {
+            if (type == GGML_TYPE_IQ4_XS) { PASCAL_FIRED("kd-kt"); } else { PASCAL_FIRED("kt"); }
             return {e.nw, e.rpb, e.g};
         }
     }

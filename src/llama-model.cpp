@@ -1,4 +1,5 @@
 #include "llama-model.h"
+#include "ggml-pascal.h"
 
 #include "llama-arch.h"
 #include "llama-ext.h"
@@ -447,7 +448,7 @@ static const std::vector<lp180_rule> & lp180_split_force() {
     static const std::vector<lp180_rule> rules = [] {
         std::vector<lp180_rule> r;
         const char * e = getenv("LLAMA_SPLIT_FORCE");
-        if (!e || !*e) {
+        if (!e || !*e || !PASCAL_ON("0180", true)) {
             return r;
         }
         std::string s(e);
@@ -489,7 +490,7 @@ static const std::vector<lp180_rule> & lp180_split_force() {
 
 std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t n_devs) {
     const char * e = getenv("LLAMA_SPLIT_TENSOR_AUTO");
-    if (n_devs < 2 || (e && atoi(e) == 0)) {
+    if (n_devs < 2 || !PASCAL_ON("P6000-SPLIT", !(e && atoi(e) == 0))) {
         return {};
     }
     std::vector<float> w(n_devs);
@@ -511,6 +512,7 @@ std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t
     }
     LLAMA_LOG_INFO("%s: GPUs of unequal memory, -sm tensor splits by total memory (%s); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides\n",
         __func__, desc.c_str());
+    PASCAL_FIRED("P6000-SPLIT");
     return w;
 }
 
@@ -526,8 +528,11 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
     // sum that joins the routed experts' partial before the one FFN all-reduce) instead of mirroring it on every device.
     // LLAMA_SPLIT_SHEXP=0 keeps it mirrored (old name LLAMA_QWEN4_SPLIT_SHEXP). The switch is the same for every model;
     // the models whose graph adds the shared expert's partial sum before the all-reduce are listed here.
-    static const bool lp179 = llama_env_flag("LLAMA_SPLIT_SHEXP", "LLAMA_QWEN4_SPLIT_SHEXP", true);
+    static const bool lp179 = PASCAL_ON("0179", llama_env_flag("LLAMA_SPLIT_SHEXP", "LLAMA_QWEN4_SPLIT_SHEXP", true));
     const bool is_qwen4_shexp_split = lp179 && ud->model->arch == LLM_ARCH_QWEN4EXP;
+    if (is_qwen4_shexp_split && tensor_name.find("_shexp") != std::string::npos) {
+        PASCAL_FIRED("0179");
+    }
 
     // a per-output-channel scale indexes the weight's ne[1], so it splits on ne[0] to match
     if (tensor_name.size() >= 6 && tensor_name.compare(tensor_name.size() - 6, 6, ".scale") == 0) {
@@ -669,6 +674,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         const bool pin_router = tensor_name.find("ffn_gate_inp") != std::string::npos;
         for (const auto & f : lp180_split_force()) {
             if (std::regex_match(tensor_name, f.first)) {
+                PASCAL_FIRED("0180");
                 if (f.second == GGML_BACKEND_SPLIT_AXIS_NONE && (pin_vec || pin_router)) {
                     if (pin_vec) {
                         tensor_config tc_vec = get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
@@ -880,7 +886,10 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         // output
         if (std::regex_match(tensor_name, pattern_output_weight)) {
             // local patch 0153: Inkling's head is split again (the meta backend keeps the padded-vocab trim split)
-            static const bool lp153 = [] { const char * e = getenv("LLAMA_LP153"); return !e || atoi(e) != 0; }();
+            static const bool lp153 = [] { const char * e = getenv("LLAMA_LP153"); return PASCAL_ON("0153", !e || atoi(e) != 0); }();
+            if (is_inkling2 && lp153) {
+                PASCAL_FIRED("0153");
+            }
             if (is_dsv4 || (is_inkling2 && !lp153)) {
                 return get_tensor_config_impl(GGML_BACKEND_SPLIT_AXIS_MIRRORED);
             }
@@ -1228,11 +1237,12 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
             GGML_ASSERT(segments.size() == 1);
             // local patch 0150: prefer a granularity that splits the segment evenly (Inkling expert width 1152 = 9 x 128
             // alternated 512 / 640 rows per GPU per layer)
-            static const bool lp150 = [] { const char * e = getenv("LLAMA_LP150"); return !e || atoi(e) != 0; }();
+            static const bool lp150 = [] { const char * e = getenv("LLAMA_LP150"); return PASCAL_ON("0150", !e || atoi(e) != 0); }();
             if (lp150 && ud->n_devices > 1) {
                 const int64_t seg = segments[0].first;
                 for (const int64_t c : {blck_size_perf, std::lcm(blck_size, int64_t(64)), blck_size}) {
                     if (c > 0 && seg % (c*int64_t(ud->n_devices)) == 0) {
+                        PASCAL_FIRED("0150");
                         return {c};
                     }
                 }
@@ -1267,6 +1277,7 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         const bool layer = !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
             llama_split_prefer_layer() && lad.denied.count(group) == 0;
         if (layer) {
+            PASCAL_FIRED("QWEN4-IDX-UNMIRROR");
             tc.axis = GGML_BACKEND_SPLIT_AXIS_NONE;
             tc.dev  = -1;
             lad.layer.insert(tensor_name);
@@ -2227,7 +2238,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     // pinned host memory that the GPU reads in place (UVA, zero copy) and gather its rows on the GPU, instead of the CPU
     // gather plus a copy of the rows. Any model with a PLE table; the loader checks that the GPU can gather its type.
     {
-        if (llama_env_flag("LLAMA_PLE_UVA", "LLAMA_QWEN4_PLE_UVA", false)) {
+        if (PASCAL_ON("PLE-UVA", llama_env_flag("LLAMA_PLE_UVA", "LLAMA_QWEN4_PLE_UVA", false))) {
             ggml_backend_reg_t cuda_reg = ggml_backend_reg_by_name("CUDA");
             using buft_fn_t = ggml_backend_buffer_type_t (*)(void);
             auto * fn = cuda_reg ? (buft_fn_t) ggml_backend_reg_get_proc_address(cuda_reg, "ggml_backend_cuda_host_mapped_buffer_type") : nullptr;
@@ -2237,6 +2248,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
                 LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA works with -sm layer, none or tensor, ignored\n", __func__);
             } else {
                 ml.ple_uva_buft = fn();
+                PASCAL_FIRED("PLE-UVA");
                 if (split_mode == LLAMA_SPLIT_MODE_TENSOR) {
                     // the meta device of a tensor split only accepts meta buffer types, so the scheduler runs the PLE
                     // get_rows on the CPU backend; the table is still kept whole in pinned host memory (not read lazily)

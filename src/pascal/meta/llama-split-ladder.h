@@ -23,7 +23,8 @@ bool llama_split_prefer_layer() {
         }
         return true;   // the ladder order is the default: split, else one device per layer, else mirrored
     }();
-    return v;
+    static const bool on = PASCAL_ON("QWEN4-IDX-UNMIRROR", v);
+    return on;
 }
 
 std::string llama_model::split_ladder_group(const std::string & name) {

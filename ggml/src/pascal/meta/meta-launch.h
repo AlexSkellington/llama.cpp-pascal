@@ -10,17 +10,17 @@
 // 0170c: the two threads meet at a spin barrier after enqueuing their halves of AllReduce i, before subgraph i+1.
 // Without it (0170b) a thread could start subgraph i+1 while the peer's half of AllReduce i was not yet enqueued;
 // a lazy CUDA module load in subgraph i+1 waits for its GPU to drain, the GPU spins in its half of AllReduce i waiting
-// for the peer, and the peer thread waits behind the module load's driver lock: deadlock (seen at warmup, Hub 12-07).
+// for the peer, and the peer thread waits behind the module load's driver lock: deadlock (seen at warmup, test box 1 12-07).
 // With the barrier the peer half is always already enqueued, so every spin ends (the ordering argument of mode 0/2).
 // GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps (default 20000; a futex wake costs ~the gain).
 namespace lp170 {
 static int mode() {
-    static const int m = [] { const char * v = getenv("GGML_META_LP170"); return v == nullptr ? 2 : atoi(v); }();
+    static const int m = [] { const char * v = getenv("GGML_META_LP170"); const int n = v == nullptr ? 2 : atoi(v); return PASCAL_ON("0170", n != 0) ? (n != 0 ? n : 2) : 0; }();
     return m;
 }
 // 0170e: only decode-sized graphs (launch-bound) use the launch threads: the first AllReduce tensor of the graph must
 // have <= GGML_META_LP170_MAX_NE elements (default 65536: decode and draft verification of two slots). Prefill graphs
-// are GPU-bound; there the spinning worker only took a CPU from the batch threads (TBS production pinning, Qwen3.6
+// are GPU-bound; there the spinning worker only took a CPU from the batch threads (test box 2 production pinning, Qwen3.6
 // prefill -1.2 / -2.2 % at 4k / 16k).
 static int64_t max_ne() {
     static const int64_t ne = [] { const char * v = getenv("GGML_META_LP170_MAX_NE"); return v == nullptr ? (int64_t) 65536 : (int64_t) atoll(v); }();
@@ -38,7 +38,7 @@ static inline void cpu_relax() {
 // local patch 0182: after GGML_META_LP170_PURE_US (default 50) of pure spinning, waiting threads also sched_yield, so a
 // busy machine gets the core back while an idle one keeps the same wake latency. GGML_META_LP170_YIELD=0 disables.
 static bool yield_on() {
-    static const bool on = [] { const char * v = getenv("GGML_META_LP170_YIELD"); return v == nullptr || atoi(v) != 0; }();
+    static const bool on = [] { const char * v = getenv("GGML_META_LP170_YIELD"); return PASCAL_ON("0182", v == nullptr || atoi(v) != 0); }();
     return on;
 }
 static int64_t pure_spin_us() {
@@ -49,6 +49,7 @@ static int64_t pure_spin_us() {
 static inline void spin_step(std::chrono::steady_clock::time_point t0, uint32_t it) {
     cpu_relax();
     if (yield_on() && (it & 63) == 0 && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(pure_spin_us())) {
+        PASCAL_FIRED("0182");
         std::this_thread::yield();
     }
 }

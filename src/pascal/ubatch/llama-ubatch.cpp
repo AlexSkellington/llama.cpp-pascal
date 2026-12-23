@@ -53,9 +53,10 @@ uint32_t llama_ub_for_kv(uint32_t n_ubatch, uint64_t n_kv, uint64_t budget) {
 std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & model) {
     std::vector<llama_ub_speed_row> rows;
     const char * path = getenv("LLAMA_UB_SPEED_TABLE");
-    if (!path || !*path) {
+    if (!path || !*path || !PASCAL_ON("UB-SPEED-TABLE", true)) {
         return rows;
     }
+    PASCAL_FIRED("UB-SPEED-TABLE");
     FILE * f = fopen(path, "r");
     if (!f) {
         LLAMA_LOG_WARN("%s: cannot open LLAMA_UB_SPEED_TABLE %s, ignored\n", __func__, path);
@@ -140,11 +141,12 @@ void llama_context::ub_table_build() {
     if (res >= cparams.n_ubatch || !memory || model.no_alloc() || cparams.n_ctx <= res || cparams.training) {
         return;
     }
-    static const bool off = [] { const char * e = getenv("LLAMA_UB_ADAPT"); return e != nullptr && atoi(e) == 0; }();
+    static const bool off = [] { const char * e = getenv("LLAMA_UB_ADAPT"); return !PASCAL_ON("0175", !(e != nullptr && atoi(e) == 0)); }();
     if (off) {
         LLAMA_LOG_INFO("%s: adaptive ubatch disabled (LLAMA_UB_ADAPT=0), ubatch %u\n", __func__, res);
         return;
     }
+    PASCAL_FIRED("0175");
 
     const int64_t t0 = ggml_time_us();
 

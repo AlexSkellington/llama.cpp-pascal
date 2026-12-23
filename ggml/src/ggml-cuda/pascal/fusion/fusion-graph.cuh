@@ -27,7 +27,7 @@ static __global__ void lp152_rel_table_f32(const float * W, const float * R, con
 }
 
 static int ggml_cuda_try_fuse_rel_table(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
-    static const bool on = kd_env_on("GGML_CUDA_LP152");
+    static const bool on = PASCAL_ON("0152", kd_env_on("GGML_CUDA_LP152"));
     if (!on || i + 2 >= cgraph->n_nodes) {
         return 0;
     }
@@ -62,6 +62,7 @@ static int ggml_cuda_try_fuse_rel_table(ggml_backend_cuda_context * cuda_ctx, gg
     }
     const int bs = 256;
     const dim3 grid((n_ext + 1 + bs - 1)/bs, H, T);
+    PASCAL_FIRED("0152");
     lp152_rel_table_f32<<<grid, bs, 0, cuda_ctx->stream()>>>((const float *) W->data, (const float *) R->data, (const float *) S->data,
             (float *) sub->data, (int) n_rel, (int) n_ext, (int) (n_ext + 1), W->nb[1]/4, R->nb[1]/4, R->nb[2]/4,
             S->nb[1]/4, S->nb[2]/4, sub->nb[1]/4, sub->nb[2]/4);
@@ -71,7 +72,7 @@ static int ggml_cuda_try_fuse_rel_table(ggml_backend_cuda_context * cuda_ctx, gg
 // upstream PR #33868 (GDN conv state and prologue fusion), opt-in here: GGML_CUDA_GDN_FUSE=1 turns on both the node
 // gathering in graph_optimize and the three fusions; without it the node order and kernels are the pascal ones
 static bool ggml_cuda_gdn_fuse_enabled() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_GDN_FUSE"); return e && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_GDN_FUSE"); return PASCAL_ON("upstream-33868", e && atoi(e) != 0); }();
     return on;
 }
 

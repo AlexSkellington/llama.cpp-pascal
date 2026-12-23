@@ -1918,11 +1918,12 @@ static int ggml_cuda_try_fuse_short_conv(ggml_backend_cuda_context * cuda_ctx, g
                 }
                 static const bool allow_in_place_history = [] {
                     const char * env = std::getenv("GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE");
-                    return !env || env[0] != '0' || env[1] != '\0';
+                    return PASCAL_ON("inkling-short-conv-pr39", !env || env[0] != '0' || env[1] != '\0');
                 }();
                 if (!allow_in_place_history || ggml_cuda_info().devices[cuda_ctx->device].cc != GGML_CUDA_CC_DP4A) {
                     return 0;
                 }
+                PASCAL_FIRED("inkling-short-conv-pr39");
             }
         }
     }
@@ -2000,10 +2001,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
 
     // local patch 0190 (sm_61, on; GGML_CUDA_LP0190=0 off): hc combine + next mixer norm + Q8_1 + MMVQ
     if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
+        PASCAL_FIRED("0190");
         return n;
     }
     // local patch 0191 (sm_61, on; GGML_CUDA_LP0191=0 off): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
     if (lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
+        PASCAL_FIRED("0191");
         return 0;
     }
     // local patch 0193 (sm_61, GGML_CUDA_LP0193=1): linear-attention gate chain in one launch
@@ -2052,7 +2055,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     }
 
     // local patch 0017: residual ADD -> RMS_NORM -> MUL(weight) in one kernel; the ADD result stays materialised
-    if (node->op == GGML_OP_ADD && i + 2 < cgraph->n_nodes &&
+    if (PASCAL_ON("0017", true) && node->op == GGML_OP_ADD && i + 2 < cgraph->n_nodes &&
             cgraph->nodes[i + 1]->op == GGML_OP_RMS_NORM && cgraph->nodes[i + 2]->op == GGML_OP_MUL) {
         const int     idx[]  = { i, i + 1, i + 2 };
         const ggml_op ops[]  = { GGML_OP_ADD, GGML_OP_RMS_NORM, GGML_OP_MUL };
@@ -2061,6 +2064,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         // which that generic check rejects. lp0017_add_rms_norm_mul checks aliasing precisely itself.
         if (ggml_can_fuse_subgraph_ext(cgraph, idx, 3, ops, outs, 2) &&
                 lp0017_add_rms_norm_mul(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2])) {
+            PASCAL_FIRED("0017");
             return 2;
         }
     }
@@ -2495,7 +2499,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     }
 
     // local patch 0023 v3: early kill switch keeps disabled A/B legs on the original matcher path.
-    static const bool lp0023_enabled=kd_env_on("GGML_CUDA_LP0023");
+    static const bool lp0023_enabled=PASCAL_ON("0023", kd_env_on("GGML_CUDA_LP0023"));
     // Cross only operations that have no remaining GPU work.
     if (lp0023_enabled && node->op==GGML_OP_RMS_NORM && i+3<cgraph->n_nodes &&
         cgraph->nodes[i+1]->op==GGML_OP_MUL && cuda_ctx->stream_context().concurrent_events.empty()) {
@@ -2522,10 +2526,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
                     ggml_cuda_pool_alloc<char> q(cuda_ctx->pool(),kd_q8_1_bytes(mx,mx->ne[0]));
                     if (lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],gout,q.get())) {
                         kd_mul_mat_vec_q_prequant(*cuda_ctx,mm,q.get());
+                        PASCAL_FIRED("0023");
                         return k-i;
                     }
                 }
                 if (lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],gout)) {
+                    PASCAL_FIRED("0023");
                     return j+1-i;
                 }
             }

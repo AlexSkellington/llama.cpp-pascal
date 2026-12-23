@@ -34,8 +34,8 @@ GGML_API size_t ggml_pascal_patch_report(char * buf, size_t size);
 #ifdef __cplusplus
 }
 
-#define PASCAL_PATCH(id)           ([]() { static ggml_pascal_patch * const p = ggml_pascal_patch_get(id); return p; }())
-#define PASCAL_ON(id, def)         ([]() { static const bool on = ggml_pascal_patch_enabled(ggml_pascal_patch_get(id), def); return on; }())
+#define PASCAL_PATCH(id)           ([]() { static ggml_pascal_patch * const pascal_p_ = ggml_pascal_patch_get(id); return pascal_p_; }())
+#define PASCAL_ON(id, def)         ([&]() { static const bool pascal_on_ = ggml_pascal_patch_enabled(ggml_pascal_patch_get(id), def); return pascal_on_; }())
 #define PASCAL_FIRED(id)           ggml_pascal_patch_fired(PASCAL_PATCH(id))
 #define PASCAL_SKIPPED(id, reason) ggml_pascal_patch_skipped(PASCAL_PATCH(id), reason)
 #endif

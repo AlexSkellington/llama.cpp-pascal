@@ -8,22 +8,22 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0171 | key-pool-marks-in-memory | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `LLAMA_LP171` | - | default-on |
+| 0171 | key-pool-marks-in-memory | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `LLAMA_LP171`, `LLAMA_PASCAL_OFF=0171` | yes | default-on |
 | 0171b |  | diagnostic LLAMA_LP171=0: old per-context marks for an A/B in one binary | `LLAMA_LP171` | - | diagnostic-only |
-| 0172 | skip-dead-attention-tiles | sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact) | `GGML_CUDA_LP172` | - | default-on |
+| 0172 | skip-dead-attention-tiles | sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact) | `GGML_CUDA_LP172`, `LLAMA_PASCAL_OFF=0172` | yes | default-on |
 | 0172-live-tiles |  | named work: 0172 sparse-mask live tiles in the DP4A kernels | `GGML_CUDA_LP172` | - | part of 0172 |
 | 0172b |  | declare the live-tile pool buffer before dst_tmp (VMM pool frees LIFO) | - | - | part of 0172 |
-| 0173 | score-key-pools-in-place | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `LLAMA_LP173`, `LLAMA_LP173_MTP`, `LLAMA_LP173_DEP` | - | default-on |
-| 0174 | small-batch-indexer | small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact | `GGML_CUDA_LP174` | - | default-on |
+| 0173 | score-key-pools-in-place | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `LLAMA_LP173`, `LLAMA_LP173_MTP`, `LLAMA_LP173_DEP`, `LLAMA_PASCAL_OFF=0173` | yes | default-on |
+| 0174 | small-batch-indexer | small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact | `GGML_CUDA_LP174`, `LLAMA_PASCAL_OFF=0174` | yes | default-on |
 | 0174b |  | one token per block + smaller blocks for short contexts | - | - | archived |
 | 0174c |  | back to one block per key range with token loop, 8-byte row loads, from 1024 pools up | - | - | part of 0174 |
-| 0176 | indexer-per-chunk | QSA scores/selects/attends per token chunk inside a large ubatch | `LLAMA_QSA_CHUNK`, `LLAMA_QSA_CHUNK_KV` | - | opt-in |
+| 0176 | indexer-per-chunk | QSA scores/selects/attends per token chunk inside a large ubatch | `LLAMA_QSA_CHUNK`, `LLAMA_QSA_CHUNK_KV`, `LLAMA_PASCAL_ON=0176` | yes | opt-in |
 | 0176b |  | chunks only for single-stream ubatches | - | - | part of 0176 |
 | 0176c |  | chunks only at short KV (LLAMA_QSA_CHUNK_KV) | `LLAMA_QSA_CHUNK_KV` | - | part of 0176 |
 | 0176d |  | QSA chunks opt-in (default 0) | `LLAMA_QSA_CHUNK` | - | part of 0176 |
-| 0186 | skip-dead-tiles-in-prompts | sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan) | `GGML_CUDA_LP0186` | - | default-on |
-| IDX-POOLED-COMPACT | compact-key-pools | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `LLAMA_IDX_POOLED_COMPACT` | - | opt-in |
-| QSA-PREFIX-BYPASS | indexer-bypass-short-context | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `LLAMA_QSA_PREFIX_BYPASS` | - | opt-in |
+| 0186 | skip-dead-tiles-in-prompts | sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan) | `GGML_CUDA_LP0186`, `LLAMA_PASCAL_OFF=0186` | yes | default-on |
+| IDX-POOLED-COMPACT | compact-key-pools | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `LLAMA_IDX_POOLED_COMPACT`, `LLAMA_PASCAL_ON=IDX-POOLED-COMPACT` | yes | opt-in |
+| QSA-PREFIX-BYPASS | indexer-bypass-short-context | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `LLAMA_QSA_PREFIX_BYPASS`, `LLAMA_PASCAL_ON=QSA-PREFIX-BYPASS` | yes | opt-in |
 
 ## Switches
 

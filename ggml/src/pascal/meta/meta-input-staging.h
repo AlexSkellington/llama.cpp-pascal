@@ -36,7 +36,7 @@ static std::vector<uint8_t>   host;
 static std::vector<dev_state> devs;
 // 0169f: ring of pinned staging slots (and matching regions of each GPU's VRAM staging buffer). A flush waits only
 // for the uploads of the slot it reuses, RING flushes ago; 0169e waited for the previous flush, which blocked the host
-// behind queued graphs (TBS q38 32k +3.5 %).
+// behind queued graphs (test box 2 q38 32k +3.5 %).
 static constexpr int          RING = 8;
 static ggml_backend_buffer_t  ring_pin[RING] = {};
 static size_t                 ring_cap = 0;
@@ -44,7 +44,7 @@ static int                    ring_i   = 0;
 
 // 0 = off, 1 = async copy per input, 2 (default) = one scatter kernel per GPU (0169b, CUDA only; falls back to 1)
 static int mode() {
-    static const int m = [] { const char * v = getenv("GGML_META_LP169"); return v == nullptr ? 2 : atoi(v); }();
+    static const int m = [] { const char * v = getenv("GGML_META_LP169"); const int n = v == nullptr ? 2 : atoi(v); return PASCAL_ON("0169", n != 0) ? (n != 0 ? n : 2) : 0; }();
     return m;
 }
 static bool enabled() {
@@ -159,6 +159,7 @@ static bool defer(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, size
         pending.push_back(es[j]);
     }
     any.store(true, std::memory_order_release);
+    PASCAL_FIRED("0169");
     return true;
 }
 

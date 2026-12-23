@@ -791,13 +791,14 @@ static __global__ void ktp_quantize_mmq_q8_1(
 static bool ktp_quantize_mmq_q8_1(
         const void * x, const ggml_type type_src1, const int32_t * ids, void * vy, const ggml_type type_src0,
         const int64_t ne00, const int64_t s01, const int64_t ne0, const int64_t ne1, const int64_t ne2, const int64_t ne3, cudaStream_t stream) {
-    static const bool env = [] { const char * e = getenv("GGML_CUDA_KTP_QUANT"); return !(e && e[0] == '0'); }();
+    static const bool env = [] { const char * e = getenv("GGML_CUDA_KTP_QUANT"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
     // Batches of >= 256 rows only (slower below, measured at 16/64). Only rows of at most 512 values gain (one 128-thread block per token is mostly idle there); wider rows stay on the original kernel.
     if (!env || ne0 > 4*CUDA_QUANTIZE_BLOCK_SIZE_MMQ || ne1 < 256 || type_src1 != GGML_TYPE_F32 || ne2*ne3 != 1 || ne0 > INT32_MAX/4 || ne1 > INT32_MAX/2 || s01 % 4 != 0 ||
             ((uintptr_t) x % 16) != 0 || ggml_cuda_info().devices[ggml_cuda_get_device()].cc != 610) {
         return false;
     }
     constexpr int NT = KTP_QUANT_NT;
+    PASCAL_FIRED("kt-prefill");
     const int64_t block_num_y = (ne0 + 4*CUDA_QUANTIZE_BLOCK_SIZE_MMQ - 1) / (4*CUDA_QUANTIZE_BLOCK_SIZE_MMQ);
     const dim3 num_blocks((ne1 + NT - 1) / NT, block_num_y, 1);
     const dim3 block_size(CUDA_QUANTIZE_BLOCK_SIZE_MMQ, 1, 1);

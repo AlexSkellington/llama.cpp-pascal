@@ -273,7 +273,7 @@ Codex's docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
 | 0051 | head 512 on the fused q8_0 FP32 tile (Gemma task models) | default-on | KEEP | claude |  |
-| 0051f | fold commit that brought 0051 (head-512 fused q8 FA) from the CT200 tree into pascal | default-on | MERGE INTO 0051 | claude |  |
+| 0051f | fold commit that brought 0051 (head-512 fused q8 FA) from the small-model server tree into pascal | default-on | MERGE INTO 0051 | claude |  |
 | fused-q8 | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt | default-on | KEEP | claude |  |
 
 #### qsa-sparse-fa

@@ -1619,6 +1619,9 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
     // It also groups blocks with very different runtimes which schedules poorly on AMD GPUs, see #31599.
     // Therefore the row tiles are innermost for MoE. The column-innermost order is kept for dense multiplication.
     const bool rows_innermost = args.ids_dst != nullptr;
+    if (rows_innermost) {
+        PASCAL_FIRED("row-innermost");
+    }
 #else
     // On Pascal (sm_61, 2 MiB L2), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
     // Match the exact compiled device arch so host grid layout always agrees with mul_mat_q's __CUDA_ARCH__ check.

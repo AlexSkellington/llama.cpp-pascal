@@ -55,7 +55,7 @@ On each box, load Q4 and Q38 with the production args on P (production environme
 
 PASS: per-GPU memory on L within 16 MiB of P, the same fit decision (context and ubatch), no new warning.
 
-## 4. The mirrored x split crash (arm M of /root/ladder.sh)
+## 4. The mirrored x split crash (arm M of ladder.sh)
 
 Rerun arm M (`LLAMA_SPLIT_FORCE` with `m` on the attention weights) on Q4 and Q38 on L.
 
