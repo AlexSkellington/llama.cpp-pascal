@@ -61,6 +61,10 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
             mul_mat_q_case<GGML_TYPE_Q2_K, GGML_PREC_Q8>(ctx, args, stream);
             break;
         case GGML_TYPE_Q3_K:
+            if (prec_src1 == GGML_PREC_Q8_SCALED) { // Alex_C.T 0212
+                mul_mat_q_case<GGML_TYPE_Q3_K, GGML_PREC_Q8_SCALED>(ctx, args, stream);
+                break;
+            }
             mul_mat_q_case<GGML_TYPE_Q3_K, GGML_PREC_Q8>(ctx, args, stream);
             break;
         case GGML_TYPE_Q4_K:
@@ -255,6 +259,85 @@ static int ggml_cuda_mmq_get_J_best(
     return J_best;
 }
 
+// tiles on the busiest SM
+static int64_t Alex_C_T_tiles_per_sm(const ggml_cuda_mmq_config & c, const int64_t nrows, const int64_t ncols, const int nsm) {
+    return (((nrows + c.I - 1) / c.I) * ((ncols + c.J - 1) / c.J) + nsm - 1) / nsm;
+}
+
+// Alex_C.T 0212: sizes where the Q3_K tile with scaled int8 weights is faster than the old one (measured on a P5000, same result bits).
+static bool Alex_C_T_scaled_q3_K(const int J, const int64_t n) {
+    switch (J) {
+        case  24: return n >= 3;
+        case  32: return n >= 3 && n != 4;
+        case  48: return true;
+        case  64:
+        case  96:
+        case 128: return n != 3;
+        default:  return false;
+    }
+}
+
+// Alex_C.T 0214: an SM works on two tiles at a time, so an odd number of tiles on the busiest SM leaves half of it idle for one round.
+// Returns the tile width with the lowest time in that model, or J_now if none is 8 % better. Constants fitted on a P5000 (4 types, 160 sizes).
+static int Alex_C_T_tile_width(
+        const ggml_type type, const int64_t nk, const int64_t nrows, const int64_t ncols, const bool fallback, const int cc, const size_t smpbo, const int nsm,
+        const ggml_prec prec_src1, const int J_now, int * nthreads) {
+    // formats proven on a P5000 only: Q5_0 lost up to 29 %, IQ2_XS and IQ3_S lose at some sizes
+    bool k_quant = false;
+    switch (type) {
+        case GGML_TYPE_IQ4_XS:
+        case GGML_TYPE_IQ4_NL:
+        case GGML_TYPE_Q8_0:
+        case GGML_TYPE_Q4_0:
+            break;
+        case GGML_TYPE_Q2_K:
+        case GGML_TYPE_Q3_K:
+        case GGML_TYPE_Q4_K:
+        case GGML_TYPE_Q5_K:
+        case GGML_TYPE_Q6_K:
+            k_quant = true;
+            break;
+        default:
+            return J_now;
+    }
+    const int J_min = k_quant ? J_now/3 + 1 : (J_now + 2)/3; // much narrower tiles than today's never paid off
+    const auto cost = [&](const ggml_cuda_mmq_config & c) {
+        const int64_t n = Alex_C_T_tiles_per_sm(c, nrows, ncols, nsm);
+        return (20 + c.J) * (10*n + (n % 2 ? 3 : 0));
+    };
+    // 0210 splits the sum over K when there are few tiles; a launch that starts or stops splitting would round differently.
+    const auto splits = [&](const ggml_cuda_mmq_config & c) {
+        const int tiles = ((nrows + c.I - 1) / c.I) * ((ncols + c.J - 1) / c.J);
+        return c.stream_k && Alex_C_T_split_enabled() && Alex_C_T_split_blocks(tiles, (nk + c.K_vram - 1) / c.K_vram, nsm, c.occupancy) > 0;
+    };
+    const ggml_cuda_mmq_config config_now = ggml_cuda_mmq_get_config(type, J_now, fallback, cc, prec_src1);
+    if (splits(config_now)) {
+        return J_now;
+    }
+    const int64_t cost_now  = cost(config_now);
+    int64_t       cost_best = cost_now;
+    int           J_best    = J_now;
+    for (const int J : { 128, 96, 64, 48, 40, 32, 24, 16 }) {
+        if (J < J_min) {
+            break;
+        }
+        const ggml_cuda_mmq_config config = ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1);
+        if (config.type == GGML_TYPE_COUNT || mmq_get_nbytes_shared(config, cc) > smpbo || splits(config)) {
+            continue;
+        }
+        if (cost(config) < cost_best) {
+            cost_best = cost(config);
+            J_best    = J;
+            *nthreads = config.nthreads;
+        }
+    }
+    if (100*cost_now <= 108*cost_best) {
+        *nthreads = config_now.nthreads;
+        return J_now;
+    }
+    return J_best;
+}
+
 // local patch kt-prefill r3 (sm_61): the expert routing tables and the Q8_1 copy of the input of a MoE gate/up pair,
 // kept from the first MUL_MAT_ID for the second one (same input, same ids, same tile size and Q8_1 layout).
 struct ktp_moe_pack {
@@ -437,6 +520,19 @@ static bool lab_mmq_mul_mat_q(
         }
 
         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr, ktp_q6_jcap);
+
+        if (J_best > 0 && !ids && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && !ktp_q6_jcap && PASCAL_ON("0214", true)) {
+            const int J_new = Alex_C_T_tile_width(src0->type, ne00, ne01, ne11, fallback, cc, smpbo, ggml_cuda_info().devices[id].nsm, prec_src1, J_best, &nthreads_best);
+            if (J_new != J_best) {
+                J_best = J_new;
+                PASCAL_FIRED("0214");
+            }
+        }
+        if (src0->type == GGML_TYPE_Q3_K && !ids && !fusion && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && PASCAL_ON("0212", true) &&
+                Alex_C_T_scaled_q3_K(J_best, Alex_C_T_tiles_per_sm(ggml_cuda_mmq_get_config(src0->type, J_best, fallback, cc, prec_src1), ne01, ne11, ggml_cuda_info().devices[id].nsm))) {
+            prec_src1 = GGML_PREC_Q8_SCALED;
+            PASCAL_FIRED("0212");
+        }
     }
     GGML_ASSERT(J_best > 0);
 
