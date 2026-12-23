@@ -1261,6 +1261,7 @@ struct ggml_backend_sched {
 
     // inputs of the next split read from the backend of the current split before it computes, see ggml_backend_sched_prefetch_inputs
     ggml_backend_event_t prefetch_events[GGML_SCHED_MAX_BACKENDS]; // created on first use, NULL if the backend has no events
+    ggml_backend_event_t host_read_events[GGML_SCHED_MAX_BACKENDS]; // Alex_C.T GGML_SCHED_HOST_READ_EVENT: created on first use
     bool                 prefetch_tried [GGML_SCHED_MAX_BACKENDS];
 
     // backends that take host inputs with set_tensor_async, see ggml_backend_dev_caps
@@ -2163,6 +2164,24 @@ static bool ggml_backend_sched_one_input_sync(void) {
 }
 
 // returns true if the copy is reading asynchronously from host memory, to safely write to the memory a synchronization on the split backend is then needed
+// Alex_C.T GGML_SCHED_HOST_READ_EVENT=1 (off by default): the scheduler waits for the copies that read host memory with an
+// event recorded after the last of them instead of a full sync of the split backend. NULL when off or without events.
+static ggml_backend_event_t ggml_backend_sched_host_read_event(ggml_backend_sched_t sched, int backend_id) {
+    static const bool on = [] { const char * e = getenv("GGML_SCHED_HOST_READ_EVENT"); return e && atoi(e) != 0; }();
+    if (!on) {
+        return NULL;
+    }
+    if (sched->host_read_events[backend_id] == NULL) {
+        ggml_backend_t backend = sched->backends[backend_id];
+        ggml_backend_dev_t dev = ggml_backend_get_device(backend);
+        if (dev == NULL || ggml_backend_dev_type(dev) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+            return NULL;
+        }
+        sched->host_read_events[backend_id] = ggml_backend_event_new(dev);
+    }
+    return sched->host_read_events[backend_id];
+}
+
 static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggml_backend_sched_split * split, struct ggml_tensor * input) {
     const int split_backend_id = split->backend_id;
     ggml_backend_t split_backend = sched->backends[split_backend_id];
@@ -2315,15 +2334,27 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         // the weights in host memory are copied last, so that the copy callback can read the other inputs of the split
         bool host_read_pending = false;
         sched->input_synced = false;
+        // Alex_C.T (GGML_SCHED_HOST_READ_EVENT=1): an event right after the last copy that reads host memory, so the
+        // wait below covers that copy only, not the copies queued after it (with GGML_CUDA_EVENT_BLOCKING=1 it sleeps)
+        ggml_backend_event_t host_read_ev = ggml_backend_sched_host_read_event(sched, split_backend_id);
         for (int input_id = 0; input_id < split->n_inputs; input_id++) {
             struct ggml_tensor * input = split->inputs[input_id];
             if (!ggml_backend_sched_is_host_weight(input) && sched->hv_tensor_requires_copy[hash_id(input)]) {
-                host_read_pending |= ggml_backend_sched_copy_input(sched, split, input);
+                if (ggml_backend_sched_copy_input(sched, split, input)) {
+                    host_read_pending = true;
+                    if (host_read_ev) {
+                        ggml_backend_event_record(host_read_ev, split_backend);
+                    }
+                }
             }
         }
         // the host data of async copies can be overwritten by later splits or by the user after this function returns
         if (host_read_pending) {
-            ggml_backend_synchronize(split_backend);
+            if (host_read_ev) {
+                ggml_backend_event_synchronize(host_read_ev);
+            } else {
+                ggml_backend_synchronize(split_backend);
+            }
         }
         // after the copies above, which may read host memory reused by the copies of the next split
         // before the weights, whose copy callback may queue large uploads
@@ -2471,6 +2502,7 @@ void ggml_backend_sched_free(ggml_backend_sched_t sched) {
             ggml_backend_event_free(sched->events[b][c]);
         }
         ggml_backend_event_free(sched->prefetch_events[b]);
+        ggml_backend_event_free(sched->host_read_events[b]);
     }
     ggml_gallocr_free(sched->galloc);
     ggml_free(sched->ctx);
