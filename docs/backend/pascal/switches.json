@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 6521cc929",
+  "tree": "pascal 7408665b0",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2368,7 +2368,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:3585"
+    "common/speculative.cpp:3589"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2408,7 +2408,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:346",
-    "common/speculative.cpp:3707"
+    "common/speculative.cpp:3711"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2423,7 +2423,7 @@
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:344",
     "common/speculative.cpp:2139",
-    "common/speculative.cpp:3706"
+    "common/speculative.cpp:3710"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2543,7 +2543,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:2797"
+    "common/speculative.cpp:2801"
    ],
    "origin": "pascal",
    "source": "ledger"
