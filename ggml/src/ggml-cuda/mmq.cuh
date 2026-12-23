@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include "ggml-pascal.h"
 #include "common.cuh"
 #include "mmid.cuh"
 #include "unary.cuh"
@@ -1663,6 +1664,11 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
     const bool Alex_C_T_split = GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_VOLTA;
     const int Alex_C_T_blocks = Alex_C_T_split && !args.ids_dst && Alex_C_T_split_enabled() ?
         Alex_C_T_split_blocks(ntiles_dst, k_chunks, nsm, config.occupancy) : 0;
+    if (Alex_C_T_blocks > 0) {
+        PASCAL_FIRED("0210");
+    } else if (Alex_C_T_split) {
+        PASCAL_SKIPPED("0210", !Alex_C_T_split_enabled() ? "switched off" : args.ids_dst ? "expert launch" : "tiles already fill the card");
+    }
 
     // Use tiling when Stream-K is unlikely to improve performance:
     // With at least 2 full waves of tiles, tiling already saturates the device and Stream-K only adds overhead.

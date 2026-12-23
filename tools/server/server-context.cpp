@@ -1,3 +1,4 @@
+#include "ggml-pascal.h"
 #include "server-context.h"
 #include <atomic>
 #include <thread>
@@ -6208,6 +6209,14 @@ void server_routes::init_routes() {
         GGML_UNUSED(ctx_server);
 
         res->ok({{"status", "ok"}});
+        return res;
+    };
+
+    this->get_pascal_patches = [this](const server_http_req &) {
+        auto res = create_response(true);
+        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 4096, '\0'); // spare room: the counts can grow in between
+        buf.resize(std::min(ggml_pascal_patch_report(&buf[0], buf.size()), buf.size() - 1));
+        res->ok(json::parse(buf));
         return res;
     };
 

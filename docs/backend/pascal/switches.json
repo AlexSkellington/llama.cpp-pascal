@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal a99d0f302",
+  "tree": "pascal 3e0a840e1",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -332,7 +332,7 @@
    "patch": "0210",
    "meaning": "Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:29"
+    "ggml/src/ggml-cuda/mmq.cu:28"
    ],
    "origin": "pascal",
    "source": "code"
@@ -345,7 +345,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:371"
+    "ggml/src/ggml-cuda/mmq.cu:374"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -358,7 +358,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:372"
+    "ggml/src/ggml-cuda/mmq.cu:375"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -371,7 +371,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:370"
+    "ggml/src/ggml-cuda/mmq.cu:373"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -423,7 +423,7 @@
    "patch": "0068",
    "meaning": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:356"
+    "ggml/src/ggml-cuda/mmq.cu:358"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -462,7 +462,7 @@
    "patch": "pf-moe-jwide",
    "meaning": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:410"
+    "ggml/src/ggml-cuda/mmq.cu:413"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1979,7 +1979,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:634"
+    "common/pascal/fit/common-kv-plan.h:639"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2582,7 +2582,7 @@
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
     "common/pascal/spec/speculative-mtp-chain.h:122",
-    "tools/server/server-context.cpp:4983"
+    "tools/server/server-context.cpp:4984"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2595,7 +2595,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4105"
+    "tools/server/server-context.cpp:4106"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2673,7 +2673,7 @@
    "patch": "0121",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:4791"
+    "tools/server/server-context.cpp:4792"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2686,7 +2686,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:2914"
+    "tools/server/server-context.cpp:2915"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2699,7 +2699,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:4773"
+    "tools/server/server-context.cpp:4774"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2712,7 +2712,7 @@
    "patch": "0136",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:4236"
+    "tools/server/server-context.cpp:4237"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2790,7 +2790,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:638"
+    "ggml/src/ggml-cuda/mmq.cu:641"
    ],
    "origin": "pascal",
    "source": "ledger"

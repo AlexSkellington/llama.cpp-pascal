@@ -8,30 +8,29 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/fusi
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0017 | residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept | default-on | KEEP |
-| 0018 | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | default-on | KEEP |
-| 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | default-on | KEEP |
-| 0023b | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | default-on | MERGE INTO 0023 |
-| 0023c | 0023 accepts a row-strided gate view | default-on | MERGE INTO 0023 |
-| 0023d | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | default-on | MERGE INTO 0023 |
-| 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | default-on | KEEP |
-| 0144 | Inkling decode depth-mix split over the hidden dimension | default-on | KEEP |
-| 0146 | PAD with narrow rows: one thread per dst element over the flattened dst | default-on | KEEP |
-| 0148 | 0018 groups also for single-column (decode) consumers | default-on | MERGE INTO 0018 |
-| 0152 | PAD -> MUL_MAT -> SUB relative-position bias table in one kernel | default-on | KEEP |
-| 0158 | IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical | default-on | KEEP |
-| 0192 | two dense MMVQs of one 0018 group in one launch (fusion part: group recording) | opt-in | NEEDS HARDWARE |
-| 0192 | Record-then-merge paired launches for lp0018 groups (MMVQ part) | opt-in | NEEDS HARDWARE |
-| 0193 | qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel | opt-in | NEEDS HARDWARE |
-| FUSE-STRIDED-GATE | opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate) | new | NEEDS HARDWARE |
-| FUSE-VIEW-SUM | opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices) | new | NEEDS HARDWARE |
-| inkling-short-conv-pr39 | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | default-on | KEEP |
-| kd-fuse (fusion part) | sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only) | default-on | KEEP |
-| leejet-ops | leejet ggml ops: QUANTIZE_I8_CONVROT + I8 tensorwise matmul, F8_E5M2 type, SAGE_ATTN, SOL_ATTN, ROPE_APPLY (CPU/CUDA) | dead | KEEP |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0017 |  | residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept | - | - | default-on |
+| 0018 |  | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | `GGML_CUDA_LP0018` | - | default-on |
+| 0023 |  | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `GGML_CUDA_LP0023`, `GGML_CUDA_LP0023_TRACE` | - | default-on |
+| 0023b |  | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | `GGML_CUDA_LP0023_SIG` | - | part of 0023 |
+| 0023c |  | 0023 accepts a row-strided gate view | - | - | part of 0023 |
+| 0023d |  | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `GGML_CUDA_LP0023_Q8` | - | part of 0023 |
+| 0025 |  | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `GGML_CUDA_LP0025`, `GGML_CUDA_LP0025_TRACE` | - | default-on |
+| 0144 |  | Inkling decode depth-mix split over the hidden dimension | `GGML_CUDA_LP144` | - | default-on |
+| 0146 |  | PAD with narrow rows: one thread per dst element over the flattened dst | `GGML_CUDA_LP146` | - | default-on |
+| 0148 |  | 0018 groups also for single-column (decode) consumers | `GGML_CUDA_LP0148_N1` | - | part of 0018 |
+| 0152 |  | PAD -> MUL_MAT -> SUB relative-position bias table in one kernel | `GGML_CUDA_LP152` | - | default-on |
+| 0158 |  | IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical | `GGML_CUDA_LP0158` | - | default-on |
+| 0192 |  | two dense MMVQs of one 0018 group in one launch (fusion part: group recording); Record-then-merge paired launches for lp0018 groups (MMVQ part) | `GGML_CUDA_LP0192`, `GGML_CUDA_LP0192_LOG` | - | opt-in |
+| 0193 |  | qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel | `GGML_CUDA_LP0193` | - | opt-in |
+| FUSE-STRIDED-GATE |  | opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate) | - | - | new |
+| FUSE-VIEW-SUM |  | opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices) | - | - | new |
+| inkling-short-conv-pr39 |  | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE` | - | default-on |
+| kd-fuse (fusion part) |  | sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only) | - | - | default-on |
+| leejet-ops |  | leejet ggml ops: QUANTIZE_I8_CONVROT + I8 tensorwise matmul, F8_E5M2 type, SAGE_ATTN, SOL_ATTN, ROPE_APPLY (CPU/CUDA) | - | - | dead |
 
 ## Switches
 

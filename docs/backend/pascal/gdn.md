@@ -4,15 +4,14 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/gdn/
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0049 | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | default-on | KEEP |
-| 0119 | build the rs-replay conv input time-major (one strided concat, no transpose copy) | default-on | KEEP |
-| 0119 | replay conv input built time-major (one strided concat into the ssm_conv layout) | default-on | KEEP |
-| 0122 | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | default-on | KEEP |
-| upstream-33868 | GDN conv-state / conv-history / prologue fusions (port, opt-in) | opt-in | KEEP |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0049 |  | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | `GGML_CUDA_LP0049` | - | default-on |
+| 0119 |  | build the rs-replay conv input time-major (one strided concat, no transpose copy); replay conv input built time-major (one strided concat into the ssm_conv layout) | `LLAMA_CONV_REPLAY_TIME_MAJOR` | - | default-on |
+| 0122 |  | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `GGML_CUDA_LP0122` | - | default-on |
+| upstream-33868 |  | GDN conv-state / conv-history / prologue fusions (port, opt-in) | `GGML_CUDA_GDN_FUSE` | - | opt-in |
 
 ## Switches
 
