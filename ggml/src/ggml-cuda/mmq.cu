@@ -278,7 +278,7 @@ static bool Alex_C_T_scaled_q3_K(const int J, const int64_t n) {
 }
 
 // Alex_C.T 0214: an SM works on two tiles at a time, so an odd number of tiles on the busiest SM leaves half of it idle for one round.
-// Returns the tile width with the lowest time in that model, or J_now if none is 8 % better. Constants fitted on a P5000 (4 types, 160 sizes).
+// Returns the tile width with the lowest time in that model, or J_now if none is clearly better. Constants fitted on a P5000.
 static int Alex_C_T_tile_width(
         const ggml_type type, const int64_t nk, const int64_t nrows, const int64_t ncols, const bool fallback, const int cc, const size_t smpbo, const int nsm,
         const ggml_prec prec_src1, const int J_now, int * nthreads) {
@@ -301,19 +301,31 @@ static int Alex_C_T_tile_width(
             return J_now;
     }
     const int J_min = k_quant ? J_now/3 + 1 : (J_now + 2)/3; // much narrower tiles than today's never paid off
-    const auto cost = [&](const ggml_cuda_mmq_config & c) {
-        const int64_t n = Alex_C_T_tiles_per_sm(c, nrows, ncols, nsm);
-        return (20 + c.J) * (10*n + (n % 2 ? 3 : 0));
-    };
-    // 0210 splits the sum over K when there are few tiles; a launch that starts or stops splitting would round differently.
-    const auto splits = [&](const ggml_cuda_mmq_config & c) {
+    // time of a launch that 0210 splits, in 1/5 of a K chunk; 0 = not split
+    const auto split_time = [&](const ggml_cuda_mmq_config & c) {
         const int tiles = ((nrows + c.I - 1) / c.I) * ((ncols + c.J - 1) / c.J);
-        return c.stream_k && Alex_C_T_split_enabled() && Alex_C_T_split_blocks(tiles, (nk + c.K_vram - 1) / c.K_vram, nsm, c.occupancy) > 0;
+        int time = 0;
+        return c.stream_k && Alex_C_T_split_enabled() &&
+            Alex_C_T_split_blocks(tiles, (nk + c.K_vram - 1) / c.K_vram, nsm, c.occupancy, &time) > 0 ? time : 0;
+    };
+    const auto cost = [&](const ggml_cuda_mmq_config & c) -> int64_t {
+        const int64_t n    = Alex_C_T_tiles_per_sm(c, nrows, ncols, nsm);
+        const int64_t full = (20 + c.J) * (10*n + (n % 2 ? 3 : 0));
+        // 0210 splits the sum over K when there are few tiles: the same tile in less time
+        const int time = split_time(c);
+        return time > 0 ? full * time / (5*((nk + c.K_vram - 1) / c.K_vram)) : full;
     };
     const ggml_cuda_mmq_config config_now = ggml_cuda_mmq_get_config(type, J_now, fallback, cc, prec_src1);
-    if (splits(config_now)) {
-        return J_now;
-    }
+    const bool split_now  = split_time(config_now) > 0;
+    const bool keep_split = split_now && J_now <= (k_quant ? 64 : 48); // unsplit tiles narrower than these lost up to 17 %
+    // how much better a width must be in the model, in %; at split launches the model is less exact away from 2048 (measured on 1600 sizes)
+    const auto margin = [&](const ggml_cuda_mmq_config & c) {
+        const int64_t k_chunks = (nk + c.K_vram - 1) / c.K_vram;
+        if (split_now && (k_chunks < 8 || (k_chunks > 8 && split_time(c) == 0))) {
+            return 130;
+        }
+        return split_now && type == GGML_TYPE_Q3_K ? 120 : 108;
+    };
     const int64_t cost_now  = cost(config_now);
     int64_t       cost_best = cost_now;
     int           J_best    = J_now;
@@ -322,18 +334,17 @@ static int Alex_C_T_tile_width(
             break;
         }
         const ggml_cuda_mmq_config config = ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1);
-        if (config.type == GGML_TYPE_COUNT || mmq_get_nbytes_shared(config, cc) > smpbo || splits(config)) {
+        if (config.type == GGML_TYPE_COUNT || mmq_get_nbytes_shared(config, cc) > smpbo || (keep_split && split_time(config) == 0)) {
             continue;
         }
-        if (cost(config) < cost_best) {
+        if (cost(config) < cost_best && 100*cost_now > margin(config)*cost(config)) {
             cost_best = cost(config);
             J_best    = J;
             *nthreads = config.nthreads;
         }
     }
-    if (100*cost_now <= 108*cost_best) {
+    if (J_best == J_now) {
         *nthreads = config_now.nthreads;
-        return J_now;
     }
     return J_best;
 }
