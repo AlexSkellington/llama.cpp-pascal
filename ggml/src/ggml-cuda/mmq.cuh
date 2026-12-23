@@ -1584,7 +1584,8 @@ bool Alex_C_T_split_enabled();
 
 // Alex_C.T 0210: fewer tiles than SMs leave SMs idle. Returns the number of blocks that split every tile into equal K ranges, 0 to keep one
 // block per tile. Costs in 1/5 of a K chunk, measured on a P5000: a chunk takes 2.2x as long with two blocks per SM, the fixup kernel 1.6 chunks.
-static int Alex_C_T_split_blocks(const int ntiles, const int k_chunks, const int nsm, const int occupancy) {
+// time: the cost of the choice, fixup included; 5*k_chunks = one block per tile
+static int Alex_C_T_split_blocks(const int ntiles, const int k_chunks, const int nsm, const int occupancy, int * time = nullptr) {
     int blocks = 0;
     int best   = 5*k_chunks - 8;
     for (int s = 2; ntiles < nsm && s <= std::min(k_chunks, nsm*occupancy / ntiles); s++) {
@@ -1595,6 +1596,9 @@ static int Alex_C_T_split_blocks(const int ntiles, const int k_chunks, const int
             best   = cost;
             blocks = b;
         }
+    }
+    if (time) {
+        *time = best + 8;
     }
     return blocks;
 }
