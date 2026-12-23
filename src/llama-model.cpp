@@ -1,5 +1,6 @@
 #include "llama-model.h"
 #include "ggml-pascal.h"
+#include "pascal/load/llama-direct-load.h"   // Alex_C.T direct loader (LLAMA_DIRECT_LOAD)
 
 #include "llama-arch.h"
 #include "llama-ext.h"
@@ -2385,7 +2386,8 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     load_prec_policy(ml);
 
-    ml.init_mappings(true, use_mlock ? &pimpl->mlock_mmaps : nullptr);
+    // the direct loader reads GPU tensors itself; prefetching the whole mapping would read every byte a second time
+    ml.init_mappings(!llama_direct_load_enabled(), use_mlock ? &pimpl->mlock_mmaps : nullptr);
     pimpl->mappings.reserve(ml.mappings.size());
 
     // create the backend buffers
@@ -2543,6 +2545,14 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         if (!ml.load_all_data(ctx, bufs, use_mlock ? &pimpl->mlock_mmaps : NULL, params.progress_callback, params.progress_callback_user_data)) {
             return false;
         }
+    }
+    llama_direct_load_warm_start();
+    {   // LLAMA_LOAD_HASH: hash of every loaded tensor, to compare load modes (Alex_C.T direct loader)
+        std::vector<ggml_context *> ctxs;
+        for (auto & [ctx, bufs] : ctx_bufs) {
+            ctxs.push_back(ctx);
+        }
+        llama_direct_load_hash_log(ctxs);
     }
 
     if (use_mmap_buffer) {
