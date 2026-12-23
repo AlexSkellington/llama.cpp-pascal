@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 7408665b0",
+  "tree": "pascal debb77d6b",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1980,7 +1980,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:647"
+    "common/pascal/fit/common-kv-plan.h:652"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2149,7 +2149,7 @@
    "patch": "0167",
    "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:256"
+    "common/pascal/fit/common-kv-plan.h:261"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2407,7 +2407,7 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:346",
+    "common/pascal/fit/common-kv-plan.h:351",
     "common/speculative.cpp:3711"
    ],
    "origin": "pascal",
@@ -2421,7 +2421,7 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:344",
+    "common/pascal/fit/common-kv-plan.h:349",
     "common/speculative.cpp:2139",
     "common/speculative.cpp:3710"
    ],
@@ -3108,7 +3108,7 @@
    "patch": "0213",
    "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:470"
+    "common/pascal/fit/common-kv-plan.h:475"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3122,7 +3122,7 @@
    "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:41",
-    "common/pascal/fit/common-kv-plan.h:447"
+    "common/pascal/fit/common-kv-plan.h:452"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3135,7 +3135,7 @@
    "patch": "0204",
    "meaning": "local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off",
    "read_at": [
-    "tools/server/server-models.cpp:1162"
+    "tools/server/server-models.cpp:1163"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3150,7 +3150,7 @@
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:89",
     "common/pascal/fit/common-kv-plan.h:89",
-    "common/pascal/fit/common-kv-plan.h:311"
+    "common/pascal/fit/common-kv-plan.h:316"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3202,7 +3202,8 @@
    "patch": "0215",
    "meaning": "GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:29"
+    "src/pascal/load/llama-direct-load.cpp:30",
+    "tools/server/server-models.cpp:1167"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3215,7 +3216,7 @@
    "patch": "0215",
    "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:211"
+    "src/pascal/load/llama-direct-load.cpp:212"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3228,7 +3229,7 @@
    "patch": "0215",
    "meaning": "direct loader: size of one read and one ring slot, MiB",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:210"
+    "src/pascal/load/llama-direct-load.cpp:211"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3241,7 +3242,7 @@
    "patch": "0215",
    "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:209"
+    "src/pascal/load/llama-direct-load.cpp:210"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3254,7 +3255,7 @@
    "patch": "0215",
    "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:477"
+    "src/pascal/load/llama-direct-load.cpp:491"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
