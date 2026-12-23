@@ -8,8 +8,8 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0190 |  | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `GGML_CUDA_LP0190` | - | opt-in |
-| 0191 |  | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `GGML_CUDA_LP0191` | - | opt-in |
+| 0190 | fuse-hc-combine | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `GGML_CUDA_LP0190` | - | opt-in |
+| 0191 | hc-writes-quantized-activation | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `GGML_CUDA_LP0191` | - | opt-in |
 
 ## Switches
 
