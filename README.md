@@ -118,6 +118,8 @@ model. The list only holds patches whose code your model reached, so a patch tha
 ```bash
 # what fired in a running server
 curl http://localhost:8080/pascal/patches
+# with several models (router mode), name the loaded one
+curl 'http://localhost:8080/pascal/patches?model=NAME&autoload=false'
 
 # the same when a program ends
 LLAMA_PASCAL_REPORT=1 ./build/bin/llama-cli -m model.gguf -p "Hello" -n 32
