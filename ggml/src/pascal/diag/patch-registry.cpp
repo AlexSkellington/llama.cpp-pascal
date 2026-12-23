@@ -28,8 +28,7 @@ static std::map<std::string, ggml_pascal_patch *> & registry() {
     return *r;
 }
 
-static bool listed(const char * env, const std::string & id) {
-    const char * v = getenv(env);
+static bool listed(const char * v, const std::string & id) {
     return v != nullptr && ("," + std::string(v) + ",").find("," + id + ",") != std::string::npos;
 }
 
@@ -56,7 +55,7 @@ struct ggml_pascal_patch * ggml_pascal_patch_get(const char * id) {
 }
 
 bool ggml_pascal_patch_enabled(struct ggml_pascal_patch * patch, bool def) {
-    const bool on = !listed("LLAMA_PASCAL_OFF", patch->id) && (def || listed("LLAMA_PASCAL_ON", patch->id));
+    const bool on = !listed(getenv("LLAMA_PASCAL_OFF"), patch->id) && (def || listed(getenv("LLAMA_PASCAL_ON"), patch->id));
     patch->state = on;
     return on;
 }
