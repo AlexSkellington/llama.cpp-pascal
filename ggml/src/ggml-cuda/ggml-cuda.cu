@@ -3986,7 +3986,8 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
             static const int lab_mmq_prefill_pack = [] {
                 const char * value = getenv("GGML_CUDA_LAB_MMQ_PACK");
-                return value ? atoi(value) : 0;
+                const int  level = value ? atoi(value) : 0;
+                return PASCAL_ON("lab-mmq-pack", level != 0) ? std::max(level, 1) : 0;
             }();
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
             lp0191_reset();      // local patch 0191: no HC_PRE activation held yet in this evaluation

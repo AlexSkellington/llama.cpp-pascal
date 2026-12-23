@@ -27,10 +27,10 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0200 | wait-for-draft-catch-up | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `LLAMA_SPEC_SYNC_DFT`, `LLAMA_SPEC_TEST_NODRAFT`, `LLAMA_PASCAL_OFF=0200` | yes | default-on |
 | DRAFT-NMAX-LONG |  | LLAMA_DRAFT_NMAX_LONG / _CTX | - | - | part of 0138 |
 | DRAFT-PIN |  | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | `LLAMA_DRAFT_PIN` | - | part of 0160 |
-| MTP-CTX-FIT | draft-context-fits-window | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT` | yes | opt-in |
+| MTP-CTX-FIT | draft-context-fits-window | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT`, `LLAMA_PASCAL_OFF=MTP-CTX-FIT` | yes | default-on |
 | MTP-KV-WINDOW | draft-context-window | MTP draft KV window (keep last N positions per sequence in the draft context) | `LLAMA_MTP_DRAFT_KV_WINDOW`, `LLAMA_PASCAL_ON=MTP-KV-WINDOW` | yes | opt-in |
 | MTP-OPT | draft-chain-experiments | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `LLAMA_MTP_FOLD_MAX`, `LLAMA_MTP_OPT_FOLD_CATCHUP`, `LLAMA_MTP_OPT_INPUT_SYNC`, `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE`, `LLAMA_MTP_STEP_TIMING` | - | part of 0137 |
-| SPEC-N-ADAPT | adaptive-draft-length | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE` | yes | opt-in |
+| SPEC-N-ADAPT | adaptive-draft-length | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `--spec-draft-n-adapt`, `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE`, `LLAMA_PASCAL_OFF=SPEC-N-ADAPT` | yes | opt-in |
 | SPEC-SELECT | choose-ngram-or-model-draft | --spec-select: per-step choice between n-gram and model drafts | `--spec-select`, `LLAMA_PASCAL_OFF=SPEC-SELECT` | yes | opt-in |
 | UP-31750 | cache-only-draft-catch-up | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | `LLAMA_PASCAL_OFF=UP-31750` | yes | default-on |
 | UP-33767 | no-draft-pipeline-parallelism | opt-in: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP`, `LLAMA_PASCAL_ON=UP-33767` | yes | opt-in |

@@ -44,7 +44,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | pascal-iq4-moe-mmvq |  | PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ) | - | - | archived |
 | pf-magic |  | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | - | - | build-time |
 | pf-moe-rpb8 | moe-matvec-8-rows-per-block | pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG | `GGML_CUDA_KD_MOE_CFG` | - | part of kd-moe |
-| pf-rpb | wide-matvec-rows-per-block | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `GGML_CUDA_PF_DENSE_RPB` | yes | opt-in |
+| pf-rpb | wide-matvec-rows-per-block | rows per block of dense IQ4_XS decode at 1, 2 and 3 columns; 4 when turned on, or set r1,r2,r3 | `GGML_CUDA_PF_DENSE_RPB`, `LLAMA_PASCAL_ON=pf-rpb` | yes | opt-in |
 | sam-qwen4-shapes | qwen4-matvec-shapes | Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2) | `GGML_CUDA_KT_MMVQ` | - | part of kt |
 | up25479-hazard |  | Upstream #25479 adds MMVQ_PARAMETERS_PASCAL_DP4A: every fork GENERIC-gated sm_61 tuning would silently stop applying | - | - | absent |
 | up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | `build: -DPASCAL_BUILD_OFF_up32159` | yes | default-on |

@@ -23,7 +23,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0211-rows | four-row-low-bit-tiles | Tiles with 128 rows for IQ1_S, IQ2_XS and IQ2_S. When it fires, the launch keeps the 64-row tiles because they measured faster at that size on a P5000. | `LLAMA_PASCAL_OFF=0211-rows` | yes | default-on |
 | IQ4XS-WIDE | iq4_xs-wide-conversion | opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT) | `GGML_CUDA_PASCAL_IQ4_WIDE`, `LLAMA_PASCAL_OFF=IQ4XS-WIDE` | yes | new |
 | kt-prefill | qwen4-prefill-tiles | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `GGML_CUDA_KTP_MMQ_Q5`, `GGML_CUDA_KTP_MMQ_Q6`, `GGML_CUDA_KTP_MMQ_Q8`, `GGML_CUDA_KTP_QUANT`, `LLAMA_PASCAL_OFF=kt-prefill` | yes | default-on |
-| lab-mmq-pack | shared-prefill-activation | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `GGML_CUDA_LAB_MMQ_PACK`, `GGML_CUDA_LAB_MMQ_PACK_TRACE` | yes | opt-in |
+| lab-mmq-pack | shared-prefill-activation | neighbouring prefill multiplications with the same input share one packed copy of it | `GGML_CUDA_LAB_MMQ_PACK`, `GGML_CUDA_LAB_MMQ_PACK_TRACE`, `LLAMA_PASCAL_ON=lab-mmq-pack` | yes | opt-in |
 | pf-moe-jwide | wide-moe-tiles | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | `GGML_CUDA_PF_MOE_JWIDE`, `LLAMA_PASCAL_ON=pf-moe-jwide` | yes | opt-in |
 | q4i128 | q4_0-128-row-tiles | Q4_0 prefill kernel works on 128 rows per tile instead of 64 on Pascal (SM 6.1) | `build: -DPASCAL_BUILD_OFF_q4i128` | yes | default-on |
 | row-innermost | moe-row-first-order | Row-innermost MoE MMQ grid order (PascalForge P1) | `GGML_CUDA_MMQ_ROW_INNERMOST`, `LLAMA_PASCAL_OFF=row-innermost` | yes | default-on |

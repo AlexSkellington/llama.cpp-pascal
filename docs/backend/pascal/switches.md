@@ -8,7 +8,7 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_KD_KT` | env | 1 | kd-kt | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:92` | pascal | ledger |
+| `GGML_CUDA_KD_KT` | env | 1 | kd-kt | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:95` | pascal | ledger |
 | `GGML_CUDA_KD_MMVF` | env | 1 | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:99` | pascal | ledger |
 | `GGML_CUDA_KD_MMVF_R` | env | -1 (table) | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:110` | pascal | ledger |
 | `GGML_CUDA_KD_MOE` | env | 1 | kd-moe | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:13` | pascal | ledger |
@@ -17,7 +17,7 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 | `GGML_CUDA_KT_MMVQ` | env | 1 | kt, sam-qwen4-shapes | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:61` | pascal | ledger |
 | `GGML_CUDA_LP0080` | env | 1 | 0080 | MMVF for Pascal small F32 matrices at 4..8 tokens | `ggml/src/ggml-cuda/mmvf.cu:1024` | pascal | ledger |
 | `GGML_CUDA_LP145` | env | 1 | 0145 | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:53` | pascal | ledger |
-| `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | 0166 | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:81` | pascal | ledger |
+| `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | 0166 | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:84` | pascal | ledger |
 | `GGML_CUDA_MMQ_MAGIC_I2F` | build macro | undefined (build-time) | pf-magic | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | `ggml/src/ggml-cuda/vecdotq.cuh:472` | pascal | ledger |
 | `GGML_CUDA_PASCAL_BF16_MMVF` | env | 1 | pascal-bf16-mmvf | Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `ggml/src/ggml-cuda/mmvf.cu:868` | pascal | ledger |
 | `GGML_CUDA_PF_DENSE_RPB` | env | 0,0,0 | pf-rpb | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:70` | pascal | ledger |
@@ -66,7 +66,7 @@ Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, atten
 | `GGML_CUDA_LP0031` | env | on | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2362` | pascal | ledger |
 | `GGML_CUDA_LP0031_MAX_TOKENS` | env | 127 | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2364` | pascal | ledger |
 | `GGML_CUDA_LP0031_MIN_KV` | env | -1 = no floor (was 1024/2048/4096 rows by batch size until 12-20) | 0031 | DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096 | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2363` | pascal | ledger |
-| `GGML_CUDA_LP0067` | env | on | 0067 | long-context GQA-6 decode on the DP4A tile using the 0024 fold layout | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2403`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3059` | pascal | ledger |
+| `GGML_CUDA_LP0067` | env | on | 0067 | long-context GQA-6 decode on the DP4A tile using the 0024 fold layout | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2403`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3062` | pascal | ledger |
 | `GGML_CUDA_LP0071` | env | on | 0071 | q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels) | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2133` | pascal | ledger |
 | `GGML_CUDA_LP0079` | env | on | 0079 | 1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly | `ggml/src/ggml-cuda/fattn.cu:803` | pascal | ledger |
 | `GGML_CUDA_LP0108` | env | off | 0108, PR#28 | allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in) | `ggml/src/ggml-cuda/fattn.cu:835` | pascal | ledger |

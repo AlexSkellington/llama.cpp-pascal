@@ -2834,7 +2834,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         const char * flag = getenv("GGML_CUDA_PASCAL_DUAL_KV_STAGING");
                         return PASCAL_ON("PR#32", !(flag && strcmp(flag, "0") == 0));
                     }();
-                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A && (K->ne[1] <= 131072 || PASCAL_ON("PR#35", true)) &&
                             pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
@@ -2897,11 +2897,14 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                         const char * flag = getenv("GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL");
                         return PASCAL_ON("PR#37", !flag || strcmp(flag, "0") != 0);
                     }();
-                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A && (K->ne[1] <= 131072 || PASCAL_ON("PR#35", true)) &&
                             pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
                         PASCAL_FIRED("PR#37");
+                        if (K->ne[1] > 131072) {
+                            PASCAL_FIRED("PR#35");
+                        }
                     }
                 }
 #endif

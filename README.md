@@ -112,6 +112,9 @@ LLAMA_PASCAL_REPORT=1 ./build/bin/llama-cli -m model.gguf -p "Hello" -n 32
 LLAMA_PASCAL_OFF=0210,0068 ./build/bin/llama-server -m model.gguf -ngl 99
 ```
 
+Turn off one patch or one category at a time. The `fit` patches size the context to your memory: without them, set a
+fixed context such as `-c 32768`, or a large model runs out of memory.
+
 Patches inside a GPU kernel cannot be switched while the program runs. They have a build switch instead, shown in the
 tables of the category pages. This builds without patch 0036:
 
