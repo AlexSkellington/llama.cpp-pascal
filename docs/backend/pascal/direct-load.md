@@ -14,6 +14,10 @@ cache first.
 
 ## What the switch does
 
+- Each byte is read once: a run of tensors only spans the padding between them, so the bytes of host tensors (and of
+  tensors left to the usual path) are never read by this loader too; at most one 4 KiB block is read on each side of a run.
+  The log line gives the bytes read next to the tensor bytes; compare it with `read_bytes` in `/proc/<pid>/io`, because
+  a cold-looking run can still be served from the ZFS ARC.
 - Tensors in GPU buffers (plain device buffers and meta buffers) are grouped into runs in file order and read in chunks
   (`LLAMA_DIRECT_LOAD_CHUNK_MB`, default 8) with `O_DIRECT`, `LLAMA_DIRECT_LOAD_QD` reads in flight (default 8), by as many
   threads. The file is reopened with `O_DIRECT`, so nothing goes through the page cache.
@@ -31,7 +35,7 @@ cache first.
 One log line at the end (numbers here are placeholders):
 
 ```
-llama_direct_load: direct load: <G> GB read in <S> s (<R> GB/s), waited <D> s on disk and <U> s on uploads; <N> tensors to 2 GPU(s), 0 left to the usual loader; 8 reads of 8 MiB in flight
+llama_direct_load: direct load: <G> GB read for <T> GB of tensors in <S> s (<R> GB/s), waited <D> s on disk and <U> s on uploads; <N> tensors to 2 GPU(s), 0 left to the usual loader; 8 reads of 8 MiB in flight
 ```
 
 A large disk wait means the disk limits; a large upload wait means PCIe limits (raise QD or chunk size only in the
