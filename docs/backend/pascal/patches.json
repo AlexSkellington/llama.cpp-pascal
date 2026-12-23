@@ -2568,7 +2568,7 @@
    "id": "SPEC-N-ADAPT",
    "name": "adaptive-draft-length",
    "category": "spec",
-   "description": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
+   "description": "Adaptive MTP draft length (--spec-draft-n-adapt): longer drafts while they are accepted, shorter ones when they are not. When several chats draft at once, all use the base length.",
    "switch": [
     "--spec-draft-n-adapt",
     "LLAMA_SPEC_N_ADAPT",

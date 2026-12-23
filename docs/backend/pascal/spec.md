@@ -30,7 +30,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | MTP-CTX-FIT | draft-context-fits-window | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT`, `LLAMA_PASCAL_OFF=MTP-CTX-FIT` | yes | default-on |
 | MTP-KV-WINDOW | draft-context-window | MTP draft KV window (keep last N positions per sequence in the draft context) | `LLAMA_MTP_DRAFT_KV_WINDOW`, `LLAMA_PASCAL_ON=MTP-KV-WINDOW` | yes | opt-in |
 | MTP-OPT | draft-chain-experiments | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `LLAMA_MTP_FOLD_MAX`, `LLAMA_MTP_OPT_FOLD_CATCHUP`, `LLAMA_MTP_OPT_INPUT_SYNC`, `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE`, `LLAMA_MTP_STEP_TIMING` | - | part of 0137 |
-| SPEC-N-ADAPT | adaptive-draft-length | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `--spec-draft-n-adapt`, `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE`, `LLAMA_PASCAL_OFF=SPEC-N-ADAPT` | yes | opt-in |
+| SPEC-N-ADAPT | adaptive-draft-length | Adaptive MTP draft length (--spec-draft-n-adapt): longer drafts while they are accepted, shorter ones when they are not. When several chats draft at once, all use the base length. | `--spec-draft-n-adapt`, `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE`, `LLAMA_PASCAL_OFF=SPEC-N-ADAPT` | yes | opt-in |
 | SPEC-SELECT | choose-ngram-or-model-draft | --spec-select: per-step choice between n-gram and model drafts | `--spec-select`, `LLAMA_PASCAL_OFF=SPEC-SELECT` | yes | opt-in |
 | UP-31750 | cache-only-draft-catch-up | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | `LLAMA_PASCAL_OFF=UP-31750` | yes | default-on |
 | UP-33767 | no-draft-pipeline-parallelism | opt-in: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP`, `LLAMA_PASCAL_ON=UP-33767` | yes | opt-in |
@@ -68,6 +68,9 @@ Full rows in [switches.md](switches.md#spec).
 ## Adaptive draft length
 
 `--spec-draft-n-adapt` moves the MTP draft length of each sequence between `--spec-draft-n-adapt-min` and `--spec-draft-n-max` (for MTP2 to MTP5: `--spec-draft-n-adapt --spec-draft-n-adapt-min 2 --spec-draft-n-max 5`). It has three rules:
+
+With several chats drafting at the same time every chat uses the base length: the round times are measured with one chat, and
+several chats share a batch. On 2x P5000 with four chats this gives +33 to +38 % on a dense 27B model (3 to 5 tokens).
 
 - accept-rate (default): a running rate of rounds with every draft token accepted, one step up or down at fixed thresholds (tuned on 2x P5000, Qwen4).
 - streak (`--spec-draft-n-adapt-streak N`): one step up after N fully accepted rounds in a row, down to one more than the accepted tokens after a miss.
