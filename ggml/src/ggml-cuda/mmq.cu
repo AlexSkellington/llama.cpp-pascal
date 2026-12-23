@@ -375,6 +375,11 @@ static void mmq_count_built_in(const ggml_type type, const int cc) {
         PASCAL_FIRED("0117");
     }
 #endif
+#ifndef PASCAL_BUILD_OFF_0216
+    if (type == GGML_TYPE_Q2_K) {
+        PASCAL_FIRED("0216");
+    }
+#endif
 #ifndef PASCAL_BUILD_OFF_q4i128
     if (type == GGML_TYPE_Q4_0) {
         PASCAL_FIRED("q4i128");
