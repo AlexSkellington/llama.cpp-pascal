@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal debb77d6b",
+  "tree": "pascal 9fb56d560",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1286,7 +1286,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:45"
+    "ggml/src/pascal/meta/meta-launch.h:46"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1299,7 +1299,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:41"
+    "ggml/src/pascal/meta/meta-launch.h:42"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1692,7 +1692,7 @@
    "patch": "0170, 0170b",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:18"
+    "ggml/src/pascal/meta/meta-launch.h:19"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1705,7 +1705,7 @@
    "patch": "0170e",
    "meaning": "launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE)",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:26"
+    "ggml/src/pascal/meta/meta-launch.h:27"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1713,12 +1713,12 @@
   {
    "name": "GGML_META_LP170_SPIN_US",
    "kind": "env",
-   "default": "20000",
+   "default": "3000",
    "category": "meta",
    "patch": "0170",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:30"
+    "ggml/src/pascal/meta/meta-launch.h:31"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1731,7 +1731,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2824"
+    "ggml/src/ggml-backend-meta.cpp:2827"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3202,7 +3202,7 @@
    "patch": "0215",
    "meaning": "GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:30",
+    "src/pascal/load/llama-direct-load.cpp:29",
     "tools/server/server-models.cpp:1167"
    ],
    "origin": "pascal",
@@ -3216,7 +3216,7 @@
    "patch": "0215",
    "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:212"
+    "src/pascal/load/llama-direct-load.cpp:211"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3229,7 +3229,7 @@
    "patch": "0215",
    "meaning": "direct loader: size of one read and one ring slot, MiB",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:211"
+    "src/pascal/load/llama-direct-load.cpp:210"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3242,7 +3242,7 @@
    "patch": "0215",
    "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:210"
+    "src/pascal/load/llama-direct-load.cpp:209"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3255,7 +3255,7 @@
    "patch": "0215",
    "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:491"
+    "src/pascal/load/llama-direct-load.cpp:479"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"

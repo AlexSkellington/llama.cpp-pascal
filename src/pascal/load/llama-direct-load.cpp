@@ -10,7 +10,6 @@
 #include "../../../ggml/src/ggml-backend-impl.h"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cinttypes>
 #include <cstdlib>
@@ -419,36 +418,25 @@ struct warm_range {
 std::mutex              g_warm_mutex;
 std::vector<warm_range> g_warm;
 
-// mappings of its own, so freeing the model meanwhile is safe. One byte per page is read: madvise(WILLNEED) does next to nothing on
-// ZFS, and one thread faulting pages in reaches half of the disk speed, so several take windows in turn
+// a mapping of its own, so freeing the model meanwhile is safe. One byte per page is read: madvise(WILLNEED) does next to nothing on ZFS.
+// One thread on purpose: the disk is the limit, and more readers only delay the reads a running chat waits for (22 GB table, SATA SSDs:
+// first answer at 44 tok/s with one reader, 21 with eight, full speed after the same time)
 void warm_run(std::vector<warm_range> ranges) {
     const size_t page = (size_t) sysconf(_SC_PAGESIZE);
-    const size_t win  = 16u << 20;
+    const size_t win  = 64u << 20;
     for (const warm_range & r : ranges) {
-        const size_t begin = r.offs / page * page;
-        const size_t end   = r.offs + r.size;
-        std::atomic<size_t> next{begin};
-        auto work = [&] {
-            for (size_t o; (o = next.fetch_add(win)) < end; ) {
-                const size_t len = std::min(win, end - o);
-                void * p = mmap(nullptr, len, PROT_READ, MAP_SHARED, r.fd, (off_t) o);
-                if (p == MAP_FAILED) {
-                    return;
-                }
-                madvise(p, len, MADV_SEQUENTIAL);
-                for (size_t k = 0; k < len; k += page) {
-                    (void) *((const volatile uint8_t *) p + k);
-                }
-                munmap(p, len);
+        const size_t end = r.offs + r.size;
+        for (size_t o = r.offs / page * page; o < end; o += win) {
+            const size_t len = std::min(win, end - o);
+            void * p = mmap(nullptr, len, PROT_READ, MAP_SHARED, r.fd, (off_t) o);
+            if (p == MAP_FAILED) {
+                break;
             }
-        };
-        std::vector<std::thread> th;
-        for (int t = 0; t < 7; ++t) {
-            th.emplace_back(work);
-        }
-        work();
-        for (auto & t : th) {
-            t.join();
+            madvise(p, len, MADV_SEQUENTIAL);
+            for (size_t k = 0; k < len; k += page) {
+                (void) *((const volatile uint8_t *) p + k);
+            }
+            munmap(p, len);
         }
         close(r.fd);
     }
