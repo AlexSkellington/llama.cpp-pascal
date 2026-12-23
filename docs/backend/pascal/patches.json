@@ -1989,13 +1989,13 @@
    "id": "PLE-UVA",
    "name": "direct-host-table-reads",
    "category": "meta",
-   "description": "Qwen4 PLE table in mapped pinned host memory, gathered on the GPU",
+   "description": "Per-layer embedding table (Qwen4) read by the GPUs straight from host memory: the file mapping is pinned in place and each GPU gathers its rows. Same result bits. Off by default: the table (22 GB) stays locked in RAM while the model is loaded.",
    "switch": [
     "LLAMA_QWEN4_PLE_UVA",
     "LLAMA_PLE_UVA"
    ],
    "state": "opt-in",
-   "review": "NEEDS HARDWARE"
+   "review": "KEEP"
   },
   {
    "id": "QWEN4-IDX-UNMIRROR",

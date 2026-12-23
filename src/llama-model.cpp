@@ -2250,11 +2250,18 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
             } else {
                 ml.ple_uva_buft = fn();
                 PASCAL_FIRED("PLE-UVA");
-                if (split_mode == LLAMA_SPLIT_MODE_TENSOR) {
+                const char * gather = getenv("GGML_CUDA_PLE_TENSOR_GATHER");
+                if (split_mode == LLAMA_SPLIT_MODE_TENSOR && gather && strcmp(gather, "0") == 0) {
                     // the meta device of a tensor split only accepts meta buffer types, so the scheduler runs the PLE
                     // get_rows on the CPU backend; the table is still kept whole in pinned host memory (not read lazily)
                     LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA under -sm tensor: the PLE table is kept whole in pinned host memory, "
                             "but its rows are gathered by the CPU (the split device does not read the mapped buffer)\n", __func__);
+                }
+                const char * copy = getenv("LLAMA_PLE_UVA_COPY");
+                if (!(copy && atoi(copy) != 0)) {
+                    using from_ptr_fn_t = ggml_backend_buffer_t (*)(void *, size_t);
+                    ml.ple_uva_from_ptr = (from_ptr_fn_t) ggml_backend_reg_get_proc_address(cuda_reg,
+                            "ggml_backend_cuda_host_mapped_buffer_from_ptr");
                 }
             }
         }
@@ -2427,7 +2434,31 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         // a lazy context is mapped whatever the load mode, but the memory-fit pass maps nothing
         const bool is_lazy_mapped = ctx_key.lazy && !ml.no_alloc;
 
-        if ((ml.use_mmap || is_lazy_mapped) && use_mmap_buffer && buffer_from_host_ptr_supported && is_default_buft) {
+        // LLAMA_PLE_UVA with mmap: register the file range of the PLE table as mapped memory, used in place (no pinned
+        // copy, read once); on failure the table gets the pinned copy below
+        bool ple_in_place = false;
+        if (buft == ml.ple_uva_buft && ml.ple_uva_in_place && ml.ple_uva_from_ptr && !ml.no_alloc) {
+            ple_in_place = true;
+            for (uint32_t idx = 0; idx < ml.files.size() && ple_in_place; idx++) {
+                void * addr = ml.mappings.at(idx)->addr();
+                for (const auto & range : ml.get_mapping_ranges(idx, ctx)) {
+                    ggml_backend_buffer_t buf = ml.ple_uva_from_ptr((char *) addr + range.first, range.last - range.first);
+                    if (buf == nullptr) {
+                        ple_in_place = false;
+                        break;
+                    }
+                    bufs.emplace_back(buf);
+                }
+            }
+            if (!ple_in_place) {
+                bufs.clear();
+                LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA: cannot register the PLE table in place, making a pinned copy\n", __func__);
+            }
+        }
+
+        if (ple_in_place) {
+            // the tensors are placed in these buffers by load_all_data(), at their file mapping address
+        } else if ((ml.use_mmap || is_lazy_mapped) && use_mmap_buffer && buffer_from_host_ptr_supported && is_default_buft) {
             GGML_ASSERT(!ml.no_alloc);
             const size_t max_size = ggml_get_max_tensor_size(ctx);
 

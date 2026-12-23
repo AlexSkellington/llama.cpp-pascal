@@ -448,6 +448,16 @@ void get_rows_cuda(
 
 #include "pascal/fit/getrows-raw.cuh"   // D5 fragment: ggml_get_rows_raw: whole rows byte for byte (LLAMA_KV_PAGED)
 void ggml_cuda_op_get_rows(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    // Report actual dispatch, not successful pinning. Avoid repeating during replay.
+    const auto * table = dst->src[0];
+    if (table->buffer && ggml_backend_buffer_is_host(table->buffer) &&
+        strcmp(ggml_backend_buft_name(ggml_backend_buffer_get_type(table->buffer)), "CUDA_Host_Mapped") == 0) {
+        static thread_local bool reported[GGML_CUDA_MAX_DEVICES] = {};
+        if (!reported[ctx.device]) {
+            GGML_LOG_INFO("CUDA%d: mapped GET_ROWS dispatched for %s\n", ctx.device, table->name);
+            reported[ctx.device] = true;
+        }
+    }
     // ggml_get_rows_raw: same type in and out (F32 and I32 keep their existing path)
     if (dst->type == dst->src[0]->type && dst->type != GGML_TYPE_F32 && dst->type != GGML_TYPE_I32) {
         GGML_ASSERT(dst->src[1]->type == GGML_TYPE_I32 && dst->src[1]->ne[3] == 1);
