@@ -1157,15 +1157,20 @@ std::vector<server_model_meta> server_models::get_all_meta() {
 // model that is not loaded, a background thread reads its files (model, projector, draft) into the page cache while
 // the previous model unloads and the new process starts, so a model that fell out of the cache loads at page-cache
 // speed instead of disk speed. Log: "router prefetch: ...". LLAMA_ROUTER_PREFETCH=0 turns it off (Linux only).
+// With the direct loader (0215, LLAMA_DIRECT_LOAD=1) only the projector is read: both would read the model from the same disk at once.
 static void router_prefetch_files(const std::string & name, const std::vector<std::string> & args) {
 #if defined(__linux__)
     static const bool on = [] { const char * e = getenv("LLAMA_ROUTER_PREFETCH"); return !e || atoi(e) != 0; }();
     if (!on) {
         return;
     }
+    static const bool direct = [] { const char * e = getenv("LLAMA_DIRECT_LOAD"); return e && atoi(e) != 0; }();
     std::vector<std::string> files;
     for (size_t i = 0; i + 1 < args.size(); ++i) {
         const std::string & a = args[i];
+        if (direct && a != "--mmproj") {
+            continue;
+        }
         if (a == "-m" || a == "--model" || a == "--mmproj" || a == "-md" || a == "--model-draft" || a == "--spec-draft-model") {
             std::error_code ec;
             if (std::filesystem::is_regular_file(args[i + 1], ec)) {
