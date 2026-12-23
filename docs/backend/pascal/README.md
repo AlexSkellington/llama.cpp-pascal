@@ -41,6 +41,7 @@ The moves are under way (D5 batches 1 to 3); each one is behaviour-neutral.
 | `ple` | Per-layer embedding (PLE) table placement and reads | 0 | 0 | 2 | [ple.md](ple.md) |
 | `meta` | Tensor-split meta backend: placement, split rules, staging, launch, plan cache | 35 | 16 | 1 | [meta.md](meta.md) |
 | `fit` | Memory fit: KV plan, shared KV pool, decode slots, padding | 20 | 22 | 5 | [fit.md](fit.md) |
+| `load` | Reading model files straight from disk to the GPUs | 1 | 5 | 0 | [load.md](load.md) |
 | `ubatch` | Adaptive ubatch and the per-card ubatch speed table | 6 | 9 | 4 | [ubatch.md](ubatch.md) |
 | `spec` | Speculative decoding: MTP chain, draft length, placement, sync | 21 | 22 | 1 | [spec.md](spec.md) |
 | `server` | Server: batching, prompt cache, checkpoints, disk cache | 10 | 12 | 1 | [server.md](server.md) |

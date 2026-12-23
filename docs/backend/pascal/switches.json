@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal db93decb0",
+  "tree": "pascal 6521cc929",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -22,7 +22,8 @@
   "server": "Server: batching, prompt cache, checkpoints, disk cache",
   "mtmd": "Multimodal projector split and reservation",
   "diag": "Diagnostics and traces (off by default)",
-  "other": "Not yet placed"
+  "other": "Not yet placed",
+  "load": "Reading model files straight from disk to the GPUs"
  },
  "switches": [
   {
@@ -410,7 +411,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3988"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3989"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1769,7 +1770,7 @@
    "patch": "0150",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1240"
+    "src/llama-model.cpp:1241"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1782,7 +1783,7 @@
    "patch": "0153",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:889"
+    "src/llama-model.cpp:890"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1808,7 +1809,7 @@
    "patch": "PLE-UVA",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2241"
+    "src/llama-model.cpp:2242"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1821,7 +1822,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:531"
+    "src/llama-model.cpp:532"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1834,7 +1835,7 @@
    "patch": "0180",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:450"
+    "src/llama-model.cpp:451"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1847,8 +1848,8 @@
    "patch": "0180",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1290",
-    "src/llama-model.cpp:1380"
+    "src/llama-model.cpp:1291",
+    "src/llama-model.cpp:1381"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1861,7 +1862,7 @@
    "patch": "",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:492"
+    "src/llama-model.cpp:493"
    ],
    "origin": "#67",
    "source": "code (read by eye)"
@@ -3068,7 +3069,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:531"
+    "src/llama-model.cpp:532"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -3081,7 +3082,7 @@
    "patch": "PLE-UVA",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2241"
+    "src/llama-model.cpp:2242"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -3192,6 +3193,71 @@
    ],
    "origin": "pascal",
    "source": "code"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD",
+   "kind": "env",
+   "default": "off",
+   "category": "load",
+   "patch": "0215",
+   "meaning": "GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:29"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_QD",
+   "kind": "env",
+   "default": "8",
+   "category": "load",
+   "patch": "0215",
+   "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:211"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_CHUNK_MB",
+   "kind": "env",
+   "default": "8",
+   "category": "load",
+   "patch": "0215",
+   "meaning": "direct loader: size of one read and one ring slot, MiB",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:210"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_ALIGN",
+   "kind": "env",
+   "default": "4096",
+   "category": "load",
+   "patch": "0215",
+   "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:209"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_LOAD_HASH",
+   "kind": "env",
+   "default": "off",
+   "category": "load",
+   "patch": "0215",
+   "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:477"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
   }
  ],
  "base": "115deee8e"

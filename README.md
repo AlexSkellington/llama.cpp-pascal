@@ -102,6 +102,7 @@ switch and their state.
 | [fusion](docs/backend/pascal/fusion.md) | Several small steps joined into one kernel |
 | [meta](docs/backend/pascal/meta.md), [allreduce](docs/backend/pascal/allreduce.md) | Tensor split over two cards and the direct exchange between them |
 | [fit](docs/backend/pascal/fit.md) | Largest context that fits, one context pool shared by all chats, settings saved next to the model |
+| [load](docs/backend/pascal/load.md) | Models straight from disk to the GPUs, without filling the RAM |
 | [ubatch](docs/backend/pascal/ubatch.md) | Batch size that adapts to the context length |
 | [spec](docs/backend/pascal/spec.md) | Speculative decoding with embedded draft heads |
 | [sampling](docs/backend/pascal/sampling.md) | Picking the next token on the card |
