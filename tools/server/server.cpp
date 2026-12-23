@@ -767,6 +767,7 @@ static int server_run_instance(common_params & params, server_role & role, commo
 
     routes.update_meta(ctx_server);
     ctx_http.is_ready.store(true);
+    common_kv_plan_started();   // Alex_C.T 0213: this start got ready, the stored plan can be trusted next time
 
     SRV_INF("%s", "model loaded\n");
 
