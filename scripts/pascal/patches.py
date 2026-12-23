@@ -9,7 +9,7 @@ a switch and a probe (PASCAL_FIRED in the code, see ggml/include/ggml-pascal.h):
   python3 scripts/pascal/patches.py --todo     list what each older patch still lacks
 
 A patch inside a GPU kernel cannot be switched while the server runs: its switch is "build: -D<macro>" (pass it with
--DCMAKE_CUDA_FLAGS=-D<macro>) and PASCAL_FIRED counts the launches of that kernel. "no_switch" says why a row has none.
+-DCMAKE_CUDA_FLAGS=-D<macro>) and PASCAL_FIRED counts the launches of that kernel. "no_switch" says why a row has none. Every other active patch has to use PASCAL_ON, so LLAMA_PASCAL_OFF reaches it.
 
 "todo" in a row names the parts an older patch still lacks. The number of open parts may only go down (max_todo), so a
 new patch has to be complete.
@@ -43,7 +43,7 @@ def needs_all(p):
 def lacks(p, on, fired):
     out = [] if p["name"] and p["name"] != p["id"] else ["name"]
     out += [] if len(p["description"]) >= 30 else ["description"]
-    out += [] if p["switch"] or p["id"] in on or p.get("no_switch") else ["switch"]
+    out += [] if p["id"] in on or p.get("no_switch") or any(s.startswith("build:") for s in p["switch"]) else ["switch"]
     return out + ([] if p["id"] in fired else ["probe"])
 
 

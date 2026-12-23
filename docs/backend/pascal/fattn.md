@@ -70,7 +70,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | PR#32 | staged-q8-prefill | staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries | `GGML_CUDA_PASCAL_DUAL_KV_STAGING`, `LLAMA_PASCAL_OFF=PR#32` | yes | default-on |
 | PR#33 |  | integration merge of #32 staged prefill with #30/#31 short-query decode | - | - | part of PR |
 | PR#34 |  | staged prefill reuses the tile's raw score maximum for the Q8 probability scale (one warp max-reduction fewer) | - | - | part of PR |
-| PR#35 | staged-prefill-to-262k | raise the staged Q8 prefill cap from 131072 to 262144 KV rows | `GGML_CUDA_PASCAL_DUAL_KV_STAGING` | yes | default-on |
+| PR#35 | staged-prefill-to-262k | raise the staged Q8 prefill cap from 131072 to 262144 KV rows | `LLAMA_PASCAL_OFF=PR#35` | yes | default-on |
 | PR#37 | staged-iq4_nl-prefill | staged-V prefill for IQ4_NL V (K q8_0 or iq4_nl), same gate as #32 | `GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL`, `LLAMA_PASCAL_OFF=PR#37` | yes | default-on |
 | fused-q8 | fused-q8-attention-loads | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | `GGML_CUDA_TILE_FUSED_Q8`, `GGML_CUDA_TILE_FUSED_Q8_D512`, `GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS`, `LLAMA_PASCAL_OFF=fused-q8` | yes | default-on |
 | lp111-template-instances |  | fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> instances | - | - | build-time |

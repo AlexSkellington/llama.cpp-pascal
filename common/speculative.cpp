@@ -2116,7 +2116,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     __func__, this->params.n_max, n_max_long, n_max_long_ctx);
         }
 
-        if (this->params.n_adapt && this->params.n_max > 0) {
+        if (this->params.n_adapt && this->params.n_max > 0 && PASCAL_ON("SPEC-N-ADAPT", true)) {
             n_adapt_min = std::min(this->params.n_max, std::max({ 1, this->params.n_adapt_min, this->params.n_min }));
             n_adapt.assign(n_seq, n_adapt_min);
             n_adapt_run.assign(n_seq, 0);
@@ -3704,7 +3704,7 @@ common_speculative_init_result::common_speculative_init_result(
     const uint32_t n_ctx_full = cparams.n_ctx;
     if (spec_mtp) {
         const int32_t w = common_mtp_window(params.speculative.draft.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
-        const char * e_fit = std::getenv("LLAMA_MTP_DRAFT_CTX_FIT");
+        const char * e_fit = PASCAL_ON("MTP-CTX-FIT", true) ? std::getenv("LLAMA_MTP_DRAFT_CTX_FIT") : "0";
         const bool fit = w > 0;
         // a separate draft model is checked once its context is made (draft_ctx_fit_check)
         if (fit && (has_draft || llama_model_n_layer_nextn(model_tgt) <= 1)) {

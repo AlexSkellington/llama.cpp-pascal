@@ -68,7 +68,10 @@ static int pf_dense_rpb(int ncols) {
     static const std::array<int, 3> v = [] {
         std::array<int, 3> a = {0, 0, 0};
         const char * e = getenv("GGML_CUDA_PF_DENSE_RPB");
-        if (e) {
+        if (PASCAL_ON("pf-rpb", e != nullptr)) {
+            a = {4, 4, 4};
+        }
+        if (e && a[0]) {
             sscanf(e, "%d,%d,%d", &a[0], &a[1], &a[2]);
         }
         return a;

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 5d084e80f",
+  "tree": "pascal b97b6156a",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -33,7 +33,7 @@
    "patch": "kd-kt",
    "meaning": "IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:92"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:95"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -150,7 +150,7 @@
    "patch": "0166",
    "meaning": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:81"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:84"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -607,7 +607,7 @@
    "meaning": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2403",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3059"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3062"
    ],
    "origin": "pascal",
    "source": "ledger"

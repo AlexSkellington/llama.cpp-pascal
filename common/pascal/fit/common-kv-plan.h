@@ -343,7 +343,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 cpd.ctx_other = ctx;
                 const int32_t w = common_mtp_window(params.speculative.draft.kv_window, getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
                 cpd.n_ctx = common_mtp_fit_cells(n_ctx, w, llama_n_seq_max(ctx), llama_n_batch(ctx),
-                        getenv("LLAMA_MTP_DRAFT_CTX_FIT"));
+                        PASCAL_ON("MTP-CTX-FIT", true) ? getenv("LLAMA_MTP_DRAFT_CTX_FIT") : "0");
             }
             ctx_dft = llama_init_from_model(model, cpd);
             if (ctx_dft && cpd.n_ctx < n_ctx && llama_get_ctx_other(ctx_dft) == ctx) {
