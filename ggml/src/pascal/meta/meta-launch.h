@@ -12,7 +12,8 @@
 // a lazy CUDA module load in subgraph i+1 waits for its GPU to drain, the GPU spins in its half of AllReduce i waiting
 // for the peer, and the peer thread waits behind the module load's driver lock: deadlock (seen at warmup, test box 1 12-07).
 // With the barrier the peer half is always already enqueued, so every spin ends (the ordering argument of mode 0/2).
-// GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps (default 20000; a futex wake costs ~the gain).
+// GGML_META_LP170_SPIN_US: how long an idle worker spins before it sleeps. 0170f: 3000 (was 20000, longer than a whole token, so two
+// workers kept two CPU cores busy for the whole answer), and wake() at the start of a graph, before the plan lookup, hides the futex wake.
 namespace lp170 {
 static int mode() {
     static const int m = [] { const char * v = getenv("GGML_META_LP170"); const int n = v == nullptr ? 2 : atoi(v); return PASCAL_ON("0170", n != 0) ? (n != 0 ? n : 2) : 0; }();
@@ -27,7 +28,7 @@ static int64_t max_ne() {
     return ne;
 }
 static int64_t spin_us() {
-    static const int64_t us = [] { const char * v = getenv("GGML_META_LP170_SPIN_US"); return v == nullptr ? (int64_t) 20000 : (int64_t) atoll(v); }();
+    static const int64_t us = [] { const char * v = getenv("GGML_META_LP170_SPIN_US"); return v == nullptr ? (int64_t) 3000 : (int64_t) atoll(v); }();
     return us;
 }
 static inline void cpu_relax() {
@@ -61,6 +62,7 @@ struct lp170_pool {
         std::atomic<uint64_t>   posted{0};
         std::atomic<uint64_t>   done{0};
         std::atomic<bool>       sleeping{false};
+        std::atomic<uint64_t>   woken{0};     // 0170f: a graph starts, work follows soon
         std::mutex              m;
         std::condition_variable cv;
         // the job: written by the main thread before posted is bumped, read by the worker after it sees the bump
@@ -105,7 +107,8 @@ struct lp170_pool {
                 if ((++it & 1023) == 0 && std::chrono::steady_clock::now() - t0 > std::chrono::microseconds(lp170::spin_us())) {
                     std::unique_lock<std::mutex> lk(wk->m);
                     wk->sleeping.store(true);
-                    wk->cv.wait(lk, [&] { return wk->posted.load() != seen || stop.load(); });
+                    const uint64_t w0 = wk->woken.load();
+                    wk->cv.wait(lk, [&] { return wk->posted.load() != seen || wk->woken.load() != w0 || stop.load(); });
                     wk->sleeping.store(false);
                     t0 = std::chrono::steady_clock::now();
                 }
@@ -128,6 +131,15 @@ struct lp170_pool {
                 ggml_backend_event_record(wk->rec, wk->backend);
             }
             wk->done.store(seen, std::memory_order_release);
+        }
+    }
+    void wake() {   // 0170f
+        for (auto & wk : w) {
+            if (wk->sleeping.load()) {
+                std::lock_guard<std::mutex> lk(wk->m);
+                wk->woken.fetch_add(1);
+                wk->cv.notify_one();
+            }
         }
     }
     void post(size_t k) {
