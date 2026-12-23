@@ -38,17 +38,17 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_ALEX_C_T_SPLIT` | env | 1 | 0210 | Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T) | `ggml/src/ggml-cuda/mmq.cu:29` | pascal | code |
-| `GGML_CUDA_KTP_MMQ_Q5` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:371` | pascal | ledger |
-| `GGML_CUDA_KTP_MMQ_Q6` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:372` | pascal | ledger |
-| `GGML_CUDA_KTP_MMQ_Q8` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:370` | pascal | ledger |
+| `GGML_CUDA_ALEX_C_T_SPLIT` | env | 1 | 0210 | Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T) | `ggml/src/ggml-cuda/mmq.cu:28` | pascal | code |
+| `GGML_CUDA_KTP_MMQ_Q5` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:374` | pascal | ledger |
+| `GGML_CUDA_KTP_MMQ_Q6` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:375` | pascal | ledger |
+| `GGML_CUDA_KTP_MMQ_Q8` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:373` | pascal | ledger |
 | `GGML_CUDA_KTP_MOE_PAIR` | env | on (=0 off) |  | kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61 | `ggml/src/ggml-cuda/pascal/mmq/ggml-cuda-moe-pair.cuh:25` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_QUANT` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:794` | pascal | ledger |
 | `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:3985` | pascal | ledger |
-| `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:356` | pascal | ledger |
+| `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:358` | pascal | ledger |
 | `GGML_CUDA_MMQ_ROW_INNERMOST` | env | 1 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | `ggml/src/ggml-cuda/mmq.cu:20` | pascal | ledger |
 | `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:408` | #70 | code (read by eye) |
-| `GGML_CUDA_PF_MOE_JWIDE` | env | 0 | pf-moe-jwide | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | `ggml/src/ggml-cuda/mmq.cu:410` | pascal | ledger |
+| `GGML_CUDA_PF_MOE_JWIDE` | env | 0 | pf-moe-jwide | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | `ggml/src/ggml-cuda/mmq.cu:413` | pascal | ledger |
 | `KTP_QUANT_NT` | build macro | 4 (build-time) | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:787` | pascal | ledger |
 | `LP70_IQ4_JMAX` | build macro | 32 (build-time) | 0070 | 0068 extended to IQ4_XS | `ggml/src/ggml-cuda/mmq.cuh:224` | pascal | ledger |
 | `LP70_IQ4_NT/OCC/I/JMAX` | build macro | 128/3/64/32 (build-time) | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cuh:215` | pascal | ledger |
@@ -230,7 +230,7 @@ Memory fit: KV plan, shared KV pool, decode slots, padding. Page: [fit.md](fit.m
 | `LLAMA_KV_PAD_DECODE` | env | 0 = off | 0184 | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | `src/llama-kv-cache.cpp:1306` | pascal | ledger |
 | `LLAMA_KV_PAGED` | env | off | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `ggml/src/ggml-cuda/lightning-indexer.cu:721`<br>`src/llama-kv-cache.cpp:1318` | pascal | ledger |
 | `LLAMA_KV_PAGED_MIN_RATIO` | env | 2 | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `src/models/qwen4exp.cpp:1076` | pascal | ledger |
-| `LLAMA_KV_POOL_REFINE` | env | off (=1 on) |  | kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins | `common/pascal/fit/common-kv-plan.h:634` | #69 | code (read by eye) |
+| `LLAMA_KV_POOL_REFINE` | env | off (=1 on) |  | kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins | `common/pascal/fit/common-kv-plan.h:639` | #69 | code (read by eye) |
 | `LLAMA_LP0085` | env | on (=0 no slots) | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:915` | pascal | ledger |
 | `LLAMA_LP0085_MAIN` | env | 0 (1 = 2..4 tok, 2 = 1..8 tok) | 0085, 0185 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:909` | pascal | ledger |
 | `LLAMA_LP0085_MTP_SLOTS` | env | 0 = lp85_slots() | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:942` | pascal | ledger |
@@ -294,8 +294,8 @@ Speculative decoding: MTP chain, draft length, placement, sync. Page: [spec.md](
 | `LLAMA_SPEC_N_ADAPT` | env | default weights 0.10,0.88,0.92,0.94,0.60,0.72 | SPEC-N-ADAPT | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `common/speculative.cpp:2788` | pascal | ledger |
 | `LLAMA_SPEC_N_ADAPT_GP` | env | 0.85,0.03,0.40,0.70,0.05 | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time | `common/speculative.cpp:2128` | pascal | code |
 | `LLAMA_SPEC_N_ADAPT_TRACE` | env | off | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length) | `common/speculative.cpp:2126` | pascal | code |
-| `LLAMA_SPEC_SYNC_DFT` | env | on | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `common/pascal/spec/speculative-mtp-chain.h:122`<br>`tools/server/server-context.cpp:4983` | pascal | ledger |
-| `LLAMA_SPEC_TEST_NODRAFT` | env | 0 (test hook) | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `tools/server/server-context.cpp:4105` | pascal | ledger |
+| `LLAMA_SPEC_SYNC_DFT` | env | on | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `common/pascal/spec/speculative-mtp-chain.h:122`<br>`tools/server/server-context.cpp:4984` | pascal | ledger |
+| `LLAMA_SPEC_TEST_NODRAFT` | env | 0 (test hook) | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `tools/server/server-context.cpp:4106` | pascal | ledger |
 
 ## server
 
@@ -308,10 +308,10 @@ Server: batching, prompt cache, checkpoints, disk cache. Page: [server.md](serve
 | `LLAMA_ARG_CACHE_DISK_MIN_TOKENS` | CLI env alias | as --cache-disk-min-tokens |  | env form of --cache-disk-min-tokens: prompts shorter than this are neither saved to nor looked up in the on-disk prompt cache | `common/arg.cpp:1797` | pascal | code (arg help) |
 | `LLAMA_ARG_CACHE_DISK_PATH` | CLI env alias | as --cache-disk-path |  | env form of --cache-disk-path: directory for the on-disk prompt cache (one subdirectory per model file): slot states are saved when the server is idle and on... | `common/arg.cpp:1775` | pascal | code (arg help) |
 | `LLAMA_ARG_CHAT_INPUT_SPECIAL` | CLI env alias | as --chat-input-special |  | env form of --chat-input-special / --no-chat-input-special: whether special tokens written in chat message text (user, tool, system and assistant history) are... | `common/arg.cpp:3982` | pascal | code (arg help) |
-| `LLAMA_CKPT_DEEP` | env | auto: on unless -sm tensor | 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `tools/server/server-context.cpp:4791` | pascal | ledger |
-| `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:2914` | pascal | ledger |
-| `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4773` | pascal | ledger |
-| `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4236` | pascal | ledger |
+| `LLAMA_CKPT_DEEP` | env | auto: on unless -sm tensor | 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `tools/server/server-context.cpp:4792` | pascal | ledger |
+| `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:2915` | pascal | ledger |
+| `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4774` | pascal | ledger |
+| `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4237` | pascal | ledger |
 | `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4168` | pascal | ledger |
 | `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4199` | pascal | ledger |
 | `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4116` | pascal | ledger |
@@ -332,7 +332,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:638` | pascal | ledger |
+| `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:641` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14`<br>`ggml/src/pascal/diag/meta-launch-count.h:21` | pascal | ledger |
 | `GGML_CUDA_LP0023_TRACE` | env | off (=1 traces) | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233` | pascal | ledger |

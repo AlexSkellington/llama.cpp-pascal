@@ -9,31 +9,31 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/spec
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0045 | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | default-on | KEEP |
-| 0058 | remember logits rows already holding the -inf draft pattern (no refill per step) | default-on | MERGE INTO 0045 |
-| 0126 | one synchronize for the MTP nextn rows of a prompt batch (nosync getter) | default-on | KEEP |
-| 0137 | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | default-on | KEEP |
-| 0137b | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | default-on | KEEP |
-| 0137c | model side: a chained draft step reads its token row + hidden state from device tensors | default-on | MERGE INTO 0137 |
-| 0138 | context-dependent MTP draft length cap | opt-in | KEEP |
-| 0155 | DFlash/DSpark drafts gather target features from a row-bucketed view | default-on | KEEP |
-| 0159 | 0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices | default-on | MERGE INTO 0137 |
-| 0160 | with -sm tensor a separate draft is split over the target devices; fallback to one card | default-on | KEEP |
-| 0161 | stage B only on a tensor-split draft (refuse a single-device draft before any chained decode) | default-on | MERGE INTO 0137 |
-| 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | default-on | KEEP |
-| DRAFT-NMAX-LONG | LLAMA_DRAFT_NMAX_LONG / _CTX | opt-in | MERGE INTO 0138 |
-| DRAFT-PIN | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | opt-in | MERGE INTO 0160 |
-| MTP-CTX-FIT | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | opt-in | KEEP |
-| MTP-KV-WINDOW | MTP draft KV window (keep last N positions per sequence in the draft context) | opt-in | KEEP |
-| MTP-OPT | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | opt-in | NEEDS HARDWARE |
-| SPEC-N-ADAPT | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | opt-in | KEEP |
-| SPEC-SELECT | --spec-select: per-step choice between n-gram and model drafts | opt-in | KEEP |
-| UP-31750 | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | default-on | KEEP |
-| UP-33767 | opt-in: no pipeline parallelism for the MTP draft context | opt-in | NEEDS HARDWARE |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0045 |  | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | `LLAMA_MTP_DRAFT_VOCAB` | - | default-on |
+| 0058 |  | remember logits rows already holding the -inf draft pattern (no refill per step) | - | - | part of 0045 |
+| 0126 |  | one synchronize for the MTP nextn rows of a prompt batch (nosync getter) | - | - | default-on |
+| 0137 |  | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | `LLAMA_LP137`, `LLAMA_MTP_STEP_TIMING` | - | default-on |
+| 0137b |  | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE` | - | default-on |
+| 0137c |  | model side: a chained draft step reads its token row + hidden state from device tensors | - | - | part of 0137 |
+| 0138 |  | context-dependent MTP draft length cap | `LLAMA_DRAFT_NMAX_LONG`, `LLAMA_DRAFT_NMAX_LONG_CTX` | - | opt-in |
+| 0155 |  | DFlash/DSpark drafts gather target features from a row-bucketed view | `LLAMA_LP155` | - | default-on |
+| 0159 |  | 0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices | - | - | part of 0137 |
+| 0160 |  | with -sm tensor a separate draft is split over the target devices; fallback to one card | `LLAMA_DRAFT_PIN` | - | default-on |
+| 0161 |  | stage B only on a tensor-split draft (refuse a single-device draft before any chained decode) | - | - | part of 0137 |
+| 0200 |  | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `LLAMA_SPEC_SYNC_DFT`, `LLAMA_SPEC_TEST_NODRAFT` | - | default-on |
+| DRAFT-NMAX-LONG |  | LLAMA_DRAFT_NMAX_LONG / _CTX | - | - | part of 0138 |
+| DRAFT-PIN |  | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | `LLAMA_DRAFT_PIN` | - | part of 0160 |
+| MTP-CTX-FIT |  | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT` | - | opt-in |
+| MTP-KV-WINDOW |  | MTP draft KV window (keep last N positions per sequence in the draft context) | `LLAMA_MTP_DRAFT_KV_WINDOW` | - | opt-in |
+| MTP-OPT |  | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `LLAMA_MTP_FOLD_MAX`, `LLAMA_MTP_OPT_FOLD_CATCHUP`, `LLAMA_MTP_OPT_INPUT_SYNC`, `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE`, `LLAMA_MTP_STEP_TIMING` | - | opt-in |
+| SPEC-N-ADAPT |  | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE` | - | opt-in |
+| SPEC-SELECT |  | --spec-select: per-step choice between n-gram and model drafts | - | - | opt-in |
+| UP-31750 |  | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | - | - | default-on |
+| UP-33767 |  | opt-in: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP` | - | opt-in |
 
 ## Switches
 

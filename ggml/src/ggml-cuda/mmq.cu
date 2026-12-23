@@ -25,10 +25,7 @@ bool ggml_cuda_mmq_row_innermost_enabled() {
 
 // Alex_C.T 0210: split small launches over all SMs, on by default; GGML_CUDA_ALEX_C_T_SPLIT=0 keeps one block per tile.
 bool Alex_C_T_split_enabled() {
-    static const bool on = [] {
-        const char * e = getenv("GGML_CUDA_ALEX_C_T_SPLIT");
-        return e == nullptr || atoi(e) != 0;
-    }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_ALEX_C_T_SPLIT"); return PASCAL_ON("0210", true) && !(e && e[0] == '0'); }();
     return on;
 }
 
@@ -100,6 +97,7 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
             mul_mat_q_case<GGML_TYPE_IQ1_S, GGML_PREC_Q8>(ctx, args, stream);
             break;
         case GGML_TYPE_IQ1_M:
+            PASCAL_FIRED("0211");
             mul_mat_q_case<GGML_TYPE_IQ1_M, GGML_PREC_Q8>(ctx, args, stream);
             break;
         case GGML_TYPE_IQ2_XXS:
@@ -193,7 +191,7 @@ static ggml_prec ggml_cuda_mmq_get_prec_src1(const ggml_type type, const ggml_pr
 // Alex_C.T 0211: IQ1_S/IQ2_XS/IQ2_S have 128-row tiles and, as their row fallback, 64-row tiles. The 64-row tile wins (P5000) when 128-row tiles
 // give each SM at most one block, and for narrow single-column launches up to 3 blocks per SM unless both sizes fill the SMs evenly.
 static bool Alex_C_T_small_tiles(const ggml_type type, const int64_t nrows, const int64_t ncols, const int nsm, const int cc) {
-    if ((type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A) {
+    if ((type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A || !PASCAL_ON("0211-rows", true)) {
         return false;
     }
     const int64_t J     = type == GGML_TYPE_IQ1_S ? (ncols <= 80 ? 80 : 64) : 48;
@@ -221,7 +219,8 @@ static int ggml_cuda_mmq_get_J_best(
         // local patch 0032: the mid-J rows serve single-tile verify batches only. Without this, prefill chunks of types
         // whose widest tile was 64 (Q8_0, IQ4_XS/NL, IQ3_S) picked J=72 (15 tiles instead of 16) and ran 2-13% slower.
         if ((J == 56 || J == 72 || (J == 80 && (type == GGML_TYPE_Q8_0 || type == GGML_TYPE_IQ4_XS ||
-                                               type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ1_S))) && ncols > J) {
+                                               type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ1_S))) && ncols > J && PASCAL_ON("0032", true)) {
+            PASCAL_FIRED("0032");
             continue;
         }
 
@@ -348,17 +347,21 @@ static bool lab_mmq_mul_mat_q(
     const bool small_tiles = !ids && !fusion_device.gate &&
         Alex_C_T_small_tiles(src0->type, ne01, ne11, ggml_cuda_info().devices[ggml_cuda_get_device()].nsm, cc);
     const bool fallback = small_tiles || ggml_cuda_mmq_needs_fallback(ne01);
+    if (small_tiles) {
+        PASCAL_FIRED("0211-rows");
+    }
 
     // With fusion dst is the GLU output or the scale node, not a MUL_MAT; the src1 precision requested by the fused MUL_MATs is in the fusion args.
     ggml_prec prec_src1 = ggml_cuda_mmq_get_prec_src1(src0->type, fusion ? fusion->prec_src1 : ggml_prec_get_src(dst, 1), cc);
     // local patch 0068: MoE K-quant tiles on Pascal DP4A take the 128-thread launch bounds (GGML_CUDA_LP0068=0 disables).
     {
-        static const bool lp0068 = [] { const char * e = getenv("GGML_CUDA_LP0068"); return !(e && e[0] == '0'); }();
+        static const bool lp0068 = [] { const char * e = getenv("GGML_CUDA_LP0068"); return PASCAL_ON("0068", true) && !(e && e[0] == '0'); }();
         if (lp0068 && ids && prec_src1 == GGML_PREC_Q8 && GGML_CUDA_CC_IS_NVIDIA(cc) &&
                 ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A && ggml_cuda_highest_compiled_arch(cc) < GGML_CUDA_CC_VOLTA &&
                 (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_Q6_K ||
                  src0->type == GGML_TYPE_IQ4_XS)) { // + IQ4_XS: local patch 0070
             prec_src1 = GGML_PREC_Q8_LPMOE;
+            PASCAL_FIRED("0068");
         }
     }
     // local patch kt-prefill (sm_61 only): tile shapes for Qwen4 dense prefill matmuls, bit-identical (see ktp_dense_config).
@@ -744,7 +747,7 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
             mmq_supported = true;
             break;
         case GGML_TYPE_IQ1_M: // Alex_C.T 0211: tiles are only configured for Pascal DP4A
-            mmq_supported = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A;
+            mmq_supported = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && PASCAL_ON("0211", true);
             break;
         default:
             mmq_supported = false;

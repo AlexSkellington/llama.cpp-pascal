@@ -12,34 +12,34 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/fit/
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0014 | seq_rm with seq_id < 0 scans only [used_min, used_max_p1) per stream | default-on | KEEP |
-| 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | default-on | REWORK |
-| 0112 | measured KV capacity planning on the real devices (-c 0, --fit on, tensor split or --fit-util) | default-on | KEEP |
-| 0113 | KV planner adds slots while each keeps >= 90% of the trained context | default-on | KEEP |
-| 0167 | kv-plan loads a separate draft model for its probes; speculative init takes it over | default-on | KEEP |
-| 0184 | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | opt-in | NEEDS HARDWARE |
-| 0184b | decode pad grows with the length (1/8, power of two, 256..LLAMA_KV_PAD_DECODE) | opt-in | MERGE INTO 0184 |
-| 0185 | LLAMA_LP0085_MAIN=2: every decode-sized main batch (1..8 tokens, any output count) gets a slot; rebuild shadows (ggml side) | opt-in | MERGE INTO 0085 |
-| 0185c | 0085 slots are per 0090 lane; sched_active cleared on scheduler reuse and lane switch | default-on | MERGE INTO 0085 |
-| 0187 | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | opt-in | NEEDS HARDWARE |
-| 0187b | size each slot before allocating (reserve_size), one batch size per slot, within the budget | opt-in | MERGE INTO 0187 |
-| 0187c | keep the reserved slots across a later reserve on the same scheduler | opt-in | MERGE INTO 0187 |
-| 0187d | reserve the slots for all sequences (n_tokens rounded up to n_seq_max) | opt-in | MERGE INTO 0187 |
-| 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | default-on | KEEP |
-| 0188 | reserved decode slots share one compute arena (ggml_gallocr arena) | opt-in | MERGE INTO 0187 |
-| 0198 | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | opt-in | NEEDS HARDWARE |
-| 0206 | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | always on | NEW |
-| 0205 | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length | default-on | NEW |
-| 0202 | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | default-on | NEW |
-| 0203 | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | default-on | NEW |
-| FIT-LAZY | --fit-lazy: KV planner counts the lazy 0085 slot buffers | opt-in | KEEP |
-| KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | opt-in | NEEDS HARDWARE |
-| KV-POOL-SCHED | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool | opt-in | NEEDS HARDWARE |
-| KV-POOL-SPEC-RESERVE | shared KV pool reserves the next speculative step by the active draft depth, not the whole generation budget | new | NEEDS HARDWARE |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0014 |  | seq_rm with seq_id < 0 scans only [used_min, used_max_p1) per stream | - | - | default-on |
+| 0085 |  | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `LLAMA_LP0085`, `LLAMA_LP0085_MAIN`, `LLAMA_LP0085_MTP_SLOTS`, `LLAMA_LP0085_SLOTS`, `LLAMA_LP137_KEYMOD` | - | default-on |
+| 0112 |  | measured KV capacity planning on the real devices (-c 0, --fit on, tensor split or --fit-util) | - | - | default-on |
+| 0113 |  | KV planner adds slots while each keeps >= 90% of the trained context | - | - | default-on |
+| 0167 |  | kv-plan loads a separate draft model for its probes; speculative init takes it over | `LLAMA_LP167` | - | default-on |
+| 0184 |  | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | `LLAMA_KV_PAD_DECODE` | - | opt-in |
+| 0184b |  | decode pad grows with the length (1/8, power of two, 256..LLAMA_KV_PAD_DECODE) | - | - | part of 0184 |
+| 0185 |  | LLAMA_LP0085_MAIN=2: every decode-sized main batch (1..8 tokens, any output count) gets a slot; rebuild shadows (ggml side) | `LLAMA_LP0085_MAIN` | - | part of 0085 |
+| 0185c |  | 0085 slots are per 0090 lane; sched_active cleared on scheduler reuse and lane switch | - | - | part of 0085 |
+| 0187 |  | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | `LLAMA_LP0187`, `LLAMA_LP0187_FIXED`, `LLAMA_LP0187_KEEP_MIB`, `LLAMA_LP0187_LOG`, `LLAMA_LP0187_MIB`, `LLAMA_LP0187_STRICT` | - | opt-in |
+| 0187b |  | size each slot before allocating (reserve_size), one batch size per slot, within the budget | - | - | part of 0187 |
+| 0187c |  | keep the reserved slots across a later reserve on the same scheduler | - | - | part of 0187 |
+| 0187d |  | reserve the slots for all sequences (n_tokens rounded up to n_seq_max) | - | - | part of 0187 |
+| 0187e-fit |  | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | `LLAMA_LP0187E_LOG` | - | part of 0187e |
+| 0188-fit |  | reserved decode slots share one compute arena (ggml_gallocr arena) | `LLAMA_LP0188` | - | part of 0187 |
+| 0198 |  | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | `LLAMA_LP0187_KV` | - | opt-in |
+| 0206 |  | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | - | - | always on |
+| 0205 |  | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length | `LLAMA_KV_PLAN_DEPTH` | - | default-on |
+| 0202 |  | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | - | - | default-on |
+| 0203 |  | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | `LLAMA_KV_PLAN_CACHE`, `LLAMA_KV_PLAN_CACHE_DIR` | - | default-on |
+| FIT-LAZY |  | --fit-lazy: KV planner counts the lazy 0085 slot buffers | - | - | opt-in |
+| KV-PAGED |  | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `LLAMA_KV_PAGED`, `LLAMA_KV_PAGED_MIN_RATIO` | - | opt-in |
+| KV-POOL-SCHED |  | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool | - | - | opt-in |
+| KV-POOL-SPEC-RESERVE |  | shared KV pool reserves the next speculative step by the active draft depth, not the whole generation budget | - | - | new |
 
 ## Switches
 

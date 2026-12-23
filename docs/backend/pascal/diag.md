@@ -4,17 +4,17 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/diag
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0181 | GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph | diagnostic-only | KEEP |
-| 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | diagnostic-only | KEEP |
-| DISPATCH-TRACE | GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py | diagnostic-only | KEEP |
-| GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | diagnostic-only | KEEP |
-| GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | diagnostic-only | KEEP |
-| GGML_META_DEBUG | meta debug: split-state dump (upstream) + per-compute plan hit/miss log (fork) | diagnostic-only | KEEP |
-| fa-trace-flags | GGML_CUDA_LP0027_TRACE / GGML_CUDA_LP0024_TRACE route tracing | diagnostic-only | REWORK |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0181 |  | GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph | - | - | diagnostic-only |
+| 0183 |  | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `LLAMA_GRAPH_REUSE_DEBUG` | - | diagnostic-only |
+| DISPATCH-TRACE |  | GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py | - | - | diagnostic-only |
+| GGML_CUDA_LAUNCH_COUNT |  | kernel-launch counter per graph compute (CUDA + per meta compute) | `GGML_CUDA_LAUNCH_COUNT`, `GGML_CUDA_LAUNCH_COUNT_EVERY` | - | diagnostic-only |
+| GGML_CUDA_POOL_LOG |  | log every CUDA pool growth (vmm and legacy pools) | `GGML_CUDA_POOL_LOG` | - | diagnostic-only |
+| GGML_META_DEBUG |  | meta debug: split-state dump (upstream) + per-compute plan hit/miss log (fork) | - | - | diagnostic-only |
+| fa-trace-flags |  | GGML_CUDA_LP0027_TRACE / GGML_CUDA_LP0024_TRACE route tracing | `GGML_CUDA_LP0024_TRACE`, `GGML_CUDA_LP0027_TRACE` | - | diagnostic-only |
 
 ## Switches
 
