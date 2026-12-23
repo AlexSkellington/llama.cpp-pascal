@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 3e0a840e1",
+  "tree": "pascal dcf649961",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -3150,6 +3150,45 @@
     "common/pascal/fit/common-kv-plan.h:89",
     "common/pascal/fit/common-kv-plan.h:89",
     "common/pascal/fit/common-kv-plan.h:310"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_OFF",
+   "kind": "env",
+   "default": "empty",
+   "category": "diag",
+   "patch": "",
+   "meaning": "Comma-separated patch ids to turn off, for example 0210,0211 (ids: patches.json)",
+   "read_at": [
+    "ggml/src/pascal/diag/patch-registry.cpp:58"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_ON",
+   "kind": "env",
+   "default": "empty",
+   "category": "diag",
+   "patch": "",
+   "meaning": "Comma-separated ids of opt-in patches to turn on",
+   "read_at": [
+    "ggml/src/pascal/diag/patch-registry.cpp:58"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_REPORT",
+   "kind": "env",
+   "default": "0",
+   "category": "diag",
+   "patch": "",
+   "meaning": "1 = print which patches fired, and how often, when the process ends",
+   "read_at": [
+    "ggml/src/pascal/diag/patch-registry.cpp:44"
    ],
    "origin": "pascal",
    "source": "code"
