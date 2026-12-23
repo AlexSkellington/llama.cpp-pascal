@@ -1092,7 +1092,14 @@ static void * ggml_backend_cuda_buffer_get_base(ggml_backend_buffer_t buffer) {
     return ctx->dev_ptr;
 }
 
+static inline void lp0077_note_tensor(const ggml_tensor * t) {
+    if (t != nullptr && strstr(t->name, "_exps") != nullptr) {
+        lp0077_moe_seen.store(1, std::memory_order_relaxed);
+    }
+}
+
 static enum ggml_status ggml_backend_cuda_buffer_init_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor) {
+    lp0077_note_tensor(tensor);   // local patch 0077: here and not only in set_tensor, the direct loader (0215) uploads another way
     ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *)buffer->context;
 
     if (tensor->view_src != NULL) {
@@ -1120,12 +1127,6 @@ static void ggml_backend_cuda_buffer_memset_tensor(ggml_backend_buffer_t buffer,
     ggml_cuda_set_device(ctx->device);
     CUDA_CHECK(cudaMemsetAsync((char *) tensor->data + offset, value, size, cudaStreamPerThread));
     CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
-}
-
-static inline void lp0077_note_tensor(const ggml_tensor * t) {
-    if (t != nullptr && strstr(t->name, "_exps") != nullptr) {
-        lp0077_moe_seen.store(1, std::memory_order_relaxed);
-    }
 }
 
 // local patch 0124: deferred stream syncs for batched host state copies
