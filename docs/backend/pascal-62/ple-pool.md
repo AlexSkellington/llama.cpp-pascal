@@ -16,7 +16,7 @@ c++ -std=c++17 -Iinclude -Iggml/include tests/pascal-62/ple-probe.cpp \
 LD_LIBRARY_PATH="$BIN:${LD_LIBRARY_PATH:-}" python3 tests/pascal-62/ple_parity.py "$BIN/ple-probe" "$MODEL"
 ```
 
-The runner launches independent processes. It requires dispatch messages for both devices only in the enabled process. It compares 37 full-vocabulary finite FP32 rows across prompt, decode and verification shapes, including repeated widths. A fallback cannot pass as a CUDA success. This checks exact parity at these shapes. Benchmark the server separately with speculation and image inputs. The first matched TBS tests showed no isolated server gain from this path.
+The runner launches independent processes. It requires dispatch messages for both devices only in the enabled process. It compares 37 full-vocabulary finite FP32 rows across prompt, decode and verification shapes, including repeated widths. A fallback cannot pass as a CUDA success. This checks exact parity at these shapes. Benchmark the server separately with speculation and image inputs. The first matched test box 2 tests showed no isolated server gain from this path.
 
 ## Microbatch profiles
 
@@ -24,7 +24,7 @@ The runner launches independent processes. It requires dispatch messages for bot
 
 ## Shared pool
 
-`LLAMA_KV_POOL_REFINE=1` tries to recover slack after the initial verified fit only for unified scheduled pools. It makes at most two additional probes, limits each increase to one eighth of the previous verified context, and skips gains below half a percent. It preserves per-device margins, the trained-context and slot ceiling, and alignment. A failed growth probe keeps the previous verified fit. More probes cost load time. The first TBS test was already within 10 MiB of its limiting margin and used the original fit. Test maximum image inputs near capacity before enabling on any system.
+`LLAMA_KV_POOL_REFINE=1` tries to recover slack after the initial verified fit only for unified scheduled pools. It makes at most two additional probes, limits each increase to one eighth of the previous verified context, and skips gains below half a percent. It preserves per-device margins, the trained-context and slot ceiling, and alignment. A failed growth probe keeps the previous verified fit. More probes cost load time. The first test box 2 test was already within 10 MiB of its limiting margin and used the original fit. Test maximum image inputs near capacity before enabling on any system.
 
 ```sh
 cmake --build build --target test-ub-profile test-kv-pool-fit

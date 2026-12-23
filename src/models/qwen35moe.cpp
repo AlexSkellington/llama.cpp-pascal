@@ -1,4 +1,5 @@
 #include "models.h"
+#include "ggml-pascal.h"
 #include "llama-memory-recurrent.h"
 
 void llama_model_qwen35moe::load_arch_hparams(llama_model_loader & ml) {
@@ -640,7 +641,8 @@ llama_model_qwen35moe::graph_mtp::graph_mtp(const llm_graph_params & params)
     Kcur = build_rope(Kcur, inp_pos, il);
 
     // no row of the result is read (e.g. the draft catch-up): only the K/V of this block are used
-    if (n_outputs == 0 && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked)) {
+    if (n_outputs == 0 && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked) && PASCAL_ON("UP-31750", true)) {
+        PASCAL_FIRED("UP-31750");
         build_attn_kv_store(inp_attn, Kcur, Vcur, il);
         return;
     }
@@ -721,7 +723,10 @@ llama_model_qwen35moe::graph_mtp::graph_mtp(const llm_graph_params & params)
 
     // local patch 0045: LLAMA_MTP_DRAFT_VOCAB=0 drafts over the full output.weight even when a reduced head is present
     // (weight scales now come from the scale map via build_lora_mm, upstream #28898)
-    static const bool dv_on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_VOCAB"); return !(e && atoi(e) == 0); }();
+    static const bool dv_on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_VOCAB"); return PASCAL_ON("0045", !(e && atoi(e) == 0)); }();
+    if (layer.nextn.shared_head_head && dv_on) {
+        PASCAL_FIRED("0045");
+    }
     const bool use_shh = layer.nextn.shared_head_head && (model.mtp_draft_ids.empty() || dv_on);
     ggml_tensor * head_w = use_shh ? layer.nextn.shared_head_head : model.output;
     GGML_ASSERT(head_w && "QWEN35MOE MTP: missing LM head (nextn.shared_head_head or model.output)");

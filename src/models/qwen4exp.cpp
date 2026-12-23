@@ -1,5 +1,6 @@
 #include <cstdlib> // local patch 0173
 #include "models.h"
+#include "ggml-pascal.h"
 #include "llama-impl.h"
 #include "llama-memory-hybrid-idx.h"
 #include "llama-memory-recurrent.h"
@@ -730,7 +731,10 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     res->t_embd = cur;
 
     // LLAMA_MTP_DRAFT_VOCAB=0 drafts over the full output.weight even when a reduced head is present
-    static const bool dv_on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_VOCAB"); return !(e && atoi(e) == 0); }();
+    static const bool dv_on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_VOCAB"); return PASCAL_ON("0045", !(e && atoi(e) == 0)); }();
+    if (layer.nextn.shared_head_head && dv_on) {
+        PASCAL_FIRED("0045");
+    }
     cur = build_lora_mm((layer.nextn.shared_head_head && dv_on) ? layer.nextn.shared_head_head : model.output, cur);
     cb(cur, "result_output", -1);
     res->t_logits = cur;
@@ -784,7 +788,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_norm_gated(
 // upstream PR #33873, on here since 2026-12-20 (LLAMA_QSA_PREFIX_BYPASS=0 off): replaces the QSA indexer of every layer by a causal mask
 // in cell order while all live pools fit in indexer_top_k (the selection then keeps every causal cell anyway)
 static bool qsa_prefix_bypass() {
-    static const bool on = [] { const char * e = getenv("LLAMA_QSA_PREFIX_BYPASS"); return !e || atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_QSA_PREFIX_BYPASS"); return PASCAL_ON("QSA-PREFIX-BYPASS", !e || atoi(e) != 0); }();
     return on;
 }
 
@@ -793,8 +797,12 @@ static bool qsa_prefix_bypass() {
 // a short chat next to a 665k one built masks over 670k cells that no reserve measures (2.5 GiB, out of memory). Take
 // the bypass only while the span is at most twice the cells the top-k keeps.
 static bool qsa_want_prefix(bool by_order, bool causal, uint32_t n_pool, uint32_t top_k, uint32_t kpool, uint32_t n_kv) {
-    return qsa_prefix_bypass() && by_order && causal && n_pool > 0 && n_pool - 1 <= top_k / kpool &&
+    const bool bypass = qsa_prefix_bypass() && by_order && causal && n_pool > 0 && n_pool - 1 <= top_k / kpool &&
            n_kv <= std::max<uint32_t>(1024, 2*top_k);
+    if (bypass) {
+        PASCAL_FIRED("QSA-PREFIX-BYPASS");
+    }
+    return bypass;
 }
 
 // QSA k-pool inputs, shared by the QSA layers: blocks of compress_ratio cells in sequence order, see llama_memory_hybrid_idx
@@ -992,14 +1000,16 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     const int64_t n_pool = inp_kpool->pool_cells->ne[0];
     // local patch 0173: small batches (decode, draft verify) score the pooled rows in place instead of gathering all
     // n_pool of them first (a full-context get_rows per QSA layer and step); LLAMA_LP173=0 keeps the gather
-    static const bool lp173 = [] { const char * e = getenv("LLAMA_LP173"); return !(e && e[0] == '0'); }();
+    static const bool lp173 = [] { const char * e = getenv("LLAMA_LP173"); return PASCAL_ON("0173", !(e && e[0] == '0')); }();
     // 0173 diagnostic: LLAMA_LP173_MTP=0 keeps the gather in the MTP draft block (il == n_layer()) only
     static const bool lp173_mtp = [] { const char * e = getenv("LLAMA_LP173_MTP"); return !(e && e[0] == '0'); }();
     const bool lp173_rows = lp173 && n_tokens < 8 && (lp173_mtp || il != (int) hparams.n_layer());
     // 0173 diagnostic: LLAMA_LP173_DEP=1 reads the rows through the scatter node (explicit dependency on the fresh pools)
     static const bool lp173_dep = [] { const char * e = getenv("LLAMA_LP173_DEP"); return e && e[0] == '1'; }();
     ggml_tensor * pooled = nullptr;
-    if (!lp173_rows) {
+    if (lp173_rows) {
+        PASCAL_FIRED("0173");
+    } else {
         pooled = kpool_cache.gather_pooled(inp_kpool->pool_cells);
         pooled = ggml_reshape_3d(ctx0, pooled, idx_dim, 1, n_pool);
         cb(pooled, "indexer_k", il);
@@ -1357,7 +1367,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     // at most that many tokens within one stream, so adaptive ubatches (0175) fit far deeper into the reserved buffers
     // 0176d: opt-in (default 0 = off). Chunked prefill gains +3.5..10 % at 16-32k KV but loses 1-2 % on cold prompts and
     // lowered sampled MTP acceptance by ~0.025 on both boxes (12 legs each); set LLAMA_QSA_CHUNK=256 to use it
-    static const int64_t qsa_chunk_n = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); return e ? (int64_t) atoll(e) : (int64_t) 0; }();
+    static const int64_t qsa_chunk_n = [] { const char * e = getenv("LLAMA_QSA_CHUNK"); const int64_t n = e ? atoll(e) : 0; return PASCAL_ON("0176", n > 0) ? (n > 0 ? n : (int64_t) 256) : (int64_t) 0; }();
     std::vector<qsa_chunk> chunks;
     // 0176c: chunked graphs need more compute memory than whole ones, so deep graphs stay whole and keep the deep
     // adaptive ubatches (0175c); chunks pay only at short KV (16k prefill +7 %), LLAMA_QSA_CHUNK_KV cells (default 32768)
@@ -1365,6 +1375,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     // 0176b: single-stream ubatches only; per-stream K/V views of a multi-stream ubatch cost more than they save
     if (qsa && qsa_chunk_n > 0 && n_tokens > qsa_chunk_n && cparams.fused_top_k_mask && mctx_hyb->get_n_stream() == 1 &&
             inp_kpool->n_kv <= qsa_chunk_kv) {
+        PASCAL_FIRED("0176");
         const int64_t ns  = mctx_hyb->get_n_stream();
         GGML_ASSERT(ns >= 1 && n_tokens % ns == 0);
         const int64_t n_s = n_tokens / ns;

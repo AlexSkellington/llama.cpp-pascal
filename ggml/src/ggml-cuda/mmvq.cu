@@ -1,5 +1,5 @@
 #include "mmvq.cuh"
-#if __has_include("pascal/mmvq/mmvq-q40-tune.h")
+#if __has_include("pascal/mmvq/mmvq-q40-tune.h") && !defined(PASCAL_BUILD_OFF_0009f)
 #include "pascal/mmvq/mmvq-q40-tune.h"
 #endif
 #if __has_include("lp83-knobs.h")
@@ -19,7 +19,7 @@
 #if __has_include("pascal/mmvq/mmvq-moe-tune.h")
 #include "pascal/mmvq/mmvq-moe-tune.h"
 #endif
-#if __has_include("pascal/mmvq/mmvq-autotune.h")
+#if __has_include("pascal/mmvq/mmvq-autotune.h") && !defined(PASCAL_BUILD_OFF_0010)
 #include "pascal/mmvq/mmvq-autotune.h"
 #endif
 #include "quantize.cuh"
@@ -114,21 +114,37 @@ static constexpr __host__ __device__ int get_vdr_mmvq(ggml_type type) {
     }
 }
 
+// build switches of the patches inside the kernels: -DPASCAL_BUILD_OFF_<id>
+#ifdef PASCAL_BUILD_OFF_0036
+static constexpr bool pascal_0036 = false;
+#else
+static constexpr bool pascal_0036 = true;
+#endif
+#ifdef PASCAL_BUILD_OFF_0037
+static constexpr bool pascal_0037 = false;
+#else
+static constexpr bool pascal_0037 = true;
+#endif
+#ifdef PASCAL_BUILD_OFF_0038
+static constexpr bool pascal_0038 = false;
+#else
+static constexpr bool pascal_0038 = true;
+#endif
 // local patch 0036: the DENSE MMVQ kernel uses 128-bit-load variants for Q4_K / Q5_K; the MoE kernel keeps the originals.
 static constexpr __host__ __device__ int get_vdr_mmvq_dense(ggml_type type) {
-    return type == GGML_TYPE_Q4_K ? VDR_Q4_K_Q8_1_MMVQ_W16 : type == GGML_TYPE_Q5_K ? VDR_Q5_K_Q8_1_MMVQ_W16 : get_vdr_mmvq(type);
+    return !pascal_0036 ? get_vdr_mmvq(type) : type == GGML_TYPE_Q4_K ? VDR_Q4_K_Q8_1_MMVQ_W16 : type == GGML_TYPE_Q5_K ? VDR_Q5_K_Q8_1_MMVQ_W16 : get_vdr_mmvq(type);
 }
 static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda_dense(ggml_type type) {
-    return type == GGML_TYPE_Q4_K ? vec_dot_q4_K_q8_1_w16 : type == GGML_TYPE_Q5_K ? vec_dot_q5_K_q8_1_w16 :
-           type == GGML_TYPE_IQ4_XS ? vec_dot_iq4_xs_q8_1_w8 /* 0037 */ : get_vec_dot_q_cuda(type);
+    return pascal_0036 && type == GGML_TYPE_Q4_K ? vec_dot_q4_K_q8_1_w16 : pascal_0036 && type == GGML_TYPE_Q5_K ? vec_dot_q5_K_q8_1_w16 :
+           pascal_0037 && type == GGML_TYPE_IQ4_XS ? vec_dot_iq4_xs_q8_1_w8 /* 0037 */ : get_vec_dot_q_cuda(type);
 }
 
 // local patch 0038 (q4k): MoE-kernel switch -- 128-bit loads for Q4_K only.
 static constexpr __host__ __device__ int get_vdr_mmvq_moe(ggml_type type) {
-    return type == GGML_TYPE_Q4_K ? VDR_Q4_K_Q8_1_MMVQ_W16 : type == GGML_TYPE_Q5_K ? VDR_Q5_K_Q8_1_MMVQ_W16 /* 0061 */ : get_vdr_mmvq(type);
+    return pascal_0038 && type == GGML_TYPE_Q4_K ? VDR_Q4_K_Q8_1_MMVQ_W16 : type == GGML_TYPE_Q5_K ? VDR_Q5_K_Q8_1_MMVQ_W16 /* 0061 */ : get_vdr_mmvq(type);
 }
 static constexpr __device__ vec_dot_q_cuda_t get_vec_dot_q_cuda_moe(ggml_type type) {
-    return type == GGML_TYPE_Q4_K ? vec_dot_q4_K_q8_1_w16 : type == GGML_TYPE_Q5_K ? vec_dot_q5_K_q8_1_w16 /* local patch 0061 */ : get_vec_dot_q_cuda(type);
+    return pascal_0038 && type == GGML_TYPE_Q4_K ? vec_dot_q4_K_q8_1_w16 : type == GGML_TYPE_Q5_K ? vec_dot_q5_K_q8_1_w16 /* local patch 0061 */ : get_vec_dot_q_cuda(type);
 }
 
 enum mmvq_parameter_table_id {
@@ -328,7 +344,12 @@ int get_mmvq_mmid_max_batch(ggml_type type, int cc) {
         if (cc >= GGML_CUDA_CC_TURING) {
             return get_mmvq_mmid_max_batch_turing_plus(type);
         }
-        return get_mmvq_mmid_max_batch_pascal_older(type);
+        const int max_batch = get_mmvq_mmid_max_batch_pascal_older(type);
+        if (!PASCAL_ON("0062", true)) {
+            return std::min(max_batch, MMVQ_MAX_BATCH_SIZE);
+        }
+        PASCAL_FIRED("0062");
+        return max_batch;
     }
 
     // AMD
@@ -361,7 +382,11 @@ bool ggml_cuda_should_use_mmvq(enum ggml_type type, int cc, int64_t ne11) {
         switch (type) {
             case GGML_TYPE_Q4_1:
             case GGML_TYPE_Q2_K:
-                return ne11 <= 6;
+                if (ne11 > 6 && ne11 <= MMVQ_MAX_BATCH_SIZE && PASCAL_ON("0063", true)) {
+                    PASCAL_FIRED("0063");
+                    return false;
+                }
+                return ne11 <= MMVQ_MAX_BATCH_SIZE;
             default:
                 return ne11 <= MMVQ_MAX_BATCH_SIZE;
         }
@@ -904,7 +929,11 @@ static __global__ void mul_mat_vec_q(
     // slots, stride_col_dst is the token stride and stride_channel_dst (= dst->nb[1]) the real row count. Bounding the
     // store by stride_col_dst let the last partial row block of a slot write into the next slot. No effect when the row
     // count is a multiple of the rows per block, which holds for the Qwen shapes.
+#ifdef PASCAL_BUILD_OFF_up32159
+    const uint32_t nrows_dst = stride_col_dst;
+#else
     const uint32_t nrows_dst = (ncols_dst == 1 && ids && !shared_expert) ? stride_channel_dst : stride_col_dst;
+#endif // PASCAL_BUILD_OFF_up32159
 
     bool use_gate = false;
     bool use_bias = false;
@@ -1553,9 +1582,9 @@ static void mul_mat_vec_q_moe_launch(
                     stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
             }
         };
-        if (fusion.shared_up == nullptr) {
-            if (bpr * 4 <= bpi && nrows_x % (rows_per_block*4) == 0) { go(std::integral_constant<int, 4>{}); return; }
-            if (bpr * 2 <= bpi && nrows_x % (rows_per_block*2) == 0) { go(std::integral_constant<int, 2>{}); return; }
+        if (fusion.shared_up == nullptr && PASCAL_ON("0011", true)) {
+            if (bpr * 4 <= bpi && nrows_x % (rows_per_block*4) == 0) { PASCAL_FIRED("0011"); go(std::integral_constant<int, 4>{}); return; }
+            if (bpr * 2 <= bpi && nrows_x % (rows_per_block*2) == 0) { PASCAL_FIRED("0011"); go(std::integral_constant<int, 2>{}); return; }
         }
     }
 #endif
@@ -1703,6 +1732,7 @@ static void mul_mat_vec_q_switch_ncols_dst(
             // local patch 0145: tiny K on the listed types -> lp145_nw warps, lp145_rpb rows per block
             if (lp145_tiny(type) && table_id == MMVQ_PARAMETERS_GENERIC && lp145_on() &&
                     blocks_per_row_x <= lp145_maxpass(type)*lp145_nw(type)*blocks_per_iter_1warp) {
+                PASCAL_FIRED("0145");
                 launch(std::true_type{}, std::true_type{});
                 break;
             }
@@ -1749,7 +1779,8 @@ static void mul_mat_vec_q_switch_ncols_dst(
         case 4: {
             constexpr int c_ncols_dst = 4;
             if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
+                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX) && PASCAL_ON("0072", true)) {
+                    PASCAL_FIRED("0072");
                     std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
                     mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
@@ -1767,7 +1798,8 @@ static void mul_mat_vec_q_switch_ncols_dst(
         case 5: {
             constexpr int c_ncols_dst = 5;
             if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
+                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX) && PASCAL_ON("0072", true)) {
+                    PASCAL_FIRED("0072");
                     std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
                     mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
@@ -1785,7 +1817,8 @@ static void mul_mat_vec_q_switch_ncols_dst(
         case 6: {
             constexpr int c_ncols_dst = 6;
             if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
+                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX) && PASCAL_ON("0072", true)) {
+                    PASCAL_FIRED("0072");
                     std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
                     mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
@@ -1803,7 +1836,8 @@ static void mul_mat_vec_q_switch_ncols_dst(
         case 7: {
             constexpr int c_ncols_dst = 7;
             if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
+                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX) && PASCAL_ON("0072", true)) {
+                    PASCAL_FIRED("0072");
                     std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
                     mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
@@ -1821,7 +1855,8 @@ static void mul_mat_vec_q_switch_ncols_dst(
         case 8: {
             constexpr int c_ncols_dst = 8;
             if constexpr (lp72_has(type) && c_ncols_dst >= 4) { // local patch 0072: small matrix (IQ4_XS, 4..8 tokens)
-                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX)) {
+                if (table_id == MMVQ_PARAMETERS_GENERIC && (nrows_x <= LP72_MMAX || ncols_x <= LP72_KMAX) && PASCAL_ON("0072", true)) {
+                    PASCAL_FIRED("0072");
                     std::pair<dim3, dim3> dims = calc_launch_params<type>(c_ncols_dst, nrows_x, nchannels_dst, nsamples_dst, warp_size, table_id, true);
                     mul_mat_vec_q_switch_fusion<type, c_ncols_dst, true>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd, stride_row_x, stride_col_y, stride_col_dst,
                  channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
@@ -1840,6 +1875,51 @@ static void mul_mat_vec_q_switch_ncols_dst(
             GGML_ABORT("fatal error");
     }
 }
+// counts the patches that are compiled into the mat-vec kernels, once per launch
+static void mmvq_count_built_in(const ggml_type type, const int ncols_dst, const bool ids) {
+    if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc >= GGML_CUDA_CC_VOLTA) {
+        return;
+    }
+    const bool dense = !ids || ncols_dst == 1; // one token of a MoE matrix takes the dense kernel
+    if (pascal_0036 && dense && (type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K)) {
+        PASCAL_FIRED("0036");
+    }
+    if (pascal_0037 && dense && type == GGML_TYPE_IQ4_XS) {
+        PASCAL_FIRED("0037");
+    }
+    if (pascal_0038 && !dense && type == GGML_TYPE_Q4_K) {
+        PASCAL_FIRED("0038");
+    }
+    if (LP84 && dense && type == GGML_TYPE_IQ4_XS && ncols_dst >= 2 && ncols_dst <= LP84_MAXN) {
+        PASCAL_FIRED("0084");
+    }
+#ifdef MMVQ_Q40_TUNE
+    if (dense && type == GGML_TYPE_Q4_0 && ncols_dst <= 4) {
+        PASCAL_FIRED("0009f");
+    }
+#endif
+#ifdef MMVQ_AUTOTUNE
+    if (dense && mmvq_at_nw(type, ncols_dst, false, false) > 0) {
+        PASCAL_FIRED("0010");
+    }
+#endif
+#ifndef GGML_CUDA_KSCALE_INT_VMMQ
+    if (type == GGML_TYPE_Q2_K || type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_Q6_K) {
+        PASCAL_FIRED("0117b");
+    }
+#endif
+#ifndef GGML_CUDA_NO_PACKED_REDUCE
+    if (ncols_dst > 1) { // one column packs too when the kernel takes several rows per block; not counted
+        PASCAL_FIRED("PACKED-WARP-SUM");
+    }
+#endif
+#ifndef PASCAL_BUILD_OFF_up32159
+    if (ids && ncols_dst == 1) {
+        PASCAL_FIRED("up32159");
+    }
+#endif
+}
+
 static void mul_mat_vec_q_switch_type(
         const void * vx, const ggml_type type_x, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
         const int ncols_x, const int nrows_x, const int ncols_dst,
@@ -2124,6 +2204,7 @@ static void lp0018_mul_mat_vec_q_impl(
 
     const int64_t ids_stride = ids ? ids->nb[1] / ggml_type_size(ids->type) : 0;
 
+    mmvq_count_built_in(src0->type, (int) ncols_dst, ids != nullptr);
     mul_mat_vec_q_switch_type(
         src0->data, src0->type, quantized_src1, ids_d, fusion_local, dst_d, ne00,
         ne01,              ncols_dst,     s01, stride_col_y,     stride_col_dst,

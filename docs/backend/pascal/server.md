@@ -8,20 +8,19 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/serv
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0059 | disk tier for the server prompt cache | opt-in | KEEP |
-| 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | default-on | KEEP |
-| 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | default-on | KEEP |
-| 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | default-on | KEEP |
-| 0124 | deferred per-device stream syncs for batched host state copies (CUDA side) | default-on | KEEP |
-| 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | default-on | KEEP |
-| 0136 | prompt-token budget while another slot generates | opt-in | KEEP |
-| NO-CHAT-INPUT-SPECIAL | --chat-input-special / --no-chat-input-special | default-on | UPSTREAM REPLACED |
-| STATE-CKPT-FLAGS | LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124) | default-on | REWORK |
-| UP-33777 | clear the prompt of slots aborted by a failed decode | default-on | UPSTREAM REPLACED |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0059 | prompt-cache-on-disk | disk tier for the server prompt cache | `LLAMA_PASCAL_ON=0059` | yes | opt-in |
+| 0092 | pinned-state-copies | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `LLAMA_STATE_PINNED`, `LLAMA_PASCAL_OFF=0092` | yes | default-on |
+| 0093 | skip-repeated-checkpoints | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `LLAMA_CKPT_SKIP_RESTORED`, `LLAMA_CKPT_USER_MIN_GAP`, `LLAMA_PASCAL_OFF=0093` | yes | default-on |
+| 0121 | fewer-prompt-checkpoints | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `LLAMA_CKPT_DEEP`, `LLAMA_PASCAL_OFF=0121` | yes | default-on |
+| 0124 | batched-state-copies | deferred per-device stream syncs for batched host state copies (CUDA side); state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `LLAMA_CKPT_TIMING`, `LLAMA_STATE_DEFER`, `LLAMA_STATE_MEMCPY_THREADS`, `LLAMA_PASCAL_OFF=0124` | yes | default-on |
+| 0136 | prompt-budget-while-writing | prompt-token budget while another slot generates | `LLAMA_GEN_PROMPT_BUDGET`, `LLAMA_PASCAL_ON=0136` | yes | opt-in |
+| NO-CHAT-INPUT-SPECIAL | special-tokens-in-chat-input | --chat-input-special / --no-chat-input-special | `LLAMA_PASCAL_OFF=NO-CHAT-INPUT-SPECIAL` | yes | default-on |
+| STATE-CKPT-FLAGS | checkpoint-switch-family | LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124) | - | - | part of 0124 |
+| UP-33777 | clear-failed-slots | clear the prompt of slots aborted by a failed decode | - | - | in upstream |
 
 ## Switches
 

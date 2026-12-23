@@ -4,11 +4,11 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/othe
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| DUP-PAIRS | duplicated commit pairs (parallel cherry-picks later merged) | default-on | KEEP |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| DUP-PAIRS | duplicate-commit-record | duplicated commit pairs (parallel cherry-picks later merged) | - | - | archived |
 
 ## Status
 
