@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal b97b6156a",
+  "tree": "pascal db93decb0",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -345,7 +345,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:392"
+    "ggml/src/ggml-cuda/mmq.cu:475"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -358,7 +358,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:393"
+    "ggml/src/ggml-cuda/mmq.cu:476"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -371,7 +371,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:391"
+    "ggml/src/ggml-cuda/mmq.cu:474"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -423,7 +423,7 @@
    "patch": "0068",
    "meaning": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:376"
+    "ggml/src/ggml-cuda/mmq.cu:459"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -462,7 +462,7 @@
    "patch": "pf-moe-jwide",
    "meaning": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:432"
+    "ggml/src/ggml-cuda/mmq.cu:515"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2790,7 +2790,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:666"
+    "ggml/src/ggml-cuda/mmq.cu:762"
    ],
    "origin": "pascal",
    "source": "ledger"

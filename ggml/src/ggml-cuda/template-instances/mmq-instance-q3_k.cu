@@ -3,3 +3,4 @@
 #include "../mmq.cuh"
 
 DECL_MMQ_CASE(GGML_TYPE_Q3_K);
+DECL_MMQ_CASE_SCALED(GGML_TYPE_Q3_K); // Alex_C.T 0212
