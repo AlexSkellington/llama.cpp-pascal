@@ -96,7 +96,7 @@ What they do:
 
 Is it firing: every load logs one of
 
-- `kv-plan cache: HIT <key>: n_ctx N (capacity C cells) from <file>, nothing changed, no probe (Y ms when measured)`
+- `kv-plan cache: HIT <key>: n_ctx N (capacity C cells) from <file>, nothing changed, not probed (X ms instead of Y ms)`
 - `kv-plan cache: HIT <key>: n_ctx N (capacity C cells), one verification probe in X ms instead of the full plan (Y ms when measured)`
 - `kv-plan cache: MISS <key>: planning (stored for the next load ...)`, then `kv-plan cache: stored <key> (plan took Y ms)`
 - `kv-plan cache: STALE <key>: ...` (less free memory than when measured, or the stored size no longer verifies)
