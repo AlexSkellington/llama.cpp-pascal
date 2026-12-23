@@ -11,9 +11,9 @@ The new scheduler keeps the CPU nodes in the allocation plan and skips their com
 Use an isolated Linux CUDA build on two visible devices. From the repository root, set `BIN` to the build's bin directory and `MODEL` to the Qwen4 GGUF. The model must have the Q8_0 PLE table. The probe forces tensor split 1,1, IQ4_NL K and V, FlashAttention and CPU placement of the PLE table. The model must fit the available GPUs.
 
 ```sh
-c++ -std=c++17 -Iinclude -Iggml/include tests/pascal-62/ple-probe.cpp \
+c++ -std=c++17 -Iinclude -Iggml/include tests/pascal/tools/ple-probe.cpp \
     -L"$BIN" -Wl,-rpath-link,"$BIN" -lllama -lggml -lggml-base -o "$BIN/ple-probe"
-LD_LIBRARY_PATH="$BIN:${LD_LIBRARY_PATH:-}" python3 tests/pascal-62/ple_parity.py "$BIN/ple-probe" "$MODEL"
+LD_LIBRARY_PATH="$BIN:${LD_LIBRARY_PATH:-}" python3 tests/pascal/tools/ple_parity.py "$BIN/ple-probe" "$MODEL"
 ```
 
 The runner launches independent processes. It requires dispatch messages for both devices only in the enabled process. It compares 37 full-vocabulary finite FP32 rows across prompt, decode and verification shapes, including repeated widths. A fallback cannot pass as a CUDA success. This checks exact parity at these shapes. Benchmark the server separately with speculation and image inputs. The first matched test box 2 tests showed no isolated server gain from this path.
