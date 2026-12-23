@@ -465,6 +465,10 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 const char * ev = getenv("LLAMA_KV_PLAN_CACHE_VERIFY");
                 g_kvp_file    = file;
                 g_kvp_trusted = !(ev && atoi(ev) != 0) && kvp_entry_trust(file);
+                // the first context a process builds carries one-time allocations that stay, and more of them the larger it
+                // is (Qwen3.6: +80 MiB after a small one, +1.3 GiB per GPU after a full one), so build a small one first
+                std::vector<int64_t> fv;
+                probe(4096u * n_streams, fv);
                 if (g_kvp_trusted) {
                     cparams.n_ctx = uint32_t(ce.n_ctx);
                     params.n_ctx  = int32_t(ce.n_ctx);
@@ -472,14 +476,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                     if (capacity) {
                         *capacity = ce.capacity;
                     }
-                    LOG_INF("kv-plan cache: HIT %s: n_ctx %" PRIu64 " (capacity %" PRIu64 " cells) from %s, nothing changed, no probe (%" PRId64
-                        " ms when measured)%s", kvp_hash.c_str(), ce.n_ctx, ce.capacity, file.string().c_str(), ce.plan_ms, "\n");
+                    LOG_INF("kv-plan cache: HIT %s: n_ctx %" PRIu64 " (capacity %" PRIu64 " cells) from %s, nothing changed, not probed (%" PRId64
+                        " ms instead of %" PRId64 " ms)%s", kvp_hash.c_str(), ce.n_ctx, ce.capacity, file.string().c_str(),
+                        (ggml_time_us() - t_plan_us) / 1000, ce.plan_ms, "\n");
+                    if (cparams.kv_unified && params.kv_pool_sched) {
+                        LOG_INF("kv-plan: --kv-pool-sched: one shared pool of %" PRIu64 " cells for %u slot(s), any slot up to %u cells%s",
+                            ce.n_ctx, std::max<uint32_t>(1, cparams.n_seq_max), (uint32_t) std::min<uint64_t>(ce.n_ctx, n_train), "\n");
+                    }
                     return;
                 }
-                // the first context a process builds carries one-time allocations that stay (Qwen3.6: +80 MiB, more at a
-                // large first size); the plan measured with them in place, so build a small one first, then verify
-                std::vector<int64_t> fv;
-                probe(4096u * n_streams, fv);
                 if (depth_applies) {
                     probe(16384u * n_streams, fv);   // local patch 0205: measures the scratch line
                 }
