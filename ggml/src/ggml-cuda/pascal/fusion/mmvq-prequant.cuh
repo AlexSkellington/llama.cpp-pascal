@@ -29,7 +29,7 @@ void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * c
     }
     // local patch 0192 (sm_61, GGML_CUDA_LP0192=1, default off): dense members whose launches turn out to be the same
     // kernel instantiation with the same shared arguments run two per launch; everything else is issued unchanged
-    static const bool lp0192 = [] { const char * e = getenv("GGML_CUDA_LP0192"); return e != nullptr && atoi(e) != 0; }();
+    static const bool lp0192 = [] { const char * e = getenv("GGML_CUDA_LP0192"); return PASCAL_ON("0192", e != nullptr && atoi(e) != 0); }();
     bool rec_ok = lp0192 && n >= 2 && ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
     for (int k = 0; k < n && rec_ok; k++) {
         const ggml_tensor * d = nodes[k];
@@ -67,6 +67,7 @@ void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * c
         static int lp0192_logged = 0;
         for (size_t k = 0; k < rec.size(); ) {
             if (rows_ok && k + 1 < rec.size() && mergeable(rec[k], rec[k + 1])) {
+                PASCAL_FIRED("0192");
                 rec[k].pair(rec[k], rec[k + 1]);
                 k += 2;
             } else {

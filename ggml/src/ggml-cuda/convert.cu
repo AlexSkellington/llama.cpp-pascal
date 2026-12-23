@@ -406,9 +406,10 @@ static void dequantize_row_iq4_xs_cuda(const void * vx, dst_t * y, const int64_t
         ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610) {
         static const bool wide = [] {
             const char * value = getenv("GGML_CUDA_PASCAL_IQ4_WIDE");
-            return value && atoi(value) == 1;
+            return PASCAL_ON("IQ4XS-WIDE", value && atoi(value) == 1);
         }();
         if (wide) {
+            PASCAL_FIRED("IQ4XS-WIDE");
             dequantize_iq4_xs_wide<<<(nb + 3)/4, 128, 0, stream>>>(static_cast<const block_iq4_xs *>(vx), y, nb);
             return;
         }

@@ -33,7 +33,7 @@ extern char ** environ;
 #endif
 
 static bool kvp_cache_on() {
-    static const bool on = [] { const char * e = getenv("LLAMA_KV_PLAN_CACHE"); return !e || atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_KV_PLAN_CACHE"); return PASCAL_ON("0203", !e || atoi(e) != 0); }();
     return on;
 }
 
@@ -253,7 +253,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     cparams_dft.n_rs_seq = 0;
     // local patch 0167: a separate draft model is loaded here, the way the server loads it (split like the target under
     // 0160), before the free memory is read, and its context is part of every probe; the server then takes it over
-    static const bool lp167 = [] { const char * e = getenv("LLAMA_LP167"); return !e || atoi(e) != 0; }();
+    static const bool lp167 = [] { const char * e = getenv("LLAMA_LP167"); return PASCAL_ON("0167", !e || atoi(e) != 0); }();
     llama_model *        model_sep = nullptr;
     llama_context_params cparams_sep = common_context_params_to_llama(params_dft);
     if (spec_mtp) {
@@ -272,6 +272,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 g_lp167.model = nullptr;
             }
             llama_model_params mparams_sep = common_model_params_to_llama(params_dft);
+            PASCAL_FIRED("0167");
             model_sep = common_model_load(params.speculative.draft.mparams.get_paths(), mparams_sep);
             if (model_sep != nullptr) {
                 g_lp167.model      = model_sep;
@@ -307,7 +308,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     // The 16384-cell probe runs that operating ubatch at two KV lengths and the line through the two readings, at
     // each larger probe's full KV length, counts as used: a batch in a shared pool runs over every chat's cells.
     // LLAMA_KV_PLAN_DEPTH=0 turns it off.
-    static const bool depth_on = [] { const char * e = getenv("LLAMA_KV_PLAN_DEPTH"); return !e || atoi(e) != 0; }();
+    static const bool depth_on = [] { const char * e = getenv("LLAMA_KV_PLAN_DEPTH"); return PASCAL_ON("0205", !e || atoi(e) != 0); }();
     bool depth_applies = false;   // set by the first probe: an indexer model under --kv-unified
     std::vector<int64_t> scr_a, scr_b;
     uint32_t scr_ka = 0, scr_kb = 0, scr_n = 0;   // the two KV lengths measured, in the context of scr_n cells
@@ -342,7 +343,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 cpd.ctx_other = ctx;
                 const int32_t w = common_mtp_window(params.speculative.draft.kv_window, getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
                 cpd.n_ctx = common_mtp_fit_cells(n_ctx, w, llama_n_seq_max(ctx), llama_n_batch(ctx),
-                        getenv("LLAMA_MTP_DRAFT_CTX_FIT"));
+                        PASCAL_ON("MTP-CTX-FIT", true) ? getenv("LLAMA_MTP_DRAFT_CTX_FIT") : "0");
             }
             ctx_dft = llama_init_from_model(model, cpd);
             if (ctx_dft && cpd.n_ctx < n_ctx && llama_get_ctx_other(ctx_dft) == ctx) {
@@ -355,6 +356,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         // local patch 0205: measure in the 16384 probe (it fits by construction), count at larger ones
         depth_applies = depth_on && llama_probe_depth_kv(ctx, n_ctx) != 0;
         if (depth_applies) {
+            PASCAL_FIRED("0205");
             if (scr_b.empty() && n_ctx == 16384u * n_streams) {
                 const uint32_t ka = llama_probe_depth_kv(ctx, n_ctx) / 4, kb = 4 * llama_probe_depth_kv(ctx, n_ctx);
                 std::vector<int64_t> before = fr, mid, after;
@@ -383,7 +385,8 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         // memory (643072 passed). Count what the contexts expect but do not hold.
         {
             const size_t unalloc = llama_fit_unallocated_bytes(ctx) + (ctx_dft ? llama_fit_unallocated_bytes(ctx_dft) : 0);
-            if (unalloc > 0) {
+            if (unalloc > 0 && PASCAL_ON("0206", true)) {
+                PASCAL_FIRED("0206");
                 for (size_t j = 0; j < nd; ++j) {
                     fr[j] -= int64_t(unalloc);
                 }
@@ -394,13 +397,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         // local patch 0187f: the decode slots the probe could not reserve are built on demand while decoding; count
         // them always (not only with --fit-lazy), so a larger pool shrinks the KV and never the decode reservation
         std::vector<int64_t> main_short(nd, 0);
+        const bool count_lazy = params.fit_params_lazy && PASCAL_ON("FIT-LAZY", true);
         for (size_t j = 0; j < nd; ++j) {
             main_short[j] = int64_t(llama_lazy_slots_size(ctx, devs[j], nullptr));
-            if (!params.fit_params_lazy) {
+            if (!count_lazy) {
                 fr[j] -= main_short[j];
             }
         }
-        if (params.fit_params_lazy) {
+        if (count_lazy) {
+            PASCAL_FIRED("FIT-LAZY");
             // --fit-lazy: compute buffers created on the first decode of a shape are not allocated yet, count them here
             lazy_last.assign(nd, 0);
             int32_t n_lazy = 0;
@@ -476,6 +481,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                     if (capacity) {
                         *capacity = ce.capacity;
                     }
+                    PASCAL_FIRED("0203");
                     LOG_INF("kv-plan cache: HIT %s: n_ctx %" PRIu64 " (capacity %" PRIu64 " cells) from %s, nothing changed, not probed (%" PRId64
                         " ms instead of %" PRId64 " ms)%s", kvp_hash.c_str(), ce.n_ctx, ce.capacity, file.string().c_str(),
                         (ggml_time_us() - t_plan_us) / 1000, ce.plan_ms, "\n");
@@ -500,6 +506,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                         *capacity = ce.capacity;
                     }
                     const int64_t ms = (ggml_time_us() - t_plan_us) / 1000;
+                    PASCAL_FIRED("0203");
                     LOG_INF("kv-plan cache: HIT %s: n_ctx %" PRIu64 " (capacity %" PRIu64 " cells), one verification probe in %" PRId64
                         " ms instead of the full plan (%" PRId64 " ms when measured)%s", kvp_hash.c_str(), ce.n_ctx, ce.capacity, ms, ce.plan_ms, "\n");
                     if (cparams.kv_unified && params.kv_pool_sched) {
@@ -587,7 +594,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     // local patch 0202: the projection can also land below the largest size (it is conservative where the compute
     // buffers grow slower than the line); with no failure above the verified size, try 1.5x (up to the cap) so every
     // load converges on the same largest size, whichever way the projection went
-    if (n_fail == 0 && n_ctx < n_cap) {
+    if (PASCAL_ON("0202", true) && n_fail == 0 && n_ctx < n_cap) {
         uint64_t up = std::min<uint64_t>(n_cap, n_ctx + n_ctx / 2);
         up -= up % align;
         std::vector<int64_t> fr_up;
@@ -604,7 +611,8 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     // (the adaptive-ubatch prompt buffers: Qwen3.6, 4 slots, 1048576 cells need 2192 MiB of compute buffers per GPU),
     // so the first verified size can be far below the largest one (halving left 2.5 GiB free per GPU). Bisect between
     // the verified size and the one that failed until they are within ~1.5 %.
-    if (n_fail > n_ctx + align) {
+    if (PASCAL_ON("0202", true) && n_fail > n_ctx + align) {
+        PASCAL_FIRED("0202");
         const uint64_t n_first = n_ctx;
         uint64_t lo = n_ctx, hi = n_fail;
         auto lazy_ok = lazy_last;
@@ -722,7 +730,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
 
 // local patch 0113: add slots while every slot keeps >= 90 % of the trained context
 static void common_kv_plan_slots(common_params & params, llama_model * model, llama_context_params & cparams, const uint64_t capacity) {
-    if (params.fit_params_slots == 0 || cparams.kv_unified || cparams.embeddings || cparams.n_ctx == 0 || capacity == 0) {
+    if (params.fit_params_slots == 0 || !PASCAL_ON("0113", true) || cparams.kv_unified || cparams.embeddings || cparams.n_ctx == 0 || capacity == 0) {
         return;
     }
     const uint32_t n_train  = llama_model_n_ctx_train(model);
@@ -749,6 +757,7 @@ static void common_kv_plan_slots(common_params & params, llama_model * model, ll
         LOG_INF("kv-plan: slots: trying %u slots (capacity %" PRIu64 " cells at %u)%s", s_try, capacity, s0, "\n");
         common_kv_plan(p, model, c, nullptr);
         if (c.n_ctx != 0 && double(c.n_ctx) / s_try >= min_frac * n_train) {
+            PASCAL_FIRED("0113");
             params.n_parallel    = p.n_parallel;
             params.n_ctx         = p.n_ctx;
             params.n_outputs_max = p.n_outputs_max;

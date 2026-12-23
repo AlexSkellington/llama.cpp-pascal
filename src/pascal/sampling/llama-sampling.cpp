@@ -98,12 +98,12 @@ static void lp135_get_row(ggml_tensor * t, int64_t phys, int64_t n_vocab, const 
 }
 
 bool lp135_enabled() {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP135"); return !(e && atoi(e) == 0); }();
+    static const bool on = [] { const char * e = getenv("LLAMA_LP135"); return PASCAL_ON("0135", !(e && atoi(e) == 0)); }();
     return on;
 }
 
 bool lp66_enabled() {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP66"); return !(e && atoi(e) == 0); }();
+    static const bool on = [] { const char * e = getenv("LLAMA_LP66"); return PASCAL_ON("0066", !(e && atoi(e) == 0)); }();
     return on;
 }
 
@@ -111,7 +111,7 @@ static constexpr int LP66_K = 64;
 
 // local patch 0164: device sampling (0066/0140) on one non-meta CUDA backend (separate drafts, -sm none / layer)
 bool lp164_single_ok(ggml_backend_t be) {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP164"); return !(e && atoi(e) == 0); }();
+    static const bool on = [] { const char * e = getenv("LLAMA_LP164"); return PASCAL_ON("0164", !(e && atoi(e) == 0)); }();
     if (!on || be == nullptr || ggml_backend_is_meta(be)) {
         return false;
     }
@@ -120,7 +120,11 @@ bool lp164_single_ok(ggml_backend_t be) {
         return false;
     }
     ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(dev);
-    return reg != nullptr && strcmp(ggml_backend_reg_name(reg), "CUDA") == 0;
+    const bool ok = reg != nullptr && strcmp(ggml_backend_reg_name(reg), "CUDA") == 0;
+    if (ok) {
+        PASCAL_FIRED("0164");
+    }
+    return ok;
 }
 
 bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_out) {
@@ -237,9 +241,10 @@ bool llama_context::lp66_compute(ggml_backend_t be, ggml_tensor * t, int64_t n_o
 // (n_probs, grammar resample, any sampler 0066 does not cover) got overwritten rows: both vocabulary halves alike, garbage tokens.
 // Copy the rows to the host before the next ubatch runs.
 void llama_context::lp66_flush() {
-    if (!lp66.pending) {
+    if (!lp66.pending || !PASCAL_ON("0141", true)) {
         return;
     }
+    PASCAL_FIRED("0141");
     ggml_backend_synchronize(lp66.be);
     const bool touched = lp140.materialized; // local patch 0140: a flush (0141) is not a host read
     lp66_materialize();
@@ -314,7 +319,7 @@ int32_t llama_context::lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids,
 
 // ---- local patch 0140: sampling on the devices (tensor split), vLLM-parity placement -----------------------------------
 static bool lp140_enabled() {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP140"); return !(e && atoi(e) == 0); }();
+    static const bool on = [] { const char * e = getenv("LLAMA_LP140"); return PASCAL_ON("0140", !(e && atoi(e) == 0)); }();
     return on;
 }
 
@@ -433,6 +438,9 @@ bool llama_context::lp140_lists(ggml_backend_t be, ggml_tensor * t, int64_t n_ou
             t->type != GGML_TYPE_F32 || (reduced && (!lp135_enabled() || t->ne[0] != (int64_t) model.mtp_draft_ids.size())) ||
             t->ne[2] != 1 || t->ne[3] != 1 || n_total > LP140_MAX_ROWS || n_out < 1 || row_off + n_out > n_total) {
         return bail(__LINE__);
+    }
+    if (reduced) {
+        PASCAL_FIRED("0135");
     }
     if (row_off == 0) {
         lp140.reduced = reduced;

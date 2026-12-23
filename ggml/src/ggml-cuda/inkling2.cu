@@ -270,7 +270,7 @@ static __global__ void depth_mix_f32(
 
 // local patch 0144: decode depth mix split over the hidden dimension
 static bool lp144_enabled() {
-    static const bool on = kd_env_on("GGML_CUDA_LP144");
+    static const bool on = PASCAL_ON("0144", kd_env_on("GGML_CUDA_LP144"));
     return on;
 }
 
@@ -421,6 +421,7 @@ void ggml_cuda_op_depth_mix(ggml_backend_cuda_context & ctx, const ggml_tensor *
     // local patch 0144: few (query, token) pairs -> split the hidden dimension over blocks
     const int64_t C = (n + block_size - 1)/block_size;
     if (lp144_enabled() && C > 1 && C <= 65535 && Q*T < ggml_cuda_info().devices[ctx.device].nsm) {
+        PASCAL_FIRED("0144");
         constexpr int MAX = GGML_CUDA_DEPTH_MIX_MAX_ROWS;
         ggml_cuda_pool_alloc<float> part(ctx.pool(), Q*T*C*(MAX + 2));
         const dim3 grid2(Q, T, C);

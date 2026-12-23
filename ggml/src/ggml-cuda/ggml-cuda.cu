@@ -2832,6 +2832,9 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     }
     // 0118: MMQ uses 32-bit dst offsets (int64 costs Pascal 8-10 %); a >2^31-element dst (all-logits output head
     // at a huge ubatch) takes the cuBLAS path instead
+    if (ggml_nelements(dst) > INT32_MAX) {
+        PASCAL_FIRED("0118");
+    }
     if (ggml_nelements(dst) <= INT32_MAX && ggml_cuda_should_use_mmq(src0->type, cc, ne11, /*n_experts =*/ 0)) {
         ggml_cuda_mul_mat_q(ctx, src0, src1, nullptr, dst, scale_fold ? &fusion : nullptr);
         return scale_fold;
@@ -3983,7 +3986,8 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
             static const int lab_mmq_prefill_pack = [] {
                 const char * value = getenv("GGML_CUDA_LAB_MMQ_PACK");
-                return value ? atoi(value) : 0;
+                const int  level = value ? atoi(value) : 0;
+                return PASCAL_ON("lab-mmq-pack", level != 0) ? std::max(level, 1) : 0;
             }();
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
             lp0191_reset();      // local patch 0191: no HC_PRE activation held yet in this evaluation
@@ -4143,7 +4147,11 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
     if (graph->instances.empty()) {
         // local patch 0006: allow CUDA graphs on Pascal as well (upstream lowered the cut-off Ampere -> Volta in PR 25749 and
         // found no reason for it; Pascal launches every kernel from the CPU per token without it)
-        if (ggml_cuda_info().devices[cuda_ctx->device].cc < GGML_CUDA_CC_PASCAL) {
+        const int cc_dev = ggml_cuda_info().devices[cuda_ctx->device].cc;
+        if (cc_dev >= GGML_CUDA_CC_PASCAL && cc_dev < GGML_CUDA_CC_VOLTA && PASCAL_ON("0006", true)) {
+            PASCAL_FIRED("0006");
+        }
+        if (cc_dev < (PASCAL_ON("0006", true) ? GGML_CUDA_CC_PASCAL : GGML_CUDA_CC_VOLTA)) {
             if (!graph->disable_due_to_gpu_arch && ggml_cuda_graph_debug_enabled()) {
                 GGML_LOG_DEBUG("%s: disabling CUDA graphs due to GPU architecture\n", __func__);
             }

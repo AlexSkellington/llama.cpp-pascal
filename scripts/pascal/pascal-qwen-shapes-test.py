@@ -1272,7 +1272,7 @@ def slots_off_reason(env_str):
 
 
 def step_lp0187_cap():
-    """Item 5b (12-16): how high can LLAMA_LP0187_KV go on the Hub? The cap does not use host RAM: it is the KV length
+    """Item 5b (12-16): how high can LLAMA_LP0187_KV go on test box 1? The cap does not use host RAM: it is the KV length
     the decode slots (0187) are reserved for, so a higher cap makes every slot's compute buffer larger on every GPU.
     A slot is only reserved while it fits LLAMA_LP0187_MIB (384 MiB by default) and leaves LLAMA_LP0187_KEEP_MIB
     (768) free; a cap too high loses slots for every chat, short ones included (that is what 0198 fixed at 671k).

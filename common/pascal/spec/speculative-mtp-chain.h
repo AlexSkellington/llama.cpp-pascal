@@ -119,8 +119,9 @@
         }
         // local patch 0200: a flush only happens on a step without a draft (about once per answer). Wait for it, so that the
         // sampling of the target rows and the next target decode never run beside its all-reduces
-        static const bool lp200 = [] { const char * e = getenv("LLAMA_SPEC_SYNC_DFT"); return !(e && atoi(e) == 0); }();
+        static const bool lp200 = [] { const char * e = getenv("LLAMA_SPEC_SYNC_DFT"); return PASCAL_ON("0200", !(e && atoi(e) == 0)); }();
         if (lp200) {
+            PASCAL_FIRED("0200");
             llama_synchronize(ctx_dft);
         }
         if (kv_win > 0) {
@@ -265,6 +266,9 @@
     bool lp137_on() {
         if (lp137_state < 0) {
             lp137_state = common_lp137_level() != 0 && !chain_heads && !is_mem_shared && llama_mtp_chain_init(this->params.ctx_dft) ? 1 : 0;
+            if (lp137_state == 1) {
+                PASCAL_FIRED("0137");
+            }
         }
         return lp137_state == 1;
     }

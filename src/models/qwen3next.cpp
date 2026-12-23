@@ -1,4 +1,5 @@
 #include "models.h"
+#include "ggml-pascal.h"
 #include "llama-memory-recurrent.h"
 
 void llama_model_qwen3next::load_arch_hparams(llama_model_loader & ml) {
@@ -700,7 +701,8 @@ llama_model_qwen3next::graph_mtp::graph_mtp(const llm_graph_params & params)
     cb(Vcur, "mtp_Vcur", il);
 
     // no row of the result is read (e.g. the draft catch-up): only the K/V of this block are used
-    if (n_outputs == 0 && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked)) {
+    if (n_outputs == 0 && (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked) && PASCAL_ON("UP-31750", true)) {
+        PASCAL_FIRED("UP-31750");
         build_attn_kv_store(inp_attn, Kcur, Vcur, il);
         return;
     }

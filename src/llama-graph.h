@@ -1,6 +1,7 @@
 #pragma once
 
 #include "llama-arch.h"
+#include "ggml-pascal.h"
 #include "llama-batch.h"
 #include "llama-hparams.h"
 #include "llama-adapter.h"
@@ -134,10 +135,11 @@ using llm_graph_input_ptr = std::unique_ptr<llm_graph_input_i>;
 // local patch 0155: the embd-row gather reads the first R rows of ctx_other's layer input buffer, R = the largest row of the
 // batch + 1 rounded up to a power of two (>= 64, <= cap); LLAMA_LP155=0 -> the whole buffer
 static inline int64_t lp155_rows_bucket(const llama_ubatch & ub, int64_t cap) {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP155"); return !e || atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_LP155"); return PASCAL_ON("0155", !e || atoi(e) != 0); }();
     if (!on || ub.embd_row == nullptr || cap <= 0) {
         return cap;
     }
+    PASCAL_FIRED("0155");
     int32_t mx = 0;
     for (uint32_t i = 0; i < ub.n_tokens; ++i) {
         mx = ub.embd_row[i] > mx ? ub.embd_row[i] : mx;
