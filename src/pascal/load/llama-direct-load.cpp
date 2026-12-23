@@ -228,7 +228,14 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     }
     uint8_t * ring = (uint8_t *) GGML_PAD((uintptr_t) ggml_backend_buffer_get_base(ring_buf), align);
 
-    const std::vector<llama_dl::chunk> chunks = llama_dl::plan_chunks(items, align, std::max<size_t>(align, 1 << 20), chunk_size, 1 << 20);
+    // read each byte once: a run only spans the padding between tensors (less than one alignment block), so bytes of host
+    // tensors or of tensors left to the usual path between two runs are not read here too; at most one block is read on
+    // each side of a run
+    const std::vector<llama_dl::chunk> chunks = llama_dl::plan_chunks(items, align, align, chunk_size, align);
+    size_t tensor_bytes = 0;
+    for (const auto & it : items) {
+        tensor_bytes += it.size;
+    }
 
     {   // probe: the first chunk's first block must read with O_DIRECT (some file systems refuse it with EINVAL)
         const ssize_t r = pread(fds[chunks[0].file], ring, align, (off_t) chunks[0].off);
@@ -366,9 +373,9 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
         loaded.insert(dt.t);
         loaded_bytes += ggml_nbytes(dt.t);
     }
-    LLAMA_LOG_INFO("%s: direct load: %.2f GB read in %.2f s (%.2f GB/s), waited %.2f s on disk and %.2f s on uploads; "
-            "%zu tensors to %zu GPU(s), %zu left to the usual loader; %zu reads of %zu MiB in flight\n", __func__,
-            read_bytes / 1e9, secs, secs > 0 ? read_bytes / 1e9 / secs : 0.0, wait_disk, wait_up,
+    LLAMA_LOG_INFO("%s: direct load: %.2f GB read for %.2f GB of tensors in %.2f s (%.2f GB/s), waited %.2f s on disk and "
+            "%.2f s on uploads; %zu tensors to %zu GPU(s), %zu left to the usual loader; %zu reads of %zu MiB in flight\n", __func__,
+            read_bytes / 1e9, tensor_bytes / 1e9, secs, secs > 0 ? read_bytes / 1e9 / secs : 0.0, wait_disk, wait_up,
             tens.size(), nb, n_skipped, qd, chunk_size >> 20);
     return true;
 #endif
