@@ -5387,8 +5387,11 @@ static ggml_backend_event_t ggml_backend_cuda_device_event_new(ggml_backend_dev_
 
     ggml_cuda_set_device(dev_ctx->device);
 
+    // Alex_C.T GGML_CUDA_EVENT_BLOCKING=1 (off by default): a thread waiting on these events sleeps instead of spinning
+    // (cudaEventBlockingSync); stream waits on the GPU are unchanged
+    static const bool blocking = [] { const char * e = getenv("GGML_CUDA_EVENT_BLOCKING"); return e && atoi(e) != 0; }();
     cudaEvent_t event;
-    CUDA_CHECK(cudaEventCreateWithFlags(&event, cudaEventDisableTiming));
+    CUDA_CHECK(cudaEventCreateWithFlags(&event, cudaEventDisableTiming | (blocking ? cudaEventBlockingSync : 0)));
 
     return new ggml_backend_event {
         /* .device  = */ dev,
