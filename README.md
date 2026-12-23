@@ -77,7 +77,7 @@ All server options are in [tools/server/README.md](tools/server/README.md).
 
 ## What is different
 
-Every change to upstream is a patch in one of these categories. Each page lists its patches with what they do, thei
+Every change to upstream is a patch in one of these categories. Each page lists its patches with what they do, their
 switch and their state.
 
 | Category | What it does |
@@ -102,7 +102,7 @@ Patches have an id, a name, a switch and a counter. The counter shows whether a 
 are still being moved to this system; the category pages show which ones have it.
 
 ```bash
-# what fired in a running serve
+# what fired in a running server
 curl http://localhost:8080/pascal/patches
 
 # the same when a program ends
