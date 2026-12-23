@@ -1,6 +1,6 @@
 {
  "about": "Every patch of the Pascal fork. Checked by scripts/pascal/patches.py.",
- "max_todo": 417,
+ "max_todo": 230,
  "patches": [
   {
    "id": "0008",
@@ -23,84 +23,78 @@
   },
   {
    "id": "0009f",
-   "name": "",
+   "name": "q4_0-small-matrix-warps",
    "category": "mmvq",
    "description": "Q4_0 MMVQ small-K tiers (1/3/4 warps) in switch case 1",
    "switch": [],
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0010",
-   "name": "",
+   "name": "matvec-launch-table",
    "category": "mmvq",
    "description": "MMVQ autotune per-type nw/rpb table (mmvq-autotune.h)",
    "switch": [],
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0011",
-   "name": "",
+   "name": "moe-matvec-lane-groups",
    "category": "mmvq",
    "description": "MoE MMVQ lane groups for tiny K (MMVQ_MOE_LANEGROUPS)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0036",
-   "name": "",
+   "name": "k-quant-16-byte-dot",
    "category": "mmvq",
    "description": "Dense MMVQ Q4_K/Q5_K 16-byte (w16) vec_dot",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0037",
-   "name": "",
+   "name": "iq4_xs-8-byte-dot",
    "category": "mmvq",
    "description": "Dense MMVQ IQ4_XS 8-byte (w8) vec_dot",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0038",
-   "name": "",
+   "name": "moe-q4_k-16-byte-dot",
    "category": "mmvq",
    "description": "MoE MMVQ uses w16 vec_dot for Q4_K",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
@@ -117,49 +111,46 @@
   },
   {
    "id": "0062",
-   "name": "",
+   "name": "moe-matvec-batch-limit",
    "category": "mmvq",
    "description": "MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE caps",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0063",
-   "name": "",
+   "name": "matvec-batch-limit-q4_1-q2_k",
    "category": "mmvq",
    "description": "Dense MMVQ ne11 cap for sm_61..6.x: Q4_1/Q2_K at 6 tokens",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0072",
-   "name": "",
+   "name": "iq4_xs-small-matrix-shape",
    "category": "mmvq",
    "description": "IQ4_XS small-matrix (rows<=512 or K<=512) 4..8 token shape: 1 warp x 2 rows",
    "switch": [],
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0080",
-   "name": "",
+   "name": "small-float-matvec",
    "category": "mmvq",
    "description": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "switch": [
@@ -168,7 +159,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -184,49 +174,46 @@
   },
   {
    "id": "0084",
-   "name": "",
+   "name": "iq4_xs-decode-block-once",
    "category": "mmvq",
    "description": "Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0117",
-   "name": "",
+   "name": "k-quant-fp32-scale-prefill",
    "category": "mmvq",
    "description": "sm_61 MMQ K-quant scale multiply in fp32 (mmq_kscale_t)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0117b",
-   "name": "",
+   "name": "k-quant-fp32-scale-matvec",
    "category": "mmvq",
    "description": "sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0145",
-   "name": "",
+   "name": "tiny-row-matvec",
    "category": "mmvq",
    "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
    "switch": [
@@ -235,7 +222,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -251,7 +237,7 @@
   },
   {
    "id": "0166",
-   "name": "",
+   "name": "q8_0-256-wide-matvec",
    "category": "mmvq",
    "description": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
    "switch": [
@@ -260,7 +246,6 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -275,21 +260,20 @@
   },
   {
    "id": "PACKED-WARP-SUM",
-   "name": "",
+   "name": "packed-warp-sums",
    "category": "mmvq",
    "description": "packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "kd-kt",
-   "name": "",
+   "name": "iq4_xs-256-wide-matvec",
    "category": "mmvq",
    "description": "IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8",
    "switch": [
@@ -298,13 +282,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "kd-mmvf",
-   "name": "",
+   "name": "unrolled-float-matvec",
    "category": "mmvq",
    "description": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "switch": [
@@ -314,13 +297,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "kd-moe",
-   "name": "",
+   "name": "moe-matvec-launch-shape",
    "category": "mmvq",
    "description": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
    "switch": [
@@ -330,13 +312,12 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "kt",
-   "name": "",
+   "name": "matvec-shape-table",
    "category": "mmvq",
    "description": "kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table)",
    "switch": [
@@ -345,13 +326,12 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "pascal-bf16-mmvf",
-   "name": "",
+   "name": "bf16-narrow-matvec",
    "category": "mmvq",
    "description": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "switch": [
@@ -360,7 +340,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -384,7 +363,7 @@
   },
   {
    "id": "pf-moe-rpb8",
-   "name": "",
+   "name": "moe-matvec-8-rows-per-block",
    "category": "mmvq",
    "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG",
    "switch": [
@@ -393,13 +372,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "pf-rpb",
-   "name": "",
+   "name": "wide-matvec-rows-per-block",
    "category": "mmvq",
    "description": "pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols",
    "switch": [
@@ -408,13 +386,12 @@
    "state": "opt-in",
    "review": "REMOVE AFTER PROOF",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "sam-qwen4-shapes",
-   "name": "",
+   "name": "qwen4-matvec-shapes",
    "category": "mmvq",
    "description": "Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2)",
    "switch": [
@@ -423,7 +400,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -438,42 +414,39 @@
   },
   {
    "id": "up32159",
-   "name": "",
+   "name": "moe-matvec-store-bound",
    "category": "mmvq",
    "description": "Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows)",
    "switch": [],
    "state": "default-on",
    "review": "UPSTREAM REPLACED",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "up32235",
-   "name": "",
+   "name": "float-matvec-one-write-per-warp",
    "category": "mmvq",
    "description": "MMVF warp reduction: one shared-memory write per warp",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "up32239",
-   "name": "",
+   "name": "no-quantized-matvec-fusion",
    "category": "mmvq",
    "description": "Disable quantized matvec fusion on all Pascal (cc < Volta)",
    "switch": [],
    "state": "default-on",
    "review": "UPSTREAM REPLACED",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
@@ -565,21 +538,20 @@
   },
   {
    "id": "IQ4XS-WIDE",
-   "name": "",
+   "name": "iq4_xs-wide-conversion",
    "category": "mmq",
    "description": "opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT)",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "kt-prefill",
-   "name": "",
+   "name": "qwen4-prefill-tiles",
    "category": "mmq",
    "description": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "switch": [
@@ -591,13 +563,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "lab-mmq-pack",
-   "name": "",
+   "name": "shared-prefill-activation",
    "category": "mmq",
    "description": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "switch": [
@@ -607,13 +578,12 @@
    "state": "opt-in",
    "review": "REMOVE AFTER PROOF",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "pf-moe-jwide",
-   "name": "",
+   "name": "wide-moe-tiles",
    "category": "mmq",
    "description": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "switch": [
@@ -622,20 +592,18 @@
    "state": "opt-in",
    "review": "REMOVE AFTER PROOF",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "q4i128",
-   "name": "",
+   "name": "q4_0-128-row-tiles",
    "category": "mmq",
    "description": "Q4_0 MMQ I=128 on sm_61",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "description",
     "switch",
     "probe"
@@ -643,7 +611,7 @@
   },
   {
    "id": "row-innermost",
-   "name": "",
+   "name": "moe-row-first-order",
    "category": "mmq",
    "description": "Row-innermost MoE MMQ grid order (PascalForge P1)",
    "switch": [
@@ -652,13 +620,12 @@
    "state": "default-on",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0022",
-   "name": "",
+   "name": "vision-attention-memory-guard",
    "category": "fattn",
    "description": "F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin",
    "switch": [
@@ -667,13 +634,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0024",
-   "name": "",
+   "name": "six-head-fold",
    "category": "fattn",
    "description": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "switch": [
@@ -684,13 +650,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0027",
-   "name": "",
+   "name": "dp4a-attention-prefill",
    "category": "fattn",
    "description": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
    "switch": [
@@ -700,13 +665,12 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0031",
-   "name": "",
+   "name": "dp4a-attention-decode",
    "category": "fattn",
    "description": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "switch": [
@@ -717,7 +681,6 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -742,7 +705,7 @@
   },
   {
    "id": "0051",
-   "name": "",
+   "name": "fused-q8-head-512",
    "category": "fattn",
    "description": "head 512 on the fused q8_0 FP32 tile (Gemma task models)",
    "switch": [
@@ -751,7 +714,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -767,7 +729,7 @@
   },
   {
    "id": "0067",
-   "name": "",
+   "name": "six-head-fold-long-context",
    "category": "fattn",
    "description": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "switch": [
@@ -776,13 +738,12 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0071",
-   "name": "",
+   "name": "q4-value-cache",
    "category": "fattn",
    "description": "q8_0 K + q4_0 V on every lab q8 route (q4 V loader, V8T q4 decode, v_q4 kernels)",
    "switch": [
@@ -791,7 +752,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -807,7 +767,7 @@
   },
   {
    "id": "0079",
-   "name": "",
+   "name": "dp4a-attention-1-2-tokens",
    "category": "fattn",
    "description": "1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly",
    "switch": [
@@ -816,13 +776,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0108",
-   "name": "",
+   "name": "no-float-workspace-for-dp4a",
    "category": "fattn",
    "description": "allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in)",
    "switch": [
@@ -831,13 +790,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0111",
-   "name": "",
+   "name": "low-bit-kv-attention",
    "category": "fattn",
    "description": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "switch": [
@@ -850,7 +808,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -923,35 +880,33 @@
   },
   {
    "id": "0209",
-   "name": "",
+   "name": "attention-tiles-without-spills",
    "category": "fattn",
    "description": "DP4A prefill tiles without register spills: GQA-8 loop state in shared memory by hand (CUDA 12.9 cannot spill there), packed P loaded from shared memory, P.V in two passes; fixed-length tile copy loops for every GQA",
    "switch": [],
    "state": "always on",
    "review": "NEW",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "FATTN-VEC-PACKED-KQ",
-   "name": "",
+   "name": "packed-attention-dots",
    "category": "fattn",
    "description": "build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers for one column",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "GGML_CUDA_PASCAL_DUAL_KV_STAGING",
-   "name": "",
+   "name": "staged-q8-prefill-switch",
    "category": "fattn",
    "description": "opt-out for #32/#34/#35 staged Q8 prefill",
    "switch": [
@@ -959,14 +914,11 @@
    ],
    "state": "default-on",
    "review": "KEEP",
-   "todo": [
-    "name",
-    "probe"
-   ]
+   "part_of": "PR#32"
   },
   {
    "id": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL",
-   "name": "",
+   "name": "staged-iq4_nl-prefill-switch",
    "category": "fattn",
    "description": "opt-out for #37 staged IQ4_NL-V prefill",
    "switch": [
@@ -974,14 +926,11 @@
    ],
    "state": "default-on",
    "review": "KEEP",
-   "todo": [
-    "name",
-    "probe"
-   ]
+   "part_of": "PR#37"
   },
   {
    "id": "GGML_CUDA_PASCAL_Q8_SHORT_TILES",
-   "name": "",
+   "name": "short-query-tiles-switch",
    "category": "fattn",
    "description": "opt-out flag for the #30 1/2-query tiles (q8 and lp111)",
    "switch": [
@@ -989,14 +938,11 @@
    ],
    "state": "default-on",
    "review": "KEEP",
-   "todo": [
-    "name",
-    "probe"
-   ]
+   "part_of": "PR#30"
   },
   {
    "id": "GGML_CUDA_PASCAL_Q8_VERIFY_TILES",
-   "name": "",
+   "name": "verify-tile-switch",
    "category": "fattn",
    "description": "opt-out flag for the #31 3-query tile",
    "switch": [
@@ -1004,35 +950,30 @@
    ],
    "state": "default-on",
    "review": "KEEP",
-   "todo": [
-    "name",
-    "probe"
-   ]
+   "part_of": "PR#31"
   },
   {
    "id": "IQ4NL-PACK-PAIR",
-   "name": "",
+   "name": "iq4_nl-paired-loads",
    "category": "fattn",
    "description": "opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by SM count",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "PASCAL-POLICY",
-   "name": "",
+   "name": "attention-shape-policy",
    "category": "fattn",
    "description": "one shape policy header (pascal-attention-policy.h) for the DP4A decode and staged prefill gates, launcher and allocator",
    "switch": [],
    "state": "new",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
@@ -1049,43 +990,43 @@
   },
   {
    "id": "PR#30",
-   "name": "",
+   "name": "short-query-tiles",
    "category": "fattn",
    "description": "8/16-column DP4A tiles for 1-2 query q8_0 decode at KV>=8192 (GQA 6/8)",
-   "switch": [],
+   "switch": [
+    "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
+   ],
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
   {
    "id": "PR#31",
-   "name": "",
+   "name": "three-query-verify-tile",
    "category": "fattn",
    "description": "24-column 8-warp DP4A tile for exactly 3 queries (MTP verify)",
-   "switch": [],
+   "switch": [
+    "GGML_CUDA_PASCAL_Q8_VERIFY_TILES"
+   ],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
   {
    "id": "PR#32",
-   "name": "",
+   "name": "staged-q8-prefill",
    "category": "fattn",
    "description": "staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries",
-   "switch": [],
+   "switch": [
+    "GGML_CUDA_PASCAL_DUAL_KV_STAGING"
+   ],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
@@ -1111,35 +1052,35 @@
   },
   {
    "id": "PR#35",
-   "name": "",
+   "name": "staged-prefill-to-262k",
    "category": "fattn",
    "description": "raise the staged Q8 prefill cap from 131072 to 262144 KV rows",
-   "switch": [],
+   "switch": [
+    "GGML_CUDA_PASCAL_DUAL_KV_STAGING"
+   ],
    "state": "default-on",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
   {
    "id": "PR#37",
-   "name": "",
+   "name": "staged-iq4_nl-prefill",
    "category": "fattn",
    "description": "staged-V prefill for IQ4_NL V (K q8_0 or iq4_nl), same gate as #32",
-   "switch": [],
+   "switch": [
+    "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL"
+   ],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
   {
    "id": "fused-q8",
-   "name": "",
+   "name": "fused-q8-attention-loads",
    "category": "fattn",
    "description": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
    "switch": [
@@ -1150,7 +1091,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1165,35 +1105,33 @@
   },
   {
    "id": "upstream-34597",
-   "name": "",
+   "name": "shared-attention-mask-scan",
    "category": "fattn",
    "description": "FA mask scan reads a mask shared by every sequence (fastmodulo(sequence, ne33))",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0017",
-   "name": "",
+   "name": "fuse-add-norm-scale",
    "category": "fusion",
    "description": "residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0018",
-   "name": "",
+   "name": "shared-quantized-activation",
    "category": "fusion",
    "description": "one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair)",
    "switch": [
@@ -1202,13 +1140,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0023",
-   "name": "",
+   "name": "fuse-gdn-output-norm",
    "category": "fusion",
    "description": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "switch": [
@@ -1218,7 +1155,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1258,7 +1194,7 @@
   },
   {
    "id": "0025",
-   "name": "",
+   "name": "narrow-row-concat",
    "category": "fusion",
    "description": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "switch": [
@@ -1268,13 +1204,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0144",
-   "name": "",
+   "name": "fuse-depth-mix",
    "category": "fusion",
    "description": "Inkling decode depth-mix split over the hidden dimension",
    "switch": [
@@ -1283,13 +1218,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0146",
-   "name": "",
+   "name": "narrow-row-pad",
    "category": "fusion",
    "description": "PAD with narrow rows: one thread per dst element over the flattened dst",
    "switch": [
@@ -1298,7 +1232,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1316,7 +1249,7 @@
   },
   {
    "id": "0152",
-   "name": "",
+   "name": "fuse-relative-position-bias",
    "category": "fusion",
    "description": "PAD -> MUL_MAT -> SUB relative-position bias table in one kernel",
    "switch": [
@@ -1325,13 +1258,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0158",
-   "name": "",
+   "name": "iq4_nl-cache-write",
    "category": "fusion",
    "description": "IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical",
    "switch": [
@@ -1340,13 +1272,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0192",
-   "name": "",
+   "name": "paired-matvec-launch",
    "category": "fusion",
    "description": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording); Record-then-merge paired launches for lp0018 groups (MMVQ part)",
    "switch": [
@@ -1356,13 +1287,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0193",
-   "name": "",
+   "name": "fuse-linear-attention-gate",
    "category": "fusion",
    "description": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
    "switch": [
@@ -1371,41 +1301,38 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "FUSE-STRIDED-GATE",
-   "name": "",
+   "name": "fuse-attention-output-gate",
    "category": "fusion",
    "description": "opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate)",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "FUSE-VIEW-SUM",
-   "name": "",
+   "name": "fuse-slice-sum",
    "category": "fusion",
    "description": "opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices)",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "inkling-short-conv-pr39",
-   "name": "",
+   "name": "in-place-short-conv",
    "category": "fusion",
    "description": "Inkling short-conv fusion allowed with in-place one-token history on sm_61",
    "switch": [
@@ -1414,20 +1341,18 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
-   "id": "kd-fuse (fusion part)",
-   "name": "",
+   "id": "kd-fuse",
+   "name": "fuse-decode-activations",
    "category": "fusion",
    "description": "sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
@@ -1443,7 +1368,7 @@
   },
   {
    "id": "0029",
-   "name": "",
+   "name": "direct-small-all-reduce",
    "category": "allreduce",
    "description": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "switch": [
@@ -1454,13 +1379,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0077",
-   "name": "",
+   "name": "int8-all-reduce",
    "category": "allreduce",
    "description": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "switch": [
@@ -1472,7 +1396,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1502,7 +1425,7 @@
   },
   {
    "id": "0091",
-   "name": "",
+   "name": "copy-engine-all-reduce",
    "category": "allreduce",
    "description": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "switch": [
@@ -1511,13 +1434,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0165",
-   "name": "",
+   "name": "exact-vision-all-reduce",
    "category": "allreduce",
    "description": "exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8)",
    "switch": [
@@ -1526,13 +1448,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0182",
-   "name": "",
+   "name": "spin-then-yield-wait",
    "category": "allreduce",
    "description": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "switch": [
@@ -1543,13 +1464,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0199",
-   "name": "",
+   "name": "all-reduce-timeout",
    "category": "allreduce",
    "description": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
    "switch": [
@@ -1559,97 +1479,90 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0005",
-   "name": "",
+   "name": "cpu-top-k-prefilter",
    "category": "sampling",
    "description": "CPU top-k prefilter when the chain starts with top-k",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0015",
-   "name": "",
+   "name": "avx2-top-k-prefilter",
    "category": "sampling",
    "description": "AVX2 skip-below helper for the 0005 prefilter (runtime dispatch)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0053",
-   "name": "",
+   "name": "vllm-token-bans",
    "category": "sampling",
    "description": "vLLM min_tokens/bad_words/spaces_between_special bans; p==0 candidates skipped in dist",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0054",
-   "name": "",
+   "name": "vllm-output-options",
    "category": "sampling",
    "description": "vLLM output extras: repetition_detection, stream_interval, logprob_token_ids, prompt_token_ids/prompt_text, return_tokens_as_token_ids",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0055",
-   "name": "",
+   "name": "vllm-structured-input",
    "category": "sampling",
    "description": "vLLM structural_tag, prompt_logprobs, mm_processor_kwargs/media_io_kwargs pixel/fps limits",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0056",
-   "name": "",
+   "name": "prefilter-safe-with-grammar",
    "category": "sampling",
    "description": "caller decides whether the prefilter may be used; grammar/reasoning-budget first pass gets the full vocab",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0066",
-   "name": "",
+   "name": "gpu-top-k-lists",
    "category": "sampling",
    "description": "GPU top-k candidate lists under tensor split + lazy full-logits fetch",
    "switch": [
@@ -1659,13 +1572,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0131",
-   "name": "",
+   "name": "top-k-with-token-bans",
    "category": "sampling",
    "description": "keep the top-k shortcuts under a ban-only (-inf) logit bias",
    "switch": [
@@ -1675,13 +1587,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0135",
-   "name": "",
+   "name": "gpu-top-k-draft-heads",
    "category": "sampling",
    "description": "GPU top-k also for reduced-vocab MTP draft heads (lists map draft rows to ids)",
    "switch": [
@@ -1690,13 +1601,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0140",
-   "name": "",
+   "name": "gpu-sampling",
    "category": "sampling",
    "description": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "switch": [
@@ -1709,7 +1619,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1725,28 +1634,26 @@
   },
   {
    "id": "0141",
-   "name": "",
+   "name": "keep-deferred-logits",
    "category": "sampling",
    "description": "copy deferred logits rows before the next ubatch reuses them",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0143",
-   "name": "",
+   "name": "gpu-speculative-verify",
    "category": "sampling",
    "description": "rejection sampler of a speculative verify on the devices",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
@@ -1763,7 +1670,7 @@
   },
   {
    "id": "0164",
-   "name": "",
+   "name": "gpu-sampling-one-card",
    "category": "sampling",
    "description": "device sampling on one non-meta CUDA backend (separate drafts, -sm none/layer)",
    "switch": [
@@ -1772,7 +1679,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1788,7 +1694,7 @@
   },
   {
    "id": "0171",
-   "name": "",
+   "name": "key-pool-marks-in-memory",
    "category": "indexer",
    "description": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
    "switch": [
@@ -1797,7 +1703,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1814,7 +1719,7 @@
   },
   {
    "id": "0172",
-   "name": "",
+   "name": "skip-dead-attention-tiles",
    "category": "indexer",
    "description": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "switch": [
@@ -1823,7 +1728,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1851,7 +1755,7 @@
   },
   {
    "id": "0173",
-   "name": "",
+   "name": "score-key-pools-in-place",
    "category": "indexer",
    "description": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "switch": [
@@ -1862,13 +1766,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0174",
-   "name": "",
+   "name": "small-batch-indexer",
    "category": "indexer",
    "description": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
    "switch": [
@@ -1877,7 +1780,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1902,7 +1804,7 @@
   },
   {
    "id": "0176",
-   "name": "",
+   "name": "indexer-per-chunk",
    "category": "indexer",
    "description": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "switch": [
@@ -1912,7 +1814,6 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -1952,7 +1853,7 @@
   },
   {
    "id": "0186",
-   "name": "",
+   "name": "skip-dead-tiles-in-prompts",
    "category": "indexer",
    "description": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "switch": [
@@ -1961,13 +1862,12 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "IDX-POOLED-COMPACT",
-   "name": "",
+   "name": "compact-key-pools",
    "category": "indexer",
    "description": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
    "switch": [
@@ -1976,13 +1876,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "QSA-PREFIX-BYPASS",
-   "name": "",
+   "name": "indexer-bypass-short-context",
    "category": "indexer",
    "description": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
    "switch": [
@@ -1991,13 +1890,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0049",
-   "name": "",
+   "name": "chunked-gdn-prefill",
    "category": "gdn",
    "description": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
    "switch": [
@@ -2006,13 +1904,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0119",
-   "name": "",
+   "name": "time-major-conv-replay",
    "category": "gdn",
    "description": "build the rs-replay conv input time-major (one strided concat, no transpose copy); replay conv input built time-major (one strided concat into the ssm_conv layout)",
    "switch": [
@@ -2021,13 +1918,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0122",
-   "name": "",
+   "name": "gdn-replay-in-place",
    "category": "gdn",
    "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
    "switch": [
@@ -2036,13 +1932,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "upstream-33868",
-   "name": "",
+   "name": "fuse-gdn-conv-state",
    "category": "gdn",
    "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
    "switch": [
@@ -2051,13 +1946,12 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0190",
-   "name": "",
+   "name": "fuse-hc-combine",
    "category": "hc",
    "description": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
    "switch": [
@@ -2066,13 +1960,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0191",
-   "name": "",
+   "name": "hc-writes-quantized-activation",
    "category": "hc",
    "description": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
    "switch": [
@@ -2081,48 +1974,44 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0004",
-   "name": "",
+   "name": "mask-padding-only-when-needed",
    "category": "meta",
    "description": "no-cache attention: pad the mask only for head size >= 512; skip ggml_pad of K/V when n_kv_pad == 0",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0006",
-   "name": "",
+   "name": "cuda-graphs-on-pascal",
    "category": "meta",
    "description": "CUDA graphs enabled on Pascal (cut-off Volta -> Pascal)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0007",
-   "name": "",
+   "name": "split-state-cache-refresh",
    "category": "meta",
    "description": "split-state cache: a tensor whose bytes changed refreshes only its own entry when its split state is unchanged",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
@@ -2138,35 +2027,33 @@
   },
   {
    "id": "0090",
-   "name": "",
+   "name": "prefill-overlap",
    "category": "meta",
    "description": "split-overlap lanes: two meta backends alternate ubatches >=64 tokens so one AllReduce overlaps the other's compute (meta part: lane events/state-touch waits)",
    "switch": [],
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0120",
-   "name": "",
+   "name": "fast-single-row-copy",
    "category": "meta",
    "description": "single-row get/set of per-head split tensors: one strided copy per GPU and segment",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0150",
-   "name": "",
+   "name": "even-segment-split",
    "category": "meta",
    "description": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "switch": [
@@ -2175,13 +2062,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0153",
-   "name": "",
+   "name": "split-output-head-views",
    "category": "meta",
    "description": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes; model side: Inkling output head split again instead of mirrored",
    "switch": [
@@ -2190,7 +2076,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2206,21 +2091,20 @@
   },
   {
    "id": "0157",
-   "name": "",
+   "name": "prefill-overlap-with-host-table",
    "category": "meta",
    "description": "split overlap (0090) allowed with input-layer tensor overrides (PLE table on CPU)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0169",
-   "name": "",
+   "name": "deferred-small-uploads",
    "category": "meta",
    "description": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "switch": [
@@ -2230,7 +2114,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2290,7 +2173,7 @@
   },
   {
    "id": "0170",
-   "name": "",
+   "name": "parallel-gpu-launch",
    "category": "meta",
    "description": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "switch": [
@@ -2300,13 +2183,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0170b",
-   "name": "",
+   "name": "gpu-thread-runs-whole-graph",
    "category": "meta",
    "description": "GGML_META_LP170=3: each device thread enqueues its whole sequence including its half of every lp0029 AllReduce",
    "switch": [
@@ -2315,7 +2197,6 @@
    "state": "opt-in",
    "review": "REMOVE AFTER PROOF",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2353,7 +2234,7 @@
   },
   {
    "id": "0179",
-   "name": "",
+   "name": "split-shared-expert",
    "category": "meta",
    "description": "split the Qwen4 shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "switch": [
@@ -2363,13 +2244,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0180",
-   "name": "",
+   "name": "split-override-and-report",
    "category": "meta",
    "description": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "switch": [
@@ -2379,7 +2259,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2397,7 +2276,7 @@
   },
   {
    "id": "0187e",
-   "name": "",
+   "name": "refuse-oversized-buffers",
    "category": "meta",
    "description": "meta buffer type: min free memory of its devices; failed simple allocation returns NULL instead of aborting",
    "switch": [
@@ -2406,13 +2285,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0188",
-   "name": "",
+   "name": "shared-compute-arena",
    "category": "meta",
    "description": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
    "switch": [
@@ -2421,55 +2299,52 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0188b",
-   "name": "",
+   "name": "no-recursion-in-split-state",
    "category": "meta",
    "description": "resolve split-state sources iteratively (no unbounded recursion after a cache clear)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "P6000-SPLIT",
-   "name": "",
+   "name": "split-by-total-memory",
    "category": "meta",
    "description": "-sm tensor splits by total memory when the GPUs differ by more than 1/16 (P5000 + P6000); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides",
-   "switch": [],
+   "switch": [
+    "LLAMA_SPLIT_TENSOR_AUTO"
+   ],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
   {
    "id": "PLE-TENSOR-GATHER",
-   "name": "",
+   "name": "gpu-reads-of-host-table",
    "category": "meta",
    "description": "research switch: GPU reads of the mapped PLE table under -sm tensor",
    "switch": [],
    "state": "new",
    "review": "REWORK",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "PLE-UVA",
-   "name": "",
+   "name": "direct-host-table-reads",
    "category": "meta",
    "description": "Qwen4 PLE table in mapped pinned host memory, gathered on the GPU",
    "switch": [
@@ -2479,13 +2354,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "QWEN4-IDX-UNMIRROR",
-   "name": "",
+   "name": "indexer-cache-on-one-gpu",
    "category": "meta",
    "description": "indexer cache of a layer on one device (devices alternate by layer)",
    "switch": [
@@ -2495,7 +2369,6 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2514,49 +2387,46 @@
   },
   {
    "id": "UP-33778",
-   "name": "",
+   "name": "mtp-input-full-width",
    "category": "meta",
    "description": "normalize the MTP hidden input over the full hc*n_embd width",
    "switch": [],
    "state": "default-on",
    "review": "UPSTREAM REPLACED",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "upstream-27173",
-   "name": "",
+   "name": "subgraph-plan-cache",
    "category": "meta",
    "description": "meta per-graph subgraph plan cache (16 plans, per-uid shadows)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0014",
-   "name": "",
+   "name": "fast-sequence-remove",
    "category": "fit",
    "description": "seq_rm with seq_id < 0 scans only [used_min, used_max_p1) per stream",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0085",
-   "name": "",
+   "name": "scheduler-per-draft-shape",
    "category": "fit",
    "description": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "switch": [
@@ -2569,41 +2439,38 @@
    "state": "default-on",
    "review": "REWORK",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0112",
-   "name": "",
+   "name": "measured-context-planning",
    "category": "fit",
    "description": "measured KV capacity planning on the real devices (-c 0, --fit on, tensor split or --fit-util)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0113",
-   "name": "",
+   "name": "add-slots-at-full-context",
    "category": "fit",
    "description": "KV planner adds slots while each keeps >= 90% of the trained context",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0167",
-   "name": "",
+   "name": "plan-with-draft-model",
    "category": "fit",
    "description": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "switch": [
@@ -2612,13 +2479,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0184",
-   "name": "",
+   "name": "coarse-decode-padding",
    "category": "fit",
    "description": "pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds)",
    "switch": [
@@ -2627,7 +2493,6 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2665,7 +2530,7 @@
   },
   {
    "id": "0187",
-   "name": "",
+   "name": "reserved-decode-slots",
    "category": "fit",
    "description": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "switch": [
@@ -2679,7 +2544,6 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2739,7 +2603,7 @@
   },
   {
    "id": "0198",
-   "name": "",
+   "name": "reserved-slots-capped-length",
    "category": "fit",
    "description": "LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props",
    "switch": [
@@ -2748,27 +2612,25 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0206",
-   "name": "",
+   "name": "count-released-buffers",
    "category": "fit",
    "description": "kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve)",
    "switch": [],
    "state": "always on",
    "review": "NEW",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0205",
-   "name": "",
+   "name": "plan-at-working-batch-size",
    "category": "fit",
    "description": "kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length",
    "switch": [
@@ -2777,27 +2639,25 @@
    "state": "default-on",
    "review": "NEW",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0202",
-   "name": "",
+   "name": "bisect-largest-context",
    "category": "fit",
    "description": "kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold)",
    "switch": [],
    "state": "default-on",
    "review": "NEW",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0203",
-   "name": "",
+   "name": "saved-context-plan",
    "category": "fit",
    "description": "kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe",
    "switch": [
@@ -2807,27 +2667,25 @@
    "state": "default-on",
    "review": "NEW",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "FIT-LAZY",
-   "name": "",
+   "name": "plan-counts-lazy-buffers",
    "category": "fit",
    "description": "--fit-lazy: KV planner counts the lazy 0085 slot buffers",
    "switch": [],
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "KV-PAGED",
-   "name": "",
+   "name": "gather-own-cells",
    "category": "fit",
    "description": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "switch": [
@@ -2837,41 +2695,38 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "KV-POOL-SCHED",
-   "name": "",
+   "name": "shared-context-scheduler",
    "category": "fit",
    "description": "--kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool",
    "switch": [],
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "KV-POOL-SPEC-RESERVE",
-   "name": "",
+   "name": "reserve-next-draft-step",
    "category": "fit",
    "description": "shared KV pool reserves the next speculative step by the active draft depth, not the whole generation budget",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0175",
-   "name": "",
+   "name": "adaptive-batch-size",
    "category": "ubatch",
    "description": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "switch": [
@@ -2882,7 +2737,6 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2908,7 +2762,7 @@
   },
   {
    "id": "KV-UNIFIED-SIZING",
-   "name": "",
+   "name": "shared-pool-buffer-size",
    "category": "ubatch",
    "description": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "switch": [
@@ -2919,7 +2773,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2939,21 +2792,21 @@
   },
   {
    "id": "UB-SPEED-TABLE",
-   "name": "",
+   "name": "measured-batch-size-table",
    "category": "ubatch",
    "description": "LLAMA_UB_SPEED_TABLE: per-GPU-set table caps each prompt batch ubatch by its KV end, measured by ub_calibrate.py",
-   "switch": [],
+   "switch": [
+    "LLAMA_UB_SPEED_TABLE"
+   ],
    "state": "new",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
-    "switch",
     "probe"
    ]
   },
   {
    "id": "0045",
-   "name": "",
+   "name": "small-vocabulary-draft-head",
    "category": "spec",
    "description": "reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out",
    "switch": [
@@ -2962,7 +2815,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -2978,21 +2830,20 @@
   },
   {
    "id": "0126",
-   "name": "",
+   "name": "one-sync-per-draft-batch",
    "category": "spec",
    "description": "one synchronize for the MTP nextn rows of a prompt batch (nosync getter)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0137",
-   "name": "",
+   "name": "gpu-draft-chain",
    "category": "spec",
    "description": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "switch": [
@@ -3002,13 +2853,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0137b",
-   "name": "",
+   "name": "gpu-draft-state",
    "category": "spec",
    "description": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
    "switch": [
@@ -3019,7 +2869,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -3035,7 +2884,7 @@
   },
   {
    "id": "0138",
-   "name": "",
+   "name": "shorter-drafts-at-long-context",
    "category": "spec",
    "description": "context-dependent MTP draft length cap",
    "switch": [
@@ -3045,13 +2894,12 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0155",
-   "name": "",
+   "name": "draft-features-from-buckets",
    "category": "spec",
    "description": "DFlash/DSpark drafts gather target features from a row-bucketed view",
    "switch": [
@@ -3060,7 +2908,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -3076,7 +2923,7 @@
   },
   {
    "id": "0160",
-   "name": "",
+   "name": "split-separate-draft",
    "category": "spec",
    "description": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "switch": [
@@ -3085,7 +2932,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -3101,7 +2947,7 @@
   },
   {
    "id": "0200",
-   "name": "",
+   "name": "wait-for-draft-catch-up",
    "category": "spec",
    "description": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "switch": [
@@ -3111,7 +2957,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -3139,7 +2984,7 @@
   },
   {
    "id": "MTP-CTX-FIT",
-   "name": "",
+   "name": "draft-context-fits-window",
    "category": "spec",
    "description": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "switch": [
@@ -3148,13 +2993,12 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "MTP-KV-WINDOW",
-   "name": "",
+   "name": "draft-context-window",
    "category": "spec",
    "description": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "switch": [
@@ -3163,13 +3007,12 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "MTP-OPT",
-   "name": "",
+   "name": "draft-chain-experiments",
    "category": "spec",
    "description": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "switch": [
@@ -3184,13 +3027,12 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "SPEC-N-ADAPT",
-   "name": "",
+   "name": "adaptive-draft-length",
    "category": "spec",
    "description": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "switch": [
@@ -3201,41 +3043,38 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "SPEC-SELECT",
-   "name": "",
+   "name": "choose-ngram-or-model-draft",
    "category": "spec",
    "description": "--spec-select: per-step choice between n-gram and model drafts",
    "switch": [],
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "UP-31750",
-   "name": "",
+   "name": "cache-only-draft-catch-up",
    "category": "spec",
    "description": "KV-only graphs for MTP draft catch-up (build_attn_kv_store)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "UP-33767",
-   "name": "",
+   "name": "no-draft-pipeline-parallelism",
    "category": "spec",
    "description": "opt-in: no pipeline parallelism for the MTP draft context",
    "switch": [
@@ -3244,27 +3083,25 @@
    "state": "opt-in",
    "review": "NEEDS HARDWARE",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0059",
-   "name": "",
+   "name": "prompt-cache-on-disk",
    "category": "server",
    "description": "disk tier for the server prompt cache",
    "switch": [],
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0092",
-   "name": "",
+   "name": "pinned-state-copies",
    "category": "server",
    "description": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "switch": [
@@ -3273,13 +3110,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0093",
-   "name": "",
+   "name": "skip-repeated-checkpoints",
    "category": "server",
    "description": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "switch": [
@@ -3289,13 +3125,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0121",
-   "name": "",
+   "name": "fewer-prompt-checkpoints",
    "category": "server",
    "description": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "switch": [
@@ -3304,13 +3139,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0124",
-   "name": "",
+   "name": "batched-state-copies",
    "category": "server",
    "description": "deferred per-device stream syncs for batched host state copies (CUDA side); state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "switch": [
@@ -3321,13 +3155,12 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "0136",
-   "name": "",
+   "name": "prompt-budget-while-writing",
    "category": "server",
    "description": "prompt-token budget while another slot generates",
    "switch": [
@@ -3336,55 +3169,48 @@
    "state": "opt-in",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
   {
    "id": "NO-CHAT-INPUT-SPECIAL",
-   "name": "",
+   "name": "special-tokens-in-chat-input",
    "category": "server",
    "description": "--chat-input-special / --no-chat-input-special",
    "switch": [],
    "state": "default-on",
    "review": "UPSTREAM REPLACED",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "STATE-CKPT-FLAGS",
-   "name": "",
+   "name": "checkpoint-switch-family",
    "category": "server",
    "description": "LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124)",
    "switch": [],
    "state": "default-on",
    "review": "REWORK",
-   "todo": [
-    "name",
-    "switch",
-    "probe"
-   ]
+   "part_of": "0124"
   },
   {
    "id": "UP-33777",
-   "name": "",
+   "name": "clear-failed-slots",
    "category": "server",
    "description": "clear the prompt of slots aborted by a failed decode",
    "switch": [],
    "state": "default-on",
    "review": "UPSTREAM REPLACED",
    "todo": [
-    "name",
     "switch",
     "probe"
    ]
   },
   {
    "id": "0163",
-   "name": "",
+   "name": "split-vision-projector",
    "category": "mtmd",
    "description": "tensor-split projector with -sm tensor",
    "switch": [
@@ -3393,7 +3219,6 @@
    "state": "default-on",
    "review": "KEEP",
    "todo": [
-    "name",
     "probe"
    ]
   },
@@ -3484,17 +3309,12 @@
   },
   {
    "id": "DUP-PAIRS",
-   "name": "",
+   "name": "duplicate-commit-record",
    "category": "other",
    "description": "duplicated commit pairs (parallel cherry-picks later merged)",
    "switch": [],
-   "state": "default-on",
-   "review": "KEEP",
-   "todo": [
-    "name",
-    "switch",
-    "probe"
-   ]
+   "state": "archived",
+   "review": "KEEP"
   }
  ]
 }

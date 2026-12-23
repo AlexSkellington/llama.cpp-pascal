@@ -12,7 +12,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0163 |  | tensor-split projector with -sm tensor | `LLAMA_MMPROJ_SPLIT` | - | default-on |
+| 0163 | split-vision-projector | tensor-split projector with -sm tensor | `LLAMA_MMPROJ_SPLIT` | - | default-on |
 | 0165-mtmd |  | mtmd side: split projector all-reduces in exact FP32 | `MTMD_LP165` | - | part of 0163 |
 
 ## Switches

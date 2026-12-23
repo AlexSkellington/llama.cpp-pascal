@@ -16,40 +16,40 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 |---|---|---|---|---|---|
 | 0008 |  | MMVQ Pascal Q8_0 nw/rpb tune header (mmvq-pascal-tune.h) | - | - | archived |
 | 0009 |  | Q4_0 MMVQ nw/rpb tune (mmvq-q40-tune.h) | - | - | part of 0010 |
-| 0009f |  | Q4_0 MMVQ small-K tiers (1/3/4 warps) in switch case 1 | - | - | default-on |
-| 0010 |  | MMVQ autotune per-type nw/rpb table (mmvq-autotune.h) | - | - | default-on |
-| 0011 |  | MoE MMVQ lane groups for tiny K (MMVQ_MOE_LANEGROUPS) | - | - | default-on |
-| 0036 |  | Dense MMVQ Q4_K/Q5_K 16-byte (w16) vec_dot | - | - | default-on |
-| 0037 |  | Dense MMVQ IQ4_XS 8-byte (w8) vec_dot | - | - | default-on |
-| 0038 |  | MoE MMVQ uses w16 vec_dot for Q4_K | - | - | default-on |
+| 0009f | q4_0-small-matrix-warps | Q4_0 MMVQ small-K tiers (1/3/4 warps) in switch case 1 | - | - | default-on |
+| 0010 | matvec-launch-table | MMVQ autotune per-type nw/rpb table (mmvq-autotune.h) | - | - | default-on |
+| 0011 | moe-matvec-lane-groups | MoE MMVQ lane groups for tiny K (MMVQ_MOE_LANEGROUPS) | - | - | default-on |
+| 0036 | k-quant-16-byte-dot | Dense MMVQ Q4_K/Q5_K 16-byte (w16) vec_dot | - | - | default-on |
+| 0037 | iq4_xs-8-byte-dot | Dense MMVQ IQ4_XS 8-byte (w8) vec_dot | - | - | default-on |
+| 0038 | moe-q4_k-16-byte-dot | MoE MMVQ uses w16 vec_dot for Q4_K | - | - | default-on |
 | 0061 |  | MoE MMVQ w16 for Q5_K | - | - | part of 0038 |
-| 0062 |  | MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE caps | - | - | default-on |
-| 0063 |  | Dense MMVQ ne11 cap for sm_61..6.x: Q4_1/Q2_K at 6 tokens | - | - | default-on |
-| 0072 |  | IQ4_XS small-matrix (rows<=512 or K<=512) 4..8 token shape: 1 warp x 2 rows | - | - | default-on |
-| 0080 |  | MMVF for Pascal small F32 matrices at 4..8 tokens | `GGML_CUDA_LP0080` | - | default-on |
+| 0062 | moe-matvec-batch-limit | MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE caps | - | - | default-on |
+| 0063 | matvec-batch-limit-q4_1-q2_k | Dense MMVQ ne11 cap for sm_61..6.x: Q4_1/Q2_K at 6 tokens | - | - | default-on |
+| 0072 | iq4_xs-small-matrix-shape | IQ4_XS small-matrix (rows<=512 or K<=512) 4..8 token shape: 1 warp x 2 rows | - | - | default-on |
+| 0080 | small-float-matvec | MMVF for Pascal small F32 matrices at 4..8 tokens | `GGML_CUDA_LP0080` | - | default-on |
 | 0083 |  | IQ4_XS large matrix 4..8 tokens: 1 warp x 4 rows | - | - | part of 0010 |
-| 0084 |  | Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21) | - | - | default-on |
-| 0117 |  | sm_61 MMQ K-quant scale multiply in fp32 (mmq_kscale_t) | - | - | default-on |
-| 0117b |  | sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t) | - | - | default-on |
-| 0145 |  | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `GGML_CUDA_LP145` | - | default-on |
+| 0084 | iq4_xs-decode-block-once | Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21) | - | - | default-on |
+| 0117 | k-quant-fp32-scale-prefill | sm_61 MMQ K-quant scale multiply in fp32 (mmq_kscale_t) | - | - | default-on |
+| 0117b | k-quant-fp32-scale-matvec | sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t) | - | - | default-on |
+| 0145 | tiny-row-matvec | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `GGML_CUDA_LP145` | - | default-on |
 | 0145b |  | 0145: IQ4_XS max 1 pass | - | - | part of 0145 |
-| 0166 |  | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `GGML_CUDA_LP166_RPB` | - | default-on |
+| 0166 | q8_0-256-wide-matvec | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `GGML_CUDA_LP166_RPB` | - | default-on |
 | 0166b |  | down_inject launch-shape experiment (reverted) | - | - | archived |
-| PACKED-WARP-SUM |  | packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles | - | - | new |
-| kd-kt |  | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `GGML_CUDA_KD_KT` | - | default-on |
-| kd-mmvf |  | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `GGML_CUDA_KD_MMVF`, `GGML_CUDA_KD_MMVF_R` | - | default-on |
-| kd-moe |  | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `GGML_CUDA_KD_MOE`, `GGML_CUDA_KD_MOE_CFG` | - | default-on |
-| kt |  | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `GGML_CUDA_KT_MMVQ` | - | default-on |
-| pascal-bf16-mmvf |  | Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `GGML_CUDA_PASCAL_BF16_MMVF` | - | default-on |
+| PACKED-WARP-SUM | packed-warp-sums | packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles | - | - | new |
+| kd-kt | iq4_xs-256-wide-matvec | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `GGML_CUDA_KD_KT` | - | default-on |
+| kd-mmvf | unrolled-float-matvec | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `GGML_CUDA_KD_MMVF`, `GGML_CUDA_KD_MMVF_R` | - | default-on |
+| kd-moe | moe-matvec-launch-shape | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `GGML_CUDA_KD_MOE`, `GGML_CUDA_KD_MOE_CFG` | - | default-on |
+| kt | matvec-shape-table | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `GGML_CUDA_KT_MMVQ` | - | default-on |
+| pascal-bf16-mmvf | bf16-narrow-matvec | Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `GGML_CUDA_PASCAL_BF16_MMVF` | - | default-on |
 | pascal-iq4-moe-mmvq |  | PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ) | - | - | archived |
 | pf-magic |  | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | - | - | build-time |
-| pf-moe-rpb8 |  | pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG | `GGML_CUDA_KD_MOE_CFG` | - | opt-in |
-| pf-rpb |  | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `GGML_CUDA_PF_DENSE_RPB` | - | opt-in |
-| sam-qwen4-shapes |  | Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2) | `GGML_CUDA_KT_MMVQ` | - | default-on |
+| pf-moe-rpb8 | moe-matvec-8-rows-per-block | pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG | `GGML_CUDA_KD_MOE_CFG` | - | opt-in |
+| pf-rpb | wide-matvec-rows-per-block | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `GGML_CUDA_PF_DENSE_RPB` | - | opt-in |
+| sam-qwen4-shapes | qwen4-matvec-shapes | Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2) | `GGML_CUDA_KT_MMVQ` | - | default-on |
 | up25479-hazard |  | Upstream #25479 adds MMVQ_PARAMETERS_PASCAL_DP4A: every fork GENERIC-gated sm_61 tuning would silently stop applying | - | - | absent |
-| up32159 |  | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | - | - | default-on |
-| up32235 |  | MMVF warp reduction: one shared-memory write per warp | - | - | default-on |
-| up32239 |  | Disable quantized matvec fusion on all Pascal (cc < Volta) | - | - | default-on |
+| up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | - | - | default-on |
+| up32235 | float-matvec-one-write-per-warp | MMVF warp reduction: one shared-memory write per warp | - | - | default-on |
+| up32239 | no-quantized-matvec-fusion | Disable quantized matvec fusion on all Pascal (cc < Volta) | - | - | default-on |
 
 ## Switches
 

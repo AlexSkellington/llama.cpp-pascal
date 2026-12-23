@@ -8,7 +8,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| DUP-PAIRS |  | duplicated commit pairs (parallel cherry-picks later merged) | - | - | default-on |
+| DUP-PAIRS | duplicate-commit-record | duplicated commit pairs (parallel cherry-picks later merged) | - | - | archived |
 
 ## Status
 
