@@ -475,6 +475,17 @@
    "review": "NEW"
   },
   {
+   "id": "0216",
+   "name": "integer-q2_k-prefill",
+   "category": "mmq",
+   "description": "Q2_K batch kernel in integers: the sub-block scale is multiplied into the int8 weight and the minimums are summed with DP2A, so there are two conversions to float per 64 weights. Its tile loader starts all reads before the first store. 1 to 62 % faster on a P5000 (108 sizes). Rounding differs from the older kernel.",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0216"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
    "id": "IQ4XS-WIDE",
    "name": "iq4_xs-wide-conversion",
    "category": "mmq",
