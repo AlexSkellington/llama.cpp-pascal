@@ -559,6 +559,7 @@ static int server_run_router(common_params & params, int argc, char ** argv, con
     routes.get_lora_adapters           = models_routes->proxy_get;
     routes.post_lora_adapters          = models_routes->proxy_post;
     routes.get_slots                   = models_routes->proxy_get;
+    routes.get_pascal_patches          = models_routes->proxy_get; // the patches run in the model's process, not in the router
     routes.post_slots                  = models_routes->proxy_post;
 
     // custom routes for router

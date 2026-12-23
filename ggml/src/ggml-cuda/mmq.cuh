@@ -243,6 +243,9 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config lp0068_moe_config(cons
 // and its write-back also computes DSV4_HC_PRE (gated) of those elements, see ktp_mmq_write_back_hc_pre.
 #define GGML_PREC_Q8_KTPHC ((ggml_prec) 33)
 
+// Alex_C.T 0212 (sm_61): another alias of GGML_PREC_Q8: Q3_K tiles with the sub-block scale multiplied into the weight.
+#define GGML_PREC_Q8_SCALED ((ggml_prec) 34)
+
 static constexpr __host__ __device__ ggml_prec lp0068_tile_prec(const ggml_prec prec_src1) {
     return prec_src1 == GGML_PREC_Q8_LPMOE || prec_src1 == GGML_PREC_Q8_KTP || prec_src1 == GGML_PREC_Q8_KTPHC ? prec_src1 : GGML_PREC_Q8; // local patch kt-prefill: KTP keeps its tile shape
 }
@@ -285,7 +288,7 @@ static constexpr __host__ __device__ ggml_cuda_mmq_config ktp_dense_config(
 
 // Alex_C.T 0210: plain launches on Pascal may split K (stream-k), see Alex_C_T_split_blocks.
 static constexpr __host__ __device__ ggml_cuda_mmq_config Alex_C_T_split_config(const ggml_cuda_mmq_config c, const ggml_prec prec_src1) {
-    return prec_src1 == GGML_PREC_Q8 || prec_src1 == GGML_PREC_Q8_KTP ?
+    return prec_src1 == GGML_PREC_Q8 || prec_src1 == GGML_PREC_Q8_KTP || prec_src1 == GGML_PREC_Q8_SCALED ?
         ggml_cuda_mmq_config(c.type, c.nthreads, c.occupancy, c.I, c.J, c.sram_layout, c.K_vram, true, c.fallback) : c;
 }
 
@@ -450,7 +453,7 @@ static constexpr __device__ int ggml_cuda_mmq_get_rows_per_warp(ggml_type type, 
 #define MMQ_DP4A_TXS_Q8_0_16 tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*4/QI8_0 + I/(QI8_0/4), 0}
 #define MMQ_DP4A_TXS_Q8_1    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*2/QI8_1 + I/(QI8_1/2), 0}
 #define MMQ_DP4A_TXS_Q2_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K         + I,           0}
-#define MMQ_DP4A_TXS_Q3_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I,                                     I*MMQ_TILE_NE_K/8 + I/8}
+#define MMQ_DP4A_TXS_Q3_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I,                                     I*MMQ_TILE_NE_K/4 + I/4 - I}  // room for the Alex_C.T 0212 tile
 #define MMQ_DP4A_TXS_Q4_K    tile_x_sizes{I*MMQ_TILE_NE_K   + I, I*MMQ_TILE_NE_K/QI4_K,                 I*MMQ_TILE_NE_K/8 + I/8}
 #define MMQ_DP4A_TXS_Q5_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K/QI5_K   + I/QI5_K,     I*MMQ_TILE_NE_K/8 + I/8}
 #define MMQ_DP4A_TXS_Q6_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K/QI6_K   + I/QI6_K,     I*MMQ_TILE_NE_K/8 + I/8}
@@ -536,6 +539,7 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
 
 #include "mmq-load-tiles.cuh"
 #include "mmq-vec-dot.cuh"
+#include "pascal/mmq/alex-c-t-kquant.cuh"   // D5 fragment: Alex_C.T 0212
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
         const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, float * __restrict__ dst,
@@ -729,9 +733,9 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q3_K:
                 return ggml_cuda_mmq_util_funcs(
-                    VDR_Q3_K_Q8_1_MMQ,
-                    ggml_cuda_mmq_load_tiles_q3_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q3_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    prec_src1 == GGML_PREC_Q8_SCALED ? VDR_Q8_0_Q8_1_MMQ : VDR_Q3_K_Q8_1_MMQ,
+                    prec_src1 == GGML_PREC_Q8_SCALED ? Alex_C_T_load_tiles_q3_K<type, J, fallback, lp0068_tile_prec(prec_src1)> : ggml_cuda_mmq_load_tiles_q3_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    prec_src1 == GGML_PREC_Q8_SCALED ? ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)> : ggml_cuda_mmq_vec_dot_q3_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q4_K:
                 return ggml_cuda_mmq_util_funcs(
@@ -1834,6 +1838,10 @@ void mul_mat_q_case(ggml_backend_cuda_context & ctx, const mmq_args & args, cuda
 #define DECL_MMQ_CASE_KTPHC(type)                                                  \
     template void mul_mat_q_case<type, GGML_PREC_Q8_KTPHC>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
 
+// Alex_C.T 0212: Q3_K with scaled int8 weights.
+#define DECL_MMQ_CASE_SCALED(type)                                                 \
+    template void mul_mat_q_case<type, GGML_PREC_Q8_SCALED>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
+
 // FP4 variant: uses native FP4 MMA instead of keeping src1 at Q8_1.
 #define DECL_MMQ_CASE_W4A4(type)                                                   \
     template void mul_mat_q_case<type, GGML_PREC_Q4>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
@@ -1857,6 +1865,7 @@ extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q6_K); // local patch 0068
 extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_IQ4_XS); // local patch 0070
 extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q8_0); // local patch kt-prefill
 extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q5_K); // local patch kt-prefill
+extern DECL_MMQ_CASE_SCALED(GGML_TYPE_Q3_K); // Alex_C.T 0212
 extern DECL_MMQ_CASE_KTPHC(GGML_TYPE_Q6_K); // local patch kt-prefill r3
 // -----------------------------------------
 extern DECL_MMQ_CASE(GGML_TYPE_IQ1_S);
