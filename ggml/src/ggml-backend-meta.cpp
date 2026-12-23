@@ -2797,6 +2797,9 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     GGML_ASSERT(cgraph->grads == nullptr);
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) backend->context;
+    if (backend_ctx->lp170) {
+        backend_ctx->lp170->wake();   // 0170f
+    }
     lp169_flush_backend(backend); // local patch 0169: staged graph inputs, async on the compute streams
 
     // Look up a cached subgraph decomposition for this graph. Several live graphs can
