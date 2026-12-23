@@ -176,10 +176,12 @@ static bool ggml_backend_meta_device_supports_op(ggml_backend_dev_t dev, const g
 static bool ggml_backend_meta_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
     GGML_ASSERT(ggml_backend_dev_is_meta(dev));
     ggml_backend_dev_t dev_buft = ggml_backend_buft_get_device(buft);
+    const auto * meta_dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
     if (!ggml_backend_dev_is_meta(dev_buft)) {
+        // Keep mapped GET_ROWS on the host in the allocation graph. The
+        // scheduler can gather directly into its existing mirrored copy.
         return false;
     }
-    const ggml_backend_meta_device_context * meta_dev_ctx      = (const ggml_backend_meta_device_context *) dev->context;
     const ggml_backend_meta_device_context * meta_buft_dev_ctx = (const ggml_backend_meta_device_context *) dev_buft->context;
     if (meta_dev_ctx->simple_devs.size() != meta_buft_dev_ctx->simple_devs.size()) {
         return false;
@@ -3544,6 +3546,10 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
             }
 
             if (!backend_allreduce_success) {
+                static const bool dt = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
+                if (dt) {
+                    fprintf(stderr, "DT-AR path=meta-generic subgraph=%zu\n", i);
+                }
                 const ggml_status status = allreduce_fallback(i);
                 if (status != GGML_STATUS_SUCCESS) {
                     return status;

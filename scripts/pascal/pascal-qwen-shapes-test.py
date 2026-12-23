@@ -97,7 +97,7 @@ ARMS: list[_Arm] = [
     # vLLM port: Qwen4 PLE table in mapped pinned host RAM, rows gathered by the GPU over PCIe (UVA, zero copy).
     # The GPU dequantizes the rows instead of the CPU; for a K-quant table that may move the last bit, so this arm
     # alone is judged by KLD when its hash differs (kld_ok).
-    dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
+    dict(name="ple_uva",   env="LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1",        bin="BR", models=["Q4"], id_ubs=[1, 512], perf=["tg", "pp"],
          kld_ok=True),
     # pascal 0362302c2: GGML_CUDA_MMQ_ROW_INNERMOST=0 goes back to the column-innermost MoE grid order (issue 54, 12-16 d).
     # The order only differs once an expert gets more tokens than one MMQ tile, so only big prefill ubatches can move;
@@ -138,7 +138,8 @@ def tool(bin_key, name):
 
 
 SWITCHES = ("GGML_CUDA_PF_DENSE_RPB", "GGML_CUDA_KD_MOE_CFG", "GGML_CUDA_PF_MOE_JWIDE", "GGML_CUDA_GDN_FUSE",
-            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_KV_PAGED")
+            "LLAMA_QSA_PREFIX_BYPASS", "LLAMA_MTP_DRAFT_NO_PP", "LLAMA_QWEN4_PLE_UVA", "LLAMA_KV_PAGED",
+            "GGML_CUDA_PLE_TENSOR_GATHER", "GGML_CUDA_PASCAL_PACK_PAIR", "GGML_CUDA_PASCAL_IQ4_WIDE")
 
 
 _ENV_DROPPED_LOGGED = False
@@ -310,7 +311,7 @@ def step_identity():
             if a["name"] == "qsa_bypass":
                 extra = " bypass-engaged" if "QSA indexer bypassed" in out else " bypass-NOT-engaged"
             if a["name"] == "ple_uva":
-                extra = " uva-engaged" if "rows gathered on the GPU" in out else " uva-NOT-engaged"
+                extra = " uva-engaged" if "mapped GET_ROWS dispatched for per_layer_token_embd" in out else " uva-NOT-engaged"
             if h is None:
                 res, detail = "RUN FAILED", f"see logs/{tag}.log"
             elif det and h == d1:
@@ -487,13 +488,13 @@ def step_ple():
 
     Every run logs at verbosity 4 to its own file (--log-file), besides the captured output: this fork prints library
     INFO lines at verbosity 4, so at 3 the load line never shows. engaged = A's load line "LLAMA_QWEN4_PLE_UVA: ...
-    kept in CUDA_Host_Mapped". The rows are gathered by the CPU under -sm tensor and by a GPU otherwise. If neither copy has the line, the fallback evidence is
+    kept in CUDA_Host_Mapped". Check CUDA dispatch separately from allocation. If neither copy has the line, the fallback evidence is
     used and named: no fallback warning and A's host RSS at least 90 % of the table above D's.
     PASS = both runs finish, engaged, and no GPU uses more than 64 MiB above D."""
     split = shlex.split(os.environ.get("SPLIT_PLE", "-sm tensor -ts 1,1"))
     table = ple_table_bytes(MODELS["Q4"]) if not DRY else None
     res: dict[str, dict[str, Any]] = {}
-    for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1")):
+    for arm, env in (("D", ""), ("A", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1")):
         lfile = os.path.join(OUT, "logs", f"ple_mem_{arm}.logfile")
         cmd = [tool("BR", "llama-batched-bench"), "-m", MODELS["Q4"], "-c", "4096", "-b", "2048", "-ub", "512",
                "-npp", "512", "-ntg", "128", "-npl", "1,2,3,4", "-ngl", "99", "--output-format", "jsonl",
@@ -503,7 +504,8 @@ def step_ple():
         line = next((row.strip() for row in text.splitlines() if PLE_LINE in row and "kept in" in row and not row.startswith("#")), "")
         warn = next((row.strip() for row in text.splitlines()
                      if PLE_LINE in row and not row.startswith("#") and any(w in row for w in PLE_FALLBACK)), "")
-        res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line, warn=warn, n_lines=len(out.splitlines()))
+        res[arm] = dict(rc=rc, gpu=gpu, rss=rss, line=line, warn=warn, n_lines=len(out.splitlines()),
+                        dispatched="mapped GET_ROWS dispatched for per_layer_token_embd" in text)
         log(f"ple {arm}: rc {rc}, {res[arm]['n_lines']} lines captured, peak GPU MiB {gpu}, peak RSS {rss} MiB, "
             f"{line or warn or 'no PLE_UVA line'}")
     d, a = res["D"], res["A"]
@@ -513,10 +515,9 @@ def step_ple():
         engaged, how = True, f"no load line; RSS +{a['rss'] - d['rss']} MiB >= 90% of the {table >> 20} MiB table"
     else:
         engaged, how = False, a["warn"] or "no load line and RSS did not grow by the table"
-    sm = split[split.index("-sm") + 1] if "-sm" in split else split[split.index("--split-mode") + 1] if "--split-mode" in split else "layer"
-    gather = "-" if not engaged else "CPU" if sm == "tensor" else "GPU"
+    gather = "GPU" if a["dispatched"] else "unverified"
     vram_ok = all(a["gpu"].get(i, 0) <= d["gpu"].get(i, 0) + 64 for i in set(d["gpu"]) | set(a["gpu"]))
-    ok = d["rc"] == 0 and a["rc"] == 0 and engaged and vram_ok
+    ok = d["rc"] == 0 and a["rc"] == 0 and engaged and a["dispatched"] and vram_ok
     for arm in ("D", "A"):
         r = res[arm]
         write_row("ple.csv", dict(arm=arm, split=" ".join(split), rc=r["rc"],
@@ -828,7 +829,7 @@ def step_ple_prod():
     res: dict[str, dict[str, Any]] = {}
     for arm in ("OFF1", "ON1", "ON2", "OFF2"):
         on = arm.startswith("ON")
-        srv = Server(base + (extra if on else []), "LLAMA_QWEN4_PLE_UVA=1" if on else "", f"ple_prod_{arm}", 8092)
+        srv = Server(base + (extra if on else []), "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1" if on else "", f"ple_prod_{arm}", 8092)
         gs = GpuSampler()
         r: dict[str, Any] = dict(tps=[], ok=False)
         try:
@@ -1196,9 +1197,9 @@ def step_ple_engage():
     venv = {k: v for k, v in penv.items() if k.startswith("LLAMA_LOG") or k == "LLAMA_ARG_LOG_VERBOSITY"}
     log(f"ple_engage: production verbosity flags {vflags or 'none'} env {venv or 'none'} (library INFO lines need 4); "
         f"environment file: {len(penv)} variables, LD_LIBRARY_PATH {'set' if ld else 'not set'}")
-    arms = [("OFF", "", None), ("ON", "LLAMA_QWEN4_PLE_UVA=1", None)]
+    arms = [("OFF", "", None), ("ON", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1", None)]
     if ld:
-        arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1", ld))
+        arms.append(("ON_LD", "LLAMA_QWEN4_PLE_UVA=1 GGML_CUDA_PLE_TENSOR_GATHER=1", ld))
     srv_dir = os.path.realpath(os.environ.get("SERVER_BIN", BINS["BR"]))
     res: dict[str, dict[str, Any]] = {}
     for arm, env, ldp in arms:

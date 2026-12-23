@@ -41,7 +41,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0188b | no-recursion-in-split-state | resolve split-state sources iteratively (no unbounded recursion after a cache clear) | `LLAMA_PASCAL_OFF=0188b` | yes | default-on |
 | P6000-SPLIT | split-by-total-memory | -sm tensor splits by total memory when the GPUs differ by more than 1/16 (P5000 + P6000); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides | `LLAMA_SPLIT_TENSOR_AUTO`, `LLAMA_PASCAL_OFF=P6000-SPLIT` | yes | new |
 | PLE-TENSOR-GATHER | gpu-reads-of-host-table | research switch: GPU reads of the mapped PLE table under -sm tensor | - | - | not merged |
-| PLE-UVA | direct-host-table-reads | Qwen4 PLE table in mapped pinned host memory, gathered on the GPU | `LLAMA_QWEN4_PLE_UVA`, `LLAMA_PLE_UVA`, `LLAMA_PASCAL_ON=PLE-UVA` | yes | opt-in |
+| PLE-UVA | direct-host-table-reads | Per-layer embedding table (Qwen4) read by the GPUs straight from host memory: the file mapping is pinned in place and each GPU gathers its rows. Same result bits. Off by default: the table (22 GB) stays locked in RAM while the model is loaded. | `LLAMA_QWEN4_PLE_UVA`, `LLAMA_PLE_UVA`, `LLAMA_PASCAL_ON=PLE-UVA` | yes | opt-in |
 | QWEN4-IDX-UNMIRROR | indexer-cache-on-one-gpu | indexer cache of a layer on one device (devices alternate by layer) | `LLAMA_QWEN4_IDX_UNMIRROR`, `LLAMA_SPLIT_LADDER`, `LLAMA_PASCAL_ON=QWEN4-IDX-UNMIRROR` | yes | opt-in |
 | QWEN4-SPLIT-SHEXP |  | see 0179 | `LLAMA_QWEN4_SPLIT_SHEXP`, `LLAMA_SPLIT_SHEXP` | - | part of 0179 |
 | UP-33778 | mtp-input-full-width | normalize the MTP hidden input over the full hc*n_embd width | - | - | in upstream |
