@@ -469,7 +469,7 @@
    "id": "0214",
    "name": "tile-width-by-load",
    "category": "mmq",
-   "description": "Picks the tile width of a dense prefill launch by the number of tiles on the busiest core group (SM), which works on two tiles at a time. Same result bits. Used for IQ4_XS, IQ4_NL, Q8_0, Q4_0 and the Q2_K to Q6_K formats, where it was measured. Fires when another width than the widest one is chosen.",
+   "description": "Picks the tile width of a dense prefill launch by the number of tiles on the busiest core group (SM), which works on two tiles at a time. Also compares with a launch that 0210 splits. Same result bits unless a width starts, stops or changes such a split (rounding only). Used for IQ4_XS, IQ4_NL, Q8_0, Q4_0 and the Q2_K to Q6_K formats, where it was measured. Fires when another width than the widest one is chosen.",
    "switch": [],
    "state": "default-on",
    "review": "NEW"
