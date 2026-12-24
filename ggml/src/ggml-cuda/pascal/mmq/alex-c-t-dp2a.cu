@@ -11,6 +11,7 @@
 // conflict-free (row stride 33 words) and activation reads are warp broadcasts.
 #include "alex-c-t-dp2a.cuh"
 
+#include <algorithm>
 #include <cstdlib>
 
 #define ACT_DP2A_TM      128   // weight rows per block
@@ -61,6 +62,55 @@ static __global__ void alex_c_t_quantize_q16(const float * __restrict__ x, int16
     }
 }
 
+// A row's 128-value stage is 4 Q8_0 blocks = 136 bytes = 17 x 8 bytes, 8-byte aligned because K % 128 == 0 (so the row
+// stride, a multiple of 136, and the stage offset are). Each of the two threads of a row reads 9 uint2 (rev 3; 17 4-byte
+// loads each before): the first uint2 0..8 (words 0..17), the second uint2 8..16 (words 16..33), and needs words
+// 0..16 and 17..33 of them.
+static __device__ __forceinline__ void alex_c_t_dp2a_fetch_w(uint2 (&w)[9], const uint2 * w_stage, const int lh) {
+#pragma unroll
+    for (int i = 0; i < 9; ++i) {
+        w[i] = __ldg(w_stage + 8*lh + i);
+    }
+}
+
+static __device__ __forceinline__ void alex_c_t_dp2a_store(const uint2 (&w)[9], const int4 * a_src, const float * d_src,
+        const int lh, const int lr, const int lc, const int lb,
+        int (*w_qs)[ACT_DP2A_TK/4 + 1], float (*w_d)[ACT_DP2A_KB], int (*a_qs)[ACT_DP2A_TK/2 + 1], float (*a_d)[ACT_DP2A_KB]) {
+    // this thread's two consecutive Q8_0 blocks, 68 bytes from a 4-byte aligned start: d0 | qs0 (2-byte aligned) | d1 | qs1
+    unsigned v[17];
+#pragma unroll
+    for (int i = 0; i < 17; ++i) {
+        const unsigned lo = (i     % 2 == 0) ? w[i/2].x       : w[i/2].y;         // word i of the 18 this thread read
+        const unsigned hi = ((i+1) % 2 == 0) ? w[(i+1)/2].x   : w[(i+1)/2].y;     // word i + 1
+        v[i] = lh == 0 ? lo : hi;
+    }
+    int4 a[4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        a[i] = __ldg(a_src + i);
+    }
+    const float d = __ldg(d_src);
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        w_qs[lr][2*lh*8 + j]     = (int) __byte_perm(v[j], v[j + 1], 0x5432);
+        w_qs[lr][2*lh*8 + 8 + j] = (int) v[9 + j];
+    }
+    w_d[lr][2*lh + 0] = __half2float(__ushort_as_half((unsigned short) (v[0] & 0xFFFF)));
+    w_d[lr][2*lh + 1] = __half2float(__ushort_as_half((unsigned short) (v[8] >> 16)));
+#pragma unroll
+    for (int i = 0; i < 4; ++i) {
+        a_qs[lc][lb*16 + 4*i + 0] = a[i].x;
+        a_qs[lc][lb*16 + 4*i + 1] = a[i].y;
+        a_qs[lc][lb*16 + 4*i + 2] = a[i].z;
+        a_qs[lc][lb*16 + 4*i + 3] = a[i].w;
+    }
+    a_d[lc][lb] = d;
+}
+
+// prefetch: the weights of the next stage are read from global memory into registers while the current one is computed
+// (rev 3, the reviewer's second suggestion; registers, not a second shared stage, which would not fit twice per SM).
+// The activations (4 x 16 bytes per thread) are still read at the stage: holding them too spilled registers.
+template <bool prefetch>
 static __global__ void __launch_bounds__(ACT_DP2A_THREADS, 2) alex_c_t_mul_mat_dp2a_q8_0(
         const char * __restrict__ w, const int16_t * __restrict__ aq, const float * __restrict__ ad, float * __restrict__ dst,
         const int M, const int N, const int K, const int nb01, const int ldd) {
@@ -76,50 +126,34 @@ static __global__ void __launch_bounds__(ACT_DP2A_THREADS, 2) alex_c_t_mul_mat_d
     const int col0 = blockIdx.y * ACT_DP2A_TN;
     const int nb_k = K / QK8_0;
 
-    // loads: thread -> (weight row lr, blocks 2*lh and 2*lh+1) and (activation column lc, block lb). Rows and columns
+    // loads: thread -> (weight row lr, half lh of its stage) and (activation column lc, block lb). Rows and columns
     // past the matrix are clamped to its last one, so the loops have no bounds tests; their results are never written.
     const int lr = tid >> 1;
     const int lh = tid & 1;
     const int lc = tid >> 2;
     const int lb = tid & 3;
-    const char    * w_row = w  + min(row0 + lr, M - 1) * nb01 + 2*lh * (int) sizeof(block_q8_0);
+    const char    * w_row = w  + min(row0 + lr, M - 1) * nb01;
     const int       a_col = min(col0 + lc, N - 1);
     const int4    * a_row = (const int4 *) (aq + a_col * K) + 4*lb;   // 4 x 16 bytes = this thread's 32 values
     const float   * d_row = ad + a_col * nb_k + lb;
 
     float acc[4][8] = {{0.0f}};
 
+    uint2 wst[9];
+    if constexpr (prefetch) {
+        alex_c_t_dp2a_fetch_w(wst, (const uint2 *) w_row, lh);
+    }
     for (int k0 = 0; k0 < K; k0 += ACT_DP2A_TK) {
         const int kb0 = k0 / QK8_0;
-        {
-            // two consecutive Q8_0 blocks, 68 bytes from a 4-byte aligned start: d0 | qs0 (2-byte aligned) | d1 | qs1
-            const unsigned * src = (const unsigned *) (w_row + kb0 * (int) sizeof(block_q8_0));
-            unsigned v[17];
-#pragma unroll
-            for (int i = 0; i < 17; ++i) {
-                v[i] = __ldg(src + i);
-            }
-#pragma unroll
-            for (int j = 0; j < 8; ++j) {
-                w_qs[lr][2*lh*8 + j]     = (int) __byte_perm(v[j], v[j + 1], 0x5432);
-                w_qs[lr][2*lh*8 + 8 + j] = (int) v[9 + j];
-            }
-            w_d[lr][2*lh + 0] = __half2float(__ushort_as_half((unsigned short) (v[0] & 0xFFFF)));
-            w_d[lr][2*lh + 1] = __half2float(__ushort_as_half((unsigned short) (v[8] >> 16)));
+        if constexpr (!prefetch) {
+            alex_c_t_dp2a_fetch_w(wst, (const uint2 *) (w_row + kb0 * (int) sizeof(block_q8_0)), lh);
         }
-        {
-            const int4 * src = a_row + k0 / 8;   // 8 int16 per int4
-#pragma unroll
-            for (int i = 0; i < 4; ++i) {
-                const int4 t = __ldg(src + i);
-                a_qs[lc][lb*16 + 4*i + 0] = t.x;
-                a_qs[lc][lb*16 + 4*i + 1] = t.y;
-                a_qs[lc][lb*16 + 4*i + 2] = t.z;
-                a_qs[lc][lb*16 + 4*i + 3] = t.w;
-            }
-            a_d[lc][lb] = __ldg(d_row + kb0);
-        }
+        alex_c_t_dp2a_store(wst, a_row + k0 / 8, d_row + kb0, lh, lr, lc, lb, w_qs, w_d, a_qs, a_d);
         __syncthreads();
+        if constexpr (prefetch) {
+            const int kbn = min(k0 + ACT_DP2A_TK, K - ACT_DP2A_TK) / QK8_0;   // the last stage reads itself again, unused
+            alex_c_t_dp2a_fetch_w(wst, (const uint2 *) (w_row + kbn * (int) sizeof(block_q8_0)), lh);
+        }
 
         // one 32-value block at a time (not unrolled: 32 block sums + 32 accumulators stay in registers, no spills)
 #pragma unroll 1
@@ -171,10 +205,20 @@ static __global__ void __launch_bounds__(ACT_DP2A_THREADS, 2) alex_c_t_mul_mat_d
     }
 }
 
+// GGML_CUDA_DP2A_PREFILL_PREFETCH=0 turns the register prefetch of the next stage off (on by default with the switch)
+static bool alex_c_t_dp2a_prefetch() {
+    static const bool v = [] {
+        const char * e = getenv("GGML_CUDA_DP2A_PREFILL_PREFETCH");
+        return e == nullptr || atoi(e) != 0;
+    }();
+    return v;
+}
+
 static int alex_c_t_dp2a_min_batch() {
     static const int v = [] {
         const char * e = getenv("GGML_CUDA_DP2A_PREFILL");
-        return e ? atoi(e) : 0;
+        const int    n = e ? atoi(e) : 0;
+        return PASCAL_ON("0221", n > 0) ? std::max(n, 1) : 0;
     }();
     return v;
 }
@@ -200,12 +244,12 @@ bool ggml_cuda_alex_c_t_dp2a_mul_mat(ggml_backend_cuda_context & ctx, const ggml
             ggml_cuda_info().devices[ctx.device].cc < 610 || GGML_CUDA_CC_IS_AMD(ggml_cuda_info().devices[ctx.device].cc)) {
         return false;
     }
-    // 32-bit index math in the kernels: weights, activations and output must each stay below 2^31 bytes; the Q8_0
-    // pairs are read as 32-bit words, so rows and the base need 4-byte alignment
+    // 32-bit index math in the kernels: weights, activations and output must each stay below 2^31 bytes; a stage is
+    // read as 8-byte words, so rows and the base need 8-byte alignment (rows are, since K % 128 == 0)
     const int64_t nb01 = src0->nb[1];
     const int64_t ldd  = dst->nb[1] / sizeof(float);
     if (M * nb01 >= INT32_MAX || N * K * (int64_t) sizeof(int16_t) >= INT32_MAX || N * ldd >= INT32_MAX ||
-            nb01 % 4 != 0 || (uintptr_t) src0->data % 4 != 0) {
+            nb01 % 8 != 0 || (uintptr_t) src0->data % 8 != 0) {
         return false;
     }
     cudaStream_t stream = ctx.stream();
@@ -218,8 +262,14 @@ bool ggml_cuda_alex_c_t_dp2a_mul_mat(ggml_backend_cuda_context & ctx, const ggml
                 (int) (src1->nb[1] / sizeof(float)), (int) n_blocks);
     }
     const dim3 grid((M + ACT_DP2A_TM - 1) / ACT_DP2A_TM, (N + ACT_DP2A_TN - 1) / ACT_DP2A_TN, 1);
-    alex_c_t_mul_mat_dp2a_q8_0<<<grid, ACT_DP2A_THREADS, 0, stream>>>((const char *) src0->data, q.get(), d.get(),
-            (float *) dst->data, (int) M, (int) N, (int) K, (int) nb01, (int) ldd);
+    PASCAL_FIRED("0221");
+    if (alex_c_t_dp2a_prefetch()) {
+        alex_c_t_mul_mat_dp2a_q8_0<true><<<grid, ACT_DP2A_THREADS, 0, stream>>>((const char *) src0->data, q.get(), d.get(),
+                (float *) dst->data, (int) M, (int) N, (int) K, (int) nb01, (int) ldd);
+    } else {
+        alex_c_t_mul_mat_dp2a_q8_0<false><<<grid, ACT_DP2A_THREADS, 0, stream>>>((const char *) src0->data, q.get(), d.get(),
+                (float *) dst->data, (int) M, (int) N, (int) K, (int) nb01, (int) ldd);
+    }
     CUDA_CHECK(cudaGetLastError());
     return true;
 #endif
