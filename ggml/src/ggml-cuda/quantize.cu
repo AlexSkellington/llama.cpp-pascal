@@ -500,6 +500,23 @@ static __device__ __forceinline__ float quantize_glu_apply(const float gate, con
         return ggml_cuda_op_swiglu_clamp_single(gate, up, limit);
     }
 }
+// The partial sum as the D2S6 layout stores it. Alex_C.T 0216: on sm_61 the 12 bit integer sum times 16; the free 4 bits of the
+// six sums hold the sums of the last 32 values. Called by all threads of a warp, which holds one block of 128 values.
+static __device__ __forceinline__ half mmq_d2s6_sum(const float sum, const int sum_q, const int iqs) {
+#ifdef ALEX_C_T_Q2_K_INT
+    const int lane = iqs/4;
+    const int last = __shfl_sync(0xFFFFFFFF, sum_q, 24 | (lane & 7), 32);
+    const unsigned short v = (unsigned short) (sum_q*16 | ((last >> ((8 - 4*(lane/8)) & 31)) & 0xF));
+    half h;
+    memcpy(&h, &v, sizeof(h));
+    return h;
+#else
+    GGML_UNUSED(sum_q);
+    GGML_UNUSED(iqs);
+    return sum;
+#endif
+}
+
 
 // scatter: grid over tokens, quantize once, write to all the token's compact rows
 template <typename src_t, mmq_q8_1_ds_layout ds_layout, bool scatter, ggml_glu_op op = GGML_GLU_OP_COUNT>
@@ -580,6 +597,7 @@ static __global__ void quantize_mmq_q8_1(
 
     float sum = 0.0f;
     int sum_qi = 0;   // Alex_C.T 0217: the integer sum, for D2S4
+    half  sum_d2s6 = 0.0f;
     if (ds_layout != MMQ_Q8_1_DS_LAYOUT_D4) {
         int sum_q = int(q.x) + int(q.y) + int(q.z) + int(q.w);
 
@@ -591,6 +609,7 @@ static __global__ void quantize_mmq_q8_1(
 
         sum = d * float(sum_q);
         sum_qi = sum_q;
+        sum_d2s6 = mmq_d2s6_sum(sum, sum_q, iqs);
     }
 
     // write the block once (normal) or to each of the token's compact rows (scatter)
@@ -619,7 +638,7 @@ static __global__ void quantize_mmq_q8_1(
             }
         } else if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
             if (iqs % 16 == 0 && iqs < 96) {
-                y[ib].d2s6[2 + iqs/16] = sum;
+                y[ib].d2s6[2 + iqs/16] = sum_d2s6;
                 if (iqs % 64 == 0) {
                     y[ib].d2s6[iqs/64] = d;
                 }
@@ -770,6 +789,7 @@ static __global__ void ktp_quantize_mmq_q8_1(
 
         float sum = 0.0f;
         int sum_qi = 0;   // Alex_C.T 0217: the integer sum, for D2S4
+        half  sum_d2s6 = 0.0f;
         if (ds_layout != MMQ_Q8_1_DS_LAYOUT_D4) {
             int sum_q = int(q.x) + int(q.y) + int(q.z) + int(q.w);
 #pragma unroll
@@ -778,6 +798,7 @@ static __global__ void ktp_quantize_mmq_q8_1(
             }
             sum = d * float(sum_q);
             sum_qi = sum_q;
+            sum_d2s6 = mmq_d2s6_sum(sum, sum_q, iqs);
         }
 
         const int64_t ib = (int64_t) k_block*ne1 + r;
@@ -793,7 +814,7 @@ static __global__ void ktp_quantize_mmq_q8_1(
             }
         } else if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
             if (iqs % 16 == 0 && iqs < 96) {
-                y[ib].d2s6[2 + iqs/16] = sum;
+                y[ib].d2s6[2 + iqs/16] = sum_d2s6;
                 if (iqs % 64 == 0) {
                     y[ib].d2s6[iqs/64] = d;
                 }
