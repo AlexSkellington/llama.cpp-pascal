@@ -29,6 +29,11 @@ enum mmq_q8_1_ds_layout {
     MMQ_Q8_1_DS_LAYOUT_D2S4, // Alex_C.T 0217 (sm_61, -DGGML_CUDA_ALEX_C_T_KQ_INT): Q4_K, Q5_K; see pascal/mmq/alex-c-t-kq-int.cuh
 };
 
+// Alex_C.T 0216: on sm_61 the D2S6 layout (only used by Q2_K) holds integer partial sums, see pascal/mmq/alex-c-t-q2k.cuh
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 610 && !defined(PASCAL_BUILD_OFF_0216)
+#define ALEX_C_T_Q2_K_INT
+#endif
+
 static constexpr int QK8_1_MMQ  = 4*QK8_1;
 static constexpr int QK_FP4_MMQ = 2*QK8_1_MMQ;
 
@@ -548,6 +553,7 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
 #include "mmq-load-tiles.cuh"
 #include "mmq-vec-dot.cuh"
 #include "pascal/mmq/alex-c-t-kquant.cuh"   // D5 fragment: Alex_C.T 0212
+#include "pascal/mmq/alex-c-t-q2k.cuh"   // Alex_C.T 0216
 #include "pascal/mmq/alex-c-t-kq-int.cuh"   // Alex_C.T 0217 (opt-in at build time)
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
@@ -737,8 +743,13 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
             case GGML_TYPE_Q2_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q2_K_Q8_1_MMQ,
+#ifdef ALEX_C_T_Q2_K_INT
+                    Alex_C_T_load_tiles_q2_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_q2_K_q8_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#else
                     ggml_cuda_mmq_load_tiles_q2_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_vec_dot_q2_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q3_K:
                 return ggml_cuda_mmq_util_funcs(
