@@ -35,4 +35,41 @@ static fns get(ggml_backend_t backend) {
     }();
     return f;
 }
+// GGML_META_ALEX_C_T_TOKEN_GRAPH_EVERY (default 1000): decode-sized meta graph computes between two lines of
+// counts, grouped by the number of subgraphs (the main model and the draft model have different counts).
+// st0, st1: the prepare results of the two devices (0 launch, 1 capture, 2..5 a fallback reason), -1: not tried.
+static void count(int n_sub, int st0, int st1, bool capture_failed) {
+    struct row { uint64_t calls = 0, launched = 0, captured = 0, failed = 0, not_tried = 0, fb[4] = {0, 0, 0, 0}; };
+    static std::mutex m;
+    std::lock_guard<std::mutex> lock(m);
+    static std::map<int, row> rows;
+    static uint64_t n = 0;
+    static const uint64_t every = [] { const char * e = getenv("GGML_META_ALEX_C_T_TOKEN_GRAPH_EVERY"); const long long v = e ? atoll(e) : 0; return (uint64_t) (v > 0 ? v : 1000); }();
+    row & r = rows[n_sub];
+    r.calls++;
+    const int worst = std::max(st0, st1);
+    if (st0 < 0 || st1 < 0) {
+        r.not_tried++;
+    } else if (capture_failed) {
+        r.failed++;
+    } else if (worst == 0) {
+        r.launched++;
+    } else if (worst == 1) {
+        r.captured++;
+    } else {
+        r.fb[std::min(worst, 5) - 2]++;   // the worse of the two devices' reasons
+    }
+    if (++n % every != 0) {
+        return;
+    }
+    for (const auto & [k, v] : rows) {
+        GGML_LOG_WARN("Alex_C_T token graph: %llu decode computes of %d subgraphs: %llu launched as token graphs, %llu captured, "
+                "%llu fell back (%llu: a subgraph ran without a CUDA graph, %llu: a subgraph was captured again, %llu: no capture yet, "
+                "%llu: capture failed before), %llu capture failures, %llu not tried (lanes)\n",
+                (unsigned long long) v.calls, k, (unsigned long long) v.launched, (unsigned long long) v.captured,
+                (unsigned long long) (v.fb[0] + v.fb[1] + v.fb[2] + v.fb[3]), (unsigned long long) v.fb[0], (unsigned long long) v.fb[1],
+                (unsigned long long) v.fb[2], (unsigned long long) v.fb[3], (unsigned long long) v.failed, (unsigned long long) v.not_tried);
+    }
+    rows.clear();
+}
 } // namespace Alex_C_T_tg

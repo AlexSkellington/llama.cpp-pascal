@@ -17,11 +17,13 @@ struct Alex_C_T_tg_outer {
     std::vector<const void *> keys;            // CUDA graph keys of the subgraphs
     std::vector<uint64_t>     ids;             // and the ids of their captures
     int64_t                   used   = 0;
+    uint64_t                  n_captures = 0;
 };
 
 struct Alex_C_T_tg_state {
     bool                                                    capturing = false;
-    uint64_t                                                n_captures = 0;
+    uint64_t                                                n_sequences = 0;  // sequences captured at least once
+    int                                                     prep_nodes = 0;   // nodes of the prepared subgraphs
     std::pair<const void *, int>                            prep_key  = { nullptr, 0 };
     std::vector<const void *>                               prep_keys;
     std::vector<uint64_t>                                   prep_ids;
@@ -78,15 +80,19 @@ static void Alex_C_T_tg_clear_pending(ggml_backend_cuda_context * ctx, Alex_C_T_
     }
 }
 
-// 0: the token graph is valid, launch it; 1: every subgraph would replay, capture the token graph; 2: run the subgraphs as before.
-// Takes the CUDA graph decision of every subgraph now; with 2 the computes that follow use those decisions.
+// 0: the token graph is valid, launch it; 1: every subgraph would replay, capture the token graph; 2 and up: run the
+// subgraphs as before, because 2: a subgraph runs without a CUDA graph this time (warmup, or its shapes or addresses
+// changed), 3: a subgraph's CUDA graph is captured again now, 4: a subgraph has no capture yet, 5: the token capture
+// of this sequence failed before. Takes the CUDA graph decision of every subgraph now; with 2 and up the computes that
+// follow use those decisions.
 static int ggml_backend_cuda_alex_c_t_tg_prepare(ggml_backend_t backend, ggml_cgraph ** cgraphs, int n) {
     ggml_backend_cuda_context * ctx = (ggml_backend_cuda_context *) backend->context;
     ggml_cuda_set_device(ctx->device);
     Alex_C_T_tg_state & st = Alex_C_T_tg_get(ctx);
     st.prep_keys.clear();
     st.prep_ids.clear();
-    bool all = n > 0;
+    st.prep_nodes = 0;
+    int reason = n > 0 ? 0 : 2;
     for (int i = 0; i < n; i++) {
         const void * key = ggml_cuda_graph_get_key(cgraphs[i]);
         bool use = false, update = false;
@@ -96,17 +102,22 @@ static int ggml_backend_cuda_alex_c_t_tg_prepare(ggml_backend_t backend, ggml_cg
         g->Alex_C_T_pending_update = update;
         st.prep_keys.push_back(key);
         st.prep_ids.push_back(g->Alex_C_T_capture_id);
-        all = all && use && !update && g->Alex_C_T_capture_id != 0;
+        st.prep_nodes += cgraphs[i]->n_nodes;
+        const int r = !use ? 2 : update ? 3 : g->Alex_C_T_capture_id == 0 ? 4 : 0;
+        if (reason == 0) {
+            reason = r;   // the first subgraph that is not ready names the reason
+        }
     }
     st.prep_key = { n > 0 ? st.prep_keys[0] : nullptr, n };
-    if (!all) {
-        PASCAL_SKIPPED("0219", "a subgraph has no valid CUDA graph");
-        return 2;
+    if (reason != 0) {
+        PASCAL_SKIPPED("0219", reason == 2 ? "a subgraph runs without a CUDA graph" : reason == 3 ? "a subgraph is captured again" :
+                "a subgraph has no capture yet");
+        return reason;
     }
     auto it = st.outer.find(st.prep_key);
     if (it != st.outer.end() && it->second.failed) {
         PASCAL_SKIPPED("0219", "the token capture failed before");
-        return 2;
+        return 5;
     }
     if (it != st.outer.end() && it->second.exec != nullptr && it->second.keys == st.prep_keys && it->second.ids == st.prep_ids) {
         return 0;
@@ -190,9 +201,11 @@ static bool ggml_backend_cuda_alex_c_t_tg_capture_end(ggml_backend_t backend) {
     o.exec = exec;
     o.keys = st.prep_keys;
     o.ids  = st.prep_ids;
-    if (st.n_captures++ == 0) {   // one line per device (a warning, so llama-server prints it at its default verbosity)
-        GGML_LOG_WARN("%s: CUDA%d: first token graph captured (%d subgraphs); later tokens of this shape run as one CUDA graph\n",
-                __func__, ctx->device, (int) st.prep_keys.size());
+    // a line for every sequence captured for the first time (a warning, so llama-server prints it at its default
+    // verbosity); captures of a known sequence again (its subgraphs were captured again) are counted by the meta backend
+    if (o.n_captures++ == 0) {
+        GGML_LOG_WARN("%s: CUDA%d: token graph %llu captured: %d subgraphs, %d nodes; later tokens of this shape run as one CUDA graph\n",
+                __func__, ctx->device, (unsigned long long) ++st.n_sequences, (int) st.prep_keys.size(), st.prep_nodes);
     }
     Alex_C_T_tg_launch_exec(ctx, o);
     return true;

@@ -504,7 +504,8 @@
    "category": "meta",
    "description": "Alex_C.T: under tensor split on two GPUs, decode-sized graphs run on the per-device launch threads of 0170b, and when every subgraph of both devices would replay its CUDA graph unchanged, each device captures its whole token (subgraphs and its AllReduce halves) once and then launches it as one CUDA graph, instead of one launch per subgraph, one per AllReduce half and a host barrier per AllReduce. Falls back to the per-subgraph path whenever a subgraph graph is re-captured. Same kernels and order, so same result bits. Off by default.",
    "switch": [
-    "GGML_META_ALEX_C_T_TOKEN_GRAPH"
+    "GGML_META_ALEX_C_T_TOKEN_GRAPH",
+    "GGML_META_ALEX_C_T_TOKEN_GRAPH_EVERY"
    ],
    "state": "opt-in",
    "review": "NEW"

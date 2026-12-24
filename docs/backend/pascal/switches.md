@@ -197,6 +197,7 @@ Tensor-split meta backend: placement, split rules, staging, launch, plan cache. 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_META_ALEX_C_T_TOKEN_GRAPH` | env | off (=1 on) | 0219 | Alex_C.T: one CUDA graph per device and token under tensor split on two GPUs (decode-sized graphs, uses the 0170b launch threads) | `ggml/src/pascal/meta/meta-token-graph.h:9` | pascal | code |
+| `GGML_META_ALEX_C_T_TOKEN_GRAPH_EVERY` | env | 1000 | 0219 | decode-sized meta computes between two count lines of the Alex_C.T token graph (0219), by subgraph count | `ggml/src/pascal/meta/meta-token-graph.h:47` | pascal | code |
 | `GGML_META_LP169` | env | 2 (0 off, 1 async copy per input, 2 scatter kernel; any other value acts as 1) | 0169, 0169b | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/pascal/meta/meta-input-staging.h:47` | pascal | ledger |
 | `GGML_META_LP169_MAX` | env | 262144 bytes | 0169, 0169e | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/pascal/meta/meta-input-staging.h:62` | pascal | ledger |
 | `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:19` | pascal | ledger |
@@ -361,7 +362,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `LLAMA_PASCAL_OFF` | env | empty |  | Comma-separated patch ids to turn off, for example 0210,0211 (ids: patches.json) | `ggml/src/pascal/diag/patch-registry.cpp:58` | pascal | code |
 | `LLAMA_PASCAL_ON` | env | empty |  | Comma-separated ids of opt-in patches to turn on | `ggml/src/pascal/diag/patch-registry.cpp:58` | pascal | code |
 | `LLAMA_PASCAL_REPORT` | env | 0 |  | 1 = print which patches fired, and how often, when the process ends | `ggml/src/pascal/diag/patch-registry.cpp:44` | pascal | code |
-| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3597`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:193`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:217` | pascal | code |
+| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3608`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:193`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:217` | pascal | code |
 
 ## load
 

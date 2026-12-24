@@ -3391,6 +3391,9 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     // Alex_C.T 0219: token graphs use the launch threads of 0170b, without the lanes of 0090
     const bool Alex_C_T_tg_use = lp170_small && n_backends == 2 && backend_ctx->comm_ctx != nullptr && Alex_C_T_tg::on() &&
         lane_other == nullptr && !backend_ctx->lanes && Alex_C_T_tg::get(backend_ctx->backend_configs[0].backend).ok();
+    if (lp170_small && n_backends == 2 && Alex_C_T_tg::on() && !Alex_C_T_tg_use) {
+        Alex_C_T_tg::count((int) n_subgraphs_exec, -1, -1, false);   // decode-sized, but lanes or no comm context
+    }
     if (lp170_small && (lp170::mode() == 3 || Alex_C_T_tg_use) && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
         PASCAL_FIRED("0170b");
         typedef bool (*rank_fn_t)(void *, ggml_tensor **, int, bool);
@@ -3457,6 +3460,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
             // because the peer may have launched its whole token already (its kernels are loaded, no lazy load can block).
             std::array<int, 2> tg_st = { 2, 2 };
             std::atomic<int>   tg_arr{0};
+            std::atomic<bool>  tg_capture_failed{false};
             auto seq_tg = [&, n_subgraphs_exec](size_t j) -> ggml_status {
                 auto & bcj = backend_ctx->backend_configs[j];
                 const Alex_C_T_tg::fns f = Alex_C_T_tg::get(bcj.backend);
@@ -3470,7 +3474,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                 while (tg_arr.load(std::memory_order_acquire) < 2) {
                     lp170::cpu_relax();
                 }
-                if (std::max(tg_st[0], tg_st[1]) == 2) {
+                if (std::max(tg_st[0], tg_st[1]) >= 2) {
                     return seq(j, true);
                 }
                 if (s == 0) {
@@ -3487,7 +3491,11 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                         rank_fn(backend_ctx->comm_ctx, ar_nodes[i].data(), (int) j, false);
                     }
                 }
-                return f.end(bcj.backend) ? GGML_STATUS_SUCCESS : seq(j, false);
+                if (f.end(bcj.backend)) {
+                    return GGML_STATUS_SUCCESS;
+                }
+                tg_capture_failed.store(true);
+                return seq(j, false);
             };
             if (!backend_ctx->lp170) {
                 backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
@@ -3501,6 +3509,9 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
             backend_ctx->lp170->post(0);
             const ggml_status st0 = Alex_C_T_tg_use ? seq_tg(0) : seq(0, true);
             const ggml_status st1 = backend_ctx->lp170->wait(0);
+            if (Alex_C_T_tg_use) {
+                Alex_C_T_tg::count((int) n_subgraphs_exec, tg_st[0], tg_st[1], tg_capture_failed.load());
+            }
             if (backend_ctx->lanes) {
                 for (size_t i = 0; i < n_subgraphs_exec; i++) {
                     for (const ggml_tensor * t : plan->lane_touch[i]) {

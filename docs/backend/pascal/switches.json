@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 36fcb03c6",
+  "tree": "pascal 8abb1d801",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1287,6 +1287,19 @@
    "meaning": "Alex_C.T: one CUDA graph per device and token under tensor split on two GPUs (decode-sized graphs, uses the 0170b launch threads)",
    "read_at": [
     "ggml/src/pascal/meta/meta-token-graph.h:9"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_META_ALEX_C_T_TOKEN_GRAPH_EVERY",
+   "kind": "env",
+   "default": "1000",
+   "category": "meta",
+   "patch": "0219",
+   "meaning": "decode-sized meta computes between two count lines of the Alex_C.T token graph (0219), by subgraph count",
+   "read_at": [
+    "ggml/src/pascal/meta/meta-token-graph.h:47"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3347,7 +3360,7 @@
    "patch": "PLE-UVA",
    "meaning": "N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3597",
+    "ggml/src/ggml-backend-meta.cpp:3608",
     "ggml/src/ggml-cuda/common.cuh:587",
     "ggml/src/ggml-cuda/ggml-cuda.cu:193",
     "ggml/src/ggml-cuda/ggml-cuda.cu:217"
