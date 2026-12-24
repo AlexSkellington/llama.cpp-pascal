@@ -486,6 +486,17 @@
    "review": "NEW"
   },
   {
+   "id": "0217",
+   "name": "integer-k-quant-prefill",
+   "category": "mmq",
+   "description": "Alex_C.T: Q4_K, Q5_K and Q6_K batch dot products on sm_61 without I2F: DP4A sums and sub-block scales become floats with one full-rate FADD (magic-number trick), and the Q4_K/Q5_K minimums take one DP2A on integer activation sums (new activation layout D2S4: one scale per 64 values, integer sums per 32). Q6_K keeps its layout and float order: same result bits. Q4_K/Q5_K rounding differs (coarser activation scale). Opt-in at build time.",
+   "switch": [
+    "build: -DGGML_CUDA_ALEX_C_T_KQ_INT"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
+  },
+  {
    "id": "IQ4XS-WIDE",
    "name": "iq4_xs-wide-conversion",
    "category": "mmq",

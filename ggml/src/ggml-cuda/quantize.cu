@@ -529,7 +529,7 @@ static __global__ void quantize_mmq_q8_1(
 
     static_assert(!scatter || op == GGML_GLU_OP_COUNT, "GLU fusion is only supported on the plain quantization path");
 
-    constexpr int vals_per_scale = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 ? 64 : 32;
+    constexpr int vals_per_scale = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 || ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S4 ? 64 : 32; // + 0217
     constexpr int vals_per_sum   = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 ? 16 : 32;
 
     const int64_t i0 = ((int64_t)blockDim.x*blockIdx.y + threadIdx.x)*4;
@@ -596,6 +596,7 @@ static __global__ void quantize_mmq_q8_1(
     const float d = 1.0f / d_inv;
 
     float sum = 0.0f;
+    int sum_qi = 0;   // Alex_C.T 0217: the integer sum, for D2S4
     half  sum_d2s6 = 0.0f;
     if (ds_layout != MMQ_Q8_1_DS_LAYOUT_D4) {
         int sum_q = int(q.x) + int(q.y) + int(q.z) + int(q.w);
@@ -607,6 +608,7 @@ static __global__ void quantize_mmq_q8_1(
         }
 
         sum = d * float(sum_q);
+        sum_qi = sum_q;
         sum_d2s6 = mmq_d2s6_sum(sum, sum_q, iqs);
     }
 
@@ -627,7 +629,14 @@ static __global__ void quantize_mmq_q8_1(
         char4 * yqs4 = (char4 *) y[ib].qs;
         yqs4[iqs/4] = q;
 
-        if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
+        if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S4) {   // Alex_C.T 0217
+            if (iqs % 32 == 0) {
+                y[ib].d2s4[2 + iqs/32] = (int16_t) sum_qi;   // |sum| <= 32*127
+                if (iqs % 64 == 0) {
+                    y[ib].d2s4[iqs/64] = (int16_t) __half_as_ushort(__float2half(d));
+                }
+            }
+        } else if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
             if (iqs % 16 == 0 && iqs < 96) {
                 y[ib].d2s6[2 + iqs/16] = sum_d2s6;
                 if (iqs % 64 == 0) {
@@ -708,6 +717,12 @@ static void quantize_mmq_q8_1_cuda_impl(
             quantize_mmq_q8_1<src_t, MMQ_Q8_1_DS_LAYOUT_D2S6, false, op>
                 <<<num_blocks, block_size, 0, stream>>>(x, ids, vy, ne00, s01, s02, s03, ne0, ne1, ne2, /*n_expert_used=*/0, up, us01, us02, us03, alpha, limit);
             break;
+#ifdef GGML_CUDA_ALEX_C_T_KQ_INT
+        case MMQ_Q8_1_DS_LAYOUT_D2S4:   // Alex_C.T 0217
+            quantize_mmq_q8_1<src_t, MMQ_Q8_1_DS_LAYOUT_D2S4, false, op>
+                <<<num_blocks, block_size, 0, stream>>>(x, ids, vy, ne00, s01, s02, s03, ne0, ne1, ne2, /*n_expert_used=*/0, up, us01, us02, us03, alpha, limit);
+            break;
+#endif
         default:
             GGML_ABORT("fatal error");
             break;
@@ -722,7 +737,7 @@ template <mmq_q8_1_ds_layout ds_layout, int NT>
 static __global__ void ktp_quantize_mmq_q8_1(
         const float * __restrict__ x, const int32_t * __restrict__ ids, void * __restrict__ vy,
         const int ne00, const int64_t s01, const int ne0, const int ne1) {
-    constexpr int vals_per_scale = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 ? 64 : 32;
+    constexpr int vals_per_scale = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 || ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S4 ? 64 : 32; // + 0217
     constexpr int vals_per_sum   = ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6 ? 16 : 32;
 
     const int i0 = (blockDim.x*blockIdx.y + threadIdx.x)*4;
@@ -773,6 +788,7 @@ static __global__ void ktp_quantize_mmq_q8_1(
         const float d = 1.0f / d_inv;
 
         float sum = 0.0f;
+        int sum_qi = 0;   // Alex_C.T 0217: the integer sum, for D2S4
         half  sum_d2s6 = 0.0f;
         if (ds_layout != MMQ_Q8_1_DS_LAYOUT_D4) {
             int sum_q = int(q.x) + int(q.y) + int(q.z) + int(q.w);
@@ -781,6 +797,7 @@ static __global__ void ktp_quantize_mmq_q8_1(
                 sum_q += ggml_cuda_shfl_xor(sum_q, offset, WARP_SIZE);
             }
             sum = d * float(sum_q);
+            sum_qi = sum_q;
             sum_d2s6 = mmq_d2s6_sum(sum, sum_q, iqs);
         }
 
@@ -788,7 +805,14 @@ static __global__ void ktp_quantize_mmq_q8_1(
         char4 * yqs4 = (char4 *) y[ib].qs;
         yqs4[iqs/4] = q;
 
-        if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
+        if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S4) {   // Alex_C.T 0217
+            if (iqs % 32 == 0) {
+                y[ib].d2s4[2 + iqs/32] = (int16_t) sum_qi;   // |sum| <= 32*127
+                if (iqs % 64 == 0) {
+                    y[ib].d2s4[iqs/64] = (int16_t) __half_as_ushort(__float2half(d));
+                }
+            }
+        } else if (ds_layout == MMQ_Q8_1_DS_LAYOUT_D2S6) {
             if (iqs % 16 == 0 && iqs < 96) {
                 y[ib].d2s6[2 + iqs/16] = sum_d2s6;
                 if (iqs % 64 == 0) {
@@ -834,6 +858,11 @@ static bool ktp_quantize_mmq_q8_1(
         case MMQ_Q8_1_DS_LAYOUT_D2S6:
             ktp_quantize_mmq_q8_1<MMQ_Q8_1_DS_LAYOUT_D2S6, NT><<<num_blocks, block_size, 0, stream>>>(xf, ids, vy, ne00, s01, ne0, ne1);
             break;
+#ifdef GGML_CUDA_ALEX_C_T_KQ_INT
+        case MMQ_Q8_1_DS_LAYOUT_D2S4:   // Alex_C.T 0217
+            ktp_quantize_mmq_q8_1<MMQ_Q8_1_DS_LAYOUT_D2S4, NT><<<num_blocks, block_size, 0, stream>>>(xf, ids, vy, ne00, s01, ne0, ne1);
+            break;
+#endif
         default:
             GGML_ABORT("fatal error");
     }
@@ -1122,6 +1151,12 @@ static void quantize_scatter_mmq_q8_1_cuda(
             quantize_mmq_q8_1<src_t, MMQ_Q8_1_DS_LAYOUT_D2S6, true><<<num_blocks, block_size, 0, stream>>>(
                 x, ids_src1_inv, vy, ne00, /*s01=*/0, /*s02=*/stride_token, /*s03=*/0, ne0, /*ne1=*/(int) nrows_dst, /*ne2=*/1, n_expert_used);
             break;
+#ifdef GGML_CUDA_ALEX_C_T_KQ_INT
+        case MMQ_Q8_1_DS_LAYOUT_D2S4:   // Alex_C.T 0217
+            quantize_mmq_q8_1<src_t, MMQ_Q8_1_DS_LAYOUT_D2S4, true><<<num_blocks, block_size, 0, stream>>>(
+                x, ids_src1_inv, vy, ne00, /*s01=*/0, /*s02=*/stride_token, /*s03=*/0, ne0, /*ne1=*/(int) nrows_dst, /*ne2=*/1, n_expert_used);
+            break;
+#endif
         default:
             GGML_ABORT("fatal error");
     }
