@@ -43,6 +43,12 @@ ALEX_C_T_LOWBIT_SEL(vec_dot_iq3_xxs_q8_1)
 ALEX_C_T_LOWBIT_SEL(vec_dot_iq3_s_q8_1)
 #undef ALEX_C_T_LOWBIT_SEL
 
+// Alex_C.T 0220: GGML_CUDA_MMVQ_LOWBIT=1 the low-bit dot products, =2 also their grid tables in shared memory
+static int alex_c_t_lowbit_mode() {
+    static const int m = [] { const char * e = getenv("GGML_CUDA_MMVQ_LOWBIT"); const int v = e ? atoi(e) : 0; return PASCAL_ON("0220", v != 0) ? (v == 2 ? 2 : 1) : 0; }();
+    return m;
+}
+
 #include <cstdint>
 
 const void * lp0191_cached_q8(const ggml_tensor * src1); // local patch 0191 (fusion.cu)
@@ -938,6 +944,7 @@ static __global__ void mul_mat_vec_q(
     uint32_t sample_dst;
 
     ggml_cuda_pdl_sync();
+    alex_c_t_lowbit_load_grid<type>();   // Alex_C.T lowbit =2: grid table into shared memory (no-op otherwise)
     channel_x  = shared_expert ? 0 : ncols_dst == 1 && ids ? ids[channel_dst] : fastdiv(channel_dst, channel_ratio);
     channel_y  = ncols_dst == 1 && ids ? fastmodulo(channel_dst, nchannels_y) : channel_dst;
     sample_dst = blockIdx.z;
@@ -1510,8 +1517,10 @@ static void mul_mat_vec_q_switch_fusion(
         const uint32_t stride_col_dst, const uint3 channel_ratio, const uint32_t stride_channel_x,
         const uint32_t stride_channel_y, const uint32_t stride_channel_dst, const uint3 sample_ratio,
         const uint32_t stride_sample_x, const uint32_t stride_sample_y, const uint32_t stride_sample_dst,
-        const dim3 & block_nums, const dim3 & block_dims, const int nbytes_shared,
+        const dim3 & block_nums, const dim3 & block_dims, const int nbytes_shared_in,
         const uint32_t ids_stride, cudaStream_t stream) {
+    // Alex_C.T lowbit =2: room for the grid table, which the kernel then reads from shared memory
+    const int nbytes_shared = nbytes_shared_in + (alex_c_t_lowbit_mode() == 2 ? alex_c_t_lowbit_grid_bytes<type>() : 0);
 
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
@@ -1949,11 +1958,14 @@ static void mul_mat_vec_q_switch_type(
         const int nsamples_x, const int nsamples_dst, const int stride_sample_x, const int stride_sample_y, const int stride_sample_dst,
         const int ids_stride, cudaStream_t stream) {
     {   // Alex_C.T GGML_CUDA_MMVQ_LOWBIT: turn the low-bit dot products on for this device, once, before its first launch
-        static const bool lowbit = [] { const char * e = getenv("GGML_CUDA_MMVQ_LOWBIT"); return e && atoi(e) != 0; }();
         static bool lowbit_set[GGML_CUDA_MAX_DEVICES] = {};
         const int dev = ggml_cuda_get_device();
-        if (lowbit && !lowbit_set[dev] && (type_x == GGML_TYPE_IQ2_XXS || type_x == GGML_TYPE_IQ2_XS ||
-                type_x == GGML_TYPE_IQ2_S || type_x == GGML_TYPE_IQ3_XXS || type_x == GGML_TYPE_IQ3_S)) {
+        const bool lowbit_type = type_x == GGML_TYPE_IQ2_XXS || type_x == GGML_TYPE_IQ2_XS ||
+                type_x == GGML_TYPE_IQ2_S || type_x == GGML_TYPE_IQ3_XXS || type_x == GGML_TYPE_IQ3_S;
+        if (alex_c_t_lowbit_mode() != 0 && lowbit_type) {
+            PASCAL_FIRED("0220");
+        }
+        if (alex_c_t_lowbit_mode() != 0 && !lowbit_set[dev] && lowbit_type) {
             static const int one = 1;
             CUDA_CHECK(cudaMemcpyToSymbolAsync(alex_c_t_mmvq_lowbit_on, &one, sizeof(one), 0, cudaMemcpyHostToDevice, stream));
             lowbit_set[dev] = true;

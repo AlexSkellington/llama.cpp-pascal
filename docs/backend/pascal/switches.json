@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 1be082bf7",
+  "tree": "pascal 2a5cd5182",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -168,6 +168,19 @@
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_MMVQ_LOWBIT",
+   "kind": "env",
+   "default": "off (=1 dot products, =2 also grid tables in shared memory)",
+   "category": "mmvq",
+   "patch": "0220",
+   "meaning": "Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits",
+   "read_at": [
+    "ggml/src/ggml-cuda/mmvq.cu:48"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "GGML_CUDA_PASCAL_BF16_MMVF",

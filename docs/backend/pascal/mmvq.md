@@ -50,6 +50,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | `build: -DPASCAL_BUILD_OFF_up32159` | yes | default-on |
 | up32235 | float-matvec-one-write-per-warp | MMVF warp reduction: one shared-memory write per warp | `build: -DPASCAL_BUILD_OFF_up32235` | yes | default-on |
 | up32239 | no-quantized-matvec-fusion | Disable quantized matvec fusion on all Pascal (cc < Volta) | - | - | in upstream |
+| 0220 | low-bit-matvec | Alex_C.T: GGML_CUDA_MMVQ_LOWBIT=1: decode dot products for IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S with the sign masks built in registers and the signed dot as two native DP4A; =2 also copies the type's grid table (1 to 8 KB) into shared memory per block and reads it there. Same result bits. Off by default. | `GGML_CUDA_MMVQ_LOWBIT`, `LLAMA_PASCAL_ON=0220` | yes | opt-in |
 
 ## Switches
 
