@@ -390,7 +390,7 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
         int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
         int64_t sb1, int64_t sb2, int64_t sb3, int64_t neqk1, int64_t rq3,
         float scale, int64_t state_slot_stride, int K, bool keep_rs, cudaStream_t stream, const lp49_pre_t & pre) {
-    static const bool on49 = kd_env_on("GGML_CUDA_LP0049");
+    static const bool on49 = PASCAL_ON("0049", kd_env_on("GGML_CUDA_LP0049"));
     const int warp_size = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
     const bool aligned = ((uintptr_t) q_d % 16 == 0) && ((uintptr_t) k_d % 16 == 0) && ((uintptr_t) s_d % 16 == 0) &&
         ((uintptr_t) state_d % 16 == 0) && sq1 % 4 == 0 && sq2 % 4 == 0 && sq3 % 4 == 0 && state_slot_stride % 4 == 0;
@@ -403,6 +403,7 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
             !alex_c_t_gdn_scan_grid_ok(nblk, nsm)) {   // floor 16 blocks at 20 SMs, 4/5 of the SMs elsewhere (gdn-gate.h)
         return false;
     }
+    PASCAL_FIRED("0049");
     pre(); // e.g. replay the pending rs tokens into state_d first (in-place scan below)
     const int64_t n_tail = keep_rs ? (K < n_tokens ? (int64_t) K : n_tokens) : 0;
     const int64_t n_main = n_tokens - n_tail;

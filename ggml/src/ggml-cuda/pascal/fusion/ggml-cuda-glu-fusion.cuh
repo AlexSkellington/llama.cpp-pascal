@@ -18,6 +18,8 @@
                             !lp0018_overlap(node, node->src[1]) && !lp0018_overlap(second, node->src[1]) &&
                             !lp0018_overlap(node, second->src[0]) && !lp0018_overlap(second, node->src[0]) &&
                             lab_mmq_prefill_pair(*cuda_ctx, node, second)) {
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "pack-pair");
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i + 1, second, "pack-pair-2");
                         ++i;
                         continue;
                     }
@@ -65,6 +67,7 @@
                         }
                     }
                     if (nodes_fused[i]) {
+                        ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "pack-pair-far");
                         continue;
                     }
                 }
@@ -79,6 +82,9 @@
                     ) {
                     lp0077_moe_seen.store(1, std::memory_order_relaxed);   // local patch 0077, as in ggml_cuda_compute_forward
                     ktp_mmq_moe_pair(*cuda_ctx, node, cgraph->nodes[i + 1]);
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "moe-pair");
+                    ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i + 1, cgraph->nodes[i + 1], "moe-pair-2");
                     ++i;
                     continue;
                 }
+                ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "run");

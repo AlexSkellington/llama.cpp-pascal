@@ -1,4 +1,5 @@
 #include "llama-kv-cache.h"
+#include "ggml-pascal.h"
 
 #include "llama-impl.h"
 #include "llama-io.h"
@@ -471,8 +472,12 @@ bool llama_kv_cache::seq_rm(llama_seq_id seq_id, llama_pos p0, llama_pos p1) {
             uint32_t new_head = cells.size();
 
             // local patch 0014: only used cells can be in [p0, p1)
-            const uint32_t i_end = cells.used_max_p1();
-            for (uint32_t i = cells.used_min(); i < i_end; ++i) {
+            const bool     lp14  = PASCAL_ON("0014", true);
+            const uint32_t i_end = lp14 ? cells.used_max_p1() : cells.size();
+            if (lp14) {
+                PASCAL_FIRED("0014");
+            }
+            for (uint32_t i = lp14 ? cells.used_min() : 0; i < i_end; ++i) {
                 if (!cells.pos_in(i, p0, p1)) {
                     continue;
                 }
@@ -1305,7 +1310,7 @@ uint32_t llama_kv_pad_decode() {
     static const uint32_t n = [] {
         const char * e = getenv("LLAMA_KV_PAD_DECODE");
         const long v = e ? atol(e) : 0;
-        return v > 256 ? (uint32_t) GGML_PAD(v, 256) : 0u;
+        return PASCAL_ON("0184", v > 256) ? (uint32_t) GGML_PAD(v > 256 ? v : 1024, 256) : 0u;
     }();
     return n;
 }
@@ -1315,7 +1320,7 @@ uint32_t llama_kv_pad_decode() {
 // does not read, mask or scan the cells of the other sequences (PagedAttention's per-sequence block list, built from the
 // QSA pick list). Default 0 = off: the masked attention over the whole pool, as before.
 bool llama_kv_paged() {
-    static const bool on = [] { const char * e = getenv("LLAMA_KV_PAGED"); return e && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_KV_PAGED"); return PASCAL_ON("KV-PAGED", e && atoi(e) != 0); }();
     return on;
 }
 
@@ -1327,6 +1332,9 @@ static std::atomic<const char *> g_kv_paged_why{nullptr};
 void llama_kv_paged_note(const char * why_off) {
     if (why_off) {
         g_kv_paged_why = why_off;
+        PASCAL_SKIPPED("KV-PAGED", "this batch attends over the whole pool");
+    } else {
+        PASCAL_FIRED("KV-PAGED");
     }
     g_kv_paged_seen |= why_off ? 2 : 1;
 }
@@ -1362,6 +1370,9 @@ uint32_t llama_kv_cache::get_n_kv(const slot_info & sinfo) const {
     // pad the n_kv value so that the graph remains constant across batches and can be reused
     // note: this also helps some backends with performance (f.ex https://github.com/ggml-org/llama.cpp/pull/16812#issuecomment-3455112220)
     const bool decode_pad = llama_kv_pad_decode() > 0 && sinfo.size() <= 8;
+    if (decode_pad) {
+        PASCAL_FIRED("0184");
+    }
 
     for (uint32_t s = 0; s < sinfo.n_stream(); ++s) {
         const auto & cells = v_cells[sinfo.strm[s]];

@@ -172,6 +172,7 @@ static void concat_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml
                 dst->ne[1] >= 128 && dst->ne[1] <= (1LL << 30) / dst->ne[0] &&
                 dst->ne[2] <= 65535 && dst->ne[3] <= 65535) {
             const int64_t n01 = dst->ne[0] * dst->ne[1];
+            PASCAL_FIRED("0025");
             const dim3 packed_grid((unsigned) ((n01 + CUDA_CONCAT_BLOCK_SIZE - 1) / CUDA_CONCAT_BLOCK_SIZE), dst->ne[2], dst->ne[3]);
             static const bool trace = getenv("GGML_CUDA_LP0025_TRACE") != nullptr;
             static thread_local int logged = 0;

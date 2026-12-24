@@ -2130,7 +2130,7 @@ static __global__ void lpdp4a_tile(
 // MUST stay consistent between the launch below and ggml_cuda_flash_attn_ext_get_alloc_size (conversion buffer).
 // local patch 0071: V may be q4_0 (K stays q8_0) on every lab q8 route; GGML_CUDA_LP0071=0 disables.
 static bool lp71_enabled() {
-    static const bool e = [] { const char * s = getenv("GGML_CUDA_LP0071"); return !(s && atoi(s) == 0); }();
+    static const bool e = [] { const char * s = getenv("GGML_CUDA_LP0071"); return PASCAL_ON("0071", !(s && atoi(s) == 0)); }();
     return e;
 }
 static bool lp71_v_ok(const ggml_tensor * V) {
@@ -2148,7 +2148,7 @@ static bool lp27_trace() { // GGML_CUDA_LP0027_TRACE: log the first few DP4A rou
 static bool lp27_enabled() {
     static const bool enabled = [] {
         const char * e = getenv("GGML_CUDA_LP0027");
-        return !e || atoi(e) != 0;
+        return PASCAL_ON("0027", !e || atoi(e) != 0);
     }();
     return enabled;
 }
@@ -2186,7 +2186,7 @@ static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
 static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc) {
     static const bool enabled = [] {
         const char * e = getenv("GGML_CUDA_TILE_FUSED_Q8");
-        return e == nullptr || atoi(e) != 0;
+        return PASCAL_ON("fused-q8", e == nullptr || atoi(e) != 0);
     }();
     // Small batches only (decode, MTP verify, a few slots at once): there the per-call f16 conversion of the whole
     // cache dominates. For prefill-sized batches each Q block would re-dequantize the same K/V, which measured slower
@@ -2198,7 +2198,7 @@ static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc)
     // LP0051: GGML_CUDA_TILE_FUSED_Q8_D512=0 keeps head 512 on the stock F16-conversion path.
     static const bool d512 = [] {
         const char * e = getenv("GGML_CUDA_TILE_FUSED_Q8_D512");
-        return e == nullptr || atoi(e) != 0;
+        return PASCAL_ON("0051", e == nullptr || atoi(e) != 0);
     }();
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
@@ -2213,7 +2213,7 @@ static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc)
 static bool lp0024_eligible(const ggml_tensor * dst, const int cc) {
     static const bool enabled = [] {
         const char * e = getenv("GGML_CUDA_LP0024");
-        return !(e && strcmp(e, "0") == 0);
+        return PASCAL_ON("0024", !(e && strcmp(e, "0") == 0));
     }();
     // v2: below ~1k KV cells the folded grid has too few blocks and loses (micro: 256 +28%, 768 +5%, 1024 -9%, 3072 -26%).
     static const long long min_kv = [] {
@@ -2260,25 +2260,28 @@ static bool ggml_cuda_fattn_pascal_q8_try_short(ggml_backend_cuda_context & ctx,
     const auto * v = dst->src[2];
     static const bool enabled = [] {
         const char * value = getenv("GGML_CUDA_PASCAL_Q8_SHORT_TILES");
-        return !value || value[0] != '0';
+        return PASCAL_ON("PR#30", !value || value[0] != '0');
     }();
     if (!enabled || cc != GGML_CUDA_CC_DP4A || k->type != GGML_TYPE_Q8_0 || v->type != GGML_TYPE_Q8_0 ||
             k->ne[1] < 8192 || k->ne[1] % 32 != 0 || q->ne[1] < 1) {
         return false;
     }
     if (q->ne[1] == 1) {
+        PASCAL_FIRED("PR#30");
         ggml_cuda_fattn_pascal_q8_short<1, fold_gqa>(ctx, dst);
         return true;
     }
     if (q->ne[1] == 2) {
+        PASCAL_FIRED("PR#30");
         ggml_cuda_fattn_pascal_q8_short<2, fold_gqa>(ctx, dst);
         return true;
     }
     static const bool verify_tiles = [] {
         const char * value = getenv("GGML_CUDA_PASCAL_Q8_VERIFY_TILES");
-        return !value || value[0] != '0';
+        return PASCAL_ON("PR#31", !value || value[0] != '0');
     }();
     if (verify_tiles && q->ne[1] == 3) {
+        PASCAL_FIRED("PR#31");
         ggml_cuda_fattn_pascal_q8_short<3, fold_gqa>(ctx, dst);
         return true;
     }
@@ -2288,6 +2291,7 @@ static bool ggml_cuda_fattn_pascal_q8_try_short(ggml_backend_cuda_context & ctx,
 template <int ncols>
 static void lp0024_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int cc) {
     static_assert(ncols == 8 || ncols == 16 || ncols == 32, "invalid lp0024 tile");
+    PASCAL_FIRED("0024");
     constexpr int warp_size = 32;
     const int nwarps = ggml_cuda_fattn_tile_get_nthreads(256, 256, ncols, cc) / warp_size;
     const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(256, 256, ncols, cc);
@@ -2319,7 +2323,7 @@ static void lp0024_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst, co
 // local patch 0111: low-bit KV pairs on the DP4A routes. GGML_CUDA_LP0111=0 disables (same-binary A/B).
 // The allocator (ggml_cuda_flash_attn_ext_get_alloc_size) and the launcher below MUST agree on these predicates.
 static bool lp111_enabled() {
-    static const bool e = [] { const char * s = getenv("GGML_CUDA_LP0111"); return !(s && atoi(s) == 0); }();
+    static const bool e = [] { const char * s = getenv("GGML_CUDA_LP0111"); return PASCAL_ON("0111", !(s && atoi(s) == 0)); }();
     return e;
 }
 static bool lp111_type_ok(const ggml_type t) {
@@ -2355,7 +2359,7 @@ static bool lp111_common(const ggml_tensor * dst, const int cc) {
 }
 // decode / MTP verify / short batches: 0031's gates (same environment knobs)
 static bool lp31_decode_shape(const ggml_tensor * Q, const ggml_tensor * K) {
-    static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return !(e && atoi(e) == 0); }();
+    static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return PASCAL_ON("0031", !(e && atoi(e) == 0)); }();
     static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
     return on31 && lp27_enabled() && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
@@ -2395,8 +2399,8 @@ static bool lp111_prefill_eligible(const ggml_tensor * dst, const int cc) {
 }
 // 0067's GQA-6 fold shape (lp0024_eligible without its q8_0 type checks)
 static bool lp111_fold_shape(const ggml_tensor * dst) {
-    static const bool on24 = [] { const char * e = getenv("GGML_CUDA_LP0024"); return !(e && strcmp(e, "0") == 0); }();
-    static const bool on67 = [] { const char * e = getenv("GGML_CUDA_LP0067"); return !(e && atoi(e) == 0); }();
+    static const bool on24 = [] { const char * e = getenv("GGML_CUDA_LP0024"); return PASCAL_ON("0024", !(e && strcmp(e, "0") == 0)); }();
+    static const bool on67 = [] { const char * e = getenv("GGML_CUDA_LP0067"); return PASCAL_ON("0067", !(e && atoi(e) == 0)); }();
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
@@ -2428,22 +2432,25 @@ void lp111_launch_decode(ggml_backend_cuda_context & ctx, ggml_tensor * dst, con
     const ggml_tensor * K = dst->src[1];
     static const bool short_tiles = [] {
         const char * value = getenv("GGML_CUDA_PASCAL_Q8_SHORT_TILES");
-        return !value || value[0] != '0';
+        return PASCAL_ON("PR#30", !value || value[0] != '0');
     }();
     static const bool verify_tiles = [] {
         const char * value = getenv("GGML_CUDA_PASCAL_Q8_VERIFY_TILES");
-        return !value || value[0] != '0';
+        return PASCAL_ON("PR#31", !value || value[0] != '0');
     }();
     if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) && K->ne[1] >= 8192 && K->ne[1] % 32 == 0) {
         if (Q->ne[1] == 1) {
+            PASCAL_FIRED("PR#30");
             if (fold) { lp111_short<kt, vt, 1, true>(ctx, dst); } else { lp111_short<kt, vt, 1, false>(ctx, dst); }
             return;
         }
         if (Q->ne[1] == 2) {
+            PASCAL_FIRED("PR#30");
             if (fold) { lp111_short<kt, vt, 2, true>(ctx, dst); } else { lp111_short<kt, vt, 2, false>(ctx, dst); }
             return;
         }
         if (verify_tiles && Q->ne[1] == 3) {
+            PASCAL_FIRED("PR#31");
             if (fold) { lp111_short<kt, vt, 3, true>(ctx, dst); } else { lp111_short<kt, vt, 3, false>(ctx, dst); }
             return;
         }
@@ -2519,6 +2526,7 @@ static void lp111_launch_decode_v(ggml_backend_cuda_context & ctx, ggml_tensor *
 
 static void lp111_launch_decode_any(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int ncols2, const bool fold) {
     static thread_local unsigned logged = 0;
+    PASCAL_FIRED("0111");
     if (lp27_trace() && logged++ < 4) {
         GGML_LOG_WARN("LP0111_DP4A_DECODE q=%lld kv=%lld ncols2=%d fold=%d K=%s V=%s\n", (long long) dst->src[0]->ne[1],
             (long long) dst->src[1]->ne[1], ncols2, int(fold), ggml_type_name(dst->src[1]->type), ggml_type_name(dst->src[2]->type));
@@ -2704,7 +2712,7 @@ static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * 
                            int64_t tiles, int * keys, int * values, const uint32_t * live, int64_t live_ns) {
     static const bool enabled = [] {
         const char * flag = getenv("GGML_CUDA_PASCAL_PACK_PAIR");
-        return flag && strcmp(flag, "1") == 0;
+        return PASCAL_ON("IQ4NL-PACK-PAIR", flag && strcmp(flag, "1") == 0);
     }();
     if (!enabled || K->type != GGML_TYPE_IQ4_NL || V->type != GGML_TYPE_IQ4_NL ||
             K->ne[1] != V->ne[1] || K->ne[2] != V->ne[2] || K->ne[3] != V->ne[3]) {
@@ -2714,6 +2722,7 @@ static bool lp111_try_pair(ggml_backend_cuda_context & ctx, const ggml_tensor * 
     if (device.cc != GGML_CUDA_CC_DP4A || device.nsm <= 0) {
         return false;
     }
+    PASCAL_FIRED("IQ4NL-PACK-PAIR");
     // Size the grid per device (including mixed GP104/GP102 pairs).
     const dim3 grid(unsigned(std::min<int64_t>(tiles, 32*device.nsm)), unsigned(K->ne[2]*K->ne[3]));
     lp111_pack_iq4_pair<<<grid, 256, 0, ctx.stream()>>>(
@@ -2781,12 +2790,16 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     const bool fused_q8 = q8_capable && ggml_cuda_fattn_tile_fused_q8(dst, cc);
     const bool need_f16 = !fused_q8;
     const bool fused_v4 = fused_q8 && dst->src[2]->type == GGML_TYPE_Q4_0; // local patch 0071
+    if (dst->src[1]->type == GGML_TYPE_Q8_0 && dst->src[2]->type == GGML_TYPE_Q4_0 && lp71_enabled()) {
+        PASCAL_FIRED("0071");
+    }
 
     // LP_DP4A_PREFILL (local patch 0027): default ON, GGML_CUDA_LP0027=0 disables; decode/vision paths unchanged.
     if constexpr (DKQ == 256 && DV == 256 && !use_logit_softcap && ncols2 <= 8) {
         const ggml_tensor * K = dst->src[1];
         const ggml_tensor * V = dst->src[2];
         if (lp27_prefill_eligible(dst, cc)) {
+            PASCAL_FIRED("0027");
             static thread_local unsigned logged=0;
             if (lp27_trace() && logged++<4) GGML_LOG_WARN("LP_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=q8_0 V=%s Q=block32int8 softmax=f32\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2,ggml_type_name(V->type));
             { // local patch 0050: V re-quantized per (32-key tile, dim) and transposed once per call; P.V runs in DP4A
@@ -2819,12 +2832,16 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                 if constexpr (ncols2 == 2 || ncols2 == 8) {
                     static const bool enabled = [] {
                         const char * flag = getenv("GGML_CUDA_PASCAL_DUAL_KV_STAGING");
-                        return !(flag && strcmp(flag, "0") == 0);
+                        return PASCAL_ON("PR#32", !(flag && strcmp(flag, "0") == 0));
                     }();
-                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A && (K->ne[1] <= 131072 || PASCAL_ON("PR#35", true)) &&
                             pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             K->type == GGML_TYPE_Q8_0 && V->type == GGML_TYPE_Q8_0) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
+                        PASCAL_FIRED("PR#32");
+                        if (K->ne[1] > 131072) {
+                            PASCAL_FIRED("PR#35");
+                        }
                     }
                 }
 #endif
@@ -2836,6 +2853,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         }
 #if LP73_ON
         if (lp111_prefill_eligible(dst, cc)) { // local patch 0111: low-bit K/V through the same pre-pass tiles
+            PASCAL_FIRED("0111");
             static thread_local unsigned logged111 = 0;
             if (lp27_trace() && logged111++ < 4) {
                 GGML_LOG_WARN("LP0111_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=%s V=%s\n", id, (long long) Q->ne[1],
@@ -2877,12 +2895,16 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
                 if constexpr (ncols2 == 2 || ncols2 == 8) {
                     static const bool enabled = [] {
                         const char * flag = getenv("GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL");
-                        return !flag || strcmp(flag, "0") != 0;
+                        return PASCAL_ON("PR#37", !flag || strcmp(flag, "0") != 0);
                     }();
-                    if (enabled && cc == GGML_CUDA_CC_DP4A &&
+                    if (enabled && cc == GGML_CUDA_CC_DP4A && (K->ne[1] <= 131072 || PASCAL_ON("PR#35", true)) &&
                             pascal_attention::staged_shape(ncols2, Q->ne[1], K->ne[1], Q->ne[2], K->ne[2], lp_staged_prefill_wide()) &&
                             (K->type == GGML_TYPE_Q8_0 || K->type == GGML_TYPE_IQ4_NL) && V->type == GGML_TYPE_IQ4_NL) {
                         kernel = lpdp4a_tile<256,256,32/ncols2,ncols2,false,false,false,false,true>;
+                        PASCAL_FIRED("PR#37");
+                        if (K->ne[1] > 131072) {
+                            PASCAL_FIRED("PR#35");
+                        }
                     }
                 }
 #endif
@@ -2895,6 +2917,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 #endif // LP73_ON
         // local patch 0031: DP4A Q.K for decode / MTP verify; V through the fused q8 loader, no F16 copies needed.
         if (lp31_decode_eligible(dst, cc)) { // local patch 0162: same predicate as the allocator
+            PASCAL_FIRED("0031");
             static thread_local unsigned logged31=0;
             if (lp27_trace() && logged31++<4) GGML_LOG_WARN("LP0031_DP4A_DECODE gpu=%d q=%lld kv=%lld group=%d\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
             if constexpr (ncols2 == 8) {
@@ -2913,6 +2936,10 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
             lp111_launch_decode_any(ctx, dst, ncols2, false);
             return;
         }
+    }
+
+    if (fused_q8) {
+        if constexpr (DKQ == 512) { PASCAL_FIRED("0051"); } else { PASCAL_FIRED("fused-q8"); }
     }
 
 #ifdef GGML_USE_HIP
@@ -3032,12 +3059,13 @@ static void lpt_launch_fattn_tile_switch_ncols2(ggml_backend_cuda_context & ctx,
         }
         if (lp0024_eligible(dst, cc)) {
             // local patch 0067: long-context GQA-6 decode on the DP4A tile kernel (fold layout, 32 columns)
-            static const bool on67 = [] { const char * e = getenv("GGML_CUDA_LP0067"); return !(e && atoi(e) == 0); }();
+            static const bool on67 = [] { const char * e = getenv("GGML_CUDA_LP0067"); return PASCAL_ON("0067", !(e && atoi(e) == 0)); }();
             const ggml_tensor * V67 = dst->src[2];
             const bool alias67 = V67->view_src && (V67->view_src == K || (V67->view_src == K->view_src && V67->view_offs == K->view_offs));
             const long long gate67 = Q->ne[1] >= 4 ? 2048LL : 4096LL;   // 0031's decode gate
             // lp0024_eligible already holds cc 610, nq <= 3, q8_0 K, lp71 V, alignment, max_bias 0 and no sinks
             if (on67 && K->ne[1] >= gate67 && !alias67) {
+                PASCAL_FIRED("0067");
                 static thread_local unsigned logged67 = 0;
                 if (lp27_trace() && logged67++ < 4) {
                     GGML_LOG_WARN("LP0067_DP4A_GQA6 q=%lld kv=%lld\n", (long long) Q->ne[1], (long long) K->ne[1]);

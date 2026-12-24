@@ -1,4 +1,5 @@
 #include "sampling.h"
+#include "ggml-pascal.h"
 
 #include "common.h"
 #include "fit.h"
@@ -23,7 +24,7 @@
 #define LP0015_X86 1
 #include <immintrin.h>
 static bool lp0015_has_avx2() {
-    static const bool v = __builtin_cpu_supports("avx2");
+    static const bool v = __builtin_cpu_supports("avx2") && PASCAL_ON("0015", true);
     return v;
 }
 // first i (stepping by 8 from i) whose 8-block holds a value >= thr (ordered compare, like the scalar >=); n if none
@@ -191,6 +192,9 @@ struct common_sampler {
                         (strncmp(first66, "top-k", 5) == 0 || ban66)) {
                     const int32_t * ids66 = nullptr; const float * lg66 = nullptr;
                     const int32_t n66 = llama_get_logits_topk_ith(ctx, idx, kx66, &ids66, &lg66);
+                    if (n66 > 0) {
+                        PASCAL_FIRED("0066");
+                    }
                     if (n66 >= kx66) {
                         cur.resize(n66);
                         for (int32_t i = 0; i < n66; i++) {
@@ -215,13 +219,22 @@ struct common_sampler {
             const char * first = llama_sampler_chain_n(chain) > 0 ? llama_sampler_name(llama_sampler_chain_get(chain, 0)) : "";
             const bool ban = strncmp(first, "top-k", 5) != 0 && lp131_ok(vocab);   // local patch 0131
             const int32_t kx = k + (ban ? (int32_t) lp131_ban.size() : 0);
-            const bool prefilter = prefilter_ok && params.mirostat == 0 && params.n_probs == 0 &&
+            const bool prefilter = prefilter_ok && PASCAL_ON("0005", true) && params.mirostat == 0 && params.n_probs == 0 &&
                                    k > 0 && kx < n_vocab && (strncmp(first, "top-k", 5) == 0 || ban);
             if (prefilter) {
+                PASCAL_FIRED("0005");
+                if (ban) {
+                    PASCAL_FIRED("0131");
+                }
                 // v2: single pass. Remember every id whose logit reached the running k-th largest when it was scanned
                 // (ids 0..k-1 seed the heap). The running threshold only rises, so every id >= the final threshold is in
                 // this list, in id order: filtering it gives exactly v1's array without a second n_vocab scan.
                 topk_heap.assign(logits, logits + kx);
+#if defined(LP0015_X86)
+                if (lp0015_has_avx2()) {
+                    PASCAL_FIRED("0015");
+                }
+#endif
                 std::make_heap(topk_heap.begin(), topk_heap.end(), std::greater<float>());
                 topk_cand.clear();
                 for (int32_t i = 0; i < kx; i++) {
@@ -728,6 +741,7 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
     llama_token id = LLAMA_TOKEN_NULL;
 
     if (lp140_try(gsmpl, ctx, idx, grammar_first, id)) { // local patch 0140
+        PASCAL_FIRED("0140");
         return id;
     }
 
@@ -794,7 +808,10 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
 
     // resampling:
     // if the token is not valid, sample again, but first apply the grammar sampler and then the sampling chain
-    gsmpl->set_logits(ctx, idx, false); // local patch 0056: full vocab for the grammar
+    if (PASCAL_ON("0056", true)) {
+        PASCAL_FIRED("0056");
+    }
+    gsmpl->set_logits(ctx, idx, !PASCAL_ON("0056", true)); // local patch 0056: full vocab for the grammar
 
     llama_sampler_apply(rbudget,  &cur_p);
 
@@ -870,7 +887,7 @@ std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct com
     // (peeked here, consumed below exactly as the host loop would)
     std::vector<float> u143;
     int32_t d143 = 0;
-    if (lp140_on() && idxs.size() >= 2) {
+    if (lp140_on() && PASCAL_ON("0143", true) && idxs.size() >= 2) {
         std::mt19937 r2 = gsmpl->rng;
         std::uniform_real_distribution<float> uni2(0.0f, 1.0f);
         u143.resize(draft.size() + 1);
@@ -911,6 +928,7 @@ std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct com
                 if (lp140_check_on()) { lp143_check(gsmpl, cur_p, draft_q[i], draft[i], dec, rid, db, da); }
                 for (int32_t k = db; k < da; ++k) { (void) uni(gsmpl->rng); }
                 d143 = da;
+                PASCAL_FIRED("0143");
                 if (dec == 1) {
                     common_sampler_accept(gsmpl, draft[i], true);
                     result.push_back(draft[i]);

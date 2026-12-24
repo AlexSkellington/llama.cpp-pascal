@@ -1,4 +1,5 @@
 #include "ggml.h"
+#include "ggml-pascal.h"
 #include "ggml-impl.h"
 #include "ggml-backend.h"
 #include "ggml-backend-impl.h"
@@ -175,10 +176,12 @@ static bool ggml_backend_meta_device_supports_op(ggml_backend_dev_t dev, const g
 static bool ggml_backend_meta_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
     GGML_ASSERT(ggml_backend_dev_is_meta(dev));
     ggml_backend_dev_t dev_buft = ggml_backend_buft_get_device(buft);
+    const auto * meta_dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
     if (!ggml_backend_dev_is_meta(dev_buft)) {
+        // Keep mapped GET_ROWS on the host in the allocation graph. The
+        // scheduler can gather directly into its existing mirrored copy.
         return false;
     }
-    const ggml_backend_meta_device_context * meta_dev_ctx      = (const ggml_backend_meta_device_context *) dev->context;
     const ggml_backend_meta_device_context * meta_buft_dev_ctx = (const ggml_backend_meta_device_context *) dev_buft->context;
     if (meta_dev_ctx->simple_devs.size() != meta_buft_dev_ctx->simple_devs.size()) {
         return false;
@@ -1568,7 +1571,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     const std::pair key = std::make_pair(tensor, assume_sync);
     {   // local patch 0188b: resolve the sources first, iteratively, when this entry has to be computed
         const auto it0 = buf_ctx->split_state_cache.find(key);
-        if (it0 == buf_ctx->split_state_cache.end() || memcmp(it0->second.second, (const char *) tensor, sizeof(it0->second.second)) != 0) {
+        if (PASCAL_ON("0188b", true) && (it0 == buf_ctx->split_state_cache.end() || memcmp(it0->second.second, (const char *) tensor, sizeof(it0->second.second)) != 0)) {
             lp188_ss_prewarm(stc, tensor);
         }
     }
@@ -1581,7 +1584,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         const ggml_backend_meta_split_state ss_old = it->second.first;
         const ggml_backend_meta_split_state ss_new = calculate_split_state();
         it = buf_ctx->split_state_cache.find(key);
-        bool same = it != buf_ctx->split_state_cache.end() && ss_new.axis == ss_old.axis && ss_new.n_segments == ss_old.n_segments;
+        bool same = PASCAL_ON("0007", true) && it != buf_ctx->split_state_cache.end() && ss_new.axis == ss_old.axis && ss_new.n_segments == ss_old.n_segments;
         for (size_t s = 0; same && s < ss_new.n_segments; s++) {
             same = ss_new.nr[s] == ss_old.nr[s];
             for (size_t j = 0; same && j < n_bufs; j++) {
@@ -1589,6 +1592,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             }
         }
         if (same) {
+            PASCAL_FIRED("0007");
             memcpy(it->second.second, (const char *) tensor, sizeof(it->second.second));
         } else {
             buf_ctx->split_state_cache.clear();
@@ -2045,7 +2049,8 @@ static void ggml_backend_meta_buffer_set_tensor(ggml_backend_buffer_t buffer, gg
             GGML_ASSERT(row_start + row_count <= tensor->ne[1]);
 
             const int64_t blck_size = ggml_blck_size(tensor->type);
-            if (row_count == 1) {
+            if (row_count == 1 && PASCAL_ON("0120", true)) {
+                PASCAL_FIRED("0120");
                 // local patch 0120: a single row (e.g. one recurrent-state cell split by heads): the repeats of a segment
                 // are contiguous on each GPU, so one strided copy per GPU and segment (was one synchronous copy per repeat)
                 for (size_t s = 0; s < split_state.n_segments; s++) {
@@ -2207,7 +2212,8 @@ static void ggml_backend_meta_buffer_get_tensor(ggml_backend_buffer_t buffer, co
             GGML_ASSERT(row_start + row_count <= tensor->ne[1]);
 
             const int64_t blck_size = ggml_blck_size(tensor->type);
-            if (row_count == 1) {
+            if (row_count == 1 && PASCAL_ON("0120", true)) {
+                PASCAL_FIRED("0120");
                 // local patch 0120: a single row (e.g. one recurrent-state cell split by heads): the repeats of a segment
                 // are contiguous on each GPU, so one strided copy per GPU and segment (was one synchronous copy per repeat)
                 for (size_t s = 0; s < split_state.n_segments; s++) {
@@ -2793,16 +2799,20 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     GGML_ASSERT(cgraph->grads == nullptr);
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) backend->context;
+    if (backend_ctx->lp170) {
+        backend_ctx->lp170->wake();   // 0170f
+    }
     lp169_flush_backend(backend); // local patch 0169: staged graph inputs, async on the compute streams
 
     // Look up a cached subgraph decomposition for this graph. Several live graphs can
     // alternate under speculative decoding; a per-uid plan cache avoids re-deriving
     // the decomposition and keeps the simple backends' own graph caches warm.
     ggml_backend_meta_context::graph_plan * plan = nullptr;
-    if (cgraph->uid != 0) {
+    if (cgraph->uid != 0 && PASCAL_ON("upstream-27173", true)) {
         for (auto & p : backend_ctx->plans) {
             if (p.uid == cgraph->uid) {
                 plan = &p;
+                PASCAL_FIRED("upstream-27173");
                 break;
             }
         }
@@ -3378,6 +3388,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         lp170_small = ggml_nelements(cg0->nodes[cg0->n_nodes - 1]) <= lp170::max_ne();
     }
     if (lp170_small && lp170::mode() == 3 && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
+        PASCAL_FIRED("0170b");
         typedef bool (*rank_fn_t)(void *, ggml_tensor **, int, bool);
         static rank_fn_t rank_fn = (rank_fn_t) ggml_backend_reg_get_proc_address(
             ggml_backend_dev_backend_reg(ggml_backend_get_device(backend_ctx->backend_configs[0].backend)), "ggml_backend_comm_lp170_rank");
@@ -3468,6 +3479,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         // local patch 0170: devices 1.. are launched by the pool's threads while this thread launches device 0
         const bool lp170_par = lp170_small && (lp170::mode() >= 2 || (lp170::mode() == 1 && i == 0));
         if (lp170_par) {
+            PASCAL_FIRED("0170");
             if (!backend_ctx->lp170) {
                 backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
             }
@@ -3534,6 +3546,10 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
             }
 
             if (!backend_allreduce_success) {
+                static const bool dt = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
+                if (dt) {
+                    fprintf(stderr, "DT-AR path=meta-generic subgraph=%zu\n", i);
+                }
                 const ggml_status status = allreduce_fallback(i);
                 if (status != GGML_STATUS_SUCCESS) {
                     return status;

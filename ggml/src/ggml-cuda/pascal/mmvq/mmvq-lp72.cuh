@@ -50,6 +50,6 @@ static constexpr __host__ __device__ int lp145_maxpass(ggml_type type) {
 #endif
 }
 static bool lp145_on() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP145"); return !e || atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP145"); return PASCAL_ON("0145", !e || atoi(e) != 0); }();
     return on;
 }

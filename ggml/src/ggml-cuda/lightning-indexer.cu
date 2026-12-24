@@ -716,9 +716,10 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         if (lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
                 nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0) {
             const int nth = 128;
+            PASCAL_FIRED("0174");
             const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
             // LLAMA_KV_PAGED=1 (llama's opt-in for a shared pool) also skips the pools a token's mask hides; bit-exact
-            static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return e && atoi(e) != 0; }();
+            static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return PASCAL_ON("KV-PAGED", e && atoi(e) != 0); }();
             const bool row8 = nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0;
             const dim3 grid((n_kv + nth - 1)/nth);
 #define LP174_LAUNCH(R8, SM) lp174_indexer_rows_iq4nl<R8, SM><<<grid, nth, smem, ctx.stream()>>>( \
