@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal c490c4687",
+  "tree": "pascal 36fcb03c6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2817,7 +2817,7 @@
    "patch": "0218",
    "meaning": "Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:23"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:24"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2830,7 +2830,7 @@
    "patch": "0218",
    "meaning": "computes per device between two lines of the Alex_C.T step timer (0218)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:156"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:157"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2843,7 +2843,7 @@
    "patch": "0218",
    "meaning": "ops printed per line of the Alex_C.T op timer (0218, =2)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:114"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:115"
    ],
    "origin": "pascal",
    "source": "code"

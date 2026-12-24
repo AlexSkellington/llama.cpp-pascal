@@ -9,6 +9,7 @@
 // GGML_CUDA_ALEX_C_T_OPTIME_EVERY (default 200): computes per device between two log lines.
 // GGML_CUDA_ALEX_C_T_OPTIME_TOP (default 20): ops printed per log in op mode.
 // Events are read once they are done (cudaEventQuery), so the timer adds no synchronization. Off: nothing runs.
+// The lines are logged as warnings: llama-server prints ggml's info lines only at a higher verbosity.
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -87,7 +88,7 @@ static float Alex_C_T_optime_ms(cudaEvent_t x, cudaEvent_t y) {
 static void Alex_C_T_optime_log(int device, Alex_C_T_optime_dev & d) {
     const auto & info = ggml_cuda_info().devices[device];
     const int64_t now = Alex_C_T_optime_now();
-    GGML_LOG_INFO("Alex_C_T optime: CUDA%d (%d SMs) %llu computes in %.3f s (the meta backend runs several computes per token, one per"
+    GGML_LOG_WARN("Alex_C_T optime: CUDA%d (%d SMs) %llu computes in %.3f s (the meta backend runs several computes per token, one per"
             " part between two all-reduces)\n", device, info.nsm, (unsigned long long) d.n_window, (now - d.t_window)/1e6);
     d.t_window = now;
     for (const auto & [nodes, g] : d.groups) {
@@ -98,7 +99,7 @@ static void Alex_C_T_optime_log(int device, Alex_C_T_optime_dev & d) {
         } else {
             snprintf(what, sizeof what, "graphs of %d nodes", nodes);
         }
-        GGML_LOG_INFO("Alex_C_T optime: CUDA%d (%d SMs) %s: %llu computes, %llu as CUDA graph | ms per compute: "
+        GGML_LOG_WARN("Alex_C_T optime: CUDA%d (%d SMs) %s: %llu computes, %llu as CUDA graph | ms per compute: "
                 "step %.3f, GPU %.3f (%.0f %%), host enqueue %.3f, GPU idle %.3f\n", device, info.nsm, what,
                 (unsigned long long) g.n, (unsigned long long) g.graphs, g.wall/n/1e3, g.gpu/n/1e3,
                 g.wall > 0 ? 100.0*g.gpu/g.wall : 0.0, g.enq/n/1e3, std::max(0.0, g.wall - g.gpu)/n/1e3);
@@ -113,11 +114,11 @@ static void Alex_C_T_optime_log(int device, Alex_C_T_optime_dev & d) {
         std::sort(order.begin(), order.end(), [&](int x, int y) { return d.key_us[x] > d.key_us[y]; });
         const int top = std::min((int) order.size(), Alex_C_T_optime_env(getenv("GGML_CUDA_ALEX_C_T_OPTIME_TOP"), 20));
         const double n = (double) std::max<uint64_t>(1, d.n_window);
-        GGML_LOG_INFO("Alex_C_T optime: CUDA%d ops, us per compute over %llu computes, %.1f us in all:\n", device,
+        GGML_LOG_WARN("Alex_C_T optime: CUDA%d ops, us per compute over %llu computes, %.1f us in all:\n", device,
                 (unsigned long long) d.n_window, total/n);
         for (int r = 0; r < top; r++) {
             const int k = order[r];
-            GGML_LOG_INFO("Alex_C_T optime: CUDA%d %8.1f us %5.1f %% %6.2f x  %s\n", device, d.key_us[k]/n,
+            GGML_LOG_WARN("Alex_C_T optime: CUDA%d %8.1f us %5.1f %% %6.2f x  %s\n", device, d.key_us[k]/n,
                     total > 0 ? 100.0*d.key_us[k]/total : 0.0, (double) d.key_n[k]/n, d.keys[k].c_str());
         }
     }

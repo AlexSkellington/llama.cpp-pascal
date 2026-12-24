@@ -21,6 +21,7 @@ struct Alex_C_T_tg_outer {
 
 struct Alex_C_T_tg_state {
     bool                                                    capturing = false;
+    uint64_t                                                n_captures = 0;
     std::pair<const void *, int>                            prep_key  = { nullptr, 0 };
     std::vector<const void *>                               prep_keys;
     std::vector<uint64_t>                                   prep_ids;
@@ -189,6 +190,10 @@ static bool ggml_backend_cuda_alex_c_t_tg_capture_end(ggml_backend_t backend) {
     o.exec = exec;
     o.keys = st.prep_keys;
     o.ids  = st.prep_ids;
+    if (st.n_captures++ == 0) {   // one line per device (a warning, so llama-server prints it at its default verbosity)
+        GGML_LOG_WARN("%s: CUDA%d: first token graph captured (%d subgraphs); later tokens of this shape run as one CUDA graph\n",
+                __func__, ctx->device, (int) st.prep_keys.size());
+    }
     Alex_C_T_tg_launch_exec(ctx, o);
     return true;
 }

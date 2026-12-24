@@ -336,9 +336,9 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:778` | pascal | ledger |
-| `GGML_CUDA_ALEX_C_T_OPTIME` | env | off (=1 step times, =2 also op times, CUDA graphs off) | 0218 | Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:23` | pascal | code |
-| `GGML_CUDA_ALEX_C_T_OPTIME_EVERY` | env | 200 | 0218 | computes per device between two lines of the Alex_C.T step timer (0218) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:156` | pascal | code |
-| `GGML_CUDA_ALEX_C_T_OPTIME_TOP` | env | 20 | 0218 | ops printed per line of the Alex_C.T op timer (0218, =2) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:114` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME` | env | off (=1 step times, =2 also op times, CUDA graphs off) | 0218 | Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:24` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_EVERY` | env | 200 | 0218 | computes per device between two lines of the Alex_C.T step timer (0218) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:157` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_TOP` | env | 20 | 0218 | ops printed per line of the Alex_C.T op timer (0218, =2) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:115` | pascal | code |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14`<br>`ggml/src/pascal/diag/meta-launch-count.h:21` | pascal | ledger |
 | `GGML_CUDA_LP0023_TRACE` | env | off (=1 traces) | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233` | pascal | ledger |
