@@ -1,0 +1,23 @@
+name: Pascal patch table
+
+on:
+  push:
+    branches:
+      - pascal
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  patch-table:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Every patch has a name, a description, a switch and a probe
+        run: python3 scripts/pascal/patches.py

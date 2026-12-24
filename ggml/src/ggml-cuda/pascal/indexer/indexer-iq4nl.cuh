@@ -25,7 +25,7 @@ static __device__ __forceinline__ float4 lp173_iq4nl_f4(const void * vx, const i
 #define LP174_NHEAD 4
 
 static bool lp174_enabled() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP174"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP174"); return PASCAL_ON("0174", !(e && e[0] == '0')); }();
     return on;
 }
 

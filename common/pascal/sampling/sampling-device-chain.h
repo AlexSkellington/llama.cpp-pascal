@@ -4,7 +4,7 @@
 // ---- local patch 0140: the chain runs on the devices (tensor split); the host keeps only the grammar parser -----------
 
 static bool lp140_on() {
-    static const bool on = [] { const char * e = getenv("LLAMA_LP140"); return !(e && atoi(e) == 0); }();
+    static const bool on = [] { const char * e = getenv("LLAMA_LP140"); return PASCAL_ON("0140", !(e && atoi(e) == 0)); }();
     return on;
 }
 

@@ -631,11 +631,12 @@ static void ggml_cuda_op_gated_delta_net_impl(
             GDN_LAUNCH(true, false, false);
         }
     } else {
-        static const bool lp0122 = kd_env_on("GGML_CUDA_LP0122");
+        static const bool lp0122 = PASCAL_ON("0122", kd_env_on("GGML_CUDA_LP0122"));
         if (keep_rs) {
             GDN_LAUNCH(false, true, false);
         } else if (src_pend && lp0122 && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {
             // local patch 0122: replay into the state output, then the 85-register plain kernel in place
+            PASCAL_FIRED("0122");
             gdn_replay_args rep_only = rep;
             rep_only.keep = true;
             GDN_LAUNCH_N(false, false, true, 0, rep_only);

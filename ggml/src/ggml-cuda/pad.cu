@@ -66,7 +66,7 @@ static __global__ void pad_f32(const float * src, size_t s00, size_t s01, size_t
 
 // local patch 0146: narrow rows -> one thread per dst element over the flattened dst
 static bool lp146_on() {
-    static const bool on = kd_env_on("GGML_CUDA_LP146");
+    static const bool on = PASCAL_ON("0146", kd_env_on("GGML_CUDA_LP146"));
     return on;
 }
 
@@ -95,6 +95,7 @@ static void pad_f32_cuda(const float * src, size_t s00, size_t s01, size_t s02, 
     const int ne0, const int ne1, const int ne2, const int ne3,
     const bool circular, cudaStream_t stream) {
     if (!circular && ne0 < CUDA_PAD_BLOCK_SIZE/2 && lp146_on()) {   // local patch 0146
+        PASCAL_FIRED("0146");
         const int64_t n  = (int64_t) ne0*ne1*ne2*ne3;
         const int64_t nb = std::min<int64_t>((n + CUDA_PAD_BLOCK_SIZE - 1) / CUDA_PAD_BLOCK_SIZE, 65535);
         lp146_pad_f32_flat<<<nb, CUDA_PAD_BLOCK_SIZE, 0, stream>>>(src, s00, s01, s02, s03, dst,

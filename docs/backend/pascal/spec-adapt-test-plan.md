@@ -19,10 +19,10 @@ Branch: `claude/mtp-draft-n-goodput` (off `pascal` 7241a41c6). Run-only: build, 
 
 The existing rules stay as they are: `--spec-draft-n-adapt` alone is the accept-rate rule (Sam Davila, Dec 8-9), `--spec-draft-n-adapt-streak N` the streak rule. No CUDA file changes; the draft chain (0137) is launched for the chosen length as before, so no device sync is added.
 
-## 1. Build (CT201)
+## 1. Build (test machine)
 
 ```
-cd /root/qps && rm -rf spec && mkdir spec && cd spec
+cd ~/qps && rm -rf spec && mkdir spec && cd spec
 # source: git archive of origin/claude/mtp-draft-n-goodput, unpacked here as ./br (record the sha)
 cd br && cmake -B build-61 $CF && nice -n 19 cmake --build build-61 -j 8 --target llama-server test-draft-n-goodput
 ```
@@ -40,8 +40,8 @@ PASS: the last line is `all checks passed` (simulated rounds: prose, code and co
 ## 3. Server runs (one guard window)
 
 ```
-cd /root/qps/spec/br
-export OUT=/root/qps/spec/results-$(date +%Y%m%d) SERVER_BIN=/root/qps/spec/br/build-61/bin SERVER_ARGS_FILE=$ARGS_Q4
+cd ~/qps/spec/br
+export OUT=~/qps/spec/results-$(date +%Y%m%d) SERVER_BIN=~/qps/spec/br/build-61/bin SERVER_ARGS_FILE=$ARGS_Q4
 PRODENV="..."   # every KEY=VALUE of the production child except LD_LIBRARY_PATH, as in the shapes plan section 11
 python3 $G spec-adapt env PROD_ENV="$PRODENV" python3 scripts/pascal/spec-adapt-test.py
 ```

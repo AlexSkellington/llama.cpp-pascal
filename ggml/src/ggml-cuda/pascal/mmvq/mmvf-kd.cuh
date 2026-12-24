@@ -96,7 +96,7 @@ static __global__ void kd_mmvf_k2048(const T * __restrict__ x, const float * __r
 }
 
 static bool kd_mmvf_enabled() {
-    static const bool v = [] { const char * e = getenv("GGML_CUDA_KD_MMVF"); return !(e && atoi(e) == 0); }();
+    static const bool v = [] { const char * e = getenv("GGML_CUDA_KD_MMVF"); return PASCAL_ON("kd-mmvf", !(e && atoi(e) == 0)); }();
     return v;
 }
 
@@ -146,6 +146,7 @@ static bool kd_mmvf_try(const T * x, const float * y, const int32_t * ids, const
         constexpr int nc = decltype(nc_tag)::value;
         constexpr int rr = decltype(r_tag)::value;
         kd_mmvf_k2048<T, nc, rr><<<dim3(nrows/rr), dim3(256), 0, stream>>>(x, y, dst, stride_row, sy2, stride_col_dst);
+        PASCAL_FIRED("kd-mmvf");
     };
     const auto by_rows = [&](auto nc_tag) {
         switch (R) {

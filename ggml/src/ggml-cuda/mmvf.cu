@@ -369,7 +369,10 @@ static __global__ void mul_mat_vec_f(
 
         if (block_size > warp_size) {
             // one write per warp
-            if (tid % warp_size == 0) {
+#ifndef PASCAL_BUILD_OFF_up32235
+            if (tid % warp_size == 0)
+#endif
+            {
                 buf_iw[tid/warp_size] = sumf[j];
                 if constexpr (has_fusion) {
                     if (use_gate) {
@@ -517,6 +520,11 @@ void launch_mul_mat_vec_f_cuda(
 
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr;
 
+#ifndef PASCAL_BUILD_OFF_up32235
+    if (block_size_best > warp_size) {
+        PASCAL_FIRED("up32235");
+    }
+#endif
     const int nbytes_shared = warp_size*sizeof(float) + (has_fusion ? warp_size*sizeof(float) : 0);
     const dim3 block_nums(nrows, nchannels_dst, nsamples_or_ntokens);
     const dim3 block_dims(block_size_best, 1, 1);
@@ -858,9 +866,10 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
                 uintptr_t(src1_d) % alignof(float2) == 0) {
                 static const bool enabled = [] {
                     const char * value = getenv("GGML_CUDA_PASCAL_BF16_MMVF");
-                    return !value || atoi(value) != 0;
+                    return PASCAL_ON("pascal-bf16-mmvf", !value || atoi(value) != 0);
                 }();
                 if (enabled) {
+                    PASCAL_FIRED("pascal-bf16-mmvf");
                     constexpr int rows_per_block = 4;
                     const auto * weights = reinterpret_cast<const nv_bfloat162 *>(src0_d);
                     const auto * activation = reinterpret_cast<const float2 *>(src1_d);
@@ -1012,7 +1021,10 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, in
                 }
                 if (cc < GGML_CUDA_CC_VOLTA) {   // local patch 0080: Pascal small F32 matrices (GDN ssm_alpha/beta,
                     // shared-expert gates) at 4..8 tokens: MMVF instead of cuBLAS sgemm / gemv (two-chat MTP decode)
-                    static const bool lp80 = [] { const char * e = getenv("GGML_CUDA_LP0080"); return !(e && atoi(e) == 0); }();
+                    static const bool lp80 = [] { const char * e = getenv("GGML_CUDA_LP0080"); return PASCAL_ON("0080", !(e && atoi(e) == 0)); }();
+                    if (lp80 && ne11 > 3 && ne11 <= MMVF_MAX_BATCH_SIZE) {
+                        PASCAL_FIRED("0080");
+                    }
                     return ne11 <= (lp80 ? MMVF_MAX_BATCH_SIZE : 3);
                 }
                 return ne11 <= 3;

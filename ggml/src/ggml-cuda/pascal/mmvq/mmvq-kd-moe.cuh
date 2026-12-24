@@ -10,7 +10,7 @@
 // GGML_CUDA_KD_MOE_CFG=8,1,1,1 (IQ4_XS) or 8,1,0,1 (Q4_K). Same lanes, same order, same butterfly per row -> bit-identical.
 struct kd_moe_cfg { int rpb; int swap; int w8; int minb; };
 static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
-    static const int en = [] { const char * e = getenv("GGML_CUDA_KD_MOE"); return e ? atoi(e) : 1; }();
+    static const int en = [] { const char * e = getenv("GGML_CUDA_KD_MOE"); return PASCAL_ON("kd-moe", !e || atoi(e) != 0); }();
     static const kd_moe_cfg ovr = [] {
         kd_moe_cfg c = {0, 0, 0, 0};
         const char * e = getenv("GGML_CUDA_KD_MOE_CFG");
@@ -57,6 +57,7 @@ static bool kd_moe_try(
             vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
             stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
         done = true;
+        PASCAL_FIRED("kd-moe");
     };
     const int kd = (c.swap ? 1 : 0) | (c.w8 && type == GGML_TYPE_IQ4_XS ? 2 : 0);
     const auto by_minb = [&](auto rpb_t, auto kd_t) {

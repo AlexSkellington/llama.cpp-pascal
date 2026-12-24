@@ -309,6 +309,32 @@ int main() {
         us_per_change = 0.0f;
     }
 
+    // the first rounds of a fresh server, as recorded on 12-23 (236 and 35 ms instead of 18), then easy text, then prose: the rule must
+    // not keep the long drafts of the easy text (it did: 120 -> 83 tok/s and 48 -> 37 tok/s on two models)
+    {
+        us_per_token = 2450.0f;
+        int n_bad = 0;
+        for (int seed = 0; seed < 100; ++seed) {
+            std::mt19937 rng(seed);
+            common_draft_n_goodput gp;
+            gp.init(1, 2, 5, cfg);
+            for (float us : { 235669.0f, 34589.0f }) {
+                gp.learn_time(2, us, false);
+                gp.learn(0, 2, 2);
+            }
+            run(gp, copy, 80, rng);
+            gp.reset(0);
+            const sim_result r = run(gp, prose, 150, rng);
+            if (seed < 3) {
+                print("prose after a slow start", prose, r, best_fixed_rate(prose, 2, 5));
+            }
+            n_bad += r.hist[4] + r.hist[5] > 50;
+        }
+        printf("prose after a slow start: stuck on long drafts in %d of 100 runs\n", n_bad);
+        CHECK(n_bad <= 5);
+        us_per_token = 4700.0f;
+    }
+
     // the tuning string: missing fields keep the default
     {
         const auto c = common_draft_n_goodput::config_from_env("0.8,0.05");
