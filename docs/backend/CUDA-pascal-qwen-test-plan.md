@@ -6,7 +6,7 @@ Base: `pascal` at `a319373bc` for round 1. Since round 1 the branch has `pascal`
 
 ## Lab rules
 
-- Never push to, merge into or deploy `pascal` (a push there reaches production in about 20 minutes). Git work on CT120.
+- Never push to, merge into or deploy `pascal` (a push there reaches production in about 20 minutes). Git work on git machine.
 - Don't read, edit or copy anything under `/etc/llamacpp`. Use your own preset copy (`$P` from issue 51: live models.ini with fit off and ctx-size 327680).
 - Never restart the production router (port 8081). Every GPU step runs inside `guard_window_ct201.py`, which stops production for the window and restores it after.
 - Test builds only, in their own directories. Install nothing into `/opt/llamacpp`.
@@ -34,27 +34,27 @@ About change 10. In vLLM the table moved from VRAM to host RAM. Here it is alrea
 
 Left out on purpose: llamascal Q6_K VDR 4 (rejected Nov 2, 36 % slower), llamascal paired 8-byte loads (needs a data layout change), the head-256 FA tile pick (it also drives pascal's quantized-KV verify tile, so it would touch production KV paths).
 
-## 1. Get the source (CT120)
+## 1. Get the source (git machine)
 
 ```
-cd <your fork clone on CT120>
+cd <your fork clone on git machine>
 git fetch origin pascal claude/qwen-pascal-shapes
 git rev-parse origin/claude/qwen-pascal-shapes      # record this sha in your report
 git archive --format=tar --prefix=br/   origin/claude/qwen-pascal-shapes > /tmp/qps-br.tar
 git archive --format=tar --prefix=base/ a319373bc                          > /tmp/qps-base.tar
 ```
 
-Copy both tars to CT201 the same way as the issue 51 build sources, and unpack them in `/root/qps/` (giving `/root/qps/br` and `/root/qps/base`).
+Copy both tars to test machine the same way as the issue 51 build sources, and unpack them in `~/qps/` (giving `~/qps/br` and `~/qps/base`).
 
-## 2. Build (CT201)
+## 2. Build (test machine)
 
 Same flags as issue 51. Three trees: pascal base, branch, branch with the magic flag.
 
 ```
-cd /root/qps
+cd ~/qps
 CF="-DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=61 \
- -DCMAKE_CUDA_COMPILER=/root/lab-20261201/cuda-fix/bin/nvcc -DCUDAToolkit_ROOT=/root/lab-20261201/cuda-fix \
- -DGGML_CUDA_NCCL=ON -DNCCL_INCLUDE_DIR=/root/qwen4-lab/nccl-dl/nvidia/nccl/include -DNCCL_LIBRARY=/usr/lib/x86_64-linux-gnu/libnccl.so.2 \
+ -DCMAKE_CUDA_COMPILER=$CUDA_HOME/bin/nvcc -DCUDAToolkit_ROOT=$CUDA_HOME \
+ -DGGML_CUDA_NCCL=ON -DNCCL_INCLUDE_DIR=$NCCL_HOME/include -DNCCL_LIBRARY=/usr/lib/x86_64-linux-gnu/libnccl.so.2 \
  -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_BACKEND_DL=OFF \
  -DLLAMA_BUILD_TESTS=ON -DLLAMA_BUILD_EXAMPLES=OFF"
 T="--target llama-server test-backend-ops llama-bench llama-batched-bench llama-perplexity test-cuda-host-mapped"
@@ -69,10 +69,10 @@ PASS: all three finish. A compile error is a result: report it with the first er
 ## 3. Paths
 
 ```
-cd /root/qps/br
-export BASE_BIN=/root/qps/base/build-61/bin BR_BIN=/root/qps/br/build-61/bin MAGIC_BIN=/root/qps/br/build-61-magic/bin
+cd ~/qps/br
+export BASE_BIN=~/qps/base/build-61/bin BR_BIN=~/qps/br/build-61/bin MAGIC_BIN=~/qps/br/build-61-magic/bin
 export M_Q4=<Qwen4-35B-A3B-IQ4_XS gguf> M_Q36=<Qwen3.6-35B-A3B-IQ4_XS gguf> M_Q38=<Qwen3.8-27B-IQ4_XS gguf>   # the paths in your $P
-export OUT=/root/qps/results-$(date +%Y%m%d)
+export OUT=~/qps/results-$(date +%Y%m%d)
 D="python3 scripts/pascal/pascal-qwen-shapes-test.py"
 G=<path to guard_window_ct201.py>
 ```
@@ -127,7 +127,7 @@ Your copies, never files under `/etc/llamacpp`:
 
 ```
 # the production Qwen4 child command line, as ps shows it (ctx 819200, mmproj, --split-overlap, -np 2, spec args, override-tensor)
-ARGS_Q4=/root/qps/args-q4.txt     ARGS_Q36=/root/qps/args-q36.txt     ARGS_Q38=/root/qps/args-q38.txt
+ARGS_Q4=~/qps/args-q4.txt     ARGS_Q36=~/qps/args-q36.txt     ARGS_Q38=~/qps/args-q38.txt
 export SERVER_BIN=$BR_BIN
 ```
 
@@ -186,7 +186,7 @@ What changes, from the code, and what `pool_prod` measures:
 ### Runs
 
 ```
-ENV_Q4=/root/qps/env-q4.txt      # optional: your copy of the Q4 child's environment (KEY=VALUE lines or /proc/<pid>/environ)
+ENV_Q4=~/qps/env-q4.txt      # optional: your copy of the Q4 child's environment (KEY=VALUE lines or /proc/<pid>/environ)
 PRODSW="GGML_CUDA_GDN_FUSE=1 GGML_CUDA_KD_MOE_CFG=8,1,1,1"   # the live production switches, as you run them
 python3 $G qps3-engage env SERVER_ARGS_FILE=$ARGS_Q4 ENGAGE_ENV_FILE=$ENV_Q4 $D ple_engage
 python3 $G qps3-cap     env SERVER_ARGS_FILE=$ARGS_Q4 PROD_ENV="$PRODSW" $D lp0187_cap

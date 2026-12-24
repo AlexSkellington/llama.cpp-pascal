@@ -58,6 +58,7 @@ static void lp188_ss_prewarm(ggml_backend_meta_simple_tensor_container & stc, co
     if (!any) {
         return;   // the common case: allocation order, every source is cached
     }
+    PASCAL_FIRED("0188b");
     std::vector<std::pair<const ggml_tensor *, int>> st;
     std::unordered_set<const ggml_tensor *> seen;
     for (int pass = 0; pass < 64; pass++) {

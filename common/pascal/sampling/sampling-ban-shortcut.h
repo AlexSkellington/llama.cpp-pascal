@@ -15,7 +15,7 @@
         if (lp131_state < 0) {
             lp131_state = 0;
             lp131_ban.clear();
-            static const bool off = [] { const char * e = getenv("LLAMA_LP131"); return e && atoi(e) == 0; }();
+            static const bool off = [] { const char * e = getenv("LLAMA_LP131"); return !PASCAL_ON("0131", !(e && atoi(e) == 0)); }();
             if (!off && llama_sampler_chain_n(chain) >= 2 &&
                     strcmp(llama_sampler_name(llama_sampler_chain_get(chain, 0)), "logit-bias") == 0 &&
                     strncmp(llama_sampler_name(llama_sampler_chain_get(chain, 1)), "top-k", 5) == 0) {

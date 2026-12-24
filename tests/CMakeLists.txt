@@ -361,8 +361,10 @@ llama_build_and_test(test-thread-safety.cpp  LABEL "main backend"  ARGS -m "${MO
 set_tests_properties(test-thread-safety PROPERTIES FIXTURES_REQUIRED test-download-model)
 
 llama_build_and_test(pascal/ubatch/test-ub-profile.cpp  LABEL behavior)
+llama_build_and_test(pascal/diag/test-patch-registry.cpp LABEL behavior)
 llama_build_and_test(pascal/meta/test-meta-split-gate.cpp LABEL behavior)
 llama_build_and_test(pascal/fit/test-kv-pool-fit.cpp  LABEL behavior)
+llama_build_and_test(pascal/load/test-direct-load.cpp  LABEL behavior)
 llama_build_and_test(pascal/fit/test-decode-reserve.cpp  LABEL behavior)
 llama_build_and_test(pascal/spec/test-draft-n-goodput.cpp  LABEL behavior)
 llama_build_and_test(test-arg-parser.cpp  LABEL behavior)

@@ -9,31 +9,31 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/spec
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0045 | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | default-on | KEEP |
-| 0058 | remember logits rows already holding the -inf draft pattern (no refill per step) | default-on | MERGE INTO 0045 |
-| 0126 | one synchronize for the MTP nextn rows of a prompt batch (nosync getter) | default-on | KEEP |
-| 0137 | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | default-on | KEEP |
-| 0137b | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | default-on | KEEP |
-| 0137c | model side: a chained draft step reads its token row + hidden state from device tensors | default-on | MERGE INTO 0137 |
-| 0138 | context-dependent MTP draft length cap | opt-in | KEEP |
-| 0155 | DFlash/DSpark drafts gather target features from a row-bucketed view | default-on | KEEP |
-| 0159 | 0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices | default-on | MERGE INTO 0137 |
-| 0160 | with -sm tensor a separate draft is split over the target devices; fallback to one card | default-on | KEEP |
-| 0161 | stage B only on a tensor-split draft (refuse a single-device draft before any chained decode) | default-on | MERGE INTO 0137 |
-| 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | default-on | KEEP |
-| DRAFT-NMAX-LONG | LLAMA_DRAFT_NMAX_LONG / _CTX | opt-in | MERGE INTO 0138 |
-| DRAFT-PIN | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | opt-in | MERGE INTO 0160 |
-| MTP-CTX-FIT | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | opt-in | KEEP |
-| MTP-KV-WINDOW | MTP draft KV window (keep last N positions per sequence in the draft context) | opt-in | KEEP |
-| MTP-OPT | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | opt-in | NEEDS HARDWARE |
-| SPEC-N-ADAPT | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | opt-in | KEEP |
-| SPEC-SELECT | --spec-select: per-step choice between n-gram and model drafts | opt-in | KEEP |
-| UP-31750 | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | default-on | KEEP |
-| UP-33767 | opt-in: no pipeline parallelism for the MTP draft context | opt-in | NEEDS HARDWARE |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0045 | small-vocabulary-draft-head | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | `LLAMA_MTP_DRAFT_VOCAB`, `LLAMA_PASCAL_OFF=0045` | yes | default-on |
+| 0058 |  | remember logits rows already holding the -inf draft pattern (no refill per step) | - | - | part of 0045 |
+| 0126 | one-sync-per-draft-batch | one synchronize for the MTP nextn rows of a prompt batch (nosync getter) | `LLAMA_PASCAL_OFF=0126` | yes | default-on |
+| 0137 | gpu-draft-chain | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | `LLAMA_LP137`, `LLAMA_MTP_STEP_TIMING`, `LLAMA_PASCAL_OFF=0137` | yes | default-on |
+| 0137b | gpu-draft-state | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE` | - | part of 0137 |
+| 0137c |  | model side: a chained draft step reads its token row + hidden state from device tensors | - | - | part of 0137 |
+| 0138 | shorter-drafts-at-long-context | context-dependent MTP draft length cap | `LLAMA_DRAFT_NMAX_LONG`, `LLAMA_DRAFT_NMAX_LONG_CTX`, `LLAMA_PASCAL_ON=0138` | yes | opt-in |
+| 0155 | draft-features-from-buckets | DFlash/DSpark drafts gather target features from a row-bucketed view | `LLAMA_LP155`, `LLAMA_PASCAL_OFF=0155` | yes | default-on |
+| 0159 |  | 0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices | - | - | part of 0137 |
+| 0160 | split-separate-draft | with -sm tensor a separate draft is split over the target devices; fallback to one card | `LLAMA_DRAFT_PIN`, `LLAMA_PASCAL_OFF=0160` | yes | default-on |
+| 0161 |  | stage B only on a tensor-split draft (refuse a single-device draft before any chained decode) | - | - | part of 0137 |
+| 0200 | wait-for-draft-catch-up | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `LLAMA_SPEC_SYNC_DFT`, `LLAMA_SPEC_TEST_NODRAFT`, `LLAMA_PASCAL_OFF=0200` | yes | default-on |
+| DRAFT-NMAX-LONG |  | LLAMA_DRAFT_NMAX_LONG / _CTX | - | - | part of 0138 |
+| DRAFT-PIN |  | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | `LLAMA_DRAFT_PIN` | - | part of 0160 |
+| MTP-CTX-FIT | draft-context-fits-window | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT`, `LLAMA_PASCAL_OFF=MTP-CTX-FIT` | yes | default-on |
+| MTP-KV-WINDOW | draft-context-window | MTP draft KV window (keep last N positions per sequence in the draft context) | `LLAMA_MTP_DRAFT_KV_WINDOW`, `LLAMA_PASCAL_ON=MTP-KV-WINDOW` | yes | opt-in |
+| MTP-OPT | draft-chain-experiments | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `LLAMA_MTP_FOLD_MAX`, `LLAMA_MTP_OPT_FOLD_CATCHUP`, `LLAMA_MTP_OPT_INPUT_SYNC`, `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE`, `LLAMA_MTP_STEP_TIMING` | - | part of 0137 |
+| SPEC-N-ADAPT | adaptive-draft-length | Adaptive MTP draft length (--spec-draft-n-adapt): longer drafts while they are accepted, shorter ones when they are not. When several chats draft at once, all use the base length. | `--spec-draft-n-adapt`, `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE`, `LLAMA_PASCAL_OFF=SPEC-N-ADAPT` | yes | opt-in |
+| SPEC-SELECT | choose-ngram-or-model-draft | --spec-select: per-step choice between n-gram and model drafts | `--spec-select`, `LLAMA_PASCAL_OFF=SPEC-SELECT` | yes | opt-in |
+| UP-31750 | cache-only-draft-catch-up | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | `LLAMA_PASCAL_OFF=UP-31750` | yes | default-on |
+| UP-33767 | no-draft-pipeline-parallelism | opt-in: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP`, `LLAMA_PASCAL_ON=UP-33767` | yes | opt-in |
 
 ## Switches
 
@@ -68,6 +68,16 @@ Full rows in [switches.md](switches.md#spec).
 ## Adaptive draft length
 
 `--spec-draft-n-adapt` moves the MTP draft length of each sequence between `--spec-draft-n-adapt-min` and `--spec-draft-n-max` (for MTP2 to MTP5: `--spec-draft-n-adapt --spec-draft-n-adapt-min 2 --spec-draft-n-max 5`). It has three rules:
+
+The first rounds of a fresh server are slow (236 ms instead of 18 on 2x P5000). A round that is much faster than the learned times
+therefore replaces them, otherwise every length looks equally fast and prose keeps the long drafts of an easy first answer.
+
+The defaults suit models whose draft tokens cost about 40 % of a round. Where they are cheaper (19 % on a dense 27B and a 35B MoE model),
+`LLAMA_SPEC_N_ADAPT_GP="0.85,0.08,0.20"` finds the long drafts sooner: code +17 %, reasoning +17 %, edits +15 % on the MoE model with
+2 to 6 tokens, prose unchanged. On a model with dearer draft tokens the same values cost 12 % on code.
+
+With several chats drafting at the same time every chat uses the base length: the round times are measured with one chat, and
+several chats share a batch. On 2x P5000 with four chats this gives +33 to +38 % on a dense 27B model (3 to 5 tokens).
 
 - accept-rate (default): a running rate of rounds with every draft token accepted, one step up or down at fixed thresholds (tuned on 2x P5000, Qwen4).
 - streak (`--spec-draft-n-adapt-streak N`): one step up after N fully accepted rounds in a row, down to one more than the accepted tokens after a miss.

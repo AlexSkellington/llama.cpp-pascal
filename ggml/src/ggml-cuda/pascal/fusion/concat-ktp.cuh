@@ -40,7 +40,7 @@ static __global__ void ktp_concat0_tr(const T * __restrict__ src0, const T * __r
 
 // local patch 0025: packed-row path for narrow strided CONCAT; original strided address calculation.
 static bool lp0025_enabled() {
-    static const bool on = kd_env_on("GGML_CUDA_LP0025");
+    static const bool on = PASCAL_ON("0025", kd_env_on("GGML_CUDA_LP0025"));
     return on;
 }
 // local patch 0025: packed-row kernel

@@ -154,6 +154,14 @@ struct common_draft_n_goodput {
         if (len < 1 || len > n_max || us <= 0.0f) {
             return;
         }
+        if (s0 > 0.0f && us < 0.5f * round_time(len)) {
+            // a round can be slow for many reasons, but never faster than it is: the times so far were those of a server that
+            // was still warming up (first round of a fresh one: 236 ms, normal: 18 ms), so they are dropped, not averaged
+            s0 = s1 = s2 = st0 = st1 = 0.0f;
+            t_rej = 0.0f;
+            t_sw  = 0.0f;
+            last_len = 0;
+        }
         const bool changed = last_len > 0 && len != last_len;
         last_len = len;
         if (changed) {   // the first round of a new length: its extra time is the change cost

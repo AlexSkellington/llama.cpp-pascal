@@ -24,6 +24,10 @@ struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * te
 struct ggml_backend_meta_split_state ggml_backend_meta_tensor_split_state(const struct ggml_tensor * tensor) {
     return ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false);
 }
+// Alex_C.T direct loader: the number of per-device parts of a meta buffer (0 if buf is not a meta buffer)
+size_t ggml_backend_meta_buffer_n_parts(ggml_backend_buffer_t buf) {
+    return buf && ggml_backend_buffer_is_meta(buf) ? ggml_backend_meta_buffer_n_bufs(buf) : 0;
+}
 
 bool ggml_backend_meta_share_lanes(ggml_backend_t meta_backend_a, ggml_backend_t meta_backend_b) {   // local patch 0090
     GGML_ASSERT(ggml_backend_is_meta(meta_backend_a) && ggml_backend_is_meta(meta_backend_b));

@@ -77,7 +77,7 @@ static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int
 
 // returns true when node i was computed (together with the other group members)
 bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int i) {
-    static const bool enabled = kd_env_on("GGML_CUDA_LP0018");
+    static const bool enabled = PASCAL_ON("0018", kd_env_on("GGML_CUDA_LP0018"));
     if (!enabled || !ctx->stream_context().concurrent_events.empty()) {
         return false;
     }
@@ -143,6 +143,7 @@ bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int 
     for (int m = 0; m < n; m++) {
         lp0018_done.insert(group[m]);
     }
+    PASCAL_FIRED("0018");
     return true;
 }
 
@@ -409,10 +410,10 @@ static bool kd_fuse_glu_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int
 }
 
 static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {
-    static const bool on_silu  = kd_env_on("GGML_CUDA_KD_FUSE_SILU");
-    static const bool on_norm  = kd_env_on("GGML_CUDA_KD_FUSE_NORM");
-    static const bool on_shexp = kd_env_on("GGML_CUDA_KD_FUSE_SHEXP");
-    static const bool on_glu   = kd_env_on("GGML_CUDA_KD_FUSE_GLU");
+    static const bool on_silu  = PASCAL_ON("kd-fuse", kd_env_on("GGML_CUDA_KD_FUSE_SILU"));
+    static const bool on_norm  = PASCAL_ON("kd-fuse", kd_env_on("GGML_CUDA_KD_FUSE_NORM"));
+    static const bool on_shexp = PASCAL_ON("kd-fuse", kd_env_on("GGML_CUDA_KD_FUSE_SHEXP"));
+    static const bool on_glu   = PASCAL_ON("kd-fuse", kd_env_on("GGML_CUDA_KD_FUSE_GLU"));
     if (!ctx->stream_context().concurrent_events.empty()) {
         return 0;
     }
@@ -422,13 +423,25 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
     }
     const ggml_op op = g->nodes[i]->op;
     if (on_silu && op == GGML_OP_SCALE) {
-        return kd_fuse_scale_silu(ctx, g, i, cc);
+        const int n = kd_fuse_scale_silu(ctx, g, i, cc);
+        if (n > 0) {
+            PASCAL_FIRED("kd-fuse");
+        }
+        return n;
     }
     if (on_norm && op == GGML_OP_RMS_NORM) {
-        return kd_fuse_norm_q8(ctx, g, i, cc);
+        const int n = kd_fuse_norm_q8(ctx, g, i, cc);
+        if (n > 0) {
+            PASCAL_FIRED("kd-fuse");
+        }
+        return n;
     }
     if (on_shexp && op == GGML_OP_MUL_MAT) {
-        return kd_fuse_shexp_tail(ctx, g, i, cc);
+        const int n = kd_fuse_shexp_tail(ctx, g, i, cc);
+        if (n > 0) {
+            PASCAL_FIRED("kd-fuse");
+        }
+        return n;
     }
     if (on_glu && op == GGML_OP_GLU) {
         kd_fuse_glu_q8(ctx, g, i, cc, nodes_fused);
@@ -443,7 +456,7 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
 // every attention and every FFN block (2 per layer). Each value goes through the same float expressions in the same
 // order (see lp0190_hc_post_rms_norm_mul_q8_1_k); the HC_POST output is still written for its later readers.
 static int lp0190_fuse_hc_post_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return e == nullptr || atoi(e) != 0; }();   // on since 12-20 (=0 off)
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return PASCAL_ON("0190", e == nullptr || atoi(e) != 0); }();   // on since 12-20 (=0 off)
     if (!on || i + 5 >= g->n_nodes || g->nodes[i]->op != GGML_OP_UNARY || !ctx->stream_context().concurrent_events.empty()) {
         return 0;
     }
@@ -564,7 +577,7 @@ void lp0191_check(const ggml_cgraph * g, int i) {
 }
 
 static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return e == nullptr || atoi(e) != 0; }();   // on since 12-20 (=0 off)
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return PASCAL_ON("0191", e == nullptr || atoi(e) != 0); }();   // on since 12-20 (=0 off)
     ggml_tensor * hp = g->nodes[i];
     if (!on || hp->op != GGML_OP_DSV4_HC_PRE || !ctx->stream_context().concurrent_events.empty() ||
             ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A || ggml_get_op_params_i32(hp, 1) == 0 ||
@@ -641,7 +654,7 @@ static bool lp0193_flat2(const ggml_tensor * t, int64_t H, int64_t T, int64_t & 
 }
 
 static int lp0193_fuse_gdn_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0193"); return e != nullptr && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0193"); return PASCAL_ON("0193", e != nullptr && atoi(e) != 0); }();
     ggml_tensor * add = g->nodes[i];
     if (!on || add->op != GGML_OP_ADD || i + 2 >= g->n_nodes || !ctx->stream_context().concurrent_events.empty() ||
             ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A) {
@@ -700,6 +713,7 @@ static int lp0193_fuse_gdn_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g
             }
         }
     }
+    PASCAL_FIRED("0193");
     lp0193_gdn_gate(*ctx, (const float *) alpha->data, (const float *) dt->data, (const float *) a->data, (float *) mul->data,
         beta ? (const float *) beta->data : nullptr, sig ? (float *) sig->data : nullptr, (int) H, (int) (H*T), (int) sa1, (int) sb1);
     return sig ? j - i : 2;
@@ -709,7 +723,7 @@ static int lp0193_fuse_gdn_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g
 // RMS_NORM -> MUL (weight) -> (views) -> MUL_MAT on the MMQ path at >= 128 columns: the norm kernel also writes the MMQ
 // Q8_1 activation of the MUL output, the MUL_MAT then skips its own quantization. Values and order as unfused.
 static int ktp_fuse_norm_q8mmq(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = kd_env_on("GGML_CUDA_KTP_FUSE_NORM");
+    static const bool on = PASCAL_ON("kt-prefill", kd_env_on("GGML_CUDA_KTP_FUSE_NORM"));
     ggml_tensor * rms = g->nodes[i];
     if (!on || rms->op != GGML_OP_RMS_NORM || i + 2 >= g->n_nodes || !ctx->stream_context().concurrent_events.empty() ||
             ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A ||
@@ -750,7 +764,7 @@ static int ktp_fuse_norm_q8mmq(ggml_backend_cuda_context * ctx, ggml_cgraph * g,
 // -> (views) -> DSV4_HC_PRE (gated, 4 streams) reading the MUL_MAT output: hc_pre runs in the MMQ write-back. The
 // MUL_MAT output is still written when anything after hc_pre may read it.
 static int ktp_fuse_hc_pre(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = kd_env_on("GGML_CUDA_KTP_FUSE_HC");
+    static const bool on = PASCAL_ON("kt-prefill", kd_env_on("GGML_CUDA_KTP_FUSE_HC"));
     ggml_tensor * mm = g->nodes[i];
     if (!on || mm->op != GGML_OP_MUL_MAT || !mm->src[0] || mm->src[0]->type != GGML_TYPE_Q6_K ||
             !ctx->stream_context().concurrent_events.empty() || ggml_cuda_info().devices[ctx->device].cc != GGML_CUDA_CC_DP4A ||
@@ -837,7 +851,7 @@ static int64_t fuse_row_stride_f32(const ggml_tensor * t) {
 // GGML_CUDA_FUSE_STRIDED_GATE=1: CONT(strided view) -> UNARY silu/sigmoid/softplus -> MUL(other) in one launch
 // (the gated-attention output gate taken from an interleaved projection). 3 launches -> 1, no copy of the view.
 static int fuse_strided_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = kd_env_on("GGML_CUDA_FUSE_STRIDED_GATE");
+    static const bool on = PASCAL_ON("FUSE-STRIDED-GATE", kd_env_on("GGML_CUDA_FUSE_STRIDED_GATE"));
     if (!on || i + 2 >= g->n_nodes || g->nodes[i]->op != GGML_OP_CONT || !ctx->stream_context().concurrent_events.empty()) {
         return 0;
     }
@@ -867,6 +881,7 @@ static int fuse_strided_gate(ggml_backend_cuda_context * ctx, ggml_cgraph * g, i
     if (!ggml_cuda_check_fusion_memory_ranges(g, i, 3, out_nodes, 1)) {
         return 0;
     }
+    PASCAL_FIRED("FUSE-STRIDED-GATE");
     ggml_cuda_op_cont_unary_mul(*ctx, x, xs, un, mu);
     return 2;
 }
@@ -900,7 +915,7 @@ static __global__ void fuse_view_sum_scale_k(const fuse_view_sum_args a, const i
 // GGML_CUDA_FUSE_VIEW_SUM=1: CONT(x0) -> [VIEW] ADD(x1) -> [VIEW] ADD(x2) ... [-> SCALE] in one launch, for a
 // sum (or mean) over row-strided slices of one tensor. 1 + n_add (+ 1) launches -> 1.
 static int fuse_view_sum(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
-    static const bool on = kd_env_on("GGML_CUDA_FUSE_VIEW_SUM");
+    static const bool on = PASCAL_ON("FUSE-VIEW-SUM", kd_env_on("GGML_CUDA_FUSE_VIEW_SUM"));
     if (!on || g->nodes[i]->op != GGML_OP_CONT || !ctx->stream_context().concurrent_events.empty()) {
         return 0;
     }
@@ -973,6 +988,7 @@ static int fuse_view_sum(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i
     ggml_tensor * dst = g->nodes[out];
     const int64_t k = ggml_nelements(dst);
     const int64_t nb = (k + 255) / 256;
+    PASCAL_FIRED("FUSE-VIEW-SUM");
     fuse_view_sum_scale_k<<<nb, 256, 0, ctx->stream()>>>(a, n_src, (float *) dst->data, k, ct->ne[0], scale, bias, has_scale);
     CUDA_CHECK(cudaGetLastError());
     return out - i;
