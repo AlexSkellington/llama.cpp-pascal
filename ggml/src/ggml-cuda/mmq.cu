@@ -552,7 +552,7 @@ static bool lab_mmq_mul_mat_q(
     }
     GGML_ASSERT(J_best > 0);
 #ifdef GGML_CUDA_ALEX_C_T_KQ_INT
-    if ((src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_Q6_K) && cc == GGML_CUDA_CC_DP4A) {
+    if ((src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_Q6_K) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A) {
         PASCAL_FIRED("0217");   // Alex_C.T: integer K-quant dot products (pascal/mmq/alex-c-t-kq-int.cuh)
     }
 #endif

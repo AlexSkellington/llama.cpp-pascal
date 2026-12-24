@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 3c885b093",
+  "tree": "pascal 6da26f890",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -398,7 +398,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/quantize.cu:815"
+    "ggml/src/ggml-cuda/quantize.cu:839"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2791,7 +2791,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:778"
+    "ggml/src/ggml-cuda/mmq.cu:783"
    ],
    "origin": "pascal",
    "source": "ledger"
