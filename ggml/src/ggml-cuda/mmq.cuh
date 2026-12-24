@@ -26,6 +26,7 @@ enum mmq_q8_1_ds_layout {
     MMQ_Q8_1_DS_LAYOUT_D4,
     MMQ_Q8_1_DS_LAYOUT_DS4,
     MMQ_Q8_1_DS_LAYOUT_D2S6,
+    MMQ_Q8_1_DS_LAYOUT_D2S4, // Alex_C.T 0217 (sm_61, -DGGML_CUDA_ALEX_C_T_KQ_INT): Q4_K, Q5_K; see pascal/mmq/alex-c-t-kq-int.cuh
 };
 
 static constexpr int QK8_1_MMQ  = 4*QK8_1;
@@ -48,6 +49,8 @@ struct block_q8_1_mmq {
         half2 ds4[4];   // 1 16 bit scale + 1 16 bit partial sum per 32 values, stored as d0,s0,d1,s1,d2,s2,d3,s3
         half  d2s6[8];  // 1 16 bit scale per 64 values + 1 16 bit partial sum per 16 values for the first 96 values,
                         //     stored as d0,d1,s1,s2,s3,s4,s5
+        int16_t d2s4[8]; // Alex_C.T 0217: the bits of a half scale per 64 values (d0, d1), then the integer sums of the 4 x 32
+                         //     quantized values (s0..s3)
     };
     int8_t qs[QK8_1_MMQ];
 };
@@ -88,6 +91,11 @@ static mmq_q8_1_ds_layout mmq_get_q8_1_ds_layout(const ggml_type type_x) {
             return MMQ_Q8_1_DS_LAYOUT_D4;
         case GGML_TYPE_Q4_K:
         case GGML_TYPE_Q5_K:
+#ifdef GGML_CUDA_ALEX_C_T_KQ_INT
+            if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A) {
+                return MMQ_Q8_1_DS_LAYOUT_D2S4;   // Alex_C.T 0217: read by the integer dot products of sm_61
+            }
+#endif
             return MMQ_Q8_1_DS_LAYOUT_DS4;
         case GGML_TYPE_Q6_K:
         case GGML_TYPE_IQ1_S:
@@ -540,6 +548,7 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
 #include "mmq-load-tiles.cuh"
 #include "mmq-vec-dot.cuh"
 #include "pascal/mmq/alex-c-t-kquant.cuh"   // D5 fragment: Alex_C.T 0212
+#include "pascal/mmq/alex-c-t-kq-int.cuh"   // Alex_C.T 0217 (opt-in at build time)
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
         const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, float * __restrict__ dst,
@@ -741,19 +750,31 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q4_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q4_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
+#ifdef ALEX_C_T_KQ_INT_DEVICE
+                    Alex_C_T_vec_dot_q45_K_q8_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,   // Alex_C.T 0217
+#else
                     ggml_cuda_mmq_vec_dot_q4_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q5_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q5_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q5_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
+#ifdef ALEX_C_T_KQ_INT_DEVICE
+                    Alex_C_T_vec_dot_q45_K_q8_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,   // Alex_C.T 0217
+#else
                     ggml_cuda_mmq_vec_dot_q5_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q6_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q6_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q6_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
+#ifdef ALEX_C_T_KQ_INT_DEVICE
+                    Alex_C_T_vec_dot_q6_K_q8_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,   // Alex_C.T 0217
+#else
                     ggml_cuda_mmq_vec_dot_q6_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     prec_src1 == GGML_PREC_Q8_KTPHC ? ktp_mmq_write_back_hc_pre<type, J, fallback, prec_src1> : // kt-prefill r3
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
 // ---------------------------------------------------------------------------------------------

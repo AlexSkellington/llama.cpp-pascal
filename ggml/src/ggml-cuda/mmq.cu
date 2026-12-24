@@ -546,6 +546,11 @@ static bool lab_mmq_mul_mat_q(
         }
     }
     GGML_ASSERT(J_best > 0);
+#ifdef GGML_CUDA_ALEX_C_T_KQ_INT
+    if ((src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_Q6_K) && cc == GGML_CUDA_CC_DP4A) {
+        PASCAL_FIRED("0217");   // Alex_C.T: integer K-quant dot products (pascal/mmq/alex-c-t-kq-int.cuh)
+    }
+#endif
 
     // A tile of size J can read in at most J - 1 extra columns.
     // For simplicity, round up the padding of a full tile to a multiple of the number of bytes that nthreads can load in parallel.
