@@ -12,6 +12,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
+| 0219 | token-graph | Alex_C.T: under tensor split on two GPUs, decode-sized graphs run on the per-device launch threads of 0170b, and when every subgraph of both devices would replay its CUDA graph unchanged, each device captures its whole token (subgraphs and its AllReduce halves) once and then launches it as one CUDA graph, instead of one launch per subgraph, one per AllReduce half and a host barrier per AllReduce. Falls back to the per-subgraph path whenever a subgraph graph is re-captured. Same kernels and order, so same result bits. Off by default. | `GGML_META_ALEX_C_T_TOKEN_GRAPH`, `LLAMA_PASCAL_ON=0219` | yes | opt-in |
 | 0004 | mask-padding-only-when-needed | no-cache attention: pad the mask only for head size >= 512; skip ggml_pad of K/V when n_kv_pad == 0 | `LLAMA_PASCAL_OFF=0004` | yes | default-on |
 | 0006 | cuda-graphs-on-pascal | CUDA graphs enabled on Pascal (cut-off Volta -> Pascal) | `LLAMA_PASCAL_OFF=0006` | yes | default-on |
 | 0007 | split-state-cache-refresh | split-state cache: a tensor whose bytes changed refreshes only its own entry when its split state is unchanged | `LLAMA_PASCAL_OFF=0007` | yes | default-on |

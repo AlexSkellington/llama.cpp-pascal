@@ -227,6 +227,14 @@ static bool ggml_cuda_p2p_enabled() {
 }
 
 #include "pascal/diag/ggml-cuda-launch-count.cuh"   // D5 fragment: 0190: GGML_CUDA_LAUNCH_COUNT kernel counts per graph compute
+#include "pascal/diag/alex-c-t-optime.cuh"          // Alex_C.T 0218: GGML_CUDA_ALEX_C_T_OPTIME step and op times per device
+#ifdef USE_CUDA_GRAPH
+// Alex_C.T 0219: every CUDA graph capture gets a new id, so a token graph knows when a subgraph was captured again
+static uint64_t Alex_C_T_tg_next_capture_id() {
+    static std::atomic<uint64_t> id{0};
+    return ++id;
+}
+#endif // USE_CUDA_GRAPH
 bool ggml_cuda_pool_debug_enabled() {
     static const bool enabled = ggml_cuda_env_flag("GGML_CUDA_POOL_DEBUG");
     return enabled;
@@ -4045,6 +4053,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "fused-earlier");
                     continue;
                 }
+                Alex_C_T_optime_node(cuda_ctx, node); // Alex_C.T 0218, op mode only
 #ifdef USE_CUDA_GRAPH
                 // fused nodes are skipped together, so a cut never splits a fusion
                 // a concurrent region must join before its capture can end
@@ -4171,6 +4180,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
             }
             graph->instances.resize(n_chunks);
             graph_evaluated_or_captured = true; // CUDA graph has been captured
+            graph->Alex_C_T_capture_id = Alex_C_T_tg_next_capture_id(); // Alex_C.T 0219
 
             std::lock_guard<std::mutex> lock(ggml_cuda_lock);
             if (ggml_cuda_lock_counter.fetch_sub(1, std::memory_order_relaxed) == 1) {
@@ -4221,17 +4231,13 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
 }
 #endif // USE_CUDA_GRAPH
 
-static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, ggml_cgraph * cgraph) {
-    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
-
-    ggml_cuda_set_device(cuda_ctx->device);
-
-    bool use_cuda_graph             = false;
-    bool cuda_graph_update_required = false;
-    const void * graph_key = nullptr;
-
 #ifdef USE_CUDA_GRAPH
-    graph_key = ggml_cuda_graph_get_key(cgraph);
+// whether the next compute of cgraph runs as CUDA graph (use) and whether it must be captured first (update); moved out of
+// ggml_backend_cuda_graph_compute unchanged, so Alex_C.T 0219 can ask it before a compute (it changes the warmup state)
+static void ggml_cuda_graph_decide(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, const void * graph_key,
+        bool & use_cuda_graph, bool & cuda_graph_update_required) {
+    use_cuda_graph             = false;
+    cuda_graph_update_required = false;
 
     ggml_cuda_graph_set_enabled(cuda_ctx, graph_key);
 
@@ -4269,7 +4275,43 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
             }
         }
     }
+}
 #endif // USE_CUDA_GRAPH
+
+#ifdef USE_CUDA_GRAPH
+#include "pascal/meta/alex-c-t-token-graph.cuh"   // Alex_C.T 0219: one CUDA graph per device and token under tensor split
+#else
+static bool Alex_C_T_tg_capturing(const ggml_backend_cuda_context *) {
+    return false;
+}
+#endif // USE_CUDA_GRAPH
+
+static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, ggml_cgraph * cgraph) {
+    ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
+
+    ggml_cuda_set_device(cuda_ctx->device);
+
+    bool use_cuda_graph             = false;
+    bool cuda_graph_update_required = false;
+    const void * graph_key = nullptr;
+
+#ifdef USE_CUDA_GRAPH
+    graph_key = ggml_cuda_graph_get_key(cgraph);
+    // Alex_C.T 0219: inside a token capture every subgraph runs directly; a decision taken before the compute is used as it is
+    if (!Alex_C_T_tg_take(cuda_ctx, graph_key, use_cuda_graph, cuda_graph_update_required)) {
+        ggml_cuda_graph_decide(cuda_ctx, cgraph, graph_key, use_cuda_graph, cuda_graph_update_required);
+    }
+#endif // USE_CUDA_GRAPH
+
+    // Alex_C.T 0218: op mode times every node, so it runs without CUDA graphs
+    if (Alex_C_T_optime_mode() == 2) {
+        use_cuda_graph             = false;
+        cuda_graph_update_required = false;
+    }
+    const bool Alex_C_T_in_tg = Alex_C_T_tg_capturing(cuda_ctx); // Alex_C.T 0219: a token capture runs nothing now, nothing to time
+    if (!Alex_C_T_in_tg) {
+        Alex_C_T_optime_begin(cuda_ctx, cgraph->n_nodes);
+    }
 
     if (use_cuda_graph && cuda_graph_update_required) {
         // Start CUDA graph capture
@@ -4282,6 +4324,9 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     }
 
     ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
+    if (!Alex_C_T_in_tg) {
+        Alex_C_T_optime_end(cuda_ctx, use_cuda_graph); // Alex_C.T 0218
+    }
 
     if (lp0190_lc_on()) { // local patch 0190
         lp0190_lc_compute_done(cuda_ctx->device, !use_cuda_graph);
@@ -5625,6 +5670,20 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     if (strcmp(name, "ggml_backend_comm_lp170_rank") == 0) {   // local patch 0170b
         return (void *)ggml_backend_cuda_comm_lp170_rank;
     }
+#ifdef USE_CUDA_GRAPH
+    if (strcmp(name, "ggml_backend_cuda_alex_c_t_tg_prepare") == 0) {        // Alex_C.T 0219
+        return (void *)ggml_backend_cuda_alex_c_t_tg_prepare;
+    }
+    if (strcmp(name, "ggml_backend_cuda_alex_c_t_tg_launch") == 0) {
+        return (void *)ggml_backend_cuda_alex_c_t_tg_launch;
+    }
+    if (strcmp(name, "ggml_backend_cuda_alex_c_t_tg_capture_begin") == 0) {
+        return (void *)ggml_backend_cuda_alex_c_t_tg_capture_begin;
+    }
+    if (strcmp(name, "ggml_backend_cuda_alex_c_t_tg_capture_end") == 0) {
+        return (void *)ggml_backend_cuda_alex_c_t_tg_capture_end;
+    }
+#endif // USE_CUDA_GRAPH
     if (strcmp(name, "ggml_backend_comm_allreduce_tensor") == 0) {
         return (void *)ggml_backend_cuda_comm_allreduce_tensor;
     }

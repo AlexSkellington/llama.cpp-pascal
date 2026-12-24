@@ -8,6 +8,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
+| 0218 | step-and-op-timer | Alex_C.T: GGML_CUDA_ALEX_C_T_OPTIME=1 logs per device and graph size the time of one step, the GPU time inside it, the host enqueue time and the idle rest, with CUDA graphs left on; =2 also logs the GPU time per op and shape, with CUDA graphs off. Events are read once done, so it adds no synchronization. For comparing decode on cards with different SM counts and clocks (P5000 against P6000). | `GGML_CUDA_ALEX_C_T_OPTIME`, `GGML_CUDA_ALEX_C_T_OPTIME_EVERY`, `GGML_CUDA_ALEX_C_T_OPTIME_TOP`, `LLAMA_PASCAL_OFF=0218` | yes | diagnostic-only |
 | 0181 |  | GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph | - | - | diagnostic-only |
 | 0183 |  | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `LLAMA_GRAPH_REUSE_DEBUG` | - | diagnostic-only |
 | DISPATCH-TRACE |  | GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py | - | - | diagnostic-only |

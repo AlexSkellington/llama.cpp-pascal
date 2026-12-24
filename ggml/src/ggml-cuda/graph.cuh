@@ -56,6 +56,10 @@ struct ggml_cuda_graph {
     bool warmup_complete = false;
     uint64_t uid = 0;
     int64_t last_used_time = 0;
+    // Alex_C.T 0219: a decision taken before the compute (-1: none, else use_cuda_graph) and the id of the last capture
+    int      Alex_C_T_pending        = -1;
+    bool     Alex_C_T_pending_update = false;
+    uint64_t Alex_C_T_capture_id     = 0;
     struct node_properties {
         ggml_tensor node;
         void *   node_src_data_ptrs[GGML_MAX_SRC];
