@@ -97,8 +97,9 @@ static mmq_q8_1_ds_layout mmq_get_q8_1_ds_layout(const ggml_type type_x) {
         case GGML_TYPE_Q4_K:
         case GGML_TYPE_Q5_K:
 #ifdef GGML_CUDA_ALEX_C_T_KQ_INT
-            if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A) {
-                return MMQ_Q8_1_DS_LAYOUT_D2S4;   // Alex_C.T 0217: read by the integer dot products of sm_61
+            // Alex_C.T 0217: read by the integer dot products, which exist only in sm_61 code: match the arch that runs, not cc
+            if (ggml_cuda_highest_compiled_arch(ggml_cuda_info().devices[ggml_cuda_get_device()].cc) == GGML_CUDA_CC_DP4A) {
+                return MMQ_Q8_1_DS_LAYOUT_D2S4;
             }
 #endif
             return MMQ_Q8_1_DS_LAYOUT_DS4;
