@@ -9,8 +9,14 @@
 
 #include <cstdint>
 
+// Alex_C.T 0222; -DPASCAL_BUILD_OFF_0222 keeps the floor at 16 blocks on every card, as before
 static inline int64_t alex_c_t_gdn_scan_min_blocks(int nsm) {
+#ifdef PASCAL_BUILD_OFF_0222
+    (void) nsm;
+    return 16;
+#else
     return (4*(int64_t) nsm + 4) / 5;   // 20 -> 16, 30 -> 24, rounded up
+#endif
 }
 
 static inline bool alex_c_t_gdn_scan_grid_ok(int64_t nblk, int nsm) {

@@ -404,6 +404,11 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
         return false;
     }
     PASCAL_FIRED("0049");
+#ifndef PASCAL_BUILD_OFF_0222
+    if (alex_c_t_gdn_scan_min_blocks(nsm) != 16) {
+        PASCAL_FIRED("0222");   // the SM-relative floor differs from the fixed 16 of the P5000 here
+    }
+#endif
     pre(); // e.g. replay the pending rs tokens into state_d first (in-place scan below)
     const int64_t n_tail = keep_rs ? (K < n_tokens ? (int64_t) K : n_tokens) : 0;
     const int64_t n_main = n_tokens - n_tail;
