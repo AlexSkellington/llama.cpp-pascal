@@ -33,6 +33,7 @@
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -63,10 +64,17 @@ struct variant {
     std::vector<std::pair<std::string, std::string>> env;   // value "+x" appends x to a comma list
 };
 
+static bool same_name(const char * a, const char * b) {   // case-insensitive (strcasecmp is not on every platform)
+    for (; *a && *b; a++, b++) {
+        if (tolower((unsigned char) *a) != tolower((unsigned char) *b)) return false;
+    }
+    return *a == *b;
+}
+
 static ggml_type type_by_name(const char * s) {
     for (int i = 0; i < GGML_TYPE_COUNT; i++) {
         const char * n = ggml_type_name((ggml_type) i);
-        if (n && strcasecmp(n, s) == 0) {
+        if (n && same_name(n, s)) {
             return (ggml_type) i;
         }
     }
