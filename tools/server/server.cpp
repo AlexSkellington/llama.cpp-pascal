@@ -181,6 +181,7 @@ static void server_register_routes(server_http_context & ctx_http, server_routes
     ctx_http.get ("/health",                   ex_wrapper(routes.get_health)); // public endpoint (no API key check)
     ctx_http.get ("/v1/health",                ex_wrapper(routes.get_health)); // public endpoint (no API key check)
     ctx_http.get ("/metrics",                  ex_wrapper(routes.get_metrics));
+    ctx_http.get ("/pascal/patches",           ex_wrapper(routes.get_pascal_patches));
     ctx_http.get ("/props",                    ex_wrapper(routes.get_props));
     ctx_http.post("/props",                    ex_wrapper(routes.post_props));
     ctx_http.get ("/models",                   ex_wrapper(routes.get_models));
@@ -558,6 +559,7 @@ static int server_run_router(common_params & params, int argc, char ** argv, con
     routes.get_lora_adapters           = models_routes->proxy_get;
     routes.post_lora_adapters          = models_routes->proxy_post;
     routes.get_slots                   = models_routes->proxy_get;
+    routes.get_pascal_patches          = models_routes->proxy_get; // the patches run in the model's process, not in the router
     routes.post_slots                  = models_routes->proxy_post;
 
     // custom routes for router
@@ -767,6 +769,7 @@ static int server_run_instance(common_params & params, server_role & role, commo
 
     routes.update_meta(ctx_server);
     ctx_http.is_ready.store(true);
+    common_kv_plan_started();   // Alex_C.T 0213: this start got ready, the stored plan can be trusted next time
 
     SRV_INF("%s", "model loaded\n");
 

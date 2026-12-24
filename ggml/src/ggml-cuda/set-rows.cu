@@ -329,6 +329,7 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
             stream
         );
     } else if (dst->type == GGML_TYPE_IQ4_NL && lp0158_enabled()) {
+        PASCAL_FIRED("0158");
         lp0158_set_rows_cuda_iq4_nl<src_t, idx_t>(
             src0_d, src1_d, (block_iq4_nl*)dst->data,
             ne00, ne01, ne02, ne03,

@@ -31,7 +31,7 @@ static void lp0199_init() {
     static std::once_flag once;
     std::call_once(once, [] {
         const char * e = getenv("GGML_CUDA_LP0199");
-        if (e && atoi(e) == 0) {
+        if (!PASCAL_ON("0199", !(e && atoi(e) == 0))) {
             return;
         }
         void * ptr = nullptr;
@@ -42,6 +42,7 @@ static void lp0199_init() {
         }
         memset(ptr, 0, LP0199_WORDS * sizeof(unsigned int));
         lp0199_err = (unsigned int *) ptr;
+        PASCAL_FIRED("0199");
     });
 }
 
@@ -152,7 +153,7 @@ static __global__ void lp0029_allreduce_f32(
 void lp0029_init(alexct_p2p_ar * c) {
     lp0199_init();   // local patch 0199
     const char * on = getenv("GGML_CUDA_LP0029");
-    if ((on && atoi(on) == 0) || c->dev_ids.size() != 2) {
+    if (!PASCAL_ON("0029", !(on && atoi(on) == 0)) || c->dev_ids.size() != 2) {
         return;
     }
     const int d0 = c->dev_ids[0], d1 = c->dev_ids[1];
@@ -205,6 +206,7 @@ void lp0029_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
         ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
         ggml_cuda_set_device(cuda_ctx->device);
         if (lp0199_skip(r)) { continue; }
+        PASCAL_FIRED("0029");
         lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
             (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
             c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
@@ -384,7 +386,7 @@ static __global__ void lp0091_combine(float * __restrict__ data, const int4 * __
 
 void lp0091_init(alexct_p2p_ar * c) {
     const char * on = getenv("GGML_CUDA_LP0091");
-    if (!c->lp0077_ready || !on || atoi(on) == 0) {
+    if (!c->lp0077_ready || !PASCAL_ON("0091", on && atoi(on) != 0)) {
         return;
     }
     for (int r = 0; r < 2; ++r) {
@@ -442,7 +444,7 @@ void lp0077_init(alexct_p2p_ar * c) {
     const char * on = getenv("GGML_CUDA_LP0077");
     c->lp0077_moe   = on ? (strcmp(on, "1") == 0 || strcmp(on, "moe") == 0)   : LP0077_DEFAULT_MOE;
     c->lp0077_dense = on ? (strcmp(on, "1") == 0 || strcmp(on, "dense") == 0) : LP0077_DEFAULT_DENSE;
-    if (!c->lp0029_ready || !(c->lp0077_moe || c->lp0077_dense)) {
+    if (!c->lp0029_ready || !(c->lp0077_moe || c->lp0077_dense) || !PASCAL_ON("0077", true)) {
         return;
     }
     const char * mx = getenv("GGML_CUDA_LP0077_MAX");
@@ -479,12 +481,14 @@ static int lp0077_eff_mode(const alexct_p2p_ar * c) {
 }
 
 void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne) {
+    PASCAL_FIRED("0077");
     static std::atomic<int> logged{0};
     if (logged.exchange(1) == 0) {
         GGML_LOG_WARN("LP0077: int8 all-reduce in use (%s model, mode %d)\n", lp0077_moe_seen.load() ? "MoE" : "dense",
                       lp0077_eff_mode(c));
     }
     if (c->lp0091_on) {   // local patch 0091
+        PASCAL_FIRED("0091");
         lp0091_allreduce(c, tensors, ne, lp0077_eff_mode(c));
         return;
     }
@@ -514,6 +518,7 @@ bool lp0029_rank(alexct_p2p_ar * c, struct ggml_tensor ** tensors, int rank, con
         CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
     }
     if (lp0199_skip(r)) { return true; }
+    PASCAL_FIRED("0029");
     lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
         (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
         c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);

@@ -1008,7 +1008,11 @@ static __global__ void flash_attn_mask_to_KV_max(
     const int sequence = blockIdx.y;
     const int jt       = blockIdx.x;
 
+#ifdef PASCAL_BUILD_OFF_upstream_34597
+    mask += sequence*s33 + jt*ncols1*s31;
+#else
     mask += fastmodulo(sequence, ne33)*s33 + jt*ncols1*s31;
+#endif // PASCAL_BUILD_OFF_upstream_34597
 
     __shared__ int buf_iw[WARP_SIZE];
     if (tid < WARP_SIZE) {
@@ -1309,7 +1313,7 @@ static __global__ void flash_attn_combine_results(
 
 // lp0022: GGML_CUDA_LP0022=0 disables the F16-KV parallel_blocks=1 start
 static bool lp0022_enabled() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0022"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0022"); return PASCAL_ON("0022", !(e && e[0] == '0')); }();
     return on;
 }
 
@@ -1319,7 +1323,7 @@ static bool lp0022_enabled() {
 // tiles. A dead tile adds exp(-inf) = 0 to every sum and leaves the running max alone, so skipping it is bit-exact.
 // GGML_CUDA_LP172=0 disables.
 static bool lp172_enabled() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP172"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP172"); return PASCAL_ON("0172", !(e && e[0] == '0')); }();
     return on;
 }
 
@@ -1410,6 +1414,7 @@ void launch_fattn(
     size_t nb23 = V->nb[3];
 
     if (need_f16_K && K->type != GGML_TYPE_F16) {
+        ggml_cuda_trace_unpack("fattn_K_to_f16", KQV, K);
         const size_t bs = ggml_blck_size(K->type);
         const size_t ts = ggml_type_size(K->type);
 
@@ -1448,6 +1453,7 @@ void launch_fattn(
             const size_t ts = ggml_type_size(V->type);
 
             GGML_ASSERT(f16_extra.V != 0);
+            ggml_cuda_trace_unpack("fattn_V_to_f16", KQV, V);
             half * V_f16 = (half *) f16_extra.V;
             if (ggml_is_contiguously_allocated(V)) {
                 to_fp16_cuda_t to_fp16 = ggml_get_to_fp16_cuda(V->type);
@@ -1515,11 +1521,14 @@ void launch_fattn(
     bool lp172_ok   = false; // 0172 live tiles apply to this launch (sparse mask, layout and grid limits)
     bool lp172_want = false;
     if constexpr (std::is_same<T_K_stride, char>::value && !fold_gqa) {
-        static const bool lp186 = [] { const char * e = getenv("GGML_CUDA_LP0186"); return e == nullptr || atoi(e) != 0; }();
+        static const bool lp186 = [] { const char * e = getenv("GGML_CUDA_LP0186"); return PASCAL_ON("0186", e == nullptr || atoi(e) != 0); }();
         lp172_ok = lp172_enabled() && !kv_rows && !stream_k && !use_sparse && mask && mask->ne[2] == 1 &&
             ggml_get_op_params_i32(KQV, 4) > 0 && n_kv_cols % 32 == 0 && mask->nb[1] % 16 == 0 &&
             (uintptr_t) mask->data % 16 == 0 && mask->ne[1] >= Q->ne[1] && ntiles_x <= 65535 && Q->ne[3] <= 65535;
         lp172_want = lp186 && lp172_ok;
+        if (lp172_want && Q->ne[1] >= 1024) {
+            PASCAL_FIRED("0186");
+        }
     }
     const bool scan_mask = !lp172_want && !fold_gqa && !has_bias && !use_sparse && mask && mask->ne[2] == 1 && mask->ne[1]/ncols1 >= ntiles_x &&
         n_kv_cols % FATTN_KQ_STRIDE == 0 && (Q->ne[1] >= 1024 || Q->ne[3] > 1 || kv_rows);
@@ -1535,6 +1544,11 @@ void launch_fattn(
 
         KV_max.alloc(ne_KV_max);
         ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(blocks_num_KV_max, block_dim_KV_max, 0, main_stream);
+#ifndef PASCAL_BUILD_OFF_upstream_34597
+        if (mask->ne[3] == 1 && Q->ne[3] > 1) {
+            PASCAL_FIRED("upstream-34597");
+        }
+#endif
         ggml_cuda_kernel_launch(flash_attn_mask_to_KV_max<ncols1>, launch_params,
             (const half2 *) mask->data, KV_max.ptr, iter_k, s31, init_fastdiv_values(mask->ne[3]), s33);
         CUDA_CHECK(cudaGetLastError());
@@ -1546,6 +1560,7 @@ void launch_fattn(
         if (lp172_ok && !scan_mask) {
             const int n32 = int(n_kv_cols / 32);
             lp172_live.alloc(size_t(n32) * ntiles_x * Q->ne[3]);
+            PASCAL_FIRED("0172");
             const dim3 grid_live((n32 + 127)/128, ntiles_x, Q->ne[3]);
             lp172_live_tiles<ncols1><<<grid_live, 128, 0, main_stream>>>((const half *) mask->data, lp172_live.ptr, n32,
                 int(Q->ne[1]), int(mask->nb[1]/sizeof(half)), int64_t(mask->nb[3]/sizeof(half)), int(mask->ne[3]));
@@ -1625,6 +1640,7 @@ void launch_fattn(
         // fits with a 256 MiB margin (it is ~1% faster on Pascal); otherwise start at 1 instead of running out of memory.
         if (K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 && parallel_blocks > 1 &&
                 ntiles_dst >= 8*nsm*max_blocks_per_sm && lp0022_enabled()) {
+                PASCAL_FIRED("0022");
             const size_t need = size_t(parallel_blocks) * (size_t(ggml_nelements(KQV))*sizeof(float) + size_t(ggml_nrows(KQV))*sizeof(float2));
             size_t free_b = 0, total_b = 0;
             if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && free_b < need + (size_t(256) << 20)) {

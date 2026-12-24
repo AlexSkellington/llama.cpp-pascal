@@ -409,7 +409,7 @@
    ],
    "live": "default-on",
    "disposition": "REWORK",
-   "evidence": "Folded into pascal by 36df181d5 (CT200 task models). A static_assert pins it to 1/3/4 warps (mmvq.cu:1968). This is the same kind of 'tiny K -> fewer warps' tier as 0145 at mmvq.cu:1958-1964 and 0010's dead mmvq_at_tiny at 1981-1988; one tier helper would replace all three.",
+   "evidence": "Folded into pascal by 36df181d5 (small-model server task models). A static_assert pins it to 1/3/4 warps (mmvq.cu:1968). This is the same kind of 'tiny K -> fewer warps' tier as 0145 at mmvq.cu:1958-1964 and 0010's dead mmvq_at_tiny at 1981-1988; one tier helper would replace all three.",
    "depends_on": [
     "0009",
     "0145"
@@ -1389,7 +1389,7 @@
    ],
    "live": "default-on",
    "disposition": "KEEP",
-   "evidence": "Live through ggml_cuda_fattn_tile_fused_q8 (T:3333). Per 36df181d5 the Qwen routers do not use it; it serves the CT200 Gemma task models.",
+   "evidence": "Live through ggml_cuda_fattn_tile_fused_q8 (T:3333). Per 36df181d5 the Qwen routers do not use it; it serves the small-model server Gemma task models.",
    "depends_on": [
     "fused-q8"
    ],
@@ -1401,7 +1401,7 @@
   {
    "id": "0051f",
    "family": "fused-q8-tile",
-   "title": "fold commit that brought 0051 (head-512 fused q8 FA) from the CT200 tree into pascal",
+   "title": "fold commit that brought 0051 (head-512 fused q8 FA) from the small-model server tree into pascal",
    "files": [
     "ggml/src/ggml-cuda/fattn-tile.cuh:3323-3333"
    ],
@@ -4523,7 +4523,7 @@
    "flags": [],
    "live": "default-on",
    "disposition": "MERGE INTO 0169",
-   "evidence": "RING=8 constexpr (meta.cpp:2035), not selectable; TBS q38 32k +3.5 % (comment meta.cpp:2032-2034).",
+   "evidence": "RING=8 constexpr (meta.cpp:2035), not selectable; test box 2 q38 32k +3.5 % (comment meta.cpp:2032-2034).",
    "depends_on": [
     "0169e"
    ],
@@ -4626,7 +4626,7 @@
    "flags": [],
    "live": "default-on",
    "disposition": "MERGE INTO 0170",
-   "evidence": "One-token default change; Hub/TBS Qwen4 -1.3..-2.7 % ms/step, Qwen3.6 nsys -8 % (82cdaa2f6).",
+   "evidence": "One-token default change; both test boxes, Qwen4 -1.3..-2.7 % ms/step, Qwen3.6 nsys -8 % (82cdaa2f6).",
    "depends_on": [
     "0170"
    ],
@@ -7754,7 +7754,7 @@
    ],
    "live": "opt-in",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "The live code is present once (case 8 at mmvq.cu:1595; the cherry-picks ff76e3e2e/45282cbd2 are identical historical deltas). Issue 54 has mixed results: enabled on both boxes for an npl4-only gain, later measured +0.8..1.0% ms/step slower at 32k cached, and the CT201 decision lists KD_MOE_CFG as slower. docs/backend/CUDA-pascal-qwen-test-plan.md:190 still calls it a live production switch.",
+   "evidence": "The live code is present once (case 8 at mmvq.cu:1595; the cherry-picks ff76e3e2e/45282cbd2 are identical historical deltas). Issue 54 has mixed results: enabled on both boxes for an npl4-only gain, later measured +0.8..1.0% ms/step slower at 32k cached, and the test machine decision lists KD_MOE_CFG as slower. docs/backend/CUDA-pascal-qwen-test-plan.md:190 still calls it a live production switch.",
    "depends_on": [
     "kd-moe"
    ],

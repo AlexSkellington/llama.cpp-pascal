@@ -1,4 +1,5 @@
 #include "llama-graph.h"
+#include "ggml-pascal.h"
 
 #include "llama-impl.h"
 #include "llama-model.h"
@@ -3350,7 +3351,11 @@ llm_graph_input_attn_no_cache * llm_graph_context::build_attn_inp_no_cache() con
     // note: there is no KV cache, so the KV values are the tokens of the batch, padded like the KV cache (see llama_kv_cache::get_n_kv)
     // local patch 0004 (v2, post-#29510 spelling): pad only for head size >= 512 (the case #30416 fixes); BERT-family encoders
     // (head 64) keep the unpadded [n_tokens, n_tokens] attention, which is ~1.5x faster for short rerank/embedding prompts on Pascal
-    const int64_t n_kv = hparams.n_embd_head_k_full >= 512 ? GGML_PAD(n_tokens, 256) : n_tokens;
+    const bool pad_mask = hparams.n_embd_head_k_full >= 512 || !PASCAL_ON("0004", true);
+    if (!pad_mask) {
+        PASCAL_FIRED("0004");
+    }
+    const int64_t n_kv = pad_mask ? GGML_PAD(n_tokens, 256) : n_tokens;
 
     inp->self_attn_mask.raw = ggml_new_tensor_4d(ctx0, type_mask, n_kv, n_tokens, 1, 1);
     ggml_set_input(inp->self_attn_mask.raw);

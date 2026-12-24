@@ -1,5 +1,6 @@
 #include <set>
 #include "llama-context.h"
+#include "ggml-pascal.h"
 #include "pascal/fit/llama-decode-reserve.h" // local patch 0187f
 
 #include "ggml.h"
@@ -183,7 +184,7 @@ static const llm_fused_op_probe llm_fused_op_top_k_mask_probe = {
 // draft context. The draft runs one block per step, so the extra scheduler copies only cost memory on a layer split.
 // Off by default here because the fit/kv_plan memory estimates were measured with the copies in place.
 static bool mtp_draft_no_pp() {
-    static const bool on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_NO_PP"); return e && atoi(e) != 0; }();
+    static const bool on = [] { const char * e = getenv("LLAMA_MTP_DRAFT_NO_PP"); return PASCAL_ON("UP-33767", e && atoi(e) != 0); }();
     return on;
 }
 
@@ -432,9 +433,10 @@ llama_context::llama_context(
     // full ubatch while the pool's used span stays under about n_ctx/n_seq_max, as the per-sequence cache did for any
     // prompt it could hold. LLAMA_KV_UNIFIED_RES=0 keeps the old reserve.
     if (params.kv_unified && cparams.n_seq_max > 1 && cparams.causal_attn && model.hparams.indexer_top_k > 0) {
-        static const bool on = [] { const char * e = getenv("LLAMA_KV_UNIFIED_RES"); return !(e && atoi(e) == 0); }();
+        static const bool on = [] { const char * e = getenv("LLAMA_KV_UNIFIED_RES"); return PASCAL_ON("KV-UNIFIED-SIZING", !(e && atoi(e) == 0)); }();
         const uint32_t r = std::max<uint32_t>(64, cparams.n_ubatch_res / cparams.n_seq_max);
         if (on && r < cparams.n_ubatch_res) {
+            PASCAL_FIRED("KV-UNIFIED-SIZING");
             cparams.n_kvu_floor  = GGML_PAD(cparams.n_ctx / cparams.n_seq_max, 256);
             cparams.n_ubatch_kvu = cparams.n_ubatch_res; // what the per-sequence cache reserves (12-16: not n_ubatch,
                                                          // production reserves 256 of 2048 and the 2048 floor did not fit)
@@ -569,13 +571,17 @@ llama_context::llama_context(
         // local patch 0090: a second meta backend for the lanes, see llama_context::sched_lane. A draft context only
         // gets small ubatches and stays on one lane. The CPU parts of a graph run synchronously outside of the order
         // between the lanes: the KV cache, all layers and the experts must be on the devices.
-        if (cparams.split_overlap && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT) {
+        if (cparams.split_overlap && PASCAL_ON("0090", true) && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT) {
             const bool full_offload = model.n_gpu_layers() > model.hparams.n_layer_all;
             if (model.devices.size() == 1 && model.devices[0].is_meta && backends.size() == 1 && cparams.n_ubatch >= lanes_min_tokens &&
-                    cparams.offload_kqv && full_offload && !model.has_layer_tensor_overrides() && cparams.moe_cache_size == 0) { // 0157
+                    cparams.offload_kqv && full_offload && !(PASCAL_ON("0157", true) ? model.has_layer_tensor_overrides() : model.has_tensor_overrides()) && cparams.moe_cache_size == 0) { // 0157
+                if (model.has_tensor_overrides()) {
+                    PASCAL_FIRED("0157");
+                }
                 backend_lane1.reset(ggml_backend_dev_init(model.devices[0].dev, nullptr));
                 if (backend_lane1 && ggml_backend_meta_share_lanes(backends[0].get(), backend_lane1.get())) {
                     lanes = true;
+                    PASCAL_FIRED("0090");
                     LLAMA_LOG_INFO("%s: split overlap (0090): ubatches of at least %u tokens alternate between two schedulers\n", __func__, lanes_min_tokens);
                 } else {
                     backend_lane1.reset();
@@ -692,6 +698,9 @@ llama_context::llama_context(
             !model.has_tensor_overrides() &&
             cparams.moe_cache_size == 0 && // not supported by the MoE cache
             !(cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP && mtp_draft_no_pp()); // upstream #33767, opt-in here
+        if (cparams.ctx_type == LLAMA_CONTEXT_TYPE_MTP && mtp_draft_no_pp()) {
+            PASCAL_FIRED("UP-33767");
+        }
 
         // pipeline parallelism requires support for async compute and events in all devices
         if (pipeline_parallel) {
@@ -913,7 +922,7 @@ static int lp85_main_mode() {
 int lp85_slots() {   // local patch 0085: 0 = off
     static const int n = [] {
         const char * on = getenv("LLAMA_LP0085");
-        if (on && atoi(on) == 0) {
+        if (!PASCAL_ON("0085", !(on && atoi(on) == 0))) {
             return 0;
         }
         const char * sl = getenv("LLAMA_LP0085_SLOTS");
@@ -2136,6 +2145,7 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
             if (s.gtype == (int) gtype && s.n_tokens == ubatch.n_tokens && s.n_outputs == (uint32_t) n_outputs && s.lp137 == lp137_key &&
                     s.lane == lane_active) {   // 0185c: slots are per lane (their schedulers hold that lane's backends)
                 slot = &s;
+                PASCAL_FIRED("0085");
                 break;
             }
         }
@@ -3827,9 +3837,10 @@ bool llama_context::lp87e_reserve(ggml_backend_sched_t s, ggml_cgraph * gf, uint
     for (int i = 0; i < n_be && !any_meta; ++i) {
         any_meta = ggml_backend_meta_buft_min_free(ggml_backend_sched_get_buffer_type(s, ggml_backend_sched_get_backend(s, i))) != SIZE_MAX;
     }
-    if (!any_meta) {
+    if (!any_meta || !PASCAL_ON("0187e", true)) {
         return ggml_backend_sched_reserve(s, gf);
     }
+    PASCAL_FIRED("0187e");
 
     // the plan of this graph; a buffer that has to grow is released here (ggml_backend_sched_reserve would release it
     // before allocating the larger one too), one that holds the plan already stays and allocates nothing
@@ -4114,7 +4125,7 @@ struct llama_state_stage {
     static bool enabled() {
         static const bool en = [] {
             const char * e = getenv("LLAMA_STATE_PINNED");
-            return e == nullptr || atoi(e) != 0;
+            return PASCAL_ON("0092", e == nullptr || atoi(e) != 0);
         }();
         return en;
     }
@@ -4123,6 +4134,7 @@ struct llama_state_stage {
         if (!enabled() || buft == nullptr || n < ((size_t) 1 << 20) || n > ((size_t) 512 << 20)) {
             return nullptr;
         }
+        PASCAL_FIRED("0092");
         if (n > size) {
             if (buf != nullptr) {
                 ggml_backend_buffer_free(buf);
@@ -4166,7 +4178,7 @@ static void llama_state_defer_sync(bool begin) {
     static fn_t fe = nullptr;
     static const bool init = [] {
         const char * e = getenv("LLAMA_STATE_DEFER");
-        if (e != nullptr && atoi(e) == 0) {
+        if (!PASCAL_ON("0124", !(e != nullptr && atoi(e) == 0))) {
             return true;
         }
         ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
@@ -4181,7 +4193,7 @@ static void llama_state_defer_sync(bool begin) {
     }();
     GGML_UNUSED(init);
     if (begin) {
-        if (fb) { fb(); }
+        if (fb) { PASCAL_FIRED("0124"); fb(); }
     } else {
         if (fe) { fe(); }
     }

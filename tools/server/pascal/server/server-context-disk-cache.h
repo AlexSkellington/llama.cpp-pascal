@@ -48,7 +48,7 @@
 
     void pcd_init() {
         namespace fs = std::filesystem;
-        if (params_base.cache_disk_path.empty()) {
+        if (params_base.cache_disk_path.empty() || !PASCAL_ON("0059", true)) {
             return;
         }
         std::string name = fs::path(params_base.model.path).filename().string();
@@ -534,6 +534,7 @@
         std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now(), ec);
         pcd_index[best].t_used = pcd_mtime_ms(path);
         pcd_slot_sig[slot.id] = 0;
+        PASCAL_FIRED("0059");
         SLT_INF(slot, "disk prompt cache: restored %zu tokens (prefix match %zu, slot/RAM had %zu) in %.0f ms from '%s'\n",
                 slot.prompt.tokens.size(), best_l, have, (ggml_time_us() - t_start) / 1000.0, path.c_str());
         return true;

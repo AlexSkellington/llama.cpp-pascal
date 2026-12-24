@@ -1,4 +1,5 @@
 #include "llama-model-loader.h"
+#include "pascal/load/llama-direct-load.h"   // Alex_C.T direct loader (LLAMA_DIRECT_LOAD)
 
 #include "ggml-alloc.h"
 #include "ggml.h"
@@ -1518,7 +1519,10 @@ struct ggml_tensor * llama_model_loader::create_tensor(
         // allocate the pinned buffer now, before the lazy decision below: when the pinned allocation or the UVA check
         // fails (the buffer type then hands back a plain CPU buffer), the table takes the default path, read lazily
         // from the mapping as without the switch, instead of a full copy in RAM. The memory-fit pass allocates nothing.
-        if (is_ple_uva && !no_alloc) {
+        if (is_ple_uva && !no_alloc && use_mmap && ple_uva_from_ptr) {
+            // the file range is registered in load_tensors(), after the mapping exists; a failure there falls back to the copy
+            ple_uva_in_place = true;
+        } else if (is_ple_uva && !no_alloc) {
             const size_t align = ggml_backend_buft_get_alignment(ple_uva_buft);
             const size_t size  = GGML_PAD(ggml_backend_buft_get_alloc_size(ple_uva_buft, &probe), align);
             ggml_backend_buffer_t buf = ggml_backend_buft_alloc_buffer(ple_uva_buft, size);
@@ -1534,8 +1538,9 @@ struct ggml_tensor * llama_model_loader::create_tensor(
             }
         }
         if (is_ple_uva) {
-            LLAMA_LOG_INFO("%s: LLAMA_PLE_UVA: %s (%s, %.2f MiB) kept in %s, rows read in place (by a GPU under -sm layer or none, by the CPU under -sm tensor)\n", __func__,
-                    tn.str().c_str(), ggml_type_name(cur->type), ggml_nbytes(cur)/1024.0/1024.0, ggml_backend_buft_name(ple_uva_buft));
+            LLAMA_LOG_INFO("%s: LLAMA_PLE_UVA: %s (%s, %.2f MiB) kept in %s (%s), mapped for in-place row access\n", __func__,
+                    tn.str().c_str(), ggml_type_name(cur->type), ggml_nbytes(cur)/1024.0/1024.0, ggml_backend_buft_name(ple_uva_buft),
+                    ple_uva_in_place ? "file mapping registered in place" : "pinned copy");
         } else if (!type_ok) {
             LLAMA_LOG_WARN("%s: LLAMA_PLE_UVA: the GPU cannot gather %s rows (%s), keeping the default path\n", __func__,
                     tn.str().c_str(), ggml_type_name(cur->type));
@@ -1909,10 +1914,39 @@ bool llama_model_loader::load_all_data(
     // staging buffer for non-host buffers without async uploads, reused because a fresh allocation per tensor page faults on every load
     // allocated from the CPU buffer type, which uses vm_allocate on Apple platforms, so freeing it returns its pages to the OS right away
     ggml_backend_buffer_ptr read_buf;
+
+    // Alex_C.T direct loader (LLAMA_DIRECT_LOAD=1): tensors in GPU buffers are read with O_DIRECT, several reads in flight,
+    // and uploaded to every GPU while the next chunks are read; what it leaves goes through the loop below as before
+    std::unordered_set<const ggml_tensor *> dl_loaded;
+    const bool dl_advise = llama_direct_load_enabled() && use_mmap;   // the whole-file prefetch was skipped
+    if (llama_direct_load_enabled() && !check_tensors) {
+        std::vector<llama_direct_load_item> dl_items;
+        for (ggml_tensor * cur : tensors) {
+            const auto * w = get_weight(ggml_get_name(cur));
+            if (w && !lazy.has(cur) && cur->data && cur->buffer && !ggml_backend_buffer_is_host(cur->buffer)) {
+                dl_items.push_back({cur, (int) w->idx, w->offs});
+            }
+        }
+        std::vector<int> dl_fds;
+        for (const auto & file : files) {
+            dl_fds.push_back(file->file_id());
+        }
+        size_t dl_bytes = 0;
+        if (!llama_direct_load(dl_items, dl_fds, dl_loaded, dl_bytes, [&](size_t done) {
+                    return !progress_callback || progress_callback((float) (size_done + done) / size_data, progress_callback_user_data);
+                })) {
+            return false;
+        }
+        size_done += dl_bytes;
+    }
+
     for (struct ggml_tensor * cur : tensors) {
         const auto * weight = get_weight(ggml_get_name(cur));
         if (weight == nullptr) {
             // this can happen with split experts models
+            continue;
+        }
+        if (dl_loaded.count(cur)) {
             continue;
         }
 
@@ -1949,6 +1983,9 @@ bool llama_model_loader::load_all_data(
             GGML_ASSERT(buf_mmap || cur->data); // either we have a buffer to allocate the tensor in, or it is already allocated
             if (buf_mmap && cur->data == nullptr) {
                 ggml_backend_tensor_alloc(buf_mmap, cur, data);
+                if (dl_advise && !lazy.has(cur)) {
+                    llama_direct_load_warm_add(files.at(weight->idx)->file_id(), weight->offs, n_size);   // the rest of the file is not cached
+                }
 
                 // locking a lazy tensor would fault all of it in, which is what lazy avoids
                 if (lmlocks && !lazy.has(cur)) {

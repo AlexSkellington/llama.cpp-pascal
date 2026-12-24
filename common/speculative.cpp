@@ -1,4 +1,5 @@
 #include "speculative.h"
+#include "ggml-pascal.h"
 #include "pascal/spec/speculative-window.h"
 #include "pascal/spec/draft-n-goodput.h"
 
@@ -27,7 +28,7 @@
 
 // LLAMA_LP137: 0 = off, 1 = stage A only (draft table), unset or >= 2 = stage B too (chained draft steps on the devices)
 static int common_lp137_level() {
-    static const int level = [] { const char * e = getenv("LLAMA_LP137"); return e ? atoi(e) : 2; }();
+    static const int level = [] { const char * e = getenv("LLAMA_LP137"); const int n = e ? atoi(e) : 2; return PASCAL_ON("0137", n != 0) ? (n != 0 ? n : 2) : 0; }();
     return level;
 }
 
@@ -2049,7 +2050,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         n_mtp_layers = std::max(1, (int) llama_model_n_layer_nextn(llama_get_model(ctx_dft)));
 
         if (const char * e = std::getenv("LLAMA_DRAFT_NMAX_LONG")) {
-            n_max_long = std::max(0, atoi(e));
+            n_max_long = PASCAL_ON("0138", true) ? std::max(0, atoi(e)) : 0;
         }
         if (const char * e = std::getenv("LLAMA_DRAFT_NMAX_LONG_CTX")) {
             n_max_long_ctx = std::max(0, atoi(e));
@@ -2115,7 +2116,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     __func__, this->params.n_max, n_max_long, n_max_long_ctx);
         }
 
-        if (this->params.n_adapt && this->params.n_max > 0) {
+        if (this->params.n_adapt && this->params.n_max > 0 && PASCAL_ON("SPEC-N-ADAPT", true)) {
             n_adapt_min = std::min(this->params.n_max, std::max({ 1, this->params.n_adapt_min, this->params.n_min }));
             n_adapt.assign(n_seq, n_adapt_min);
             n_adapt_run.assign(n_seq, 0);
@@ -2136,7 +2137,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         kv_win_skip.assign(n_seq, std::numeric_limits<llama_pos>::min());
         kv_win_lo.assign(n_seq, 0);
         const int32_t window = common_mtp_window(this->params.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
-        if (window > 0 && !is_mem_shared && !chain_heads) {
+        if (window > 0 && !is_mem_shared && !chain_heads && PASCAL_ON("MTP-KV-WINDOW", true)) {
+            PASCAL_FIRED("MTP-KV-WINDOW");
             kv_win = window;
             LOG_INF("%s: draft-mtp draft KV window %d positions per sequence, trimmed at %d\n",
                     __func__, kv_win, kv_win + kv_win/4);
@@ -2469,7 +2471,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
             for (int32_t i = 0; i < h_rows; ++i) {
                 // local patch 0126: one synchronize for all rows
-                const float * h = i == 0 ? llama_get_embeddings_nextn_ith(ctx_tgt, h_offset + i)
+                if (i == 1 && PASCAL_ON("0126", true)) {
+                    PASCAL_FIRED("0126");
+                }
+                const float * h = i == 0 || !PASCAL_ON("0126", true) ? llama_get_embeddings_nextn_ith(ctx_tgt, h_offset + i)
                                          : llama_get_embeddings_nextn_ith_nosync(ctx_tgt, h_offset + i);
                 std::memcpy(verify_h[seq_id].data() + (size_t) i * n_embd, h, row_bytes);
             }
@@ -2503,6 +2508,10 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             gp_time(dparams);
         }
 
+        // the adaptive length is chosen from round times with one chat; several chats share a batch, so they use the base length
+        const bool adapt_shared = n_adapt_min > 0 &&
+            std::count_if(dparams.begin(), dparams.end(), [](const common_speculative_draft_params & dp) { return dp.drafting; }) > 1;
+
         batch.clear();
 
         // keep track of which sequences are still drafting
@@ -2520,8 +2529,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             drafting[seq_id] = true;
             n_max_seq[seq_id] = (n_max_long > 0 && dp.pos0 >= n_max_long_ctx) ? std::min(params.n_max, n_max_long)
                                                                                : params.n_max;
+            if (n_max_long > 0 && dp.pos0 >= n_max_long_ctx) {
+                PASCAL_FIRED("0138");
+            }
             if (n_adapt_min > 0) {
-                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], n_adapt[seq_id]);
+                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], adapt_shared ? n_adapt_min : n_adapt[seq_id]);
+                PASCAL_FIRED("SPEC-N-ADAPT");
                 n_adapt_last[seq_id] = 0;
             }
             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
@@ -3573,7 +3586,7 @@ const std::vector<double> & common_speculative_get_synth_probs(const common_spec
 static common_params lp160_base_params_to_speculative(const common_params & params, bool pin);
 
 common_params common_base_params_to_speculative(const common_params & params) {
-    static const bool pin = [] { const char * e = getenv("LLAMA_DRAFT_PIN"); return e && atoi(e) != 0; }();
+    static const bool pin = [] { const char * e = getenv("LLAMA_DRAFT_PIN"); return !PASCAL_ON("0160", !(e && atoi(e) != 0)); }();
     return lp160_base_params_to_speculative(params, pin);
 }
 
@@ -3608,6 +3621,7 @@ static common_params lp160_base_params_to_speculative(const common_params & para
                     [](ggml_backend_dev_t d) { return d != nullptr; });
             if (!pin && params.split_mode == LLAMA_SPLIT_MODE_TENSOR && (params.devices.empty() || n_tgt >= 2)) {
                 // 0160: split like the target (its device list), not pinned to the one --device-draft
+                PASCAL_FIRED("0160");
                 result.devices = params.devices;
             } else {
                 result.split_mode = LLAMA_SPLIT_MODE_LAYER;
@@ -3694,7 +3708,7 @@ common_speculative_init_result::common_speculative_init_result(
     const uint32_t n_ctx_full = cparams.n_ctx;
     if (spec_mtp) {
         const int32_t w = common_mtp_window(params.speculative.draft.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
-        const char * e_fit = std::getenv("LLAMA_MTP_DRAFT_CTX_FIT");
+        const char * e_fit = PASCAL_ON("MTP-CTX-FIT", true) ? std::getenv("LLAMA_MTP_DRAFT_CTX_FIT") : "0";
         const bool fit = w > 0;
         // a separate draft model is checked once its context is made (draft_ctx_fit_check)
         if (fit && (has_draft || llama_model_n_layer_nextn(model_tgt) <= 1)) {
@@ -3704,6 +3718,7 @@ common_speculative_init_result::common_speculative_init_result(
             // window + trim headroom (win/4) + one target batch + draft steps, folded rows and spare
             const uint32_t n_fit = common_mtp_fit_cells(n_ctx_full, w, n_seq, n_batch, e_fit);
             if (n_fit < cparams.n_ctx) {
+                PASCAL_FIRED("MTP-CTX-FIT");
                 cparams.n_ctx = (uint32_t) n_fit;
                 LOG_INF("%s: draft-mtp context fit to the KV window: n_ctx %u instead of %u (window %u, trim at %u, "
                         "target batch %u, %u seq) (LLAMA_MTP_DRAFT_CTX_FIT=0 disables)\n", __func__, cparams.n_ctx,
@@ -3985,7 +4000,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         /* .select      = */ nullptr,
     });
 
-    if (params.select) {
+    if (params.select && PASCAL_ON("SPEC-SELECT", true)) {
         if (result->impls.size() < 2) {
             SPC_WRN("%s", "--spec-select needs several speculative types, it is not used\n");
         } else {
@@ -4048,6 +4063,7 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
     if (spec->select) {
         auto & st = spec->select->seqs[seq_id];
         st.shadow.clear();
+        PASCAL_FIRED("SPEC-SELECT");
         st.stepped = false;
     }
 

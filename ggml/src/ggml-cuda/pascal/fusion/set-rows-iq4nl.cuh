@@ -2,7 +2,7 @@
 // Alex_C.T Pascal fork, D5 category "fusion". Fragment of ggml/src/ggml-cuda/set-rows.cu: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
 // local patch 0158 kill switch: GGML_CUDA_LP0158=0 -> scalar k_set_rows_quant<block_iq4_nl>
 static bool lp0158_enabled() {
-    static const bool on = kd_env_on("GGML_CUDA_LP0158");
+    static const bool on = PASCAL_ON("0158", kd_env_on("GGML_CUDA_LP0158"));
     return on;
 }
 

@@ -95,7 +95,7 @@ ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_token
 }
 
 void llama_context::lp87_reserve() {
-    static const bool off = [] { const char * e = getenv("LLAMA_LP0187"); return e && atoi(e) == 0; }();
+    static const bool off = [] { const char * e = getenv("LLAMA_LP0187"); return !PASCAL_ON("0187", !(e && atoi(e) == 0)); }();
     static const size_t budget = [] { const char * e = getenv("LLAMA_LP0187_MIB");      return (size_t) (e ? std::max(0, atoi(e)) : 384) * 1024 * 1024; }();
     static const size_t keep   = [] { const char * e = getenv("LLAMA_LP0187_KEEP_MIB"); return (size_t) (e ? std::max(0, atoi(e)) : 768) * 1024 * 1024; }();
     const auto gt = ctx_type_to_graph_type(cparams.ctx_type);
@@ -161,8 +161,9 @@ void llama_context::lp87_reserve() {
         kv_pad *= 2;
     }
     const uint32_t kv_slots = kv_cap > 0 ? GGML_PAD(kv_cap, kv_pad) : 0;
-    const bool     kv_short = kv_slots > 0 && kv_slots < cparams.n_ctx_seq;
+    const bool     kv_short = kv_slots > 0 && kv_slots < cparams.n_ctx_seq && PASCAL_ON("0198", true);
     if (kv_short) {
+        PASCAL_FIRED("0198");
         llama_memory_reserve_cap_set(kv_slots);
     }
     llama_memory_context_ptr mctx = memory->init_full();
@@ -174,8 +175,11 @@ void llama_context::lp87_reserve() {
     // local patch 0188: the slots never compute at the same time (one ubatch at a time, all on lane 0), so they share one
     // set of compute buffers sized for the largest of them. Not with pipeline parallelism: its input copies are guarded
     // by per-scheduler events. LLAMA_LP0188=0 gives every slot its own buffers (0187).
-    static const bool lp88_on = [] { const char * e = getenv("LLAMA_LP0188"); return !(e && atoi(e) == 0); }();
+    static const bool lp88_on = [] { const char * e = getenv("LLAMA_LP0188"); return PASCAL_ON("0188", !(e && atoi(e) == 0)); }();
     const bool share = lp88_on && !sched_params_cur.parallel;
+    if (share) {
+        PASCAL_FIRED("0188");
+    }
     const size_t n_be = backend_ptrs.size();
     ggml_gallocr_ptr arena(share ? ggml_gallocr_new_n(backend_buft.data(), (int) n_be) : nullptr);
 
@@ -343,6 +347,7 @@ void llama_context::lp87_reserve() {
     const int64_t t_start_us = ggml_time_us();
 
     lp87_on = true;
+    PASCAL_FIRED("0187");
     lp87_kv = kv_short ? kv_slots : 0;
     if (lp87_kv > 0) {
         LLAMA_LOG_WARN("%s: 0198: decode slots are sized for a KV length of %u of %u\n", __func__, lp87_kv, cparams.n_ctx_seq);

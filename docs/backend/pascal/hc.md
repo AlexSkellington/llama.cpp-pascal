@@ -4,12 +4,12 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/hc/`
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | opt-in | NEEDS HARDWARE |
-| 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | opt-in | NEEDS HARDWARE |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0190 | fuse-hc-combine | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `GGML_CUDA_LP0190`, `LLAMA_PASCAL_ON=0190` | yes | opt-in |
+| 0191 | hc-writes-quantized-activation | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `GGML_CUDA_LP0191`, `LLAMA_PASCAL_ON=0191` | yes | opt-in |
 
 ## Switches
 

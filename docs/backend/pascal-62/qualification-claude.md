@@ -347,8 +347,8 @@ Disconnect two overlapping streams, then verify a new completion.
 Check CUDA logs and sample VRAM during image encoding as well as text prefill.
 
 On Qwen4 IQ4_XS, IQ4_NL K/V, MTP2, reserve ubatch 640 and base fit target
-1664 MiB, Hub's automatic fit added 512 MiB per GPU and yielded 607232 cells.
-The four-image case passed at 258969 input tokens. On TBS the unchanged
+1664 MiB, test box 1's automatic fit added 512 MiB per GPU and yielded 607232 cells.
+The four-image case passed at 258969 input tokens. On test box 2 the unchanged
 binary with the same extra 512 MiB set manually yielded 613376 cells and
 passed at 590745 input tokens. Both passed color recall, post-image text
 and cancellation recovery. Do not add the manual 512 MiB again when using

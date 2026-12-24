@@ -8,12 +8,12 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/mtmd
 
 ## Patches
 
-From the ledger ([consolidation.md](../pascal-62/consolidation.md)).
+From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
-| id | title | live | disposition |
-|---|---|---|---|
-| 0163 | tensor-split projector with -sm tensor | default-on | KEEP |
-| 0165 | mtmd side: split projector all-reduces in exact FP32 | default-on | MERGE INTO 0163 |
+| id | name | what it does | switch | probe | state |
+|---|---|---|---|---|---|
+| 0163 | split-vision-projector | tensor-split projector with -sm tensor | `LLAMA_MMPROJ_SPLIT`, `LLAMA_PASCAL_OFF=0163` | yes | default-on |
+| 0165-mtmd |  | mtmd side: split projector all-reduces in exact FP32 | `MTMD_LP165` | - | part of 0163 |
 
 ## Switches
 

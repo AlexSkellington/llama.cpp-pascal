@@ -11,7 +11,7 @@ static int failures = 0;
 
 constexpr size_t MiB = 1024*1024;
 
-// One tensor-split GPU of the TBS shape in the review: the decode graphs take 357 MiB at 550,400 cells and outgrow the
+// One tensor-split GPU of the test box 2 shape in the review: the decode graphs take 357 MiB at 550,400 cells and outgrow the
 // 384 MiB budget before 606,208 cells. Weights and fixed buffers 6 GiB, the KV 9 KiB per cell, 16 GiB per GPU.
 static size_t want_at(uint64_t cells) { return size_t(30*MiB + double(cells) * (327.0*MiB / 550400.0)); }
 static size_t kv_at(uint64_t cells)   { return size_t(cells * 9 * 1024); }

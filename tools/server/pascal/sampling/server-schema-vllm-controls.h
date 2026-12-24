@@ -1,9 +1,11 @@
 // 0053 / 0054 / 0055: vLLM request controls.
 // Alex_C.T Pascal fork, D5 category "sampling". Fragment of tools/server/server-schema.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/sampling.md.
+    if (PASCAL_ON("0053", true)) {
     // ---- local patch 0053 (engine parity): vLLM request controls, vLLM semantics ----
     add((new field_json("min_tokens"))
         ->set_desc("vLLM: minimum output tokens before EOS, stop_token_ids or stop strings can end the generation")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             const int n = data.at("min_tokens").get<int>();
             if (n < 0) { throw std::runtime_error("min_tokens must be >= 0"); }
             ctx.params.vllm.min_tokens = n;
@@ -11,6 +13,7 @@
     add((new field_json("stop_token_ids"))
         ->set_desc("vLLM: token ids that end the generation")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             const auto & v = data.at("stop_token_ids");
             if (v.is_null()) { return; }
             const int n_vocab = llama_vocab_n_tokens(ctx.vocab);
@@ -33,6 +36,7 @@
     add((new field_json("bad_words"))
         ->set_desc("vLLM: words that may not be generated (the word and its leading-space form; last token banned after a prefix match)")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             const auto & v = data.at("bad_words");
             if (v.is_null()) { return; }
             for (const auto & w : v) {
@@ -46,6 +50,7 @@
     add((new field_json("allowed_token_ids"))
         ->set_desc("vLLM: only these token ids may be generated")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             const auto & v = data.at("allowed_token_ids");
             if (v.is_null()) { return; }
             const int n_vocab = llama_vocab_n_tokens(ctx.vocab);
@@ -62,6 +67,7 @@
     add((new field_json("repetition_penalty"))
         ->set_desc("vLLM: repetition penalty over the whole sequence (prompt + output)")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             if (data.at("repetition_penalty").is_null()) { return; }
             const float v = data.at("repetition_penalty").get<float>();
             if (data.contains("repeat_penalty") && data.at("repeat_penalty").get<float>() != v) {
@@ -73,11 +79,13 @@
     add((new field_json("cache_salt"))
         ->set_desc("vLLM: isolates the prefix cache; here the request reuses no cached prefix")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             if (!data.at("cache_salt").is_null()) { ctx.params.cache_prompt = false; }
         }));
     add((new field_json("truncate_prompt_tokens"))
         ->set_desc("vLLM: keep only the last K prompt tokens (-1 = context size)")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             if (data.at("truncate_prompt_tokens").is_null()) { return; }
             const int k = data.at("truncate_prompt_tokens").get<int>();
             if (k < -1 || k == 0) { throw std::runtime_error("truncate_prompt_tokens must be -1 or >= 1"); }
@@ -87,13 +95,17 @@
     add((new field_json("structured_outputs"))
         ->set_desc("vLLM: json / regex / choice / grammar / json_object / structural_tag constraints")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0053");
             if (data.at("structured_outputs").is_null()) { return; }
             vllm_structured(ctx.params, data.at("structured_outputs"));
         }));
+    }
+    if (PASCAL_ON("0054", true)) {
     // local patch 0054
     add((new field_json("repetition_detection"))
         ->set_desc("vLLM: end generation when an N-gram repeats min_count times at the end of the output")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0054");
             const auto & r = data.at("repetition_detection");
             if (r.is_null()) { return; }
             const int mx = json_value(r, "max_pattern_size", 0), mn = json_value(r, "min_pattern_size", 0), c = json_value(r, "min_count", 0);
@@ -111,6 +123,7 @@
     add((new field_json("logprob_token_ids"))
         ->set_desc("vLLM: return logprobs for exactly these token ids at each generated position (requires logprobs)")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0054");
             const auto & v = data.at("logprob_token_ids");
             if (v.is_null() || v.empty()) { return; }
             if (!json_value(data, "logprobs", false) && json_value(data, "n_probs", 0) <= 0) {
@@ -124,10 +137,13 @@
             }
             if (ctx.params.sampling.n_probs <= 0) { ctx.params.sampling.n_probs = (int) ctx.params.vllm.logprob_token_ids.size(); }
         }));
+    }
+    if (PASCAL_ON("0055", true)) {
     // local patch 0055
     add((new field_json("prompt_logprobs"))
         ->set_desc("vLLM: logprobs of every prompt token plus the top-k (-1 = whole vocabulary)")
         ->set_handler([&](field_eval_context & ctx, const json & data) {
+            PASCAL_FIRED("0055");
             const auto & v = data.at("prompt_logprobs");
             if (v.is_null()) { return; }
             const int k = v.get<int>();
@@ -150,4 +166,4 @@
                 vllm_structured(ctx.params, so);
             }));
     }
-
+    }
