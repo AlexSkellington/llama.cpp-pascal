@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 3c885b093",
+  "tree": "pascal 67191723d",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1562,7 +1562,7 @@
    "patch": "",
    "meaning": "kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:424"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:430"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1575,7 +1575,7 @@
    "patch": "0049",
    "meaning": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:392"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:393"
    ],
    "origin": "pascal",
    "source": "ledger"
