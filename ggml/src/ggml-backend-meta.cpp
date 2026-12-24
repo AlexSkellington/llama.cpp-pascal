@@ -2515,7 +2515,6 @@ static ggml_guid_t ggml_backend_meta_guid() {
 }
 
 #include "pascal/meta/meta-launch.h"   // D5 fragment: 0170 / 0182: concurrent per-device graph launch
-#include "pascal/meta/meta-token-graph.h" // Alex_C.T 0219: one CUDA graph per device and token under tensor split
 struct ggml_backend_meta_context {
     struct cgraph_config {
         ggml_cgraph * cgraph_main = nullptr;
@@ -3388,13 +3387,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         ggml_cgraph * cg0 = backend_ctx->backend_configs[0].cgraphs[0].cgraph_main;
         lp170_small = ggml_nelements(cg0->nodes[cg0->n_nodes - 1]) <= lp170::max_ne();
     }
-    // Alex_C.T 0219: token graphs use the launch threads of 0170b, without the lanes of 0090
-    const bool Alex_C_T_tg_use = lp170_small && n_backends == 2 && backend_ctx->comm_ctx != nullptr && Alex_C_T_tg::on() &&
-        lane_other == nullptr && !backend_ctx->lanes && Alex_C_T_tg::get(backend_ctx->backend_configs[0].backend).ok();
-    if (lp170_small && n_backends == 2 && Alex_C_T_tg::on() && !Alex_C_T_tg_use) {
-        Alex_C_T_tg::count((int) n_subgraphs_exec, -1, -1, false);   // decode-sized, but lanes or no comm context
-    }
-    if (lp170_small && (lp170::mode() == 3 || Alex_C_T_tg_use) && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
+    if (lp170_small && lp170::mode() == 3 && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
         PASCAL_FIRED("0170b");
         typedef bool (*rank_fn_t)(void *, ggml_tensor **, int, bool);
         static rank_fn_t rank_fn = (rank_fn_t) ggml_backend_reg_get_proc_address(
@@ -3431,7 +3424,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                     lp170::cpu_relax();
                 }
             };
-            auto seq = [&, n_subgraphs_exec](size_t j, bool use_barrier) -> ggml_status {
+            auto seq = [&, n_subgraphs_exec](size_t j) -> ggml_status {
                 auto & bcj = backend_ctx->backend_configs[j];
                 for (size_t i = 0; i < n_subgraphs_exec; i++) {
                     for (const size_t i_other : waits_i[i]) {
@@ -3447,71 +3440,19 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                     }
                     if (i + 1 < n_subgraphs_exec) {
                         rank_fn(backend_ctx->comm_ctx, ar_nodes[i].data(), (int) j, false);
-                        if (use_barrier) {
-                            barrier(i); // 0170c
-                        }
+                        barrier(i); // 0170c
                     }
                 }
                 return GGML_STATUS_SUCCESS;
-            };
-            // Alex_C.T 0219: both threads take the CUDA graph decisions of their subgraphs first; only when both devices
-            // can replay every subgraph does each one launch (or capture once) its token graph, else both run seq as before.
-            // Inside a capture nothing runs, so no barrier is needed; a capture that fails runs seq without the barrier,
-            // because the peer may have launched its whole token already (its kernels are loaded, no lazy load can block).
-            std::array<int, 2> tg_st = { 2, 2 };
-            std::atomic<int>   tg_arr{0};
-            std::atomic<bool>  tg_capture_failed{false};
-            auto seq_tg = [&, n_subgraphs_exec](size_t j) -> ggml_status {
-                auto & bcj = backend_ctx->backend_configs[j];
-                const Alex_C_T_tg::fns f = Alex_C_T_tg::get(bcj.backend);
-                std::vector<ggml_cgraph *> gs(n_subgraphs_exec);
-                for (size_t i = 0; i < n_subgraphs_exec; i++) {
-                    gs[i] = bcj.cgraphs[i].cgraph_main;
-                }
-                const int s = f.prepare(bcj.backend, gs.data(), (int) gs.size());
-                tg_st[j] = s;
-                tg_arr.fetch_add(1, std::memory_order_acq_rel);
-                while (tg_arr.load(std::memory_order_acquire) < 2) {
-                    lp170::cpu_relax();
-                }
-                if (std::max(tg_st[0], tg_st[1]) >= 2) {
-                    return seq(j, true);
-                }
-                if (s == 0) {
-                    f.launch(bcj.backend);
-                    return GGML_STATUS_SUCCESS;
-                }
-                f.begin(bcj.backend);
-                for (size_t i = 0; i < n_subgraphs_exec; i++) {
-                    const ggml_status status = ggml_backend_graph_compute_async(bcj.backend, gs[i]);
-                    if (status != GGML_STATUS_SUCCESS) {
-                        GGML_ABORT("Alex_C.T 0219: a subgraph failed inside a token capture");
-                    }
-                    if (i + 1 < n_subgraphs_exec) {
-                        rank_fn(backend_ctx->comm_ctx, ar_nodes[i].data(), (int) j, false);
-                    }
-                }
-                if (f.end(bcj.backend)) {
-                    return GGML_STATUS_SUCCESS;
-                }
-                tg_capture_failed.store(true);
-                return seq(j, false);
             };
             if (!backend_ctx->lp170) {
                 backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
             }
             lp170_pool::worker * wk = backend_ctx->lp170->w[0].get();
-            if (Alex_C_T_tg_use) {
-                wk->fn = [&seq_tg] { return seq_tg(1); };
-            } else {
-                wk->fn = [&seq] { return seq(1, true); };
-            }
+            wk->fn = [&seq] { return seq(1); };
             backend_ctx->lp170->post(0);
-            const ggml_status st0 = Alex_C_T_tg_use ? seq_tg(0) : seq(0, true);
+            const ggml_status st0 = seq(0);
             const ggml_status st1 = backend_ctx->lp170->wait(0);
-            if (Alex_C_T_tg_use) {
-                Alex_C_T_tg::count((int) n_subgraphs_exec, tg_st[0], tg_st[1], tg_capture_failed.load());
-            }
             if (backend_ctx->lanes) {
                 for (size_t i = 0; i < n_subgraphs_exec; i++) {
                     for (const ggml_tensor * t : plan->lane_touch[i]) {

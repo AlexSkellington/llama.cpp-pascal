@@ -489,25 +489,15 @@
    "id": "0218",
    "name": "step-and-op-timer",
    "category": "diag",
-   "description": "Alex_C.T: GGML_CUDA_ALEX_C_T_OPTIME=1 logs per device and graph size the time of one step, the GPU time inside it, the host enqueue time and the idle rest, with CUDA graphs left on; =2 also logs the GPU time per op and shape, with CUDA graphs off. Events are read once done, so it adds no synchronization. For comparing decode on cards with different SM counts and clocks (P5000 against P6000).",
+   "description": "Alex_C.T: GGML_CUDA_ALEX_C_T_OPTIME=1 logs per device and graph size the time of one step, the GPU time inside it, the host enqueue time and the idle rest, with CUDA graphs left on, and the GPU timeline split into computes, all-reduces (with the wait for the other device) and the gaps between them; =2 also logs the GPU time per op and shape, with CUDA graphs off and the stream held until each compute is enqueued, so launch gaps stay out. Events are read once done, so it adds no synchronization. For comparing decode on cards with different SM counts and clocks (P5000 against P6000).",
    "switch": [
     "GGML_CUDA_ALEX_C_T_OPTIME",
     "GGML_CUDA_ALEX_C_T_OPTIME_EVERY",
-    "GGML_CUDA_ALEX_C_T_OPTIME_TOP"
+    "GGML_CUDA_ALEX_C_T_OPTIME_TOP",
+    "GGML_CUDA_ALEX_C_T_OPTIME_HOLD",
+    "GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS"
    ],
    "state": "diagnostic-only",
-   "review": "NEW"
-  },
-  {
-   "id": "0219",
-   "name": "token-graph",
-   "category": "meta",
-   "description": "Alex_C.T: under tensor split on two GPUs, decode-sized graphs run on the per-device launch threads of 0170b, and when every subgraph of both devices would replay its CUDA graph unchanged, each device captures its whole token (subgraphs and its AllReduce halves) once and then launches it as one CUDA graph, instead of one launch per subgraph, one per AllReduce half and a host barrier per AllReduce. Falls back to the per-subgraph path whenever a subgraph graph is re-captured. Same kernels and order, so same result bits. Off by default.",
-   "switch": [
-    "GGML_META_ALEX_C_T_TOKEN_GRAPH",
-    "GGML_META_ALEX_C_T_TOKEN_GRAPH_EVERY"
-   ],
-   "state": "opt-in",
    "review": "NEW"
   },
   {

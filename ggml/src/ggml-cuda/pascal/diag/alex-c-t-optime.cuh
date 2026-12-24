@@ -1,11 +1,18 @@
 // Alex_C.T 0218: GGML_CUDA_ALEX_C_T_OPTIME, where the time of a graph compute goes, per device, without a profiler.
 // Alex_C.T Pascal fork, D5 category "diag". Fragment of ggml/src/ggml-cuda/ggml-cuda.cu, included after the launch counter (0190).
 //
-// =1 (step mode): CUDA graphs stay as they are. Token graphs of 0219 print as their own group. Per compute, two events on the main stream give the GPU time from the first to the
+// =1 (step mode): CUDA graphs stay as they are. Per compute, two events on the main stream give the GPU time from the first to the
 //    last kernel; the host clock gives the time between the starts of two computes on the same device (one decode step) and the
 //    time the host spends enqueueing. Grouped by the number of graph nodes, so decode, draft and verify graphs print apart.
 // =2 (op mode): as =1, and an event before every node gives the GPU time per op and shape. CUDA graphs are off in this mode, so
-//    every kernel is launched from the host and the times include the gaps while the GPU waits for a launch.
+//    every kernel is launched from the host. To keep the host's launch gaps out of the op times, a one-thread kernel holds the
+//    stream until the host has enqueued the whole compute (GGML_CUDA_ALEX_C_T_OPTIME_HOLD=0 turns that off). If the compute
+//    waits for its own stream (a synchronize inside an op), the hold gives up after GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS
+//    (default 100) and that compute's op times are dropped; the log line counts them.
+// Both modes also time the all-reduces between two computes (they run on the same stream, outside the compute), and the
+// GPU gaps between the events: after an all-reduce, from a compute to its all-reduce, and between two computes with no
+// all-reduce between them (between tokens, or between the main and the draft model). An all-reduce's time includes the
+// wait for the other device. In op mode the gaps also hold the time the stream waits for the host to enqueue.
 // GGML_CUDA_ALEX_C_T_OPTIME_EVERY (default 200): computes per device between two log lines.
 // GGML_CUDA_ALEX_C_T_OPTIME_TOP (default 20): ops printed per log in op mode.
 // Events are read once they are done (cudaEventQuery), so the timer adds no synchronization. Off: nothing runs.
@@ -39,6 +46,8 @@ struct Alex_C_T_optime_compute {
     double      enq_us = 0, wall_us = -1;          // host time in graph_compute, time to the next start (-1: not known yet)
     int         n_nodes = 0;
     bool        graph = false;                     // ran as CUDA graph
+    bool        ar    = false;                     // an all-reduce, not a compute
+    uint32_t    hold  = 0;                         // op mode: the hold's sequence number (0: no hold)
     std::vector<std::pair<cudaEvent_t, int>> ops;  // op mode: event before each node and the node's key
 };
 
@@ -56,6 +65,13 @@ struct Alex_C_T_optime_dev {
     std::vector<double>                        key_us;
     std::vector<uint64_t>                      key_n;
     uint64_t                                   n_window = 0;
+    cudaEvent_t                                last_b = nullptr;   // end of the last entry read, kept for the next gap
+    bool                                       last_ar = false;
+    double                                     t_comp = 0, t_ar = 0, t_gap_ar = 0, t_gap_c2ar = 0, t_gap_cc = 0;   // us in this window
+    uint64_t                                   n_ar = 0, n_gap_cc = 0, n_hold = 0, n_hold_out = 0;
+    unsigned int *                             hold_host = nullptr;   // [0]: released sequence, [1 + seq % 1024]: 1 if timed out
+    unsigned int *                             hold_dev  = nullptr;
+    uint32_t                                   hold_seq  = 0;
     int64_t                                    t_window = 0;   // host clock at the start of the window
 };
 
@@ -91,14 +107,26 @@ static void Alex_C_T_optime_log(int device, Alex_C_T_optime_dev & d) {
     GGML_LOG_WARN("Alex_C_T optime: CUDA%d (%d SMs) %llu computes in %.3f s (the meta backend runs several computes per token, one per"
             " part between two all-reduces)\n", device, info.nsm, (unsigned long long) d.n_window, (now - d.t_window)/1e6);
     d.t_window = now;
+    {
+        const double all = d.t_comp + d.t_ar + d.t_gap_ar + d.t_gap_c2ar + d.t_gap_cc;
+        const double pc  = all > 0 ? 100.0/all : 0.0;
+        GGML_LOG_WARN("Alex_C_T optime: CUDA%d GPU timeline %.3f ms: computes %.3f ms (%.0f %%), %llu all-reduces %.3f ms (%.0f %%, "
+                "%.3f ms each, with the wait for the other device), gaps after an all-reduce %.3f ms (%.0f %%), gaps from a compute "
+                "to its all-reduce %.3f ms (%.0f %%), %llu gaps between computes with no all-reduce %.3f ms (%.0f %%, %.3f ms each)\n",
+                device, all/1e3, d.t_comp/1e3, d.t_comp*pc, (unsigned long long) d.n_ar, d.t_ar/1e3, d.t_ar*pc,
+                d.n_ar ? d.t_ar/d.n_ar/1e3 : 0.0, d.t_gap_ar/1e3, d.t_gap_ar*pc, d.t_gap_c2ar/1e3, d.t_gap_c2ar*pc,
+                (unsigned long long) d.n_gap_cc, d.t_gap_cc/1e3, d.t_gap_cc*pc, d.n_gap_cc ? d.t_gap_cc/d.n_gap_cc/1e3 : 0.0);
+        if (d.n_hold > 0) {
+            GGML_LOG_WARN("Alex_C_T optime: CUDA%d op mode held %llu computes until enqueued, %llu timed out (their op times are left out)\n",
+                    device, (unsigned long long) d.n_hold, (unsigned long long) d.n_hold_out);
+        }
+        d.t_comp = d.t_ar = d.t_gap_ar = d.t_gap_c2ar = d.t_gap_cc = 0;
+        d.n_ar = d.n_gap_cc = d.n_hold = d.n_hold_out = 0;
+    }
     for (const auto & [nodes, g] : d.groups) {
         const double n = (double) g.n;
         char what[48];
-        if (nodes < 0) {
-            snprintf(what, sizeof what, "token graphs (0219)");
-        } else {
-            snprintf(what, sizeof what, "graphs of %d nodes", nodes);
-        }
+        snprintf(what, sizeof what, "graphs of %d nodes", nodes);
         GGML_LOG_WARN("Alex_C_T optime: CUDA%d (%d SMs) %s: %llu computes, %llu as CUDA graph | ms per compute: "
                 "step %.3f, GPU %.3f (%.0f %%), host enqueue %.3f, GPU idle %.3f\n", device, info.nsm, what,
                 (unsigned long long) g.n, (unsigned long long) g.graphs, g.wall/n/1e3, g.gpu/n/1e3,
@@ -138,26 +166,83 @@ static void Alex_C_T_optime_drain(int device, Alex_C_T_optime_dev & d) {
             (void) cudaGetLastError(); // cudaErrorNotReady is not an error here
             break;
         }
+        const double t_c = 1e3*Alex_C_T_optime_ms(c.a, c.b);
+        if (d.last_b != nullptr) {
+            const double gap = std::max(0.0, 1e3*(double) Alex_C_T_optime_ms(d.last_b, c.a));
+            if (d.last_ar) {
+                d.t_gap_ar += gap;
+            } else if (c.ar) {
+                d.t_gap_c2ar += gap;
+            } else {
+                d.t_gap_cc += gap;
+                d.n_gap_cc++;
+            }
+            d.pool.push_back(d.last_b);
+        }
+        d.last_b  = c.b;
+        d.last_ar = c.ar;
+        if (c.ar) {
+            d.t_ar += t_c;
+            d.n_ar++;
+            d.pool.push_back(c.a);
+            d.pend.pop_front();
+            continue;
+        }
+        d.t_comp += t_c;
         Alex_C_T_optime_group & g = d.groups[c.n_nodes];
         g.n++;
         g.graphs += c.graph ? 1 : 0;
         g.wall   += c.wall_us;
         g.enq    += c.enq_us;
-        g.gpu    += 1e3*Alex_C_T_optime_ms(c.a, c.b);
+        g.gpu    += t_c;
+        bool keep_ops = true;
+        if (c.hold != 0) {
+            d.n_hold++;
+            if (__atomic_load_n(&d.hold_host[1 + c.hold % 1024], __ATOMIC_ACQUIRE) != 0) {
+                d.n_hold_out++;
+                keep_ops = false;
+            }
+        }
         for (size_t i = 0; i < c.ops.size(); i++) {
             cudaEvent_t next = i + 1 < c.ops.size() ? c.ops[i + 1].first : c.b;
             const int   k    = c.ops[i].second;
-            d.key_us[k] += 1e3*Alex_C_T_optime_ms(c.ops[i].first, next);
-            d.key_n[k]++;
+            if (keep_ops) {
+                d.key_us[k] += 1e3*Alex_C_T_optime_ms(c.ops[i].first, next);
+                d.key_n[k]++;
+            }
             d.pool.push_back(c.ops[i].first);
         }
         d.pool.push_back(c.a);
-        d.pool.push_back(c.b);
         d.pend.pop_front();
         if (++d.n_window >= (uint64_t) Alex_C_T_optime_env(getenv("GGML_CUDA_ALEX_C_T_OPTIME_EVERY"), 200)) {
             Alex_C_T_optime_log(device, d);
         }
     }
+}
+
+// op mode: holds the stream until the host has enqueued the compute (flag[0] reaches seq), or until the timeout
+static __global__ void Alex_C_T_optime_hold_k(const volatile unsigned int * flag, const unsigned int seq, const unsigned long long timeout_ns) {
+    unsigned long long t0;
+    asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t0));
+    unsigned int out = 0;
+    while ((int) (flag[0] - seq) < 0) {
+        unsigned long long t;
+        asm volatile("mov.u64 %0, %%globaltimer;" : "=l"(t));
+        if (t - t0 > timeout_ns) {
+            out = 1;
+            break;
+        }
+    }
+    ((volatile unsigned int *) flag)[1 + seq % 1024] = out;
+    __threadfence_system();
+}
+
+static bool Alex_C_T_optime_hold_on() {
+    static const bool on = [] {
+        const char * e = getenv("GGML_CUDA_ALEX_C_T_OPTIME_HOLD");
+        return e == nullptr || atoi(e) != 0;
+    }();
+    return on;
 }
 
 // at the start of ggml_backend_cuda_graph_compute, before a capture starts
@@ -169,8 +254,13 @@ static void Alex_C_T_optime_begin(ggml_backend_cuda_context * ctx, int n_nodes) 
     Alex_C_T_optime_dev & d = Alex_C_T_optime_get(ctx->device);
     std::lock_guard<std::mutex> lock(d.m);
     const int64_t now = Alex_C_T_optime_now();
-    if (!d.pend.empty() && d.pend.back().wall_us < 0) {
-        d.pend.back().wall_us = (double) (now - d.pend.back().t0_us);
+    for (auto it = d.pend.rbegin(); it != d.pend.rend(); ++it) {   // the last compute (all-reduces after it are skipped)
+        if (!it->ar) {
+            if (it->wall_us < 0) {
+                it->wall_us = (double) (now - it->t0_us);
+            }
+            break;
+        }
     }
     Alex_C_T_optime_drain(ctx->device, d);
     if (d.t_window == 0) {
@@ -181,7 +271,26 @@ static void Alex_C_T_optime_begin(ggml_backend_cuda_context * ctx, int n_nodes) 
     d.cur.n_nodes = n_nodes;
     d.cur.a       = Alex_C_T_optime_event(d);
     d.in_compute  = true;
-    CUDA_CHECK(cudaEventRecord(d.cur.a, ctx->stream(ctx->device, 0)));
+    cudaStream_t stream = ctx->stream(ctx->device, 0);
+    if (Alex_C_T_optime_mode() == 2 && Alex_C_T_optime_hold_on()) {
+        if (d.hold_host == nullptr) {
+            void * p = nullptr;
+            CUDA_CHECK(cudaHostAlloc(&p, 1025*sizeof(unsigned int), cudaHostAllocMapped | cudaHostAllocPortable));
+            memset(p, 0, 1025*sizeof(unsigned int));
+            void * dp = nullptr;
+            CUDA_CHECK(cudaHostGetDevicePointer(&dp, p, 0));
+            d.hold_host = (unsigned int *) p;
+            d.hold_dev  = (unsigned int *) dp;
+        }
+        if (++d.hold_seq == 0) {
+            d.hold_seq = 1;
+        }
+        d.cur.hold = d.hold_seq;
+        const unsigned long long timeout_ns = 1000000ull*(unsigned long long) Alex_C_T_optime_env(getenv("GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS"), 100);
+        Alex_C_T_optime_hold_k<<<1, 1, 0, stream>>>(d.hold_dev, d.cur.hold, timeout_ns);
+        CUDA_CHECK(cudaGetLastError());
+    }
+    CUDA_CHECK(cudaEventRecord(d.cur.a, stream));
 }
 
 // op mode: before node i is dispatched (nodes fused into an earlier one never get here, their time is in that node's)
@@ -230,7 +339,49 @@ static void Alex_C_T_optime_end(ggml_backend_cuda_context * ctx, bool used_cuda_
     d.cur.graph  = used_cuda_graph;
     CUDA_CHECK(cudaEventRecord(d.cur.b, ctx->stream(ctx->device, 0)));
     d.cur.enq_us = (double) (Alex_C_T_optime_now() - d.cur.t0_us);
+    if (d.cur.hold != 0) {
+        __atomic_store_n(&d.hold_host[0], d.cur.hold, __ATOMIC_RELEASE);   // the whole compute is enqueued: let it run
+    }
     d.pend.push_back(std::move(d.cur));
     d.cur        = Alex_C_T_optime_compute();
     d.in_compute = false;
+}
+
+// around an all-reduce (or broadcast) between two computes, on the device's main stream; nothing while a stream captures
+static void Alex_C_T_optime_ar(ggml_backend_cuda_context * ctx, bool begin) {
+    if (Alex_C_T_optime_mode() == 0) {
+        return;
+    }
+    Alex_C_T_optime_dev & d = Alex_C_T_optime_get(ctx->device);
+    std::lock_guard<std::mutex> lock(d.m);
+    if (d.in_compute) {
+        return;   // an all-reduce from inside a compute is part of that compute
+    }
+    cudaStream_t stream = ctx->stream(ctx->device, 0);
+    cudaStreamCaptureStatus cs = cudaStreamCaptureStatusNone;
+    if (cudaStreamIsCapturing(stream, &cs) != cudaSuccess || cs != cudaStreamCaptureStatusNone) {
+        (void) cudaGetLastError();
+        if (!begin && !d.pend.empty() && d.pend.back().ar && d.pend.back().wall_us < 0) {
+            d.pool.push_back(d.pend.back().a);
+            d.pend.pop_back();
+        }
+        return;
+    }
+    ggml_cuda_set_device(ctx->device);
+    if (begin) {
+        Alex_C_T_optime_compute c;
+        c.ar      = true;
+        c.n_nodes = 0;
+        c.a       = Alex_C_T_optime_event(d);
+        CUDA_CHECK(cudaEventRecord(c.a, stream));
+        d.pend.push_back(std::move(c));   // wall_us < 0 until the end is recorded
+        return;
+    }
+    if (d.pend.empty() || !d.pend.back().ar || d.pend.back().wall_us >= 0) {
+        return;
+    }
+    Alex_C_T_optime_compute & c = d.pend.back();
+    c.b       = Alex_C_T_optime_event(d);
+    CUDA_CHECK(cudaEventRecord(c.b, stream));
+    c.wall_us = 0;
 }
