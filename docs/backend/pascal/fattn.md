@@ -75,6 +75,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | fused-q8 | fused-q8-attention-loads | GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens | `GGML_CUDA_TILE_FUSED_Q8`, `GGML_CUDA_TILE_FUSED_Q8_D512`, `GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS`, `LLAMA_PASCAL_OFF=fused-q8` | yes | default-on |
 | lp111-template-instances |  | fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> instances | - | - | build-time |
 | upstream-34597 | shared-attention-mask-scan | FA mask scan reads a mask shared by every sequence (fastmodulo(sequence, ne33)) | `build: -DPASCAL_BUILD_OFF_upstream_34597` | yes | default-on |
+| 0238 | keep-quant-kv-paths | Alex_C.T: with a q4_0 or q8_0 KV cache, sm_61 keeps the attention paths it had (the lpt tiles, else a conversion to F16) instead of upstream's new tile kernels that read q4_0/q8_0 directly. Upstream's kernels are not timed on Pascal; LLAMA_PASCAL_OFF=0238 turns them on. | `LLAMA_PASCAL_OFF=0238` | yes | default-on |
 
 ## Switches
 

@@ -1,12 +1,11 @@
 // local patch 0068: config lookups take the caller's prec_src1 (default GGML_PREC_Q8).
 #pragma once
 
+#include "mmq-config.cuh"
 #include "vecdotq.cuh"
 #include "mma.cuh"
 
 using namespace ggml_cuda_mma;
-
-#include "mmq.cuh"
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q4_0_q8_1_dp4a(
         const int * __restrict__ x, const int * __restrict__ y, float * __restrict__ sum, const int k00) {

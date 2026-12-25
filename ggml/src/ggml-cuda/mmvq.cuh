@@ -1,4 +1,4 @@
-#include "common.cuh"
+#include "mm.cuh"
 
 #define MMVQ_MAX_BATCH_SIZE 8 // Max. batch size for which to use MMVQ kernels.
 // local patch 0062: MUL_MAT_ID (MoE kernel) token cap, separate from the dense MMVQ cap

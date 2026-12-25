@@ -18,7 +18,7 @@
                                 (G == 1 || (!kt_fused && blocks_per_row_x*(qi/vdr) <= warp_size/G && nrows_x % (RPB*G) == 0))) {
                             const dim3 bn((nrows_x + RPB*G - 1) / (RPB*G), nchannels_dst, nsamples_dst);
                             const dim3 bd(warp_size, NW, 1);
-                            mul_mat_vec_q_switch_fusion<type, C, false, false, NW, RPB, G>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y_fd,
+                            mul_mat_vec_q_switch_fusion<type, C, false, false, NW, RPB, G>(vx, vy, ids, fusion, dst, type_dst, ncols_x, nchannels_y_fd,
                                 stride_row_x, stride_col_y, stride_col_dst, channel_ratio_fd, stride_channel_x, stride_channel_y, stride_channel_dst,
                                 sample_ratio_fd, stride_sample_x, stride_sample_y, stride_sample_dst, bn, bd, 0, ids_stride, stream);
                             return true;
