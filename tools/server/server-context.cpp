@@ -2430,7 +2430,7 @@ private:
                     }
                 }
                 if (rep) {
-                    slot.stop            = STOP_TYPE_LIMIT;
+                    slot.stop            = STOP_TYPE_LIMIT_TOKEN;
                     slot.has_next_token  = false;
                     slot.vllm_repetition = true;
                     break;
