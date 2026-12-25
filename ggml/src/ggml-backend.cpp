@@ -1582,7 +1582,7 @@ static ggml_tensor * ggml_backend_sched_mapped_input(ggml_backend_sched_t sched,
         }
     }
     for (int i = 0; i < gpu.n_inputs; ++i) {
-        if (gpu.inputs[i] == view && sched->hv_tensor_requires_copy[hash_id(view)]) {
+        if (gpu.inputs[i].tensor == view && ggml_backend_sched_split_input_requires_copy(sched, &gpu.inputs[i])) {
             return view;
         }
     }
