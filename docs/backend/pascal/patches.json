@@ -1976,6 +1976,21 @@
    "review": "NEW"
   },
   {
+   "id": "0218",
+   "name": "step-and-op-timer",
+   "category": "diag",
+   "description": "Alex_C.T: GGML_CUDA_ALEX_C_T_OPTIME=1 logs per device and graph size the time of one step, the GPU time inside it, the host enqueue time and the idle rest, with CUDA graphs left on, and the GPU timeline split into computes, all-reduces (with the wait for the other device) and the gaps between them; =2 also logs the GPU time per op and shape, with CUDA graphs off and the stream held until each compute is enqueued, so launch gaps stay out. Events are read once done, so it adds no synchronization. For comparing decode on cards with different SM counts and clocks (P5000 against P6000).",
+   "switch": [
+    "GGML_CUDA_ALEX_C_T_OPTIME",
+    "GGML_CUDA_ALEX_C_T_OPTIME_EVERY",
+    "GGML_CUDA_ALEX_C_T_OPTIME_TOP",
+    "GGML_CUDA_ALEX_C_T_OPTIME_HOLD",
+    "GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS"
+   ],
+   "state": "diagnostic-only",
+   "review": "NEW"
+  },
+  {
    "id": "0220",
    "name": "low-bit-matvec",
    "category": "mmvq",
