@@ -45,7 +45,7 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `GGML_CUDA_KTP_MMQ_Q8` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:536` | pascal | ledger |
 | `GGML_CUDA_KTP_MOE_PAIR` | env | on (=0 off) |  | kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61 | `ggml/src/ggml-cuda/pascal/mmq/ggml-cuda-moe-pair.cuh:25` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_QUANT` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:865` | pascal | ledger |
-| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4080` | pascal | ledger |
+| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4081` | pascal | ledger |
 | `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:521` | pascal | ledger |
 | `GGML_CUDA_MMQ_ROW_INNERMOST` | env | 1 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | `ggml/src/ggml-cuda/mmq.cu:20` | pascal | ledger |
 | `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:438` | #70 | code (read by eye) |
@@ -95,7 +95,7 @@ CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops). P
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_FUSE_STRIDED_GATE` | env | on (=0 off) |  | CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate) | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:854` | #70 | code (read by eye) |
 | `GGML_CUDA_FUSE_VIEW_SUM` | env | on (=0 off) |  | CONT -> ADD chain over row-strided slices (-> SCALE) in one launch | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:918` | #70 | code (read by eye) |
-| `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE` | env | on (only the exact string '0' disables) | inkling-short-conv-pr39 | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `ggml/src/ggml-cuda/fusion.cu:1931` | pascal | ledger |
+| `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE` | env | on (only the exact string '0' disables) | inkling-short-conv-pr39 | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `ggml/src/ggml-cuda/fusion.cu:2011` | pascal | ledger |
 | `GGML_CUDA_KD_BCAST` | env | on (=0 off) |  | sm_61 broadcast binary-op kernel (kd) | `ggml/src/ggml-cuda/binbcast.cu:190` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_FUSE_GLU` | env | on (=0 off) |  | kd graph fusion: GLU step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:416` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_FUSE_NORM` | env | on (=0 off) |  | kd graph fusion: norm step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:414` | pascal | code (read by eye) |
@@ -106,8 +106,8 @@ CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops). P
 | `GGML_CUDA_KTP_CONCAT` | env | on (=0 off) |  | kt-prefill: sm_61 CONCAT along dim 0 with strided src1 | `ggml/src/ggml-cuda/concat.cu:292` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_FUSE_NORM` | env | on (=0 off) |  | kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:726` | pascal | code (read by eye) |
 | `GGML_CUDA_LP0018` | env | on | 0018 | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:80` | pascal | ledger |
-| `GGML_CUDA_LP0023` | env | on | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/fusion.cu:2516` | pascal | ledger |
-| `GGML_CUDA_LP0023_Q8` | env | on (kd_env_on) | 0023d | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `ggml/src/ggml-cuda/fusion.cu:2530` | pascal | ledger |
+| `GGML_CUDA_LP0023` | env | on | 0023 | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `ggml/src/ggml-cuda/fusion.cu:2699` | pascal | ledger |
+| `GGML_CUDA_LP0023_Q8` | env | on (kd_env_on) | 0023d | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `ggml/src/ggml-cuda/fusion.cu:2713` | pascal | ledger |
 | `GGML_CUDA_LP0023_SIG` | env | on | 0023b | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | `ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:194` | pascal | ledger |
 | `GGML_CUDA_LP0025` | env | on | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/pascal/fusion/concat-ktp.cuh:43` | pascal | ledger |
 | `GGML_CUDA_LP0148_N1` | env | on (=0 min 2 columns) | 0148 | 0018 groups also for single-column (decode) consumers | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:53` | pascal | ledger |
@@ -166,11 +166,11 @@ QSA lightning indexer, hybrid index memory and sparse attention. Page: [indexer.
 | `GGML_CUDA_LP174` | env | on (only exact leading '0' disables) | 0174 | small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact | `ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28` | pascal | ledger |
 | `LLAMA_IDX_POOLED_COMPACT` | env | off | IDX-POOLED-COMPACT | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `src/llama-memory-hybrid-idx.cpp:89` | pascal | ledger |
 | `LLAMA_LP171` | env | on | 0171, 0171b | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `src/llama-memory-hybrid-idx.cpp:848` | pascal | ledger |
-| `LLAMA_LP173` | env | on (first char '0' = off) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2134`<br>`src/models/qwen4exp.cpp:1003` | pascal | ledger |
-| `LLAMA_LP173_MTP` | env | on (diag) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2134`<br>`src/models/qwen4exp.cpp:1005` | pascal | ledger |
-| `LLAMA_QSA_CHUNK` | env | 0 = off (0176d) | 0176, 0176d | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1370` | pascal | ledger |
-| `LLAMA_QSA_CHUNK_KV` | env | 32768 | 0176, 0176c | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1374` | pascal | ledger |
-| `LLAMA_QSA_PREFIX_BYPASS` | env | on (=0 off) | QSA-PREFIX-BYPASS | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `src/models/qwen4exp.cpp:791` | pascal | ledger |
+| `LLAMA_LP173` | env | on (first char '0' = off) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2154`<br>`src/models/qwen4exp.cpp:1074` | pascal | ledger |
+| `LLAMA_LP173_MTP` | env | on (diag) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2154`<br>`src/models/qwen4exp.cpp:1076` | pascal | ledger |
+| `LLAMA_QSA_CHUNK` | env | 0 = off (0176d) | 0176, 0176d | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1482` | pascal | ledger |
+| `LLAMA_QSA_CHUNK_KV` | env | 32768 | 0176, 0176c | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1486` | pascal | ledger |
+| `LLAMA_QSA_PREFIX_BYPASS` | env | on (=0 off) | QSA-PREFIX-BYPASS | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `src/models/qwen4exp.cpp:792` | pascal | ledger |
 
 ## gdn
 
@@ -181,7 +181,7 @@ Gated delta net (linear attention) kernels and graph. Page: [gdn.md](gdn.md).
 | `GGML_CUDA_GDN_FUSE` | env | off (=1 on) | upstream-33868 | GDN conv-state / conv-history / prologue fusions (port, opt-in) | `ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:75` | pascal | ledger |
 | `GGML_CUDA_KTP_GDN_NC` | env | 64 |  | kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:430` | pascal | code (read by eye) |
 | `GGML_CUDA_LP0049` | env | on | 0049 | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:393` | pascal | ledger |
-| `GGML_CUDA_LP0122` | env | on | 0122 | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `ggml/src/ggml-cuda/gated_delta_net.cu:634` | pascal | ledger |
+| `GGML_CUDA_LP0122` | env | on | 0122 | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `ggml/src/ggml-cuda/gated_delta_net.cu:628` | pascal | ledger |
 | `LLAMA_CONV_REPLAY_TIME_MAJOR` | env | on (=0 upstream layout) | 0119 | build the rs-replay conv input time-major (one strided concat, no transpose copy) | `src/models/delta-net-base.cpp:187` | pascal | ledger |
 
 ## hc
@@ -194,7 +194,7 @@ Hyper-connection (HC) fusions. Page: [hc.md](hc.md).
 | `GGML_CUDA_KTP_FUSE_HC` | env | on (=0 off) |  | kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:767` | pascal | code (read by eye) |
 | `GGML_CUDA_LP0190` | env | on (=0 off) | 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:459` | pascal | ledger |
 | `GGML_CUDA_LP0191` | env | on (=0 off) | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:580` | pascal | ledger |
-| `LLAMA_PLE_CONV_LOW_VRAM` | env | on (=0 off) | 0235 | keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235) | `src/models/qwen4exp.cpp:1865` | pascal | code |
+| `LLAMA_PLE_CONV_LOW_VRAM` | env | on (=0 off) | 0235 | keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235) | `src/models/qwen4exp.cpp:1977` | pascal | code |
 
 ## meta
 
@@ -202,27 +202,27 @@ Tensor-split meta backend: placement, split rules, staging, launch, plan cache. 
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_PLE_TENSOR_GATHER` | env | on | PLE-UVA | with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them | `ggml/src/ggml-backend.cpp:1510`<br>`src/llama-model.cpp:2281` | pascal | code |
+| `GGML_CUDA_PLE_TENSOR_GATHER` | env | on | PLE-UVA | with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them | `ggml/src/ggml-backend.cpp:1541`<br>`src/llama-model.cpp:2282` | pascal | code |
 | `GGML_META_LP169` | env | 2 (0 off, 1 async copy per input, 2 scatter kernel; any other value acts as 1) | 0169, 0169b | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/pascal/meta/meta-input-staging.h:47` | pascal | ledger |
 | `GGML_META_LP169_MAX` | env | 262144 bytes | 0169, 0169e | deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute | `ggml/src/pascal/meta/meta-input-staging.h:62` | pascal | ledger |
 | `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:19` | pascal | ledger |
 | `GGML_META_LP170_MAX_NE` | env | 65536 | 0170e | launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE) | `ggml/src/pascal/meta/meta-launch.h:27` | pascal | ledger |
 | `GGML_META_LP170_SPIN_US` | env | 3000 | 0170 | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:31` | pascal | ledger |
-| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:2856` | pascal | ledger |
+| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:2858` | pascal | ledger |
 | `LLAMA_ARG_SPLIT_OVERLAP` | CLI env alias | as --split-overlap |  | env form of --split-overlap / --no-split-overlap: split mode tensor: alternate ubatches of at least 64 tokens between two schedulers, so that the AllReduce of... | `common/arg.cpp:1724` | pascal | code (arg help) |
 | `LLAMA_LP0188` | env | on | 0188 | shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part) | `src/pascal/fit/llama-fit.cpp:178` | pascal | ledger |
-| `LLAMA_LP150` | env | on | 0150 | split granularity that splits a segment evenly (Inkling 1152 = 9x128) | `src/llama-model.cpp:1267` | pascal | ledger |
-| `LLAMA_LP153` | env | on | 0153 | VIEW that trims the tail of an axis-0 split keeps exact per-device sizes | `src/llama-model.cpp:916` | pascal | ledger |
-| `LLAMA_PLE_UVA` | env | off | PLE-UVA | per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU | `src/llama-model.cpp:2270` | split ladder | code (read by eye) |
-| `LLAMA_PLE_UVA_COPY` | env | off | PLE-UVA | =1 with LLAMA_PLE_UVA: a pinned copy of the PLE table instead of registering its file mapping in place | `src/llama-model.cpp:2288` | pascal | code |
+| `LLAMA_LP150` | env | on | 0150 | split granularity that splits a segment evenly (Inkling 1152 = 9x128) | `src/llama-model.cpp:1268` | pascal | ledger |
+| `LLAMA_LP153` | env | on | 0153 | VIEW that trims the tail of an axis-0 split keeps exact per-device sizes | `src/llama-model.cpp:917` | pascal | ledger |
+| `LLAMA_PLE_UVA` | env | off | PLE-UVA | per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU | `src/llama-model.cpp:2271` | split ladder | code (read by eye) |
+| `LLAMA_PLE_UVA_COPY` | env | off | PLE-UVA | =1 with LLAMA_PLE_UVA: a pinned copy of the PLE table instead of registering its file mapping in place | `src/llama-model.cpp:2289` | pascal | code |
 | `LLAMA_QWEN4_IDX_UNMIRROR` | env | off | QWEN4-IDX-UNMIRROR | old name: =1 is LLAMA_SPLIT_LADDER=layer, =0 is =mirror (still works, warns) | `src/pascal/meta/llama-split-ladder.h:17` | pascal | ledger |
-| `LLAMA_QWEN4_PLE_UVA` | env | off | PLE-UVA | old name of LLAMA_PLE_UVA (still works, warns) | `src/llama-model.cpp:2270` | pascal | ledger |
-| `LLAMA_QWEN4_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | old name of LLAMA_SPLIT_SHEXP (still works, warns) | `src/llama-model.cpp:538` | pascal | ledger |
-| `LLAMA_SPLIT_FORCE` | env | unset | 0180 | LLAMA_SPLIT_FORCE regex override + split report at load | `src/llama-model.cpp:457` | pascal | ledger |
+| `LLAMA_QWEN4_PLE_UVA` | env | off | PLE-UVA | old name of LLAMA_PLE_UVA (still works, warns) | `src/llama-model.cpp:2271` | pascal | ledger |
+| `LLAMA_QWEN4_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | old name of LLAMA_SPLIT_SHEXP (still works, warns) | `src/llama-model.cpp:539` | pascal | ledger |
+| `LLAMA_SPLIT_FORCE` | env | unset | 0180 | LLAMA_SPLIT_FORCE regex override + split report at load | `src/llama-model.cpp:458` | pascal | ledger |
 | `LLAMA_SPLIT_LADDER` | env | layer | QWEN4-IDX-UNMIRROR | placement ladder under -sm tensor: layer (default) = a per-layer cache the rules mirror goes one device per layer when the context's probe finds the graph can keep it there; mirror keeps such caches mirrored | `src/pascal/meta/llama-split-ladder.h:5` | split ladder | code (read by eye) |
-| `LLAMA_SPLIT_REPORT` | env | 1 | 0180 | split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor | `src/llama-model.cpp:1317`<br>`src/llama-model.cpp:1407` | pascal | ledger |
-| `LLAMA_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | split a shared expert across devices (gate/up rows, down columns) instead of mirroring | `src/llama-model.cpp:538` | split ladder | code (read by eye) |
-| `LLAMA_SPLIT_TENSOR_AUTO` | env | on (=0 off) |  | -sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split | `src/llama-model.cpp:499` | #67 | code (read by eye) |
+| `LLAMA_SPLIT_REPORT` | env | 1 | 0180 | split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor | `src/llama-model.cpp:1318`<br>`src/llama-model.cpp:1408` | pascal | ledger |
+| `LLAMA_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | split a shared expert across devices (gate/up rows, down columns) instead of mirroring | `src/llama-model.cpp:539` | split ladder | code (read by eye) |
+| `LLAMA_SPLIT_TENSOR_AUTO` | env | on (=0 off) |  | -sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split | `src/llama-model.cpp:500` | #67 | code (read by eye) |
 | `LLAMA_META_BCAST_PASS` | env | off (=1 on) | 0234 | meta backend pre-allocation broadcast pass (flags one-device tensors meeting split sources with GGML_TENSOR_FLAG_BCAST) (0234) | `ggml/src/pascal/meta/meta-bcast-pass.h:19`<br>`tests/pascal/meta/test-meta-bcast-pass.cpp:91` | pascal | code |
 
 ## fit
@@ -238,16 +238,16 @@ Memory fit: KV plan, shared KV pool, decode slots, padding. Page: [fit.md](fit.m
 | `LLAMA_ARG_KV_POOL_WATERMARK` | CLI env alias | as --kv-pool-watermark |  | env form of --kv-pool-watermark: with --kv-pool-sched, fraction of the KV pool kept free when a request is admitted or a swapped-out slot is resumed, so running... | `common/arg.cpp:1755` | pascal | code (arg help) |
 | `LLAMA_KV_PAD_DECODE` | env | 0 = off | 0184 | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | `src/llama-kv-cache.cpp:1330` | pascal | ledger |
 | `LLAMA_KV_PAGED` | env | off | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `ggml/src/ggml-cuda/lightning-indexer.cu:729`<br>`src/llama-kv-cache.cpp:1342` | pascal | ledger |
-| `LLAMA_KV_PAGED_MIN_RATIO` | env | 2 | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `src/models/qwen4exp.cpp:1086` | pascal | ledger |
+| `LLAMA_KV_PAGED_MIN_RATIO` | env | 2 | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `src/models/qwen4exp.cpp:1157` | pascal | ledger |
 | `LLAMA_KV_PLAN_CACHE` | env | on | 0203 | local patch 0203: reuse a stored kv-plan result (fast model switching; one verification probe instead of the probe contexts); 0 = off | `common/pascal/fit/common-kv-plan.h:36` | pascal | code |
 | `LLAMA_KV_PLAN_CACHE_DIR` | env | <llama.cpp cache dir>/kv-plan | 0203 | local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only | `common/pascal/fit/common-kv-plan.h:41`<br>`common/pascal/fit/common-kv-plan.h:452` | pascal | code |
 | `LLAMA_KV_PLAN_CACHE_VERIFY` | env | off | 0213 | Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed | `common/pascal/fit/common-kv-plan.h:475` | pascal | code |
 | `LLAMA_KV_PLAN_DEPTH` | env | on | 0205 | local patch 0205: the kv-plan measures the kernels' run-time scratch at the adaptive ubatch's operating point and counts it; 0 = off | `common/pascal/fit/common-kv-plan.h:89`<br>`common/pascal/fit/common-kv-plan.h:89`<br>`common/pascal/fit/common-kv-plan.h:316` | pascal | code |
 | `LLAMA_KV_POOL_REFINE` | env | off (=1 on) |  | kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins | `common/pascal/fit/common-kv-plan.h:652` | #69 | code (read by eye) |
-| `LLAMA_LP0085` | env | on (=0 no slots) | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:895` | pascal | ledger |
-| `LLAMA_LP0085_MAIN` | env | 0 (1 = 2..4 tok, 2 = 1..8 tok) | 0085, 0185 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:889` | pascal | ledger |
-| `LLAMA_LP0085_MTP_SLOTS` | env | 0 = lp85_slots() | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:922` | pascal | ledger |
-| `LLAMA_LP0085_SLOTS` | env | 8 (16 with MAIN>=2) | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:899` | pascal | ledger |
+| `LLAMA_LP0085` | env | on (=0 no slots) | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:915` | pascal | ledger |
+| `LLAMA_LP0085_MAIN` | env | 0 (1 = 2..4 tok, 2 = 1..8 tok) | 0085, 0185 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:909` | pascal | ledger |
+| `LLAMA_LP0085_MTP_SLOTS` | env | 0 = lp85_slots() | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:942` | pascal | ledger |
+| `LLAMA_LP0085_SLOTS` | env | 8 (16 with MAIN>=2) | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:919` | pascal | ledger |
 | `LLAMA_LP0187` | env | on when MAIN set (=0 lazy slots) | 0187 | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | `src/pascal/fit/llama-fit.cpp:98` | pascal | ledger |
 | `LLAMA_LP0187_FIXED` | env | on (=0 restores the budget rule) | 0187 | decode slots: the reservation is fixed even with a fixed ctx-size, not limited by LLAMA_LP0187_MIB (D4) | `src/pascal/fit/llama-fit.cpp:247` | #69 | code (read by eye) |
 | `LLAMA_LP0187_KEEP_MIB` | env | 768 | 0187 | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | `src/pascal/fit/llama-fit.cpp:100` | pascal | ledger |
@@ -255,7 +255,7 @@ Memory fit: KV plan, shared KV pool, decode slots, padding. Page: [fit.md](fit.m
 | `LLAMA_LP0187_LOG` | env | 0 (diag MiB) | 0187 | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | `src/pascal/fit/llama-fit.cpp:204` | pascal | ledger |
 | `LLAMA_LP0187_MIB` | env | 384 | 0187 | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | `src/pascal/fit/llama-fit.cpp:99` | pascal | ledger |
 | `LLAMA_LP0187_STRICT` | env | off (=1 on) | 0187 | decode slots: fail the first reservation instead of warning when slots are left unreserved (D4) | `src/pascal/fit/llama-fit.cpp:334` | #69 | code (read by eye) |
-| `LLAMA_LP137_KEYMOD` | env | 2 | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:2123` | pascal | ledger |
+| `LLAMA_LP137_KEYMOD` | env | 2 | 0085 | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `src/llama-context.cpp:2143` | pascal | ledger |
 | `LLAMA_LP167` | env | on | 0167 | kv-plan loads a separate draft model for its probes; speculative init takes it over | `common/pascal/fit/common-kv-plan.h:261` | pascal | ledger |
 
 ## ubatch
@@ -266,12 +266,12 @@ Adaptive ubatch and the per-card ubatch speed table. Page: [ubatch.md](ubatch.md
 |---|---|---|---|---|---|---|---|
 | `LLAMA_ARG_UBATCH_RESERVE` | CLI env alias | as --ubatch-reserve |  | env form of --ubatch-reserve: adaptive ubatch: size the compute buffer for ubatches of N tokens at the full context, and run larger ones (up to --ubatch-size)... | `common/arg.cpp:1673` | pascal | code (arg help) |
 | `LLAMA_KVU_POOL_FULL` | env | off (=1 old pool count) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-memory-hybrid-idx.cpp:656` | pascal | ledger |
-| `LLAMA_KV_UNIFIED_RES` | env | on (=0 old reserve) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:407` | pascal | ledger |
-| `LLAMA_RESERVE_LOG` | env | 0 (diag MiB) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:3756` | pascal | ledger |
+| `LLAMA_KV_UNIFIED_RES` | env | on (=0 old reserve) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:417` | pascal | ledger |
+| `LLAMA_RESERVE_LOG` | env | 0 (diag MiB) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:3776` | pascal | ledger |
 | `LLAMA_UB_ADAPT` | env | on (=0 off) | 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/pascal/ubatch/llama-ubatch.cpp:144` | pascal | ledger |
 | `LLAMA_UB_KV_BUDGET` | env | 0 = off | UB-KV-BUDGET | LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models) | `src/pascal/ubatch/llama-ubatch.cpp:23` | pascal | ledger |
 | `LLAMA_UB_KV_MIN_CTX` | env | 0 | UB-KV-BUDGET | LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models) | `src/pascal/ubatch/llama-ubatch.cpp:27` | pascal | ledger |
-| `LLAMA_UB_RESERVE` | env | unset (overrides 0) | 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/llama-context.cpp:358` | pascal | ledger |
+| `LLAMA_UB_RESERVE` | env | unset (overrides 0) | 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/llama-context.cpp:368` | pascal | ledger |
 | `LLAMA_UB_SPEED_TABLE` | env | unset (no cap) |  | file of the fastest ubatch per model, GPU set and KV length (key <model>\|<gpus>, D1); ub_calibrate.py writes it | `src/pascal/ubatch/llama-ubatch.cpp:55` | #68 | code (read by eye) |
 
 ## spec
@@ -285,27 +285,27 @@ Speculative decoding: MTP chain, draft length, placement, sync. Page: [spec.md](
 | `LLAMA_ARG_SPEC_DRAFT_N_ADAPT_MIN` | CLI env alias | as --spec-draft-n-adapt-min |  | env form of --spec-draft-n-adapt-min: floor and start value of the adaptive draft length, see --spec-draft-n-adapt | `common/arg.cpp:4373` | pascal | code (arg help) |
 | `LLAMA_ARG_SPEC_DRAFT_N_ADAPT_STREAK` | CLI env alias | as --spec-draft-n-adapt-streak |  | env form of --spec-draft-n-adapt-streak: adaptive draft length rule, see --spec-draft-n-adapt: 0 = follow the running rate of fully accepted rounds, N = go up by... | `common/arg.cpp:4383` | pascal | code (arg help) |
 | `LLAMA_ARG_SPEC_SELECT` | CLI env alias | as --spec-select |  | env form of --spec-select: with several --spec-type: per step, each sequence uses the draft with the most expected tokens per time (e.g. an n-gram draft of... | `common/arg.cpp:4521` | pascal | code (arg help) |
-| `LLAMA_DRAFT_NMAX_LONG` | env | unset = off | 0138 | context-dependent MTP draft length cap | `common/speculative.cpp:2061` | pascal | ledger |
-| `LLAMA_DRAFT_NMAX_LONG_CTX` | env | 32768 | 0138 | context-dependent MTP draft length cap | `common/speculative.cpp:2064` | pascal | ledger |
-| `LLAMA_DRAFT_PIN` | env | off (=1 upstream pinned) | 0160, DRAFT-PIN | with -sm tensor a separate draft is split over the target devices; fallback to one card | `common/speculative.cpp:3638` | pascal | ledger |
+| `LLAMA_DRAFT_NMAX_LONG` | env | unset = off | 0138 | context-dependent MTP draft length cap | `common/speculative.cpp:2091` | pascal | ledger |
+| `LLAMA_DRAFT_NMAX_LONG_CTX` | env | 32768 | 0138 | context-dependent MTP draft length cap | `common/speculative.cpp:2094` | pascal | ledger |
+| `LLAMA_DRAFT_PIN` | env | off (=1 upstream pinned) | 0160, DRAFT-PIN | with -sm tensor a separate draft is split over the target devices; fallback to one card | `common/speculative.cpp:3668` | pascal | ledger |
 | `LLAMA_LP137` | env | 2 (0 off, 1 table only) | 0137 | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | `common/speculative.cpp:31` | pascal | ledger |
-| `LLAMA_LP155` | env | on | 0155 | DFlash/DSpark drafts gather target features from a row-bucketed view | `src/llama-graph.h:138` | pascal | ledger |
-| `LLAMA_MTP_DRAFT_CTX_FIT` | env | on when LLAMA_MTP_DRAFT_KV_WINDOW > 0 (=0 off) | MTP-CTX-FIT | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `common/pascal/fit/common-kv-plan.h:351`<br>`common/speculative.cpp:3760` | pascal | ledger |
-| `LLAMA_MTP_DRAFT_KV_WINDOW` | env | unset = off (alias when the CLI value is -1) | MTP-KV-WINDOW | MTP draft KV window (keep last N positions per sequence in the draft context) | `common/pascal/fit/common-kv-plan.h:349`<br>`common/speculative.cpp:2153`<br>`common/speculative.cpp:3759` | pascal | ledger |
+| `LLAMA_LP155` | env | on | 0155 | DFlash/DSpark drafts gather target features from a row-bucketed view | `src/llama-graph.h:139` | pascal | ledger |
+| `LLAMA_MTP_DRAFT_CTX_FIT` | env | on when LLAMA_MTP_DRAFT_KV_WINDOW > 0 (=0 off) | MTP-CTX-FIT | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `common/pascal/fit/common-kv-plan.h:351`<br>`common/speculative.cpp:3790` | pascal | ledger |
+| `LLAMA_MTP_DRAFT_KV_WINDOW` | env | unset = off (alias when the CLI value is -1) | MTP-KV-WINDOW | MTP draft KV window (keep last N positions per sequence in the draft context) | `common/pascal/fit/common-kv-plan.h:349`<br>`common/speculative.cpp:2183`<br>`common/speculative.cpp:3789` | pascal | ledger |
 | `LLAMA_MTP_DRAFT_NO_PP` | env | off | UP-33767 | opt-in: no pipeline parallelism for the MTP draft context | `src/llama-context.cpp:187` | pascal | ledger |
-| `LLAMA_MTP_DRAFT_VOCAB` | env | on (=0 full head) | 0045 | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | `src/models/qwen35.cpp:707`<br>`src/models/qwen35moe.cpp:735`<br>`src/models/qwen4exp.cpp:734` | pascal | ledger |
+| `LLAMA_MTP_DRAFT_VOCAB` | env | on (=0 full head) | 0045 | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | `src/models/qwen35.cpp:707`<br>`src/models/qwen35moe.cpp:735`<br>`src/models/qwen4exp.cpp:735` | pascal | ledger |
 | `LLAMA_MTP_FOLD_MAX` | env | 3 | MTP-OPT | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `common/pascal/spec/speculative-mtp-chain.h:70` | pascal | ledger |
 | `LLAMA_MTP_OPT_FOLD_CATCHUP` | env | off | MTP-OPT | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `common/pascal/spec/speculative-mtp-chain.h:69` | pascal | ledger |
-| `LLAMA_MTP_OPT_INPUT_SYNC` | env | off | MTP-OPT | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `ggml/src/ggml-backend.cpp:2281` | pascal | ledger |
+| `LLAMA_MTP_OPT_INPUT_SYNC` | env | off | MTP-OPT | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `ggml/src/ggml-backend.cpp:2332` | pascal | ledger |
 | `LLAMA_MTP_OPT_PICK_FUSED` | env | off | 0137b, MTP-OPT | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | `src/pascal/spec/llama-spec.cpp:235` | pascal | ledger |
 | `LLAMA_MTP_OPT_RESULTS_ASYNC` | env | off | 0137b, MTP-OPT | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | `common/pascal/spec/speculative-mtp-chain.h:236`<br>`src/pascal/spec/llama-spec.cpp:383` | pascal | ledger |
 | `LLAMA_MTP_OPT_SAMPLE_CACHE` | env | off | 0137b, MTP-OPT | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | `src/pascal/spec/llama-spec.cpp:292` | pascal | ledger |
-| `LLAMA_SPEC_N_ADAPT` | env | default weights 0.10,0.88,0.92,0.94,0.60,0.72 | SPEC-N-ADAPT | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `common/speculative.cpp:2850` | pascal | ledger |
-| `LLAMA_SPEC_N_ADAPT_GP` | env | 0.85,0.03,0.40,0.70,0.05 | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time | `common/speculative.cpp:2143` | pascal | code |
-| `LLAMA_SPEC_N_ADAPT_TRACE` | env | off | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length) | `common/speculative.cpp:2136` | pascal | code |
-| `LLAMA_SPEC_SYNC_DFT` | env | on | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `common/pascal/spec/speculative-mtp-chain.h:122`<br>`tools/server/server-context.cpp:5005` | pascal | ledger |
-| `LLAMA_SPEC_TEST_NODRAFT` | env | 0 (test hook) | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `tools/server/server-context.cpp:4134` | pascal | ledger |
-| `LLAMA_SPEC_N_ADAPT_SELF` | env | 1 = on | 0231 | enable self-calibrating draft cost, direct drift-scaled per-length timing, and concurrency-aware shared-batch timing in --spec-draft-n-adapt-goodput (0 = legacy) | `common/speculative.cpp:2138` | pascal | ledger |
+| `LLAMA_SPEC_N_ADAPT` | env | default weights 0.10,0.88,0.92,0.94,0.60,0.72 | SPEC-N-ADAPT | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `common/speculative.cpp:2880` | pascal | ledger |
+| `LLAMA_SPEC_N_ADAPT_GP` | env | 0.85,0.03,0.40,0.70,0.05 | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time | `common/speculative.cpp:2173` | pascal | code |
+| `LLAMA_SPEC_N_ADAPT_TRACE` | env | off | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length) | `common/speculative.cpp:2166` | pascal | code |
+| `LLAMA_SPEC_SYNC_DFT` | env | on | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `common/pascal/spec/speculative-mtp-chain.h:122`<br>`tools/server/server-context.cpp:5013` | pascal | ledger |
+| `LLAMA_SPEC_TEST_NODRAFT` | env | 0 (test hook) | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `tools/server/server-context.cpp:4142` | pascal | ledger |
+| `LLAMA_SPEC_N_ADAPT_SELF` | env | 1 = on | 0231 | enable self-calibrating draft cost, direct drift-scaled per-length timing, and concurrency-aware shared-batch timing in --spec-draft-n-adapt-goodput (0 = legacy) | `common/speculative.cpp:2168` | pascal | ledger |
 
 ## server
 
@@ -318,14 +318,14 @@ Server: batching, prompt cache, checkpoints, disk cache. Page: [server.md](serve
 | `LLAMA_ARG_CACHE_DISK_MIN_TOKENS` | CLI env alias | as --cache-disk-min-tokens |  | env form of --cache-disk-min-tokens: prompts shorter than this are neither saved to nor looked up in the on-disk prompt cache | `common/arg.cpp:1797` | pascal | code (arg help) |
 | `LLAMA_ARG_CACHE_DISK_PATH` | CLI env alias | as --cache-disk-path |  | env form of --cache-disk-path: directory for the on-disk prompt cache (one subdirectory per model file): slot states are saved when the server is idle and on... | `common/arg.cpp:1775` | pascal | code (arg help) |
 | `LLAMA_ARG_CHAT_INPUT_SPECIAL` | CLI env alias | as --chat-input-special |  | env form of --chat-input-special / --no-chat-input-special: whether special tokens written in chat message text (user, tool, system and assistant history) are... | `common/arg.cpp:3982` | pascal | code (arg help) |
-| `LLAMA_CKPT_DEEP` | env | auto: on unless -sm tensor | 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `tools/server/server-context.cpp:4817` | pascal | ledger |
+| `LLAMA_CKPT_DEEP` | env | auto: on unless -sm tensor | 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `tools/server/server-context.cpp:4825` | pascal | ledger |
 | `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:2942` | pascal | ledger |
-| `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4799` | pascal | ledger |
-| `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4265` | pascal | ledger |
-| `LLAMA_ROUTER_PREFETCH` | env | on | 0204 | local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off | `tools/server/server-models.cpp:1163` | pascal | code |
-| `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4234` | pascal | ledger |
-| `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4265` | pascal | ledger |
-| `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4181` | pascal | ledger |
+| `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4807` | pascal | ledger |
+| `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4273` | pascal | ledger |
+| `LLAMA_ROUTER_PREFETCH` | env | on | 0204 | local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off | `tools/server/server-models.cpp:1185` | pascal | code |
+| `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4253` | pascal | ledger |
+| `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4284` | pascal | ledger |
+| `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4200` | pascal | ledger |
 | `LLAMA_SERVER_POST_SPEC_WARMUP` | env | 1 = on | 0230 | defer llama-server warmup until after common_speculative_init() and warm target prefill/decode/verify + draft context | `tools/server/pascal/server/server-post-spec-warmup.h:16` | pascal | ledger |
 
 ## mtmd
@@ -343,7 +343,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3576`<br>`ggml/src/ggml-cuda/common.cuh:594`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:202`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:226` | pascal | code |
+| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3578`<br>`ggml/src/ggml-cuda/common.cuh:595`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:202`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:226` | pascal | code |
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:824` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14`<br>`ggml/src/pascal/diag/meta-launch-count.h:21` | pascal | ledger |
@@ -352,14 +352,14 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:275` | pascal | ledger |
 | `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2144` | pascal | ledger |
 | `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:602` | pascal | ledger |
-| `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:2337` | pascal | code (read by eye) |
-| `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4257` | pascal | ledger |
-| `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:2228` | pascal | ledger |
-| `LLAMA_LP0187E_LOG` | env | off (diag) | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | `src/llama-context.cpp:3883` | pascal | ledger |
+| `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:2357` | pascal | code (read by eye) |
+| `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4276` | pascal | ledger |
+| `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:2248` | pascal | ledger |
+| `LLAMA_LP0187E_LOG` | env | off (diag) | 0187e | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | `src/llama-context.cpp:3903` | pascal | ledger |
 | `LLAMA_LP131_CHECK` | env | off (diag) | 0131 | keep the top-k shortcuts under a ban-only (-inf) logit bias | `common/pascal/sampling/sampling-ban-shortcut.h:76` | pascal | ledger |
 | `LLAMA_LP140_CHECK` | env | off (diag) | 0140 | sampler chain + speculative verify on the devices (vLLM-parity placement) | `common/pascal/sampling/sampling-device-chain.h:12`<br>`src/pascal/sampling/llama-sampling.cpp:332` | pascal | ledger |
 | `LLAMA_LP140_DEBUG` | env | off (diag) | 0140 | sampler chain + speculative verify on the devices (vLLM-parity placement) | `src/llama-context.cpp:42` | pascal | ledger |
-| `LLAMA_LP173_DEP` | env | off (diag) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/models/qwen4exp.cpp:1008` | pascal | ledger |
+| `LLAMA_LP173_DEP` | env | off (diag) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/models/qwen4exp.cpp:1079` | pascal | ledger |
 | `LLAMA_LP66_CHECK` | env | off (diag) | 0066 | GPU top-k candidate lists under tensor split + lazy full-logits fetch | `src/pascal/sampling/llama-sampling.cpp:298` | pascal | ledger |
 | `LLAMA_MTP_STEP_TIMING` | env | off (diag) | 0137, MTP-OPT | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | `common/pascal/spec/speculative-mtp-chain.h:10`<br>`src/pascal/spec/llama-spec.cpp:39` | pascal | ledger |
 | `LLAMA_PASCAL_OFF` | env | empty |  | Comma-separated patch ids to turn off, for example 0210,0211 (ids: patches.json) | `ggml/src/pascal/diag/patch-registry.cpp:58` | pascal | code |
@@ -379,7 +379,7 @@ Reading model files straight from disk to the GPUs. Page: [load.md](load.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `LLAMA_DIRECT_LOAD` | env | off | 0215 | GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache | `src/pascal/load/llama-direct-load.cpp:29`<br>`tools/server/server-models.cpp:1167` | pascal | code (read by eye) |
+| `LLAMA_DIRECT_LOAD` | env | off | 0215 | GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache | `src/pascal/load/llama-direct-load.cpp:29`<br>`tools/server/server-models.cpp:1189` | pascal | code (read by eye) |
 | `LLAMA_DIRECT_LOAD_ALIGN` | env | 4096 | 0215 | direct loader: O_DIRECT alignment of offsets and sizes, bytes | `src/pascal/load/llama-direct-load.cpp:209` | pascal | code (read by eye) |
 | `LLAMA_DIRECT_LOAD_CHUNK_MB` | env | 8 | 0215 | direct loader: size of one read and one ring slot, MiB | `src/pascal/load/llama-direct-load.cpp:210` | pascal | code (read by eye) |
 | `LLAMA_DIRECT_LOAD_QD` | env | 8 | 0215 | direct loader: reads in flight (the ring has twice as many slots) | `src/pascal/load/llama-direct-load.cpp:211` | pascal | code (read by eye) |
