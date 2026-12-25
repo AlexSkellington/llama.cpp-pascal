@@ -26,7 +26,7 @@ static constexpr __host__ __device__ bool lp72_has(ggml_type type) {
 #include "mmvq-lp145.h"
 #endif
 static constexpr __host__ __device__ bool lp145_tiny(ggml_type type) {
-    return type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_Q8_0;
+    return type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_Q8_0 || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q6_K;
 }
 static constexpr __host__ __device__ int lp145_nw(ggml_type type) {
 #ifdef LP145_NW
@@ -46,7 +46,7 @@ static constexpr __host__ __device__ int lp145_maxpass(ggml_type type) {
 #ifdef LP145_MAXPASS
     return (void) type, LP145_MAXPASS;
 #else
-    return type == GGML_TYPE_IQ4_XS ? 1 : 2; // 0145b: 1 pass for IQ4_XS (Qwen3.6 fused gate+up K=2048 regressed at 3)
+    return (type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q6_K) ? 1 : 2; // 0145b: 1 pass for IQ4_XS/Q4_K/Q6_K
 #endif
 }
 static bool lp145_on() {
