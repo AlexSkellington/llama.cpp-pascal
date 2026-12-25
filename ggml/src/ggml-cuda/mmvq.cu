@@ -970,9 +970,10 @@ static __global__ void mul_mat_vec_q(
     if (ncols_dst == 1 && ids) {
         const int32_t id = shared_expert ? 0 : ids[channel_dst];
         if (id < 0) {
-            // a negative id skips the expert, its rows of the result are zero
-            if (threadIdx.y == 0 && threadIdx.x < rows_per_cuda_block && (rows_per_cuda_block == 1 || uint32_t(row0 + threadIdx.x) < stride_col_dst)) {
-                const int64_t i_dst = sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0 + threadIdx.x;
+            // a negative id skips the expert, its rows of the result are zero (each kt_g lane group zeroes its own rows)
+            const int lane_x = kt_g == 1 ? threadIdx.x : threadIdx.x % kt_w;
+            if (threadIdx.y == 0 && lane_x < rows_per_cuda_block && (rows_per_cuda_block == 1 || uint32_t(row0 + lane_x) < stride_col_dst)) {
+                const int64_t i_dst = sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0 + lane_x;
                 switch (type_dst) {
                     case GGML_TYPE_F32:
                         ((float *) dst)[i_dst] = 0.0f;
@@ -1410,9 +1411,9 @@ static __global__ void mul_mat_vec_q_moe(
     ggml_cuda_pdl_sync();
     const int32_t id = shared_expert ? 0 : ids[channel_dst + token_idx * ids_stride];
     if (id < 0) {
-        // a negative id skips the expert, its rows of the result are zero
-        if (threadIdx.x < c_rows_per_block && (c_rows_per_block == 1 || uint32_t(row0 + threadIdx.x) < nrows_x)) {
-            dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + threadIdx.x] = ggml_cuda_cast<dst_t>(0.0f);
+        // a negative id skips the expert, its rows of the result are zero (each 0011 lane group zeroes its own rows)
+        if (lane < c_rows_per_block && (c_rows_per_block == 1 || uint32_t(row0 + lane) < nrows_x)) {
+            dst[channel_dst*stride_channel_dst + token_idx*stride_col_dst + row0 + lane] = ggml_cuda_cast<dst_t>(0.0f);
         }
         return;
     }
