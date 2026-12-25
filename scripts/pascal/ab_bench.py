@@ -547,8 +547,8 @@ class Bench:
         r = srv.call("/completion", dict(prompt=prompt, n_predict=n, temperature=cfg["temperature"], seed=cfg["seed"],
                                          cache_prompt=False, ignore_eos=True))
         t = r.get("timings") or {}
-        rec = dict(model=run["model"], drafting=run["drafting"], build=run["build"], run=run["tag"], request=name,
-                   wall_s=round(time.time() - t0, 4), timings=t, text=r.get("content", ""))
+        rec: dict[str, Any] = dict(model=run["model"], drafting=run["drafting"], build=run["build"], run=run["tag"],
+                                   request=name, wall_s=round(time.time() - t0, 4), timings=t, text=r.get("content", ""))
         self.record(rec)
         if t.get("cache_n", 0):
             raise RunFailed(f"{name}: {t['cache_n']} prompt tokens came from a cache, so the reading speed is not real")
@@ -872,7 +872,7 @@ def read_config(path: str, only: list[str]) -> dict[str, Any]:
     unknown = set(user) - set(DEFAULTS) - {"builds", "models", "same_build_ok"}
     if unknown:
         raise Stop(f"config: unknown key(s): {', '.join(sorted(unknown))}")
-    cfg = {**DEFAULTS, **user}
+    cfg: dict[str, Any] = {**DEFAULTS, **user}
     cfg["gpus"] = str(cfg["gpus"])
     if cfg["host"] not in ("127.0.0.1", "localhost"):
         raise Stop("config: host must be 127.0.0.1, the test servers stay on this machine")
