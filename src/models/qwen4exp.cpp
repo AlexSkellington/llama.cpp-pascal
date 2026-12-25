@@ -1262,7 +1262,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa(
         ggml_tensor * mask = ggml_reshape_4d(ctx0, sel, n_selp, 1, 1, n_tok);
         cb(mask, "kq_mask_qsa", il);
 
-        ggml_tensor * cur = build_attn_mha(q, kg, vg, nullptr, mask, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
+        ggml_tensor * cur = build_attn_mha(q, kg, vg, mask, nullptr, nullptr, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
         cb(cur, "kqv_out", il);
 
         if (inp->self_v_rot[il]) {
@@ -1336,7 +1336,7 @@ ggml_tensor * llama_model_qwen4exp::graph::build_attn_qsa_chunks(
         ggml_tensor * sel = ggml_reshape_4d(ctx0, c.sel, c.sel->ne[0], c.n, 1, 1);
         cb(sel, "kq_mask_qsa", il);
 
-        ggml_tensor * o = build_attn_mha(q_c, k_c, v_c, nullptr, sel, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
+        ggml_tensor * o = build_attn_mha(q_c, k_c, v_c, sel, nullptr, nullptr, nullptr, nullptr, nullptr, n_sel, kq_scale, il);
         // one chunk at a time: the next chunk's scores and mask reuse this chunk's memory
         ggml_build_forward_expand(gf, o);
         out = out ? ggml_concat(ctx0, out, o, 1) : o;
