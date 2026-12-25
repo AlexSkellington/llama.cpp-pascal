@@ -486,6 +486,17 @@
    "review": "NEW"
   },
   {
+   "id": "0222",
+   "name": "gdn-scan-floor-by-sm",
+   "category": "gdn",
+   "description": "Alex_C.T: the chunked GDN scan (0049) runs from 4/5 of the SM count blocks up (16 at 20 SMs, as before; 24 at 30 SMs on a P6000) instead of a fixed 16. The probe fires where the floor differs from 16. Same result bits when the same path runs.",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0222"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
    "id": "IQ4XS-WIDE",
    "name": "iq4_xs-wide-conversion",
    "category": "mmq",
