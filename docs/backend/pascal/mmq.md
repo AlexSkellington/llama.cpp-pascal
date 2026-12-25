@@ -30,6 +30,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | pf-moe-jwide | wide-moe-tiles | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | `GGML_CUDA_PF_MOE_JWIDE`, `LLAMA_PASCAL_ON=pf-moe-jwide` | yes | opt-in |
 | q4i128 | q4_0-128-row-tiles | Q4_0 prefill kernel works on 128 rows per tile instead of 64 on Pascal (SM 6.1) | `build: -DPASCAL_BUILD_OFF_q4i128` | yes | default-on |
 | row-innermost | moe-row-first-order | Row-innermost MoE MMQ grid order (PascalForge P1) | `GGML_CUDA_MMQ_ROW_INNERMOST`, `LLAMA_PASCAL_OFF=row-innermost` | yes | default-on |
+| 0227 | mmq-tile-width-j72-tail-wave | Allow 0214 tile-width selection to pick J=72 for Q8_0 when it eliminates a tail wave by >=25% in the SM-wave cost model (dynamic from device nsm). | `LLAMA_PASCAL_OFF=0227`, `LLAMA_PASCAL_OFF=0227` | yes | default-on |
 
 ## Switches
 
