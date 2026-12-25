@@ -53,7 +53,7 @@ static bool kd_moe_try(
     bool done = false;
     const auto go = [&](auto rpb_t, auto kd_t, auto minb_t) {
         constexpr int RPB = decltype(rpb_t)::value, KD = decltype(kd_t)::value, MB = decltype(minb_t)::value;
-        ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, RPB, false, G, bl, KD, MB>, lp,
+        ggml_cuda_kernel_launch(mul_mat_vec_q_moe<type, RPB, false, GGML_TYPE_F32, G, bl, KD, MB>, lp,
             vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
             stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
         done = true;

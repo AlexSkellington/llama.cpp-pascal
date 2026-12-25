@@ -716,7 +716,7 @@ static __device__ __forceinline__ void lpt_tile_iter(
 }
 
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false> // D == head size (v_q4: local patch 0071)
-__launch_bounds__(ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_tile_get_occupancy(DKQ, DV, ncols1*ncols2))
+__launch_bounds__(ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2), ggml_cuda_fattn_tile_get_occupancy(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2))
 static __global__ void lpt_flash_attn_tile(
         const float2 * Q_f2,
         const char   * K_ptr,
@@ -785,13 +785,13 @@ static __global__ void lpt_flash_attn_tile(
         return;
     }
 
-    static_assert(ggml_cuda_fattn_tile_get_config(DKQ, DV, ncols1*ncols2) != 0, "kernel config not defined");
+    static_assert(ggml_cuda_fattn_tile_get_config(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2) != 0, "kernel config not defined");
 
     constexpr int ncols     = ncols1*ncols2;
     constexpr int warp_size = 32;
-    constexpr int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, ncols1*ncols2) / warp_size;
-    constexpr int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, ncols1*ncols2);
-    constexpr int nbatch_K  = ggml_cuda_fattn_tile_get_nbatch_K (DKQ, DV, ncols1*ncols2);
+    constexpr int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2) / warp_size;
+    constexpr int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2);
+    constexpr int nbatch_K  = ggml_cuda_fattn_tile_get_nbatch_K (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2);
 
     // In this kernel Q, K, V are matrices while i, j, k are matrix indices.
 
@@ -1689,7 +1689,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #define LP130_PREFILL_MINB 2
 #endif
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, int kt = GGML_TYPE_Q8_0, int vt = -1> // D == head size (v_q4: local patch 0071)
-__launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols1*ncols2),
+__launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2),
                   !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) : (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044 / 0130 (GQA-6 prefill tiles)
 static __global__ void lpdp4a_tile(
         const float2 * Q_f2,
@@ -1762,12 +1762,12 @@ static __global__ void lpdp4a_tile(
     constexpr int ncols     = ncols1*ncols2;
     constexpr int warp_size = 32;
     constexpr bool short_q8 = kv_q8 && ncols < 32;
-    static_assert(short_q8 || ggml_cuda_fattn_tile_get_config(DKQ, DV, ncols) != 0, "kernel config not defined");
+    static_assert(short_q8 || ggml_cuda_fattn_tile_get_config(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols) != 0, "kernel config not defined");
     constexpr int nwarps    = short_q8 ? (ncols == 24 ? 8 : 4) :
-        ggml_cuda_fattn_tile_get_nthreads(DKQ, DV, ncols) / warp_size;
-    constexpr int nbatch_fa = short_q8 ? 32 : ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, ncols);
+        ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols) / warp_size;
+    constexpr int nbatch_fa = short_q8 ? 32 : ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols);
     // Keep the packaged-K iteration at one warp and the FP32 value stage inside KV_tmp.
-    constexpr int nbatch_K  = short_q8 ? 64 : ggml_cuda_fattn_tile_get_nbatch_K (DKQ, DV, ncols);
+    constexpr int nbatch_K  = short_q8 ? 64 : ggml_cuda_fattn_tile_get_nbatch_K (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols);
 
     // In this kernel Q, K, V are matrices while i, j, k are matrix indices.
 
@@ -2293,8 +2293,8 @@ static void lp0024_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst, co
     static_assert(ncols == 8 || ncols == 16 || ncols == 32, "invalid lp0024 tile");
     PASCAL_FIRED("0024");
     constexpr int warp_size = 32;
-    const int nwarps = ggml_cuda_fattn_tile_get_nthreads(256, 256, ncols, cc) / warp_size;
-    const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(256, 256, ncols, cc);
+    const int nwarps = ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc) / warp_size;
+    const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc);
     static const bool trace = [] {
         const char * e = getenv("GGML_CUDA_LP0024_TRACE");
         return e && strcmp(e, "1") == 0;
@@ -2305,7 +2305,7 @@ static void lp0024_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst, co
         traced |= 1u << id;
         GGML_LOG_WARN("lp0024 SELECT gpu=%d cc=%d q=%lld head=256 gqa=6 kv=q8_0 cols=%d qcols=%d groups=3->1 threads=%d nbatch_fa=%d nbatch_K=%d kernel=lpt_flash_attn_tile<256,256,%d,8,false,true,true>\n",
             id, cc, (long long) dst->src[0]->ne[1], ncols, ncols/6, 32*nwarps, nbatch_fa,
-            ggml_cuda_fattn_tile_get_nbatch_K(256, 256, ncols, cc), ncols/8);
+            ggml_cuda_fattn_tile_get_nbatch_K(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc), ncols/8);
     }
     // No conversion, softcap, sparse indices, Stream-K or async KV preloading.
     if (dst->src[2]->type == GGML_TYPE_Q4_0) { // local patch 0071
@@ -2946,8 +2946,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     if constexpr (DKQ <= 128) {
         if (Q->ne[1] > 32/ncols2) {
             constexpr int cols_per_block = 64;
-            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, cols_per_block, cc) / warp_size;
-            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, cols_per_block, cc);
+            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc) / warp_size;
+            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc);
             fattn_kernel_t fattn_kernel = fused_q8 ? (fused_v4 ? // v_q4: local patch 0071
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable, false, q8_capable> :
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable>) :
@@ -2965,8 +2965,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     {
         if (Q->ne[1] > 16/ncols2) {
             constexpr int cols_per_block = 32;
-            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, cols_per_block, cc) / warp_size;
-            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, cols_per_block, cc);
+            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc) / warp_size;
+            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc);
             fattn_kernel_t fattn_kernel = fused_q8 ? (fused_v4 ? // v_q4: local patch 0071
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable, false, q8_capable> :
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable>) :
@@ -2980,8 +2980,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     if constexpr (ncols2 <= 16) {
         if (Q->ne[1] > 8/ncols2) {
             constexpr int cols_per_block = 16;
-            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, cols_per_block, cc) / warp_size;
-            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, cols_per_block, cc);
+            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc) / warp_size;
+            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc);
             fattn_kernel_t fattn_kernel = fused_q8 ? (fused_v4 ? // v_q4: local patch 0071
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable, false, q8_capable> :
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable>) :
@@ -2995,8 +2995,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     if constexpr (ncols2 <= 8) {
         if (Q->ne[1] > 4/ncols2) {
             constexpr int cols_per_block = 8;
-            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, cols_per_block, cc) / warp_size;
-            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, cols_per_block, cc);
+            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc) / warp_size;
+            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc);
             fattn_kernel_t fattn_kernel = fused_q8 ? (fused_v4 ? // v_q4: local patch 0071
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable, false, q8_capable> :
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable>) :
@@ -3010,8 +3010,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     if constexpr (ncols2 <= 4) {
         if (Q->ne[1] > 2/ncols2) {
             constexpr int cols_per_block = 4;
-            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, cols_per_block, cc) / warp_size;
-            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, cols_per_block, cc);
+            const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc) / warp_size;
+            const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc);
             fattn_kernel_t fattn_kernel = fused_q8 ? (fused_v4 ? // v_q4: local patch 0071
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable, false, q8_capable> :
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable>) :
@@ -3024,8 +3024,8 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 
     if constexpr (ncols2 <= 2) {
         constexpr int cols_per_block = 2;
-        const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (DKQ, DV, cols_per_block, cc) / warp_size;
-        const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(DKQ, DV, cols_per_block, cc);
+        const int nwarps    = ggml_cuda_fattn_tile_get_nthreads (GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc) / warp_size;
+        const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, cols_per_block, cc);
         fattn_kernel_t fattn_kernel = fused_q8 ? (fused_v4 ? // v_q4: local patch 0071
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable, false, q8_capable> :
                 lpt_flash_attn_tile<DKQ, DV, cols_per_block/ncols2, ncols2, use_logit_softcap, q8_capable>) :

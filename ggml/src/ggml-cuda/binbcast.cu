@@ -165,36 +165,17 @@ static __global__ void k_bin_bcast_unravel(const src0_t *         src0,
     dst_row[i0] = ggml_cuda_cast<dst_t>(result);
 }
 
-// local patch kd-bcast (sm_61): small 2D binary ops (<= 64K elements after collapsing, one src1, src1 rows/cols either
-// full or broadcast) with one flat thread per element and 32-bit index math. Same bin_op on the same operands, so
-// bit-identical. GGML_CUDA_KD_BCAST=0 disables.
-template <float (*bin_op)(const float, const float), typename src0_t, typename src1_t, typename dst_t>
-static __global__ void kd_bin_small(const src0_t * src0, const src1_t * src1, dst_t * dst, const uint3 ne0, const uint32_t n,
-        const uint32_t s1, const uint32_t s00, const uint32_t s01, const uint32_t s10, const uint32_t s11,
-        const uint32_t full0, const uint32_t full1) {
-    ggml_cuda_pdl_lc();
-    const uint32_t i = blockIdx.x*blockDim.x + threadIdx.x;
-    if (i >= n) {
-        return;
-    }
-    const uint2 d = fast_div_modulo(i, ne0); // <i1, i0>
-    const uint32_t i1 = d.x;
-    const uint32_t i0 = d.y;
-    ggml_cuda_pdl_sync();
-    float result = ggml_cuda_cast<float>(src0[i1*s01 + i0*s00]);
-    result = bin_op(result, ggml_cuda_cast<float>(src1[(full1 ? i1 : 0)*s11 + (full0 ? i0 : 0)*s10]));
-    dst[i1*s1 + i0] = ggml_cuda_cast<dst_t>(result);
-}
+struct bin_bcast_config {
+    static constexpr int block_size = 128;
 
-static bool kd_bcast_on() {
-    static const bool on = kd_env_on("GGML_CUDA_KD_BCAST");
-    return on && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A;
-}
+    dim3 block_nums, block_dims;
+    int64_t ne0, ne1, ne2, ne3;
+    uint3 ne10, ne11, ne12, ne13;
+    size_t s1, s2, s3, s00, s01, s02, s03, s10, s11, s12, s13;
+};
 
-template <float (*bin_op)(const float, const float), typename src0_t, typename src1_t, typename dst_t, size_t... I>
-static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
-                                  const src0_t * src0_dd, const src1_t * src1_dd, dst_t * dst_dd,
-                                  cudaStream_t stream, std::index_sequence<I...>) {
+static bin_bcast_config get_bin_bcast_config(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * dst,
+                                              size_t size0, size_t size1, size_t size_dst) {
     GGML_TENSOR_BINARY_OP_LOCALS
 
     int nr0 = ne10 / ne0;
@@ -247,11 +228,6 @@ static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * 
         int64_t ne2 = cne[2];
         int64_t ne3 = cne[3];
 
-        //int64_t ne00 = cne0[0]; GGML_UNUSED(ne00);
-        //int64_t ne01 = cne0[1]; GGML_UNUSED(ne01);
-        //int64_t ne02 = cne0[2]; GGML_UNUSED(ne02);
-        //int64_t ne03 = cne0[3]; GGML_UNUSED(ne03);
-
         size_t nb0 = cnb[0];
         size_t nb1 = cnb[1];
         size_t nb2 = cnb[2];
@@ -267,20 +243,19 @@ static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * 
         size_t nb12 = cnb1[2];
         size_t nb13 = cnb1[3];
 
-      //size_t s0 = nb0 / sizeof(dst_t);
-        size_t s1 = nb1 / sizeof(dst_t);
-        size_t s2 = nb2 / sizeof(dst_t);
-        size_t s3 = nb3 / sizeof(dst_t);
+        size_t s1 = nb1 / size_dst;
+        size_t s2 = nb2 / size_dst;
+        size_t s3 = nb3 / size_dst;
 
-        size_t s10 = nb10 / sizeof(src1_t);
-        size_t s11 = nb11 / sizeof(src1_t);
-        size_t s12 = nb12 / sizeof(src1_t);
-        size_t s13 = nb13 / sizeof(src1_t);
+        size_t s10 = nb10 / size1;
+        size_t s11 = nb11 / size1;
+        size_t s12 = nb12 / size1;
+        size_t s13 = nb13 / size1;
 
-        size_t s00 = nb00 / sizeof(src0_t);
-        size_t s01 = nb01 / sizeof(src0_t);
-        size_t s02 = nb02 / sizeof(src0_t);
-        size_t s03 = nb03 / sizeof(src0_t);
+        size_t s00 = nb00 / size0;
+        size_t s01 = nb01 / size0;
+        size_t s02 = nb02 / size0;
+        size_t s03 = nb03 / size0;
 
         // the index of a dim of size 1 is always 0, so its stride is never applied,
         // but after collapsing contiguous dims it can be the whole tensor size and exceed 32 bits
@@ -299,7 +274,6 @@ static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * 
         GGML_ASSERT(ne2 <= std::numeric_limits<uint32_t>::max());
         GGML_ASSERT(ne3 <= std::numeric_limits<uint32_t>::max());
 
-      //GGML_ASSERT(s0  <= std::numeric_limits<uint32_t>::max());
         GGML_ASSERT(s1  <= std::numeric_limits<uint32_t>::max());
         GGML_ASSERT(s2  <= std::numeric_limits<uint32_t>::max());
         GGML_ASSERT(s3  <= std::numeric_limits<uint32_t>::max());
@@ -319,24 +293,24 @@ static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * 
         GGML_ASSERT(cne1[2] <= std::numeric_limits<uint32_t>::max());
         GGML_ASSERT(cne1[3] <= std::numeric_limits<uint32_t>::max());
 
-        GGML_ASSERT(nb0 % sizeof(dst_t) == 0);
-        GGML_ASSERT(nb1 % sizeof(dst_t) == 0);
-        GGML_ASSERT(nb2 % sizeof(dst_t) == 0);
-        GGML_ASSERT(nb3 % sizeof(dst_t) == 0);
+        GGML_ASSERT(nb0 % size_dst == 0);
+        GGML_ASSERT(nb1 % size_dst == 0);
+        GGML_ASSERT(nb2 % size_dst == 0);
+        GGML_ASSERT(nb3 % size_dst == 0);
 
-        GGML_ASSERT(nb00 % sizeof(src0_t) == 0);
-        GGML_ASSERT(nb01 % sizeof(src0_t) == 0);
-        GGML_ASSERT(nb02 % sizeof(src0_t) == 0);
-        GGML_ASSERT(nb03 % sizeof(src0_t) == 0);
+        GGML_ASSERT(nb00 % size0 == 0);
+        GGML_ASSERT(nb01 % size0 == 0);
+        GGML_ASSERT(nb02 % size0 == 0);
+        GGML_ASSERT(nb03 % size0 == 0);
 
-        GGML_ASSERT(nb10 % sizeof(src1_t) == 0);
-        GGML_ASSERT(nb11 % sizeof(src1_t) == 0);
-        GGML_ASSERT(nb12 % sizeof(src1_t) == 0);
-        GGML_ASSERT(nb13 % sizeof(src1_t) == 0);
+        GGML_ASSERT(nb10 % size1 == 0);
+        GGML_ASSERT(nb11 % size1 == 0);
+        GGML_ASSERT(nb12 % size1 == 0);
+        GGML_ASSERT(nb13 % size1 == 0);
 
         GGML_ASSERT(ne2 * ne3 <= std::numeric_limits<unsigned int>::max());
 
-        const int block_size = 128;
+        constexpr int block_size = bin_bcast_config::block_size;
 
         int64_t hne0 = std::max(ne0 / 2LL, 1LL);
 
@@ -353,57 +327,96 @@ static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * 
         const uint3 ne12 = init_fastdiv_values((uint32_t) cne1[2]);
         const uint3 ne13 = init_fastdiv_values((uint32_t) cne1[3]);
 
-        if constexpr (sizeof...(I) == 1) { // the plain op: its one src1 pointer is dst->src[1]
-            const int64_t n = ne0 * ne1;
-            const uint64_t smax = 1u << 20;
-            if (kd_bcast_on() && src0_dd != nullptr && ne2 == 1 && ne3 == 1 && cne1[2] == 1 && cne1[3] == 1 &&
-                    n > 0 && n <= 65536 && (cne1[0] == ne0 || cne1[0] == 1) && (cne1[1] == ne1 || cne1[1] == 1) &&
-                    s1 <= smax && s00 <= smax && s01 <= smax && s10 <= smax && s11 <= smax) {
-                const int nb = (int) ((n + 255) / 256);
-                kd_bin_small<bin_op, src0_t, src1_t, dst_t><<<nb, 256, 0, stream>>>(src0_dd, (const src1_t *) dst->src[1]->data, dst_dd,
-                    init_fastdiv_values((uint32_t) ne0), (uint32_t) n, (uint32_t) s1, (uint32_t) s00, (uint32_t) s01,
-                    (uint32_t) s10, (uint32_t) s11, cne1[0] == ne0 ? 1u : 0u, cne1[1] == ne1 ? 1u : 0u);
-                CUDA_CHECK(cudaGetLastError());
-                return;
-            }
+        return {block_nums, block_dims, ne0, ne1, ne2, ne3, ne10, ne11, ne12, ne13,
+                s1, s2, s3, s00, s01, s02, s03, s10, s11, s12, s13};
+    }
+}
+
+// local patch kd-bcast (sm_61): small 2D binary ops (<= 64K elements after collapsing, one src1, src1 rows/cols either
+// full or broadcast) with one flat thread per element and 32-bit index math. Same bin_op on the same operands, so
+// bit-identical. GGML_CUDA_KD_BCAST=0 disables.
+template <float (*bin_op)(const float, const float), typename src0_t, typename src1_t, typename dst_t>
+static __global__ void kd_bin_small(const src0_t * src0, const src1_t * src1, dst_t * dst, const uint3 ne0, const uint32_t n,
+        const uint32_t s1, const uint32_t s00, const uint32_t s01, const uint32_t s10, const uint32_t s11,
+        const uint32_t full0, const uint32_t full1) {
+    ggml_cuda_pdl_lc();
+    const uint32_t i = blockIdx.x*blockDim.x + threadIdx.x;
+    if (i >= n) {
+        return;
+    }
+    const uint2 d = fast_div_modulo(i, ne0); // <i1, i0>
+    const uint32_t i1 = d.x;
+    const uint32_t i0 = d.y;
+    ggml_cuda_pdl_sync();
+    float result = ggml_cuda_cast<float>(src0[i1*s01 + i0*s00]);
+    result = bin_op(result, ggml_cuda_cast<float>(src1[(full1 ? i1 : 0)*s11 + (full0 ? i0 : 0)*s10]));
+    dst[i1*s1 + i0] = ggml_cuda_cast<dst_t>(result);
+}
+
+static bool kd_bcast_on() {
+    static const bool on = kd_env_on("GGML_CUDA_KD_BCAST");
+    return on && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A;
+}
+
+template <float (*bin_op)(const float, const float), typename src0_t, typename src1_t, typename dst_t, size_t... I>
+static void launch_bin_bcast_pack(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
+                                  const src0_t * src0_dd, const src1_t * src1_dd, dst_t * dst_dd,
+                                  cudaStream_t stream, std::index_sequence<I...>) {
+    constexpr int block_size = bin_bcast_config::block_size;
+    const bin_bcast_config cfg = get_bin_bcast_config(src0, src1, dst, sizeof(src0_t), sizeof(src1_t), sizeof(dst_t));
+
+    if constexpr (sizeof...(I) == 1) { // kd-bcast, the plain op: its one src1 pointer is dst->src[1]
+        const int64_t  n    = cfg.ne0 * cfg.ne1;
+        const uint64_t smax = 1u << 20;
+        const int64_t  cne10 = cfg.ne10.z, cne11 = cfg.ne11.z; // init_fastdiv_values keeps the divisor in z
+        if (kd_bcast_on() && src0_dd != nullptr && cfg.ne2 == 1 && cfg.ne3 == 1 && cfg.ne12.z == 1 && cfg.ne13.z == 1 &&
+                n > 0 && n <= 65536 && (cne10 == cfg.ne0 || cne10 == 1) && (cne11 == cfg.ne1 || cne11 == 1) &&
+                cfg.s1 <= smax && cfg.s00 <= smax && cfg.s01 <= smax && cfg.s10 <= smax && cfg.s11 <= smax) {
+            const int nb = (int) ((n + 255) / 256);
+            kd_bin_small<bin_op, src0_t, src1_t, dst_t><<<nb, 256, 0, stream>>>(src0_dd, (const src1_t *) dst->src[1]->data, dst_dd,
+                init_fastdiv_values((uint32_t) cfg.ne0), (uint32_t) n, (uint32_t) cfg.s1, (uint32_t) cfg.s00, (uint32_t) cfg.s01,
+                (uint32_t) cfg.s10, (uint32_t) cfg.s11, cne10 == cfg.ne0 ? 1u : 0u, cne11 == cfg.ne1 ? 1u : 0u);
+            CUDA_CHECK(cudaGetLastError());
+            return;
         }
-        if (block_nums.z > 65535 || block_nums.y > 65535) {
-            int64_t     block_num   = (ne0 * ne1 * ne2 * ne3 + block_size - 1) / block_size;
+    }
 
-            GGML_ASSERT(block_num              <= std::numeric_limits<uint32_t>::max());
-            GGML_ASSERT(block_num * block_size <= std::numeric_limits<uint32_t>::max());
-            GGML_ASSERT(ne0 * ne1              <= std::numeric_limits<uint32_t>::max());
-            GGML_ASSERT(ne0 * ne1 * ne2        <= std::numeric_limits<uint32_t>::max());
+    if (cfg.block_nums.z > 65535 || cfg.block_nums.y > 65535) {
+        const int64_t block_num = (cfg.ne0 * cfg.ne1 * cfg.ne2 * cfg.ne3 + block_size - 1) / block_size;
 
-            const uint3 prod_012    = init_fastdiv_values((uint32_t) (ne0 * ne1 * ne2));
-            const uint3 prod_01     = init_fastdiv_values((uint32_t) (ne0 * ne1));
-            const uint3 ne0_fastdiv = init_fastdiv_values((uint32_t) ne0);
-            const uint3 ne1_fastdiv = init_fastdiv_values((uint32_t) ne1);
-            const uint3 ne2_fastdiv = init_fastdiv_values((uint32_t) ne2);
+        GGML_ASSERT(block_num                   <= std::numeric_limits<uint32_t>::max());
+        GGML_ASSERT(block_num * block_size      <= std::numeric_limits<uint32_t>::max());
+        GGML_ASSERT(cfg.ne0 * cfg.ne1           <= std::numeric_limits<uint32_t>::max());
+        GGML_ASSERT(cfg.ne0 * cfg.ne1 * cfg.ne2 <= std::numeric_limits<uint32_t>::max());
 
-            {
-                const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params((dim3)block_num, block_size, 0, stream);
-                ggml_cuda_kernel_launch(k_bin_bcast_unravel<bin_op, src0_t, src1_t, dst_t, type_for_index<const src1_t *, I>...>, launch_params,
-                    src0_dd, src1_dd, dst_dd, ne0_fastdiv, ne1_fastdiv, ne2_fastdiv, ne3, prod_012, prod_01, ne10, ne11,
-                    ne12, ne13,
-                  /*s0,*/ s1,  s2,  s3,
-                    s00, s01, s02, s03,
-                    s10, s11, s12, s13, (const src1_t *) dst->src[I + 1]->data...);
-            }
-        } else {
-            GGML_ASSERT(int64_t(block_nums.x) * block_dims.x <= std::numeric_limits<uint32_t>::max());
-            GGML_ASSERT(int64_t(block_nums.y) * block_dims.y <= std::numeric_limits<uint32_t>::max());
-            GGML_ASSERT(int64_t(block_nums.z) * block_dims.z <= std::numeric_limits<uint32_t>::max());
+        const uint3 prod_012    = init_fastdiv_values((uint32_t) (cfg.ne0 * cfg.ne1 * cfg.ne2));
+        const uint3 prod_01     = init_fastdiv_values((uint32_t) (cfg.ne0 * cfg.ne1));
+        const uint3 ne0_fastdiv = init_fastdiv_values((uint32_t) cfg.ne0);
+        const uint3 ne1_fastdiv = init_fastdiv_values((uint32_t) cfg.ne1);
+        const uint3 ne2_fastdiv = init_fastdiv_values((uint32_t) cfg.ne2);
 
-            const uint3 ne3_fastdiv = init_fastdiv_values((uint32_t) ne3);
-            {
-                const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
-                ggml_cuda_kernel_launch(k_bin_bcast<bin_op, src0_t, src1_t, dst_t, type_for_index<const src1_t *, I>...>, launch_params,
-                    src0_dd, src1_dd, dst_dd, ne0, ne1, ne2, ne3_fastdiv, ne10, ne11, ne12, ne13,
-                  /*s0,*/ s1, s2,  s3,
-                    s00, s01, s02, s03,
-                    s10, s11, s12, s13, (const src1_t *) dst->src[I + 1]->data...);
-            }
+        {
+            const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params((dim3)block_num, block_size, 0, stream);
+            ggml_cuda_kernel_launch(k_bin_bcast_unravel<bin_op, src0_t, src1_t, dst_t, type_for_index<const src1_t *, I>...>, launch_params,
+                src0_dd, src1_dd, dst_dd, ne0_fastdiv, ne1_fastdiv, ne2_fastdiv, cfg.ne3, prod_012, prod_01,
+                cfg.ne10, cfg.ne11, cfg.ne12, cfg.ne13,
+                cfg.s1,  cfg.s2,  cfg.s3,
+                cfg.s00, cfg.s01, cfg.s02, cfg.s03,
+                cfg.s10, cfg.s11, cfg.s12, cfg.s13, (const src1_t *) dst->src[I + 1]->data...);
+        }
+    } else {
+        GGML_ASSERT(int64_t(cfg.block_nums.x) * cfg.block_dims.x <= std::numeric_limits<uint32_t>::max());
+        GGML_ASSERT(int64_t(cfg.block_nums.y) * cfg.block_dims.y <= std::numeric_limits<uint32_t>::max());
+        GGML_ASSERT(int64_t(cfg.block_nums.z) * cfg.block_dims.z <= std::numeric_limits<uint32_t>::max());
+
+        const uint3 ne3_fastdiv = init_fastdiv_values((uint32_t) cfg.ne3);
+        {
+            const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(cfg.block_nums, cfg.block_dims, 0, stream);
+            ggml_cuda_kernel_launch(k_bin_bcast<bin_op, src0_t, src1_t, dst_t, type_for_index<const src1_t *, I>...>, launch_params,
+                src0_dd, src1_dd, dst_dd, cfg.ne0, cfg.ne1, cfg.ne2, ne3_fastdiv, cfg.ne10, cfg.ne11, cfg.ne12, cfg.ne13,
+                cfg.s1,  cfg.s2,  cfg.s3,
+                cfg.s00, cfg.s01, cfg.s02, cfg.s03,
+                cfg.s10, cfg.s11, cfg.s12, cfg.s13, (const src1_t *) dst->src[I + 1]->data...);
         }
     }
 }

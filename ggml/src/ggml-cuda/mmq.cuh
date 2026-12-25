@@ -3,555 +3,16 @@
 #include <functional>
 
 #include "ggml-pascal.h"
-#include "common.cuh"
-#include "mmid.cuh"
+#include "convert.cuh"
+#include "mmq-config.cuh"
 #include "unary.cuh"
 
 #include <climits>
 #include <cstdint>
 
-#define MMQ_DP4A_MAX_BATCH_SIZE 64 // Max. batch size to use for dp4a MMQ kernels when FP16 tensor cores are available.
-#define MMQ_ITER_K             256
-#define MMQ_ITER_K_FP4         512
-#define MMQ_NWARPS               8
-
 typedef void (*ggml_cuda_mmq_load_tiles_t)(const char * __restrict__ x, const char * __restrict__ x_gate, int * x_tile,
     const int kbx0, const int i_max, const int stride);
 typedef void (*ggml_cuda_mmq_vec_dot_t)(const int * __restrict__ x, const int * __restrict__ y, float * __restrict__ sum, const int k00);
-typedef void (*ggml_cuda_mmq_write_back_t)(const float * __restrict__ sum, const int32_t * __restrict__ ids_dst,
-    float * __restrict__ dst, const float * __restrict__ y_scale, const int stride, const int i_max, const int j_sup,
-    const ggml_glu_op glu_op, const float glu_limit, const float * __restrict__ x_scale, const float * __restrict__ gate_scale);
-
-enum mmq_q8_1_ds_layout {
-    MMQ_Q8_1_DS_LAYOUT_D4,
-    MMQ_Q8_1_DS_LAYOUT_DS4,
-    MMQ_Q8_1_DS_LAYOUT_D2S6,
-};
-
-// Alex_C.T 0216: on sm_61 the D2S6 layout (only used by Q2_K) holds integer partial sums, see pascal/mmq/alex-c-t-q2k.cuh
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == 610 && !defined(PASCAL_BUILD_OFF_0216)
-#define ALEX_C_T_Q2_K_INT
-#endif
-
-static constexpr int QK8_1_MMQ  = 4*QK8_1;
-static constexpr int QK_FP4_MMQ = 2*QK8_1_MMQ;
-
-struct block_q8_1_mmq {
-    // The y float data is converted to a data layout that can simply be copied to shared memory as a contiguous block.
-    // The y float data is first grouped as blocks of 128 values.
-    // These blocks are then treated as individual data values and transposed.
-    //
-    // To avoid shared memory bank conflicts each block is padded with 16 bytes.
-    // This padding is also used to store block scales/partial sums.
-    // The scales multiplied with the quantized data are equal to the unquantized values.
-    // The partial sums are obtained by summing up a subgroup of the contained values (prior to quantization)
-    //     and are only needed for performance reasons.
-    //
-    // The exact data stored depends on the x data type.
-    union {
-        float d4[4];    // 1 32 bit scale per 32 values, stored as d0,d1,d2,d3
-        half2 ds4[4];   // 1 16 bit scale + 1 16 bit partial sum per 32 values, stored as d0,s0,d1,s1,d2,s2,d3,s3
-        half  d2s6[8];  // 1 16 bit scale per 64 values + 1 16 bit partial sum per 16 values for the first 96 values,
-                        //     stored as d0,d1,s1,s2,s3,s4,s5
-    };
-    int8_t qs[QK8_1_MMQ];
-};
-
-// this struct is used for fp4 data types (currently only used for Blackwell)
-// mxfp4 has block size 32, each int32 of d4 contains 2 e8m0 scales in the lower 16 bits
-// nvfp4 has block size 16, each int32 of d4 contains 4 ue4m3 scales
-struct block_fp4_mmq {
-    uint32_t d4[4];
-    int8_t   qs[QK_FP4_MMQ / 2];
-};
-
-static_assert(sizeof(block_q8_1_mmq) == QK8_1_MMQ + 4*sizeof(half2), "Unexpected block_q8_1_mmq size");
-static_assert(sizeof(block_q8_1_mmq) == 4*sizeof(block_q8_1),      "Unexpected block_q8_1_mmq size");
-static_assert(sizeof(block_fp4_mmq)  == sizeof(block_q8_1_mmq),    "Unexpected block_fp4_mmq size");
-
-static mmq_q8_1_ds_layout mmq_get_q8_1_ds_layout(const ggml_type type_x) {
-    switch (type_x) {
-        case GGML_TYPE_Q1_0:
-        case GGML_TYPE_Q2_0:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_Q4_0:
-        case GGML_TYPE_Q4_1:
-            return MMQ_Q8_1_DS_LAYOUT_DS4;
-        case GGML_TYPE_Q5_0:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_Q5_1:
-            return MMQ_Q8_1_DS_LAYOUT_DS4;
-        case GGML_TYPE_Q8_0:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_MXFP4:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_NVFP4:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_Q2_K:
-            return MMQ_Q8_1_DS_LAYOUT_D2S6;
-        case GGML_TYPE_Q3_K:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_Q4_K:
-        case GGML_TYPE_Q5_K:
-            return MMQ_Q8_1_DS_LAYOUT_DS4;
-        case GGML_TYPE_Q6_K:
-        case GGML_TYPE_IQ1_S:
-        case GGML_TYPE_IQ1_M:
-        case GGML_TYPE_IQ2_XXS:
-        case GGML_TYPE_IQ2_XS:
-        case GGML_TYPE_IQ2_S:
-        case GGML_TYPE_IQ3_XXS:
-        case GGML_TYPE_IQ3_S:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        case GGML_TYPE_IQ4_XS:
-        case GGML_TYPE_IQ4_NL:
-            return MMQ_Q8_1_DS_LAYOUT_D4;
-        default:
-            GGML_ABORT("fatal error");
-    }
-}
-
-struct tile_x_sizes {
-    int qs;
-    int dm;
-    int sc;
-};
-
-// Decouple shared memory tile sizes from WARP_SIZE to allow for different warp sizes.
-// The K dimension of the tiles has either,
-// 1*MMQ_TILE_NE_K==32 (always for TILE_Y_K) or 2*MMQ_TILE_NE_K==64 (typically for TILE_X_K),
-// 32 bit elements for the quantized data (does not include scales).
-// In other words, the size of the quantized data in the K dimension is a multiple of MMQ_TILE_NE_K.
-// The final tile size in K direction is padded to avoid shared memory bank conflicts,
-// in terms of 32 bit elements that means K % 2 == 1 for dp4a or K % 8 == 4 for mma.
-#define MMQ_TILE_NE_K 32
-
-// block_q8_1_mmq has (128 8-bit ints == 32 32-bit ints + 4 32-bit scales)
-#define MMQ_TILE_Y_K     (MMQ_TILE_NE_K + MMQ_TILE_NE_K / QI8_1)
-#define MMQ_TILE_Y_FP4_K MMQ_TILE_Y_K
-
-enum ggml_cuda_mmq_sram_layout {
-    GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0,
-    GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1,
-    GGML_CUDA_MMQ_SRAM_LAYOUT_Q2_K,
-    GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K,
-    GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K,
-    GGML_CUDA_MMQ_SRAM_LAYOUT_FP4,   // MXFP4 and NVFP4 on Blackwell.
-    GGML_CUDA_MMQ_SRAM_LAYOUT_NVFP4, // Generic NVFP4
-};
-
-static constexpr __host__ __device__ int ggml_cuda_mmq_get_sram_stride(ggml_cuda_mmq_sram_layout sram_layout) {
-    switch (sram_layout) {
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0:
-            return 2*MMQ_TILE_NE_K + 2*MMQ_TILE_NE_K/QI8_0 + 4;
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1:
-            return 2*MMQ_TILE_NE_K + 2*MMQ_TILE_NE_K/QI8_1 + 4;
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_Q2_K:
-            return 2*MMQ_TILE_NE_K + MMQ_TILE_NE_K         + 4;
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K:
-            return 2*MMQ_TILE_NE_K + MMQ_TILE_NE_K/2       + 4;
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K:
-            return 2*MMQ_TILE_NE_K + MMQ_TILE_NE_K/QI6_K   + MMQ_TILE_NE_K/8 + 7;
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_FP4:
-            return 2*MMQ_TILE_NE_K + 8                     + 4;
-        case GGML_CUDA_MMQ_SRAM_LAYOUT_NVFP4:
-            return 2*MMQ_TILE_NE_K + MMQ_TILE_NE_K/2       + 4;
-        default:
-            return -1;
-    }
-}
-
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0)  % 8 == 4, "Wrong padding.");
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1)  % 8 == 4, "Wrong padding.");
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_Q2_K)  % 8 == 4, "Wrong padding.");
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_Q3_K)  % 8 == 4, "Wrong padding.");
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_Q6_K)  % 8 == 4, "Wrong padding.");
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_FP4)   % 8 == 4, "Wrong padding.");
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_NVFP4) % 8 == 4, "Wrong padding.");
-
-static_assert(ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_FP4) == ggml_cuda_mmq_get_sram_stride(GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1), "Wrong tile size for MXFP4");
-
-// Config options for the MMQ kernel.
-// Should not affect results, only speed/register pressure/shared memory use.
-struct ggml_cuda_mmq_config {
-    ggml_type                 type;        // src0->type
-    int                       nthreads;    // Number of threads per CUDA block.
-    int                       occupancy;   // Targeted occupancy for the MMA kernel.
-    int                       I;           // SRAM tile width in src0->ne[1]/dst->ne[0] direction.
-    int                       J;           // SRAM tile width in src1->ne[1]/dst->ne[1] direction.
-    ggml_cuda_mmq_sram_layout sram_layout; // SRAM tile length in src0->ne[0]/src1->ne[0] direction (physical 32 bit elements).
-    int                       K_vram;      // VRAM tile length in src0->ne[0]/src1->ne[0] direction (logical elements).
-    bool                      stream_k;    // Whether or not to use stream-k decomposition.
-    bool                      fallback;    // Whether a fallback for out-of-bounds check in src0->ne[1] direction is needed.
-
-    constexpr __host__ __device__ ggml_cuda_mmq_config(
-            ggml_type type, int nthreads, int occupancy, int I, int J, ggml_cuda_mmq_sram_layout sram_layout, int K_vram, bool stream_k, bool fallback) :
-        type(type), nthreads(nthreads), occupancy(occupancy), I(I), J(J), sram_layout(sram_layout), K_vram(K_vram), stream_k(stream_k), fallback(fallback) {}
-
-    constexpr __device__ int rows_per_warp() const {
-#if defined(AMD_MFMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
-        return 16;
-#else
-        return J >= 48 && J % 16 == 0 ? 32 : 16;
-#endif // defined(AMD_MFMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
-    }
-
-    // TODO transition all combinations of GPUs and quantizations to the MMA data layout.
-    __host__ int use_mma_data_layout(const int cc) const {
-        if (amd_mfma_available(cc) || amd_wmma_available(cc) || turing_mma_available(cc)) {
-            return true;
-        }
-        return false;
-    }
-
-    constexpr __device__ bool use_mma_data_layout() const {
-#if defined(AMD_MFMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE)
-        return true;
-#else
-        return false;
-#endif // defined(AMD_MFMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE)
-    }
-
-};
-
-// local patch 0068: lab-local ggml_prec alias of GGML_PREC_Q8 that only MUL_MAT_ID K-quant launches on Pascal DP4A carry.
-// The MMQ kernels only compare prec_src1 against GGML_PREC_Q4, so it behaves exactly like Q8; it selects launch bounds.
-#define GGML_PREC_Q8_LPMOE ((ggml_prec) 31)
-
-#ifndef LP70_IQ4_NT
-#define LP70_IQ4_NT 128
-#endif
-#ifndef LP70_IQ4_OCC
-#define LP70_IQ4_OCC 3
-#endif
-#ifndef LP70_IQ4_I
-#define LP70_IQ4_I 64
-#endif
-#ifndef LP70_IQ4_JMAX
-#define LP70_IQ4_JMAX 32
-#endif
-static constexpr __host__ __device__ ggml_cuda_mmq_config lp0068_moe_config(const ggml_cuda_mmq_config c, const ggml_prec prec_src1) {
-    return prec_src1 == GGML_PREC_Q8_LPMOE && c.type == GGML_TYPE_IQ4_XS ? (c.J <= LP70_IQ4_JMAX ? // local patch 0070
-        ggml_cuda_mmq_config(c.type, LP70_IQ4_NT, LP70_IQ4_OCC, LP70_IQ4_I, c.J, c.sram_layout, c.K_vram, c.stream_k, c.fallback) : c) :
-           prec_src1 == GGML_PREC_Q8_LPMOE && c.J <= 32 &&
-           (c.type == GGML_TYPE_Q4_K || c.type == GGML_TYPE_Q5_K || c.type == GGML_TYPE_Q6_K) ?
-        ggml_cuda_mmq_config(c.type, 128, c.type == GGML_TYPE_Q5_K ? 4 : 3, c.I, c.J, c.sram_layout, c.K_vram, c.stream_k, c.fallback) : c;
-}
-
-// local patch kt-prefill (Qwen4 prefill, sm_61 only): GGML_PREC_Q8_KTP is another lab-local alias of GGML_PREC_Q8 that
-// selects a different tile shape only (see ktp_dense_config). Tiles never split K and every output element is still
-// accumulated by one thread in the same k order, so results are bit-identical to the GGML_PREC_Q8 launch.
-#define GGML_PREC_Q8_KTP ((ggml_prec) 32)
-
-// local patch kt-prefill r3 (sm_61): GGML_PREC_Q8_KTPHC, a third alias of GGML_PREC_Q8 (Q6_K only, same tile shape and
-// k order as GGML_PREC_Q8). Its tiles hold the rows e, n+e, 2n+e, 3n+e (n = nrows/4, the 4 hc streams of one element)
-// and its write-back also computes DSV4_HC_PRE (gated) of those elements, see ktp_mmq_write_back_hc_pre.
-#define GGML_PREC_Q8_KTPHC ((ggml_prec) 33)
-
-// Alex_C.T 0212 (sm_61): another alias of GGML_PREC_Q8: Q3_K tiles with the sub-block scale multiplied into the weight.
-#define GGML_PREC_Q8_SCALED ((ggml_prec) 34)
-
-static constexpr __host__ __device__ ggml_prec lp0068_tile_prec(const ggml_prec prec_src1) {
-    return prec_src1 == GGML_PREC_Q8_LPMOE || prec_src1 == GGML_PREC_Q8_KTP || prec_src1 == GGML_PREC_Q8_KTPHC ? prec_src1 : GGML_PREC_Q8; // local patch kt-prefill: KTP keeps its tile shape
-}
-
-#define CASE(type_, nthreads_, occupancy_, I_, J_, sram_layout_, K_vram_, stream_k_, fallback_)                                           \
-    if (type == (type_) && J == (J_) && fallback == (fallback_)) {                                                                        \
-        static_assert((nthreads_) %  32 == 0 && (nthreads_)       <= 512, "bad nthreads");                                                \
-        static_assert(                          (occupancy_)      <=   8, "bad occupancy");                                               \
-        static_assert((I_)        %  32 == 0,                             "bad I");                                                       \
-        static_assert((J_)        %   8 == 0 && (J_)              <= 128, "bad J");                                                       \
-        static_assert((K_vram_)   % 256 == 0,                             "bad K_vram");                                                  \
-        return ggml_cuda_mmq_config((type_), (nthreads_), (occupancy_), (I_), (J_), (sram_layout_), (K_vram_), (stream_k_), (fallback_)); \
-    }                                                                                                                                     \
-
-#include "mmq-config-pascal-older.cuh"
-#include "mmq-config-pascal-dp4a.cuh"
-#include "mmq-config-ampere.cuh"
-#include "mmq-config-blackwell.cuh"
-
-#include "mmq-config-gcn.cuh"
-#include "mmq-config-cdna.cuh"
-#include "mmq-config-rdna2.cuh"
-#include "mmq-config-rdna3.cuh"
-#include "mmq-config-rdna3-5.cuh"
-#include "mmq-config-rdna4.cuh"
-
-#undef CASE
-
-// local patch kt-prefill: Q8_0 tiles that need the row fallback (nrows % 128 != 0, e.g. Qwen4 hc_*_down_inject with 260 rows)
-// use I = 64 rows instead of 128, plus a J = 128 tile. Q5_K gets a J = 128 tile (I = 64). Anything else is unchanged.
-static constexpr __host__ __device__ ggml_cuda_mmq_config ktp_dense_config(
-        const ggml_cuda_mmq_config c, const ggml_type type, const int J, const bool fallback, const ggml_prec prec_src1) {
-    return prec_src1 != GGML_PREC_Q8_KTP ? c :
-        type == GGML_TYPE_Q8_0 && fallback && (c.type != GGML_TYPE_COUNT || J == 128) ?
-            ggml_cuda_mmq_config(type, 256, 2, 64, J, GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0, MMQ_ITER_K, false, true) :
-        type == GGML_TYPE_Q5_K && J == 128 ?
-            ggml_cuda_mmq_config(type, 256, 2, 64, 128, ggml_cuda_mmq_get_config_pascal_dp4a(type, 64, fallback).sram_layout,
-                MMQ_ITER_K, false, fallback) : c;
-}
-
-// Alex_C.T 0210: plain launches on Pascal may split K (stream-k), see Alex_C_T_split_blocks.
-static constexpr __host__ __device__ ggml_cuda_mmq_config Alex_C_T_split_config(const ggml_cuda_mmq_config c, const ggml_prec prec_src1) {
-    return prec_src1 == GGML_PREC_Q8 || prec_src1 == GGML_PREC_Q8_KTP || prec_src1 == GGML_PREC_Q8_SCALED ?
-        ggml_cuda_mmq_config(c.type, c.nthreads, c.occupancy, c.I, c.J, c.sram_layout, c.K_vram, true, c.fallback) : c;
-}
-
-static __host__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    if (GGML_CUDA_CC_IS_AMD(cc)) {
-        if (GGML_CUDA_CC_IS_GCN(cc)) {
-            return ggml_cuda_mmq_get_config_gcn(type, J, fallback);
-        }
-        if (GGML_CUDA_CC_IS_CDNA(cc)) {
-            return ggml_cuda_mmq_get_config_cdna(type, J, fallback);
-        }
-        if (GGML_CUDA_CC_IS_RDNA4(cc)) {
-            return ggml_cuda_mmq_get_config_rdna4(type, J, fallback);
-        }
-        if (GGML_CUDA_CC_IS_RDNA4_M(cc)) {
-            return ggml_cuda_mmq_get_config_rdna3_5(type, J, fallback);
-        }
-        if (GGML_CUDA_CC_IS_RDNA3_5(cc)) {
-            return ggml_cuda_mmq_get_config_rdna3_5(type, J, fallback);
-        }
-        if (GGML_CUDA_CC_IS_RDNA3(cc)) {  // covers RDNA 3.0
-            return ggml_cuda_mmq_get_config_rdna3(type, J, fallback);
-        }
-        return ggml_cuda_mmq_get_config_rdna2(type, J, fallback);
-    }
-    if (blackwell_mma_available(cc)) {
-        // only src1 at Q4 uses the native FP4 config, higher precisions keep src1 at Q8_1
-        if (prec_src1 != GGML_PREC_Q4 && (type == GGML_TYPE_NVFP4 || type == GGML_TYPE_MXFP4)) {
-            return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
-        }
-        return ggml_cuda_mmq_get_config_blackwell(type, J, fallback);
-    }
-    if (ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_VOLTA) {
-        return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
-    }
-    if (ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A) {
-        return Alex_C_T_split_config(ktp_dense_config(lp0068_moe_config(ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback), prec_src1), type, J, fallback, prec_src1), prec_src1); // local patch 0068, kt-prefill
-    }
-    return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
-}
-
-static constexpr __device__ ggml_cuda_mmq_config ggml_cuda_mmq_get_config(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-#ifdef GGML_USE_HIP
-#ifdef GCN
-    return ggml_cuda_mmq_get_config_gcn(type, J, fallback);
-#elif defined(CDNA)
-    return ggml_cuda_mmq_get_config_cdna(type, J, fallback);
-#elif defined(RDNA4)
-    return ggml_cuda_mmq_get_config_rdna4(type, J, fallback);
-#elif defined(RDNA4_M)
-    return ggml_cuda_mmq_get_config_rdna3_5(type, J, fallback);
-#elif defined(RDNA3_5)
-    return ggml_cuda_mmq_get_config_rdna3_5(type, J, fallback);
-#elif defined(RDNA3)
-    return ggml_cuda_mmq_get_config_rdna3(type, J, fallback);
-#else
-    return ggml_cuda_mmq_get_config_rdna2(type, J, fallback);
-#endif // CDNA
-#else
-#ifdef BLACKWELL_MMA_AVAILABLE
-    // only src1 at Q4 uses the native FP4 config, higher precisions keep src1 at Q8_1
-    if (prec_src1 != GGML_PREC_Q4 && (type == GGML_TYPE_NVFP4 || type == GGML_TYPE_MXFP4)) {
-        return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
-    }
-    return ggml_cuda_mmq_get_config_blackwell(type, J, fallback);
-#elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_VOLTA
-    return ggml_cuda_mmq_get_config_ampere(type, J, fallback);
-#elif !defined(GGML_USE_MUSA) && __CUDA_ARCH__ >= GGML_CUDA_CC_DP4A
-    return Alex_C_T_split_config(ktp_dense_config(lp0068_moe_config(ggml_cuda_mmq_get_config_pascal_dp4a(type, J, fallback), prec_src1), type, J, fallback, prec_src1), prec_src1); // local patch 0068, kt-prefill
-#else
-    return ggml_cuda_mmq_get_config_pascal_older(type, J, fallback);
-#endif // BLACKWELL_MMA_AVAILABLE
-#endif // GGML_USE_HIP
-    GGML_UNUSED_VARS(type, J, fallback, prec_src1);
-}
-
-static __host__ int ggml_cuda_mmq_get_type(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).type;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_type(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).type;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_nthreads(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).nthreads;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_occupancy(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).occupancy;
-}
-
-static __host__ int ggml_cuda_mmq_get_I(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).I;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_I(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).I;
-}
-
-static __host__ int ggml_cuda_mmq_get_J(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).J;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_J(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).J;
-}
-
-static __host__ ggml_cuda_mmq_sram_layout ggml_cuda_mmq_get_sram_layout(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).sram_layout;
-}
-
-static constexpr __device__ ggml_cuda_mmq_sram_layout ggml_cuda_mmq_get_sram_layout(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).sram_layout;
-}
-
-static __host__ int ggml_cuda_mmq_get_K_vram(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).K_vram;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_K_vram(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).K_vram;
-}
-
-static __host__ bool ggml_cuda_mmq_get_stream_k(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).stream_k;
-}
-
-static constexpr __device__ bool ggml_cuda_mmq_get_stream_k(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).stream_k;
-}
-
-static __host__ int ggml_cuda_mmq_get_fallback(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).fallback;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_fallback(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).fallback;
-}
-
-// ---------------------------------------------------------------------------------------------
-
-static __host__ int ggml_cuda_mmq_get_sram_stride(const ggml_type type, const int J, const bool fallback, const int cc, const ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_sram_stride(ggml_cuda_mmq_get_sram_layout(type, J, fallback, cc, prec_src1));
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_sram_stride(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_sram_stride(ggml_cuda_mmq_get_sram_layout(type, J, fallback, prec_src1));
-}
-
-static __host__ bool ggml_cuda_mmq_needs_fallback(const int64_t nrows_x) {
-    return nrows_x % 128 != 0;
-}
-
-static constexpr __device__ int ggml_cuda_mmq_get_rows_per_warp(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
-    return ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).rows_per_warp();
-}
-
-#define MMQ_DP4A_TXS_Q4_0    tile_x_sizes{I*MMQ_TILE_NE_K   + I, I*MMQ_TILE_NE_K/QI4_0   + I/QI4_0,     0}
-#define MMQ_DP4A_TXS_Q4_1    tile_x_sizes{I*MMQ_TILE_NE_K   + I, I*MMQ_TILE_NE_K/QI4_1   + I/QI4_1,     0}
-#define MMQ_DP4A_TXS_Q8_0    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*2/QI8_0 + I/(QI8_0/2), 0}
-#define MMQ_DP4A_TXS_Q8_0_16 tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*4/QI8_0 + I/(QI8_0/4), 0}
-#define MMQ_DP4A_TXS_IQ1_M   tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I,                                    4*I}
-#define MMQ_DP4A_TXS_IQ2_H2  tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, 8*I,                                  0}
-#define MMQ_DP4A_TXS_Q8_1    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*2/QI8_1 + I/(QI8_1/2), 0}
-#define MMQ_DP4A_TXS_Q2_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K         + I,           0}
-#define MMQ_DP4A_TXS_Q3_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I,                                     I*MMQ_TILE_NE_K/4 + I/4 - I}  // room for the Alex_C.T 0212 tile
-#define MMQ_DP4A_TXS_Q4_K    tile_x_sizes{I*MMQ_TILE_NE_K   + I, I*MMQ_TILE_NE_K/QI4_K,                 I*MMQ_TILE_NE_K/8 + I/8}
-#define MMQ_DP4A_TXS_Q5_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K/QI5_K   + I/QI5_K,     I*MMQ_TILE_NE_K/8 + I/8}
-#define MMQ_DP4A_TXS_Q6_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K/QI6_K   + I/QI6_K,     I*MMQ_TILE_NE_K/8 + I/8}
-
-static constexpr __host__ __device__ tile_x_sizes mmq_get_dp4a_tile_x_sizes(ggml_type type, int I) {
-    switch (type) {
-        case GGML_TYPE_Q1_0:    return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_Q2_0:    return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_Q4_0:    return MMQ_DP4A_TXS_Q4_0;
-        case GGML_TYPE_Q4_1:    return MMQ_DP4A_TXS_Q4_1;
-        case GGML_TYPE_Q5_0:    return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_Q5_1:    return MMQ_DP4A_TXS_Q8_1;
-        case GGML_TYPE_Q8_0:    return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_MXFP4:   return MMQ_DP4A_TXS_Q8_1;
-        case GGML_TYPE_NVFP4:   return MMQ_DP4A_TXS_Q8_0_16;
-        case GGML_TYPE_Q2_K:    return MMQ_DP4A_TXS_Q2_K;
-        case GGML_TYPE_Q3_K:    return MMQ_DP4A_TXS_Q3_K;
-        case GGML_TYPE_Q4_K:    return MMQ_DP4A_TXS_Q4_K;
-        case GGML_TYPE_Q5_K:    return MMQ_DP4A_TXS_Q5_K;
-        case GGML_TYPE_Q6_K:    return MMQ_DP4A_TXS_Q6_K;
-        case GGML_TYPE_IQ2_XXS: return MMQ_DP4A_TXS_Q8_0;
-#ifndef PASCAL_BUILD_OFF_0228
-        case GGML_TYPE_IQ2_XS:  return MMQ_DP4A_TXS_IQ2_H2;
-        case GGML_TYPE_IQ2_S:   return MMQ_DP4A_TXS_IQ2_H2;
-#else
-        case GGML_TYPE_IQ2_XS:  return MMQ_DP4A_TXS_Q8_0_16;
-        case GGML_TYPE_IQ2_S:   return MMQ_DP4A_TXS_Q8_0_16;
-#endif
-        case GGML_TYPE_IQ3_XXS: return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_IQ3_S:   return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_IQ1_S:   return MMQ_DP4A_TXS_Q8_0;
-#ifndef PASCAL_BUILD_OFF_0228
-        case GGML_TYPE_IQ1_M:   return MMQ_DP4A_TXS_IQ1_M;
-#else
-        case GGML_TYPE_IQ1_M:   return MMQ_DP4A_TXS_Q8_0_16;
-#endif
-        case GGML_TYPE_IQ4_XS:  return MMQ_DP4A_TXS_Q8_0;
-        case GGML_TYPE_IQ4_NL:  return MMQ_DP4A_TXS_Q8_0;
-        default:                return tile_x_sizes{0, 0, 0};
-    }
-}
-
-// FIXME temporary until all combinations of data types and GPUs can use the MMA data layout
-static __host__ int ggml_cuda_mmq_get_nbytes_shared_x(const ggml_cuda_mmq_config & config, const int cc) {
-    if (config.use_mma_data_layout(cc)) {
-        return config.I * ggml_cuda_mmq_get_sram_stride(config.sram_layout) * 4;
-    }
-    const tile_x_sizes txs = mmq_get_dp4a_tile_x_sizes(config.type, config.I);
-    return (txs.qs + txs.dm + txs.sc) * 4;
-}
-
-// ------------------------------------------------------------
-
-// Weight types with a fused gate/up/GLU path (see ggml_cuda_mmq_get_util_funcs).
-static constexpr __host__ __device__ bool ggml_cuda_mmq_fusion_supported(const ggml_type type) {
-    return type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_Q6_K || type == GGML_TYPE_Q8_0 || type == GGML_TYPE_IQ4_XS ||
-        type == GGML_TYPE_NVFP4;
-}
-
-// Fused gate/up/GLU: the weight tile alternates chunks of this many up and gate rows, so rows r and r + 8 of an MMA tile (same thread) pair up.
-static constexpr int GGML_CUDA_MMQ_FUSION_ROWS = 8;
-
-// Source of weight tile row i; with has_fusion the up or gate row that the interleaved tile holds there.
-template <typename block_t, bool has_fusion>
-static __device__ __forceinline__ const block_t * ggml_cuda_mmq_x_row(
-        const char * __restrict__ x, const char * __restrict__ x_gate, const int kbx0, const int i, const int stride) {
-    if constexpr (has_fusion) {
-        constexpr int R = GGML_CUDA_MMQ_FUSION_ROWS;
-        const char * x_src = (i / R) % 2 == 0 ? x : x_gate;
-        return (const block_t *) x_src + kbx0 + ((i / (2*R))*R + i % R)*stride;
-    } else {
-        GGML_UNUSED(x_gate);
-        return (const block_t *) x + kbx0 + i*stride;
-    }
-}
-
-// local patch kt-prefill r3: weight row of tile row i; GGML_PREC_Q8_KTPHC takes tile row i from hc stream i/(I/4)
-// (tiled launch only: it = blockIdx.y, nrows = i_max + 1 + it*I, no row fallback)
-template <typename block_t, bool has_fusion, ggml_prec prec_src1, int I>
-static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
-        const char * __restrict__ x, const char * __restrict__ x_gate, const int kbx0, const int i, const int stride, const int i_max) {
-    if constexpr (prec_src1 == GGML_PREC_Q8_KTPHC) {
-        constexpr int R = I/4;
-        const int it = blockIdx.y;
-        const int n  = (i_max + 1 + it*I) / 4;
-        return (const block_t *) x + kbx0 + ((i / R)*n + it*R + i % R - it*I)*stride;
-    } else {
-        GGML_UNUSED(i_max);
-        return ggml_cuda_mmq_x_row<block_t, has_fusion>(x, x_gate, kbx0, i, stride);
-    }
-}
 
 #include "mmq-load-tiles.cuh"
 #include "mmq-vec-dot.cuh"
@@ -560,11 +21,12 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
 #include "pascal/mmq/alex-c-t-iq-int.cuh" // Alex_C.T 0228
 #include "pascal/mmq/alex-c-t-q5.cuh"    // Alex_C.T 0229
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
-        const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, float * __restrict__ dst,
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, ggml_type type_dst> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
+        const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, ggml_cuda_float_type_t<type_dst> * __restrict__ dst,
         const float * __restrict__ y_scale, const int stride, const int i_max, const int j_sup,
         const ggml_glu_op glu_op, const float glu_limit, const float * __restrict__ x_scale, const float * __restrict__ gate_scale) {
     GGML_UNUSED_VARS(glu_op, glu_limit, gate_scale);
+    typedef ggml_cuda_float_type_t<type_dst> dst_t;
 
     // NVFP4 weight scale (per tensor, or of the expert of this tile), 1 without.
     const float scale = type == GGML_TYPE_NVFP4 && x_scale ? *x_scale : 1.0f;
@@ -600,7 +62,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __de
             } else {
                 GGML_UNUSED(y_scale_used);
             }
-            dst[ids_dst[j]*stride + i] = value * scale;
+            dst[ids_dst[j]*stride + i] = ggml_cuda_cast<dst_t>(value * scale);
         }
     }
 }
@@ -608,11 +70,12 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __de
 #include "pascal/hc/mmq-ktphc-writeback.cuh"   // D5 fragment: kt-prefill: GGML_PREC_Q8_KTPHC tile write-back
 // has_fusion: accumulators l and l + ne/2 hold the up and gate values of one output element, the GLU of the two is written.
 // x_scale/gate_scale: optional NVFP4 scales of the up and gate weights (per tensor, or of the expert of this tile).
-template<ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion>
+template<ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion, ggml_type type_dst>
 static __device__ __forceinline__ void ggml_cuda_mmq_write_back_mma(
-            const float * __restrict__ sum, const int * __restrict__ ids_dst, float * __restrict__ dst,
+            const float * __restrict__ sum, const int * __restrict__ ids_dst, ggml_cuda_float_type_t<type_dst> * __restrict__ dst,
             const float * __restrict__ y_scale, const int stride, const int i_max, const int j_sup,
             const ggml_glu_op glu_op, const float glu_limit, const float * __restrict__ x_scale, const float * __restrict__ gate_scale) {
+    typedef ggml_cuda_float_type_t<type_dst> dst_t;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     typedef tile<16, 16, int, DATA_LAYOUT_J_MAJOR> tile_C;
@@ -663,7 +126,7 @@ static __device__ __forceinline__ void ggml_cuda_mmq_write_back_mma(
                         up   *= scale_up;
                         gate *= scale_gate;
                     }
-                    dst[ids_dst[j]*stride + i] = ggml_cuda_op_glu_single(glu_op, gate, up, glu_limit);
+                    dst[ids_dst[j]*stride + i] = ggml_cuda_cast<dst_t>(ggml_cuda_op_glu_single(glu_op, gate, up, glu_limit));
                 } else {
                     float value = sum[(j0/tile_C::J + n)*tile_C::ne + l];
                     if constexpr (type == GGML_TYPE_NVFP4) {
@@ -673,7 +136,7 @@ static __device__ __forceinline__ void ggml_cuda_mmq_write_back_mma(
                     } else {
                         GGML_UNUSED(y_scale_used);
                     }
-                    dst[ids_dst[j]*stride + i] = value * scale_up;
+                    dst[ids_dst[j]*stride + i] = ggml_cuda_cast<dst_t>(value * scale_up);
                 }
             }
         }
@@ -689,11 +152,10 @@ struct ggml_cuda_mmq_util_funcs {
     int              vdr;
     ggml_cuda_mmq_load_tiles_t load_tiles;
     ggml_cuda_mmq_vec_dot_t    vec_dot;
-    ggml_cuda_mmq_write_back_t write_back;
 
     constexpr __host__ __device__ ggml_cuda_mmq_util_funcs(
-            int vdr, ggml_cuda_mmq_load_tiles_t load_tiles, ggml_cuda_mmq_vec_dot_t vec_dot, ggml_cuda_mmq_write_back_t write_back) :
-        vdr(vdr), load_tiles(load_tiles), vec_dot(vec_dot), write_back(write_back) {}
+            int vdr, ggml_cuda_mmq_load_tiles_t load_tiles, ggml_cuda_mmq_vec_dot_t vec_dot) :
+        vdr(vdr), load_tiles(load_tiles), vec_dot(vec_dot) {}
 };
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion>
@@ -705,26 +167,22 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q1_0_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q1_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q2_0:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q2_0_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q2_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q4_0:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q4_0_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q4_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q4_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q4_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q4_1:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q4_1_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q4_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q4_1_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q4_1_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q5_0:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q5_0_Q8_1_MMQ,
@@ -733,142 +191,122 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
 #else
                     ggml_cuda_mmq_load_tiles_q5_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
 #endif
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q5_1:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q5_1_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q5_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_1_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_1_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q8_0:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q8_0_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 // ---------------------------------------------------------------------------------------------
             case GGML_TYPE_Q2_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q2_K_Q8_1_MMQ,
 #ifdef ALEX_C_T_Q2_K_INT
                     Alex_C_T_load_tiles_q2_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    Alex_C_T_vec_dot_q2_K_q8_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_q2_K_q8_1<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #else
                     ggml_cuda_mmq_load_tiles_q2_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q2_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    ggml_cuda_mmq_vec_dot_q2_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #endif
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q3_K:
                 return ggml_cuda_mmq_util_funcs(
                     prec_src1 == GGML_PREC_Q8_SCALED ? VDR_Q8_0_Q8_1_MMQ : VDR_Q3_K_Q8_1_MMQ,
                     prec_src1 == GGML_PREC_Q8_SCALED ? Alex_C_T_load_tiles_q3_K<type, J, fallback, lp0068_tile_prec(prec_src1)> : ggml_cuda_mmq_load_tiles_q3_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    prec_src1 == GGML_PREC_Q8_SCALED ? ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)> : ggml_cuda_mmq_vec_dot_q3_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    prec_src1 == GGML_PREC_Q8_SCALED ? ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)> : ggml_cuda_mmq_vec_dot_q3_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q4_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q4_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q4_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q4_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q4_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q5_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q5_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q5_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q5_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q5_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_Q6_K:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q6_K_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q6_K<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q6_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    prec_src1 == GGML_PREC_Q8_KTPHC ? ktp_mmq_write_back_hc_pre<type, J, fallback, prec_src1> : // kt-prefill r3
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q6_K_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 // ---------------------------------------------------------------------------------------------
             case GGML_TYPE_IQ1_S:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ1_S_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_iq1_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_IQ2_XXS:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ2_XXS_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_iq2_xxs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_IQ2_XS:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ2_XS_Q8_1_MMQ,
 #ifndef PASCAL_BUILD_OFF_0228
                     Alex_C_T_load_tiles_iq2_xs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    Alex_C_T_vec_dot_iq2_h2<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_iq2_h2<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #else
                     ggml_cuda_mmq_load_tiles_iq2_xs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #endif
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_IQ1_M:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ1_M_Q8_1_MMQ,
 #ifndef PASCAL_BUILD_OFF_0228
                     Alex_C_T_load_tiles_iq1_m<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    Alex_C_T_vec_dot_iq1_m_dp2a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_iq1_m_dp2a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #else
                     ggml_cuda_mmq_load_tiles_iq1_m<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #endif
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_IQ2_S:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ2_S_Q8_1_MMQ,
 #ifndef PASCAL_BUILD_OFF_0228
                     Alex_C_T_load_tiles_iq2_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    Alex_C_T_vec_dot_iq2_h2<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_iq2_h2<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #else
                     ggml_cuda_mmq_load_tiles_iq2_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 #endif
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_IQ3_XXS:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ3_XXS_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_iq3_xxs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_IQ3_S:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ3_S_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_iq3_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_IQ4_XS:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ4_XS_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_iq4_xs<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_IQ4_NL:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ4_NL_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_iq4_nl<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 // ---------------------------------------------------------------------------------------------
             case GGML_TYPE_MXFP4:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_MXFP4_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_mxfp4<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             case GGML_TYPE_NVFP4:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_NVFP4_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_nvfp4<type, J, fallback, prec_src1, false>,
-                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
+                    ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             default:
-                return ggml_cuda_mmq_util_funcs(1, nullptr, nullptr, nullptr);
+                return ggml_cuda_mmq_util_funcs(1, nullptr, nullptr);
         }
     }
 
@@ -881,8 +319,7 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                 return ggml_cuda_mmq_util_funcs(
                     -1,
                     ggml_cuda_mmq_load_tiles_mxfp4_fp4<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_fp4_fp4_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                    ggml_cuda_mmq_vec_dot_fp4_fp4_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             }
             break;
         case GGML_TYPE_NVFP4:
@@ -890,8 +327,7 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                 return ggml_cuda_mmq_util_funcs(
                     -1,
                     ggml_cuda_mmq_load_tiles_nvfp4_nvfp4<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_vec_dot_fp4_fp4_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                    ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                    ggml_cuda_mmq_vec_dot_fp4_fp4_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
             }
             break;
         default:
@@ -906,145 +342,122 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q1_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q2_0:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q2_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q4_0:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q4_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_DS4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_DS4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q4_1:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q4_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q5_0:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q5_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q5_1:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q5_1<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q8_0:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
 // ---------------------------------------------------------------------------------------------
         case GGML_TYPE_Q2_K:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q2_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q2_K_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q2_K_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q3_K:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q3_K<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>);
         case GGML_TYPE_Q4_K:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q4_K<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q5_K:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q5_K<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                ggml_cuda_mmq_vec_dot_q8_1_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_Q6_K:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_q6_K<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q6_K_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                ggml_cuda_mmq_vec_dot_q6_K_q8_1_mma<type, J, fallback, lp0068_tile_prec(prec_src1)>);
 // ---------------------------------------------------------------------------------------------
         case GGML_TYPE_IQ1_S:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq1_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_IQ2_XXS:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq2_xxs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_IQ2_XS:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq2_xs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>);
         case GGML_TYPE_IQ1_M:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq1_m<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>);
         case GGML_TYPE_IQ2_S:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq2_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>);
         case GGML_TYPE_IQ3_XXS:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq3_xxs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_IQ3_S:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq3_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_IQ4_XS:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq4_xs<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_IQ4_NL:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_iq4_nl<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
 // ---------------------------------------------------------------------------------------------
         case GGML_TYPE_MXFP4:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_mxfp4<type, J, fallback, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, false>);
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
         case GGML_TYPE_NVFP4:
             return ggml_cuda_mmq_util_funcs(
                 -1,
                 ggml_cuda_mmq_load_tiles_nvfp4<type, J, fallback, prec_src1, has_fusion>,
-                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>,
-                ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion>);
+                ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_mma<type, J, fallback, prec_src1>);
         default:
-            return ggml_cuda_mmq_util_funcs(1, nullptr, nullptr, nullptr);
+            return ggml_cuda_mmq_util_funcs(1, nullptr, nullptr);
     }
 }
 
@@ -1063,22 +476,36 @@ static constexpr __device__ ggml_cuda_mmq_vec_dot_t ggml_cuda_mmq_get_vec_dot() 
     return ggml_cuda_mmq_get_util_funcs<type, J, fallback, prec_src1, false>().vec_dot;
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion>
-static constexpr __device__ ggml_cuda_mmq_write_back_t ggml_cuda_mmq_get_write_back() {
-    return ggml_cuda_mmq_get_util_funcs<type, J, fallback, prec_src1, has_fusion>().write_back;
+// Writes the sums of a tile to dst, a tensor of type type_dst, with the write-back of the data layout of the config.
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion, ggml_type type_dst>
+static __device__ __forceinline__ void ggml_cuda_mmq_write_back(
+        const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, ggml_cuda_float_type_t<type_dst> * __restrict__ dst,
+        const float * __restrict__ y_scale, const int stride, const int i_max, const int j_sup,
+        const ggml_glu_op glu_op, const float glu_limit, const float * __restrict__ x_scale, const float * __restrict__ gate_scale) {
+    if constexpr (ggml_cuda_mmq_get_config(type, J, fallback, prec_src1).use_mma_data_layout()) {
+        ggml_cuda_mmq_write_back_mma<type, J, fallback, prec_src1, has_fusion, type_dst>(
+            sum, ids_dst, dst, y_scale, stride, i_max, j_sup, glu_op, glu_limit, x_scale, gate_scale);
+    } else if constexpr (type == GGML_TYPE_Q6_K && prec_src1 == GGML_PREC_Q8_KTPHC && type_dst == GGML_TYPE_F32) { // kt-prefill r3
+        ktp_mmq_write_back_hc_pre<type, J, fallback, prec_src1>(
+            sum, ids_dst, dst, y_scale, stride, i_max, j_sup, glu_op, glu_limit, x_scale, gate_scale);
+    } else {
+        ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1, type_dst>(
+            sum, ids_dst, dst, y_scale, stride, i_max, j_sup, glu_op, glu_limit, x_scale, gate_scale);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 
 // has_fusion: x and x_gate are the up and gate weights.
+// dst is a tensor of type type_dst, offset_dst is the offset of the tile in its values.
 template <ggml_type type, int J, bool fallback, bool fixup, ggml_prec prec_src1, bool has_fusion>
 static __device__ __forceinline__ void mul_mat_q_process_tile(
         const char * __restrict__ x, const char * __restrict__ x_gate, const int offset_x, const int * __restrict__ y,
-        const int * __restrict__ ids_dst, float * __restrict__ dst, float * __restrict__ tmp_fixup,
+        const int * __restrict__ ids_dst, void * __restrict__ dst, const int64_t offset_dst, float * __restrict__ tmp_fixup,
         const float * __restrict__ y_scale, const ggml_glu_op glu_op, const float glu_limit,
         const float * __restrict__ x_scale, const float * __restrict__ gate_scale,
         const int stride_row_x, const int ncols_y, const int stride_col_dst,
-        const int tile_x_i_max, const int tile_y_j_sup, const int kb0_start, const int kb0_stop) {
+        const int tile_x_i_max, const int tile_y_j_sup, const int kb0_start, const int kb0_stop, const ggml_type type_dst) {
     static_assert(!(fixup && has_fusion), "the fused gate/up path does not split K");
     static_assert(!(fallback && has_fusion), "the fused gate/up path needs nrows_x % 128 == 0");
 
@@ -1088,7 +515,6 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     constexpr int              I          = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
     constexpr ggml_cuda_mmq_load_tiles_t load_tiles = ggml_cuda_mmq_get_load_tiles<type, J, fallback, prec_src1, has_fusion>();
     constexpr ggml_cuda_mmq_vec_dot_t    vec_dot    = ggml_cuda_mmq_get_vec_dot<type, J, fallback, prec_src1>();
-    constexpr ggml_cuda_mmq_write_back_t write_back = ggml_cuda_mmq_get_write_back<type, J, fallback, prec_src1, has_fusion>();
 
     extern __shared__ int data_mul_mat_q[];
     int * tile_y = data_mul_mat_q + J;
@@ -1146,10 +572,33 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     }
 
     if (fixup) {
-        write_back(sum, ids_dst, tmp_fixup + blockIdx.x*(J*I), y_scale, I, I, J, glu_op, glu_limit, x_scale, gate_scale);
-    } else {
-        write_back(sum, ids_dst, dst, y_scale, stride_col_dst, tile_x_i_max, tile_y_j_sup, glu_op, glu_limit, x_scale, gate_scale);
+        ggml_cuda_mmq_write_back<type, J, fallback, prec_src1, has_fusion, GGML_TYPE_F32>(
+            sum, ids_dst, tmp_fixup + blockIdx.x*(J*I), y_scale, I, I, J, glu_op, glu_limit, x_scale, gate_scale);
+        return;
     }
+
+#ifdef GGML_CUDA_MM_DST_F32_ONLY
+    // no BF16 results on this architecture, see common.cuh
+    ggml_cuda_mmq_write_back<type, J, fallback, prec_src1, has_fusion, GGML_TYPE_F32>(
+        sum, ids_dst, (float *) dst + offset_dst, y_scale, stride_col_dst, tile_x_i_max, tile_y_j_sup,
+        glu_op, glu_limit, x_scale, gate_scale);
+#else
+    // The type of dst is a runtime value: as a template parameter it would double the number of compiled MMQ kernels.
+    switch (type_dst) {
+        case GGML_TYPE_F32:
+            ggml_cuda_mmq_write_back<type, J, fallback, prec_src1, has_fusion, GGML_TYPE_F32>(
+                sum, ids_dst, (float *) dst + offset_dst, y_scale, stride_col_dst, tile_x_i_max, tile_y_j_sup,
+                glu_op, glu_limit, x_scale, gate_scale);
+            break;
+        case GGML_TYPE_BF16:
+            ggml_cuda_mmq_write_back<type, J, fallback, prec_src1, has_fusion, GGML_TYPE_BF16>(
+                sum, ids_dst, (nv_bfloat16 *) dst + offset_dst, y_scale, stride_col_dst, tile_x_i_max, tile_y_j_sup,
+                glu_op, glu_limit, x_scale, gate_scale);
+            break;
+        default:
+            __trap(); // the host code allows F32 and BF16 results only
+    }
+#endif // GGML_CUDA_MM_DST_F32_ONLY
 }
 
 
@@ -1186,13 +635,13 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fu
 __launch_bounds__(ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1), ggml_cuda_mmq_get_occupancy(type, J, fallback, prec_src1))
 static __global__ void mul_mat_q(
         const char * __restrict__ x, const char * __restrict__ x_gate, const int * __restrict__ y, const int32_t * __restrict__ ids_dst,
-        const ggml_cuda_mm_id_tile_spec * __restrict__ tile_spec, float * __restrict__ dst, float * __restrict__ tmp_fixup,
+        const ggml_cuda_mm_id_tile_spec * __restrict__ tile_spec, void * __restrict__ dst, float * __restrict__ tmp_fixup,
         const float * __restrict__ y_scale, const ggml_glu_op glu_op, const float glu_limit,
         const float * __restrict__ x_scale, const float * __restrict__ gate_scale,
         const uint3 blocks_per_ne00, const int nrows_x, const int ncols_dst, const int stride_row_x, const int ncols_y, const int stride_col_dst,
         const uint3 channel_ratio, const uint3 nchannels_y, const int stride_channel_x, const int stride_channel_y, const int stride_channel_dst,
         const uint3 sample_ratio, const uint3 nsamples_y, const int stride_sample_x, const int stride_sample_y, const int stride_sample_dst,
-        const uint3 ntj, const uint3 ntizw, const bool rows_innermost) {
+        const uint3 ntj, const uint3 ntizw, const bool rows_innermost, const ggml_type type_dst) {
 
 #ifdef TURING_MMA_AVAILABLE
     constexpr bool fusion_available = true;
@@ -1312,9 +761,9 @@ static __global__ void mul_mat_q(
 
         constexpr bool fixup = false;
         mul_mat_q_process_tile<type, J, fallback, fixup, prec_src1, has_fusion>
-            (x, x_gate, offset_x, y + offset_y, ids_dst_shared, dst + offset_dst, tmp_fixup, y_scale_tile,
+            (x, x_gate, offset_x, y + offset_y, ids_dst_shared, dst, offset_dst, tmp_fixup, y_scale_tile,
              glu_op, glu_limit, x_scale_tile, gate_scale_tile, stride_row_x, ncols_y, stride_col_dst,
-             tile_x_i_max, col_high - col_low, 0, blocks_per_ne00.z);
+             tile_x_i_max, col_high - col_low, 0, blocks_per_ne00.z, type_dst);
         return;
     }
 
@@ -1390,9 +839,9 @@ static __global__ void mul_mat_q(
 
         constexpr bool fixup = false; // All but (potentially) the last iterations write their data to dst rather than the fixup buffer.
         mul_mat_q_process_tile<type, J, fallback, fixup, prec_src1, false>
-            (x, x_gate, offset_x, y + offset_y, ids_dst_shared, dst + offset_dst, tmp_fixup, y_scale_tile,
+            (x, x_gate, offset_x, y + offset_y, ids_dst_shared, dst, offset_dst, tmp_fixup, y_scale_tile,
              glu_op, glu_limit, x_scale_tile, gate_scale, stride_row_x, ncols_y, stride_col_dst,
-             tile_x_i_max, col_high - col_low, kb0_start, kb0_stop);
+             tile_x_i_max, col_high - col_low, kb0_start, kb0_stop, type_dst);
 
         kbc += blocks_per_ne00.z;
         kbc -= fastmodulo(kbc, blocks_per_ne00);
@@ -1458,9 +907,9 @@ static __global__ void mul_mat_q(
 
     constexpr bool fixup = true; // Last index writes its data to fixup buffer to avoid data races with other blocks.
     mul_mat_q_process_tile<type, J, fallback, fixup, prec_src1, false>
-        (x, x_gate, offset_x, y + offset_y, ids_dst_shared, dst + offset_dst, tmp_fixup, y_scale_tile,
+        (x, x_gate, offset_x, y + offset_y, ids_dst_shared, dst, offset_dst, tmp_fixup, y_scale_tile,
          glu_op, glu_limit, x_scale_tile, gate_scale, stride_row_x, ncols_y, stride_col_dst,
-         tile_x_i_max, col_high - col_low, kb0_start, kb0_stop);
+         tile_x_i_max, col_high - col_low, kb0_start, kb0_stop, type_dst);
 }
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1>
@@ -1474,13 +923,14 @@ static constexpr __device__ int mul_mat_q_stream_k_fixup_nthreads() {
 #endif // GCN
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1>
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, ggml_type type_dst>
 __launch_bounds__((mul_mat_q_stream_k_fixup_nthreads<type, J, fallback, prec_src1>()), 1)
 static __global__ void mul_mat_q_stream_k_fixup(
-        const int32_t * __restrict__ ids_dst, const ggml_cuda_mm_id_tile_spec * __restrict__ tile_spec, float * __restrict__ dst,
+        const int32_t * __restrict__ ids_dst, const ggml_cuda_mm_id_tile_spec * __restrict__ tile_spec, ggml_cuda_float_type_t<type_dst> * __restrict__ dst,
         float * __restrict__ tmp_last_tile, const uint3 blocks_per_ne00, const int nrows_x, const int ncols_dst,
         const int stride_col_dst, const uint3 nchannels_y, const int stride_channel_dst, const uint3 nsamples_y,
         const int stride_sample_dst, const uint3 ntj, const uint3 ntizw) {
+    typedef ggml_cuda_float_type_t<type_dst> dst_t;
     constexpr int warp_size       = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps          = mul_mat_q_stream_k_fixup_nthreads<type, J, fallback, prec_src1>() / warp_size;
     constexpr int I               = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
@@ -1579,7 +1029,8 @@ static __global__ void mul_mat_q_stream_k_fixup(
                 return;
             }
 
-            dst[j*stride_col_dst + i] += sum[j0/nwarps];
+            // dst holds the partial sum of this block in the type of dst: a BF16 dst rounds it before the other partial sums are added.
+            dst[j*stride_col_dst + i] = ggml_cuda_cast<dst_t>(ggml_cuda_cast<float>(dst[j*stride_col_dst + i]) + sum[j0/nwarps]);
         }
         return;
     }
@@ -1616,59 +1067,31 @@ static __global__ void mul_mat_q_stream_k_fixup(
             return;
         }
 
-        dst[ids_dst_shared[j]*stride_col_dst + i] += sum[j0/nwarps];
+        dst[ids_dst_shared[j]*stride_col_dst + i] = ggml_cuda_cast<dst_t>(ggml_cuda_cast<float>(dst[ids_dst_shared[j]*stride_col_dst + i]) + sum[j0/nwarps]);
     }
-}
-
-struct mmq_args {
-    const char * x; ggml_type type_x; const int * y; const int32_t * ids_dst;
-    const ggml_cuda_mm_id_tile_spec * tile_spec; float * dst; const float * y_scale;
-    int64_t ncols_x; int64_t nrows_x; int64_t ncols_dst; int64_t stride_row_x; int64_t ncols_y; int64_t nrows_dst;
-    int64_t nchannels_x; int64_t nchannels_y; int64_t stride_channel_x; int64_t stride_channel_y; int64_t stride_channel_dst;
-    int64_t nsamples_x; int64_t nsamples_y; int64_t stride_sample_x; int64_t stride_sample_y; int64_t stride_sample_dst;
-    int64_t ntj;
-    int J_best; // Tile width in ne11(dense)/ne12(MoE) direction to use for optimal performance.
-    ggml_cuda_mm_fusion_args_device fusion = {}; // gate != nullptr selects the fused gate/up/GLU path
-    bool small_tiles = false; // Alex_C.T 0211: take the fallback tiles although nrows_x does not need them
-};
-
-static size_t mmq_get_nbytes_shared(const ggml_cuda_mmq_config & config, const int cc) {
-    const size_t nbs_ids = config.J*sizeof(int);
-    const size_t nbs_x = ggml_cuda_mmq_get_nbytes_shared_x(config, cc);
-    const size_t nbs_y = config.J * (sizeof(block_q8_1_mmq));
-    return nbs_ids + nbs_x + GGML_PAD(nbs_y, config.nthreads*sizeof(int));
 }
 
 // a319373bc row-innermost MoE grid order on sm_61: on unless GGML_CUDA_MMQ_ROW_INNERMOST=0 (read once, mmq.cu).
 // Declared before launch_mul_mat_q: the call there does not depend on a template parameter, so it must be visible here.
 bool ggml_cuda_mmq_row_innermost_enabled();
 
-// Alex_C.T 0210: on unless GGML_CUDA_ALEX_C_T_SPLIT=0 (read once, mmq.cu).
-bool Alex_C_T_split_enabled();
-
-// Alex_C.T 0210: fewer tiles than SMs leave SMs idle. Returns the number of blocks that split every tile into equal K ranges, 0 to keep one
-// block per tile. Costs in 1/5 of a K chunk, measured on a P5000: a chunk takes 2.2x as long with two blocks per SM, the fixup kernel 1.6 chunks.
-// time: the cost of the choice, fixup included; 5*k_chunks = one block per tile
-static int Alex_C_T_split_blocks(const int ntiles, const int k_chunks, const int nsm, const int occupancy, int * time = nullptr) {
-    int blocks = 0;
-    int best   = 5*k_chunks - 8;
-    for (int s = 2; ntiles < nsm && s <= std::min(k_chunks, nsm*occupancy / ntiles); s++) {
-        const int q    = (k_chunks + s - 1) / s;               // chunks of the longest range
-        const int b    = ntiles * ((k_chunks + q - 1) / q);    // fewest blocks that keep it
-        const int cost = q * (b > nsm ? 11 : 5);
-        if (cost < best) {
-            best   = cost;
-            blocks = b;
+// The kernels that always tile are compiled for HIP and, for the fork's K split (0210), if Pascal or older is a target.
+static constexpr bool mmq_has_force_tiling() {
+#if defined(__CUDA_ARCH_LIST__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    constexpr int archs[] = { __CUDA_ARCH_LIST__ };
+    for (int cc : archs) {
+        if (cc < GGML_CUDA_CC_VOLTA) {
+            return true;
         }
     }
-    if (time) {
-        *time = best + 8;
-    }
-    return blocks;
+    return false;
+#else
+    return true;
+#endif
 }
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion>
-static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
+static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
     const int id = ggml_cuda_get_device();
     const int cc = ggml_cuda_info().devices[id].cc;
     const int nsm = ggml_cuda_info().devices[id].nsm;
@@ -1723,7 +1146,7 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
              blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
              channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
              sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-             ntj_fd, make_uint3(0, 0, 0), rows_innermost);
+             ntj_fd, make_uint3(0, 0, 0), rows_innermost, args.type_dst);
         return;
     }
 
@@ -1752,17 +1175,22 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
         (tiles_efficiency_percent >= 90 || ntiles_dst >= 2*stream_k_blocks ||
          k_chunks <= config.occupancy * tiles_nwaves);
 
-    if (force_tiling) {
-        GGML_ASSERT(nti <= 65535);
-        CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion, true>), nbytes_shared);
-        mul_mat_q<type, J, fallback, prec_src1, has_fusion, true><<<block_nums_xy_tiling, block_dims, nbytes_shared, stream>>>
-            (args.x, (const char *) args.fusion.gate, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr,
-             args.y_scale, args.fusion.glu_op, args.fusion.glu_limit, (const float *) args.fusion.x_scale, (const float *) args.fusion.gate_scale,
-             blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
-             channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
-             sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-             ntj_fd, make_uint3(0, 0, 0), rows_innermost);
-        return;
+    // NVIDIA: only Pascal (0210) launches these kernels
+    if constexpr (mmq_has_force_tiling()) {
+        if (force_tiling) {
+            GGML_ASSERT(nti <= 65535);
+            CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion, true>), nbytes_shared);
+            mul_mat_q<type, J, fallback, prec_src1, has_fusion, true><<<block_nums_xy_tiling, block_dims, nbytes_shared, stream>>>
+                (args.x, (const char *) args.fusion.gate, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr,
+                 args.y_scale, args.fusion.glu_op, args.fusion.glu_limit, (const float *) args.fusion.x_scale, (const float *) args.fusion.gate_scale,
+                 blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
+                 channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
+                 sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
+                 ntj_fd, make_uint3(0, 0, 0), rows_innermost, args.type_dst);
+            return;
+        }
+    } else {
+        GGML_ASSERT(!force_tiling);
     }
 
     GGML_ASSERT(ntiles_dst * blocks_per_ne00_fd.z < (1 << 30)); // Assert that variable kbc will not overflow.
@@ -1802,7 +1230,12 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
 
     auto kernel = mul_mat_q<type, J, fallback, prec_src1, has_fusion>;
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
-    if constexpr (!has_fusion && J == 128) {
+#ifdef __CUDA_ARCH_LIST__
+    constexpr bool has_gb10 = ggml_cuda_has_arch(GGML_CUDA_CC_GB10);
+#else
+    constexpr bool has_gb10 = true;
+#endif
+    if constexpr (has_gb10 && !has_fusion && J == 128) {
         if (iter_order == MMQ_ITER_ORDER_JIWZ) {
             CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, false, false, MMQ_ITER_ORDER_JIWZ>), nbytes_shared);
             kernel = mul_mat_q<type, J, fallback, prec_src1, false, false, MMQ_ITER_ORDER_JIWZ>;
@@ -1815,17 +1248,52 @@ static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & a
          blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
          channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
          sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-         ntj_fd, ntizw_fd, false); // stream-k: the tile index comes from the work partition, not from the grid order
+         ntj_fd, ntizw_fd, false, args.type_dst); // stream-k: the tile index comes from the work partition, not from the grid order
 
     if (!fixup_needed) {
         return;
     }
 
     CUDA_CHECK(cudaGetLastError());
-    mul_mat_q_stream_k_fixup<type, J, fallback, prec_src1><<<block_nums_fixup, block_dims_fixup, 0, stream>>>
-        (args.ids_dst, args.tile_spec, args.dst, tmp_fixup.ptr, blocks_per_ne00_fd, args.nrows_x, args.ncols_dst,
-         args.nrows_dst, nchannels_y_fd, args.stride_channel_dst, nsamples_y_fd, args.stride_sample_dst,
-         ntj_fd, ntizw_fd);
+    switch (args.type_dst) {
+        case GGML_TYPE_F32:
+            mul_mat_q_stream_k_fixup<type, J, fallback, prec_src1, GGML_TYPE_F32><<<block_nums_fixup, block_dims_fixup, 0, stream>>>
+                (args.ids_dst, args.tile_spec, (float *) args.dst, tmp_fixup.ptr, blocks_per_ne00_fd, args.nrows_x, args.ncols_dst,
+                 args.nrows_dst, nchannels_y_fd, args.stride_channel_dst, nsamples_y_fd, args.stride_sample_dst, ntj_fd, ntizw_fd);
+            break;
+        case GGML_TYPE_BF16:
+            mul_mat_q_stream_k_fixup<type, J, fallback, prec_src1, GGML_TYPE_BF16><<<block_nums_fixup, block_dims_fixup, 0, stream>>>
+                (args.ids_dst, args.tile_spec, (nv_bfloat16 *) args.dst, tmp_fixup.ptr, blocks_per_ne00_fd, args.nrows_x, args.ncols_dst,
+                 args.nrows_dst, nchannels_y_fd, args.stride_channel_dst, nsamples_y_fd, args.stride_sample_dst, ntj_fd, ntizw_fd);
+            break;
+        default:
+            GGML_ABORT("fatal error");
+    }
+}
+
+// Keep a launch if any target can select this configuration in ggml_cuda_mmq_get_J_best.
+static constexpr bool mmq_has_config(ggml_type type, int J, bool fallback, ggml_prec prec_src1) {
+#if defined(__CUDA_ARCH_LIST__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    constexpr int archs[] = { __CUDA_ARCH_LIST__ };
+    for (int cc : archs) {
+        if (ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1).type != GGML_TYPE_COUNT) {
+            return true;
+        }
+    }
+    return false;
+#else
+    GGML_UNUSED_VARS(type, J, fallback, prec_src1);
+    return true;
+#endif
+}
+
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion>
+static void launch_mul_mat_q(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) {
+    if constexpr (mmq_has_config(type, J, fallback, prec_src1)) {
+        launch_mul_mat_q_impl<type, J, fallback, prec_src1, has_fusion>(ctx, args, stream);
+    } else {
+        GGML_ABORT("unsupported MMQ tile width: %d", J);
+    }
 }
 
 template <ggml_type type, bool fallback, ggml_prec prec_src1, bool has_fusion>
@@ -1907,88 +1375,3 @@ void mul_mat_q_case(ggml_backend_cuda_context & ctx, const mmq_args & args, cuda
         mul_mat_q_switch_fusion<type, fallback, prec_src1>(ctx, args, stream);
     }
 }
-
-#define DECL_MMQ_CASE(type)                                                        \
-    template void mul_mat_q_case<type, GGML_PREC_Q8>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
-
-// local patch 0068: MoE launch-bounds variant (K-quants only).
-#define DECL_MMQ_CASE_LPMOE(type)                                                  \
-    template void mul_mat_q_case<type, GGML_PREC_Q8_LPMOE>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
-
-// local patch kt-prefill: dense tile-shape variant (Q8_0, Q5_K).
-#define DECL_MMQ_CASE_KTP(type)                                                    \
-    template void mul_mat_q_case<type, GGML_PREC_Q8_KTP>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
-
-// local patch kt-prefill r3: Q6_K hc_up + hc_pre write-back variant.
-#define DECL_MMQ_CASE_KTPHC(type)                                                  \
-    template void mul_mat_q_case<type, GGML_PREC_Q8_KTPHC>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
-
-// Alex_C.T 0212: Q3_K with scaled int8 weights.
-#define DECL_MMQ_CASE_SCALED(type)                                                 \
-    template void mul_mat_q_case<type, GGML_PREC_Q8_SCALED>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
-
-// FP4 variant: uses native FP4 MMA instead of keeping src1 at Q8_1.
-#define DECL_MMQ_CASE_W4A4(type)                                                   \
-    template void mul_mat_q_case<type, GGML_PREC_Q4>(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream) \
-
-extern DECL_MMQ_CASE(GGML_TYPE_Q1_0);
-extern DECL_MMQ_CASE(GGML_TYPE_Q2_0);
-extern DECL_MMQ_CASE(GGML_TYPE_Q4_0);
-extern DECL_MMQ_CASE(GGML_TYPE_Q4_1);
-extern DECL_MMQ_CASE(GGML_TYPE_Q5_0);
-extern DECL_MMQ_CASE(GGML_TYPE_Q5_1);
-extern DECL_MMQ_CASE(GGML_TYPE_Q8_0);
-// -----------------------------------------
-extern DECL_MMQ_CASE(GGML_TYPE_Q2_K);
-extern DECL_MMQ_CASE(GGML_TYPE_Q3_K);
-extern DECL_MMQ_CASE(GGML_TYPE_Q4_K);
-extern DECL_MMQ_CASE(GGML_TYPE_Q5_K);
-extern DECL_MMQ_CASE(GGML_TYPE_Q6_K);
-extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q4_K); // local patch 0068
-extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q5_K); // local patch 0068
-extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_Q6_K); // local patch 0068
-extern DECL_MMQ_CASE_LPMOE(GGML_TYPE_IQ4_XS); // local patch 0070
-extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q8_0); // local patch kt-prefill
-extern DECL_MMQ_CASE_KTP(GGML_TYPE_Q5_K); // local patch kt-prefill
-extern DECL_MMQ_CASE_SCALED(GGML_TYPE_Q3_K); // Alex_C.T 0212
-extern DECL_MMQ_CASE_KTPHC(GGML_TYPE_Q6_K); // local patch kt-prefill r3
-// -----------------------------------------
-extern DECL_MMQ_CASE(GGML_TYPE_IQ1_S);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ1_M);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ2_XXS);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ2_XS);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ2_S);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ3_XXS);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ3_S);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ4_NL);
-extern DECL_MMQ_CASE(GGML_TYPE_IQ4_XS);
-// -----------------------------------------
-extern DECL_MMQ_CASE(GGML_TYPE_MXFP4);
-extern DECL_MMQ_CASE(GGML_TYPE_NVFP4);
-extern DECL_MMQ_CASE_W4A4(GGML_TYPE_MXFP4);
-extern DECL_MMQ_CASE_W4A4(GGML_TYPE_NVFP4);
-
-// -------------------------------------------------------------------------------------------------------------------------
-
-void ggml_cuda_mul_mat_q(
-        ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
-        const ggml_cuda_mm_fusion_args_host * fusion = nullptr, bool fuse_glu = false);
-
-bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, ggml_tensor * second);
-void ktp_mmq_moe_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, ggml_tensor * second); // local patch kt-prefill r3
-int  ktp_mmq_prequant_layout(ggml_backend_cuda_context & ctx, const ggml_tensor * mm, bool padded_k = true); // local patch kt-prefill r3
-bool ktp_mmq_hc_pre(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const ggml_tensor * hc, bool write_gate); // local patch kt-prefill r3
-bool ktp_mmq_prec_q8(ggml_type type, const ggml_tensor * y, int cc);                                  // local patch kt-prefill r3
-bool ktp_mmq_run_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * mm, const std::function<bool(void *)> & fill);
-
-bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t n_experts);
-
-// The src1 precision of MMQ: GGML_PREC_Q4 for MXFP4 and NVFP4 on Blackwell unless the precision is GGML_PREC_Q8, else GGML_PREC_Q8.
-// GGML_CUDA_MMQ_PREC, if set, replaces prec_requested. prec_requested must pass ggml_cuda_mmq_prec_src1_supported (asserted).
-ggml_prec ggml_cuda_mmq_get_prec_src1(ggml_type type, ggml_prec prec_requested, int cc);
-
-// Whether MMQ takes this src1 precision request: UNDEFINED, Q8 or Q4 after the GGML_CUDA_MMQ_PREC override.
-bool ggml_cuda_mmq_prec_src1_supported(ggml_prec prec_requested);
-
-// prec_requested: the src1 precision requested by the fused MUL_MATs.
-bool ggml_cuda_mmq_fusion_is_efficient(ggml_type type, ggml_prec prec_requested, int64_t nrows_x, int64_t ncols, int64_t nchannels, int device);

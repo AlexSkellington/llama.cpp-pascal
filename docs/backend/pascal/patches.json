@@ -3010,6 +3010,24 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0237",
+   "name": "keep-shared-q8-rows",
+   "category": "mmvq",
+   "description": "Alex_C.T: sm_61 does not use upstream's Q8_1 convert scratch (#34122: a fused RMS_NORM -> MUL also writes its rows as Q8_1 for the matmuls that read it), because 0018, 0191 and the kd fusions already share those rows. Upstream's version is not timed on Pascal; LLAMA_PASCAL_OFF=0237 turns it on.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0238",
+   "name": "keep-quant-kv-paths",
+   "category": "fattn",
+   "description": "Alex_C.T: with a q4_0 or q8_0 KV cache, sm_61 keeps the attention paths it had (the lpt tiles, else a conversion to F16) instead of upstream's new tile kernels that read q4_0/q8_0 directly. Upstream's kernels are not timed on Pascal; LLAMA_PASCAL_OFF=0238 turns them on.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
