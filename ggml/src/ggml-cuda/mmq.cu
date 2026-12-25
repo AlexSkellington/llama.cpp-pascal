@@ -329,15 +329,19 @@ static int Alex_C_T_tile_width(
     const int64_t cost_now  = cost(config_now);
     int64_t       cost_best = cost_now;
     int           J_best    = J_now;
-    for (const int J : { 128, 96, 64, 48, 40, 32, 24, 16 }) {
+    for (const int J : { 128, 96, 72, 64, 48, 40, 32, 24, 16 }) {
         if (J < J_min) {
             break;
+        }
+        if (J == 72 && (!PASCAL_ON("0227", true) || type != GGML_TYPE_Q8_0 || ncols <= 72)) {
+            continue;
         }
         const ggml_cuda_mmq_config config = ggml_cuda_mmq_get_config(type, J, fallback, cc, prec_src1);
         if (config.type == GGML_TYPE_COUNT || mmq_get_nbytes_shared(config, cc) > smpbo || (keep_split && split_time(config) == 0)) {
             continue;
         }
-        if (cost(config) < cost_best && 100*cost_now > margin(config)*cost(config)) {
+        const int req_margin = (J == 72) ? 125 : margin(config);
+        if (cost(config) < cost_best && 100*cost_now > req_margin*cost(config)) {
             cost_best = cost(config);
             J_best    = J;
             *nthreads = config.nthreads;
@@ -346,6 +350,7 @@ static int Alex_C_T_tile_width(
     if (J_best == J_now) {
         *nthreads = config_now.nthreads;
     }
+    if (J_best == 72) { PASCAL_FIRED("0227"); }
     return J_best;
 }
 

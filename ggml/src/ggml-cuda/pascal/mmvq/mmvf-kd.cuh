@@ -108,9 +108,16 @@ static bool kd_mmvf_enabled() {
 // rows per block, measured on the P5000 (kd-bench); 0 = keep the unmodified kernel
 static int kd_mmvf_rows(const int64_t nrows, const int64_t ncols_dst, const bool is_16bit) {
     static const int ovr = [] { const char * e = getenv("GGML_CUDA_KD_MMVF_R"); return e ? atoi(e) : -1; }();
+    const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
     int R;
     if (ovr >= 0) {
         R = ovr;
+    } else if (PASCAL_ON("0226", true) && !is_16bit && nrows < 12 * nsm && ncols_dst >= 3 && nrows % 2 == 0) {
+        PASCAL_FIRED("0226");
+        R = 2;
+    } else if (PASCAL_ON("0226", true) && is_16bit && ncols_dst == 1 && nrows <= 128 && nrows % 4 == 0) {
+        PASCAL_FIRED("0226");
+        R = 4;
     } else {
         R = KD_MMVF_TABLE(nrows, ncols_dst, is_16bit);
     }

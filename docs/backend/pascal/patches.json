@@ -2841,6 +2841,29 @@
    ],
    "state": "opt-in",
    "review": "NEW"
+  },
+  {
+   "id": "0226",
+   "name": "kd-mmvf-sm-aware-rows",
+   "category": "mmvq",
+   "description": "Dynamic SM-wave kd-mmvf rows per block on sm_61 (F32 drops to 2 rows/block at 3..4 columns when nrows < 12*nsm so every Pascal GPU stays >=3 blocks/SM; F16 uses 4 rows/block at 1 column for <=128 rows); bit-identical.",
+   "switch": [
+    "GGML_CUDA_KD_MMVF_R",
+    "LLAMA_PASCAL_OFF=0226"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0227",
+   "name": "mmq-tile-width-j72-tail-wave",
+   "category": "mmq",
+   "description": "Allow 0214 tile-width selection to pick J=72 for Q8_0 when it eliminates a tail wave by >=25% in the SM-wave cost model (dynamic from device nsm).",
+   "switch": [
+    "LLAMA_PASCAL_OFF=0227"
+   ],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }

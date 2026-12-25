@@ -50,6 +50,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | `build: -DPASCAL_BUILD_OFF_up32159` | yes | default-on |
 | up32235 | float-matvec-one-write-per-warp | MMVF warp reduction: one shared-memory write per warp | `build: -DPASCAL_BUILD_OFF_up32235` | yes | default-on |
 | up32239 | no-quantized-matvec-fusion | Disable quantized matvec fusion on all Pascal (cc < Volta) | - | - | in upstream |
+| 0226 | kd-mmvf-sm-aware-rows | Dynamic SM-wave kd-mmvf rows per block on sm_61 (F32 drops to 2 rows/block at 3..4 columns when nrows < 12*nsm so every Pascal GPU stays >=3 blocks/SM; F16 uses 4 rows/block at 1 column for <=128 rows); bit-identical. | `GGML_CUDA_KD_MMVF_R`, `LLAMA_PASCAL_OFF=0226`, `LLAMA_PASCAL_OFF=0226` | yes | default-on |
 
 ## Switches
 
