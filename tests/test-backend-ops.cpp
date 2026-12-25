@@ -12469,6 +12469,16 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         test_cases.emplace_back(new test_get_rows(GGML_TYPE_IQ4_NL, n, 8, 5, 3, 2, true, true, n));
     }
 
+    // Alex_C_T DP2A prefill (GGML_CUDA_DP2A_PREFILL=1): Q8_0 x F32 batches of 64 columns and more, full and partial
+    // 128 x 64 tiles, K a multiple of 128
+    for (int64_t m : {128, 200}) {
+        for (int64_t n : {64, 70, 512}) {
+            for (int64_t k : {128, 1024}) {
+                test_cases.emplace_back(new test_mul_mat(GGML_TYPE_Q8_0, GGML_TYPE_F32, m, n, k, {1, 1}, {1, 1}));
+            }
+        }
+    }
+
     test_cases.emplace_back(new test_get_rows_back(GGML_TYPE_F32, 1, 8, 2, 1, false));
     test_cases.emplace_back(new test_get_rows_back(GGML_TYPE_F32, 1, 70000, 4, 1, false)); // row count > CUDA grid-y limit (65535)
     for (ggml_type type : all_types) {
