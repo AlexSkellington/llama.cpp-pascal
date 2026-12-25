@@ -8,7 +8,7 @@ static void chat_mark_continuation(common_chat_prompt & prompt, const std::strin
         return;
     }
     auto & last = prompt.parts.back();
-    if (last.is_input || !string_ends_with(last.text, generation_prompt)) {
+    if (last.is_input() || !string_ends_with(last.text, generation_prompt)) {
         return;
     }
 
@@ -42,7 +42,7 @@ static void chat_mark_continuation(common_chat_prompt & prompt, const std::strin
     size_t start = 0;
     for (const auto & s : spans) {
         prompt.append(generation_prompt.substr(start, s.pos - start));
-        prompt.append(generation_prompt.substr(s.pos, s.len), /* is_input */ true);
+        prompt.append(generation_prompt.substr(s.pos, s.len), COMMON_CHAT_MARK_INPUT);
         start = s.pos + s.len;
     }
     prompt.append(generation_prompt.substr(start));
