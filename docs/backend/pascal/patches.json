@@ -2957,6 +2957,17 @@
    ],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0232",
+   "name": "dp2a-w4a16-prefill",
+   "category": "mmq",
+   "description": "Alex_C.T: W4A16 DP2A prefill matmul (Q4_0, Q4_K, IQ4_XS weights x int16 activations, 0 spills, occupancy 2 on sm_61) plus activation-aware native F16 (A16) -> DP2A dispatch. Native F16 src1 routes directly to DP2A for N >= 16 instead of falling back to cuBLAS dequant+SGEMM or down-quantizing to A8. For F32 src1, opt-in via GGML_CUDA_DP2A_W4A16=1 (or =N for min batch, or inherits GGML_CUDA_DP2A_PREFILL); GGML_CUDA_DP2A_W4A16=0 disables both W4A16 and native F16 DP2A.",
+   "switch": [
+    "GGML_CUDA_DP2A_W4A16"
+   ],
+   "state": "on (native F16 A16) / opt-in (F32 src1)",
+   "review": "NEW"
   }
  ]
 }
