@@ -207,7 +207,7 @@ Tensor-split meta backend: placement, split rules, staging, launch, plan cache. 
 | `GGML_META_LP170` | env | 2 (0 off, 1 first subgraph only, 2 every subgraph, 3 whole-graph per-device threads; >=4 acts as 2, <0 as 0) | 0170, 0170b | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:19` | pascal | ledger |
 | `GGML_META_LP170_MAX_NE` | env | 65536 | 0170e | launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE) | `ggml/src/pascal/meta/meta-launch.h:27` | pascal | ledger |
 | `GGML_META_LP170_SPIN_US` | env | 3000 | 0170 | concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0 | `ggml/src/pascal/meta/meta-launch.h:31` | pascal | ledger |
-| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:2829` | pascal | ledger |
+| `GGML_META_PLAN_BY_GRAPH` | env | on (=0 LRU eviction) | 0185b | plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers) | `ggml/src/ggml-backend-meta.cpp:2855` | pascal | ledger |
 | `LLAMA_ARG_SPLIT_OVERLAP` | CLI env alias | as --split-overlap |  | env form of --split-overlap / --no-split-overlap: split mode tensor: alternate ubatches of at least 64 tokens between two schedulers, so that the AllReduce of... | `common/arg.cpp:1724` | pascal | code (arg help) |
 | `LLAMA_LP0188` | env | on | 0188 | shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part) | `src/pascal/fit/llama-fit.cpp:178` | pascal | ledger |
 | `LLAMA_LP150` | env | on | 0150 | split granularity that splits a segment evenly (Inkling 1152 = 9x128) | `src/llama-model.cpp:1241` | pascal | ledger |
@@ -222,6 +222,7 @@ Tensor-split meta backend: placement, split rules, staging, launch, plan cache. 
 | `LLAMA_SPLIT_REPORT` | env | 1 | 0180 | split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor | `src/llama-model.cpp:1291`<br>`src/llama-model.cpp:1381` | pascal | ledger |
 | `LLAMA_SPLIT_SHEXP` | env | on (=0 mirrored) | 0179, QWEN4-SPLIT-SHEXP | split a shared expert across devices (gate/up rows, down columns) instead of mirroring | `src/llama-model.cpp:532` | split ladder | code (read by eye) |
 | `LLAMA_SPLIT_TENSOR_AUTO` | env | on (=0 off) |  | -sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split | `src/llama-model.cpp:493` | #67 | code (read by eye) |
+| `LLAMA_META_BCAST_PASS` | env | off (=1 on) | 0234 | meta backend pre-allocation broadcast pass (flags one-device tensors meeting split sources with GGML_TENSOR_FLAG_BCAST) (0234) | `ggml/src/pascal/meta/meta-bcast-pass.h:19`<br>`tests/pascal/meta/test-meta-bcast-pass.cpp:91` | pascal | code |
 
 ## fit
 
@@ -341,7 +342,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3549`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:195`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:219` | pascal | code |
+| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3575`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:195`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:219` | pascal | code |
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:818` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14`<br>`ggml/src/pascal/diag/meta-launch-count.h:21` | pascal | ledger |

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 8e4bf17a6",
+  "tree": "pascal 621f7ff65",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -47,7 +47,7 @@
    "patch": "PLE-UVA",
    "meaning": "N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3549",
+    "ggml/src/ggml-backend-meta.cpp:3575",
     "ggml/src/ggml-cuda/common.cuh:587",
     "ggml/src/ggml-cuda/ggml-cuda.cu:195",
     "ggml/src/ggml-cuda/ggml-cuda.cu:219"
@@ -1514,7 +1514,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2829"
+    "ggml/src/ggml-backend-meta.cpp:2855"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3456,6 +3456,20 @@
    "read_at": [
     "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-ffma.cu:416",
     "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:187"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_META_BCAST_PASS",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "meta",
+   "patch": "0234",
+   "meaning": "meta backend pre-allocation broadcast pass (flags one-device tensors meeting split sources with GGML_TENSOR_FLAG_BCAST) (0234)",
+   "read_at": [
+    "ggml/src/pascal/meta/meta-bcast-pass.h:19",
+    "tests/pascal/meta/test-meta-bcast-pass.cpp:91"
    ],
    "origin": "pascal",
    "source": "code"
