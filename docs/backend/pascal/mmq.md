@@ -31,6 +31,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | q4i128 | q4_0-128-row-tiles | Q4_0 prefill kernel works on 128 rows per tile instead of 64 on Pascal (SM 6.1) | `build: -DPASCAL_BUILD_OFF_q4i128` | yes | default-on |
 | row-innermost | moe-row-first-order | Row-innermost MoE MMQ grid order (PascalForge P1) | `GGML_CUDA_MMQ_ROW_INNERMOST`, `LLAMA_PASCAL_OFF=row-innermost` | yes | default-on |
 | 0227 | mmq-tile-width-j72-tail-wave | Allow 0214 tile-width selection to pick J=72 for Q8_0 when it eliminates a tail wave by >=25% in the SM-wave cost model (dynamic from device nsm). | `LLAMA_PASCAL_OFF=0227`, `LLAMA_PASCAL_OFF=0227` | yes | default-on |
+| 0228 | compact-iq1m-iq2-dp4a-prefill | Compact-scale DP4A prefill kernels for IQ1_M, IQ2_XS, and IQ2_S on SM 6.1: IQ1_M packs 16 odd sub-block scales into 8 planar uint16_t pairs and combines each 16-weight DP4A pair with single-cycle DP2A (zero spills, rel_diff 1e-7); IQ2_XS and IQ2_S pack 16 scales into 8 planar half2s (32 B/row vs 64 B/row, rel_diff 2e-4). Unlocks I=128 at J=64..80 in 48 KB SMEM, uses load-all-first tile loaders, and enables 0214 wave-aware tile width selection. +6.5 to +28% on 30-SM GP102 and +9 to +40% on 20-SM GP104 across prefill batches 128-2048. | `build: -DPASCAL_BUILD_OFF_0228` | yes | default-on |
 
 ## Switches
 
