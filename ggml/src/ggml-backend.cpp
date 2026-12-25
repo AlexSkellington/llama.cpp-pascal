@@ -2668,7 +2668,8 @@ bool ggml_backend_sched_reserve(ggml_backend_sched_t sched, struct ggml_cgraph *
 }
 
 bool ggml_backend_sched_reserve_measured(ggml_backend_sched_t sched) {
-    GGML_ASSERT(sched && !sched->is_reset && !sched->is_alloc);
+    // upstream ggml_backend_sched_reserve does not require !sched->is_alloc (e.g. mtmd_audio_log_mel re-reserves an active sched)
+    GGML_ASSERT(sched && !sched->is_reset);
 
     if (!ggml_gallocr_reserve_n(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids)) {
         return false;
