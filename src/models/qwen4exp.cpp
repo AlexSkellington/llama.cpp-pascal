@@ -1858,15 +1858,50 @@ ggml_tensor * llama_model_qwen4exp::graph::build_ple(
             ggml_reshape_3d(ctx0, normalized, hc_dim, n_seq_tokens, n_seqs),
             hist, hc_dim, il);
 
-    ggml_tensor * w = model.layers[il].ple_conv1d;
+    // local patch 0235 (Alex_C.T, hc): keep the streaming 3-tap shift loop for PLE conv1d instead of
+    // upstream #33380's ggml_im2col + K=3 mul_mat, which materializes a [kern, n_tokens, hc_dim] F32 tensor
+    // (+240 MiB/GPU on Qwen4 at ubatch=2048, costing -255k KV cells on 2x P5000) and is ~10% slower on sm_61.
+    static const bool lp235 = [] {
+        const char * e = getenv("LLAMA_PLE_CONV_LOW_VRAM");
+        return PASCAL_ON("0235", !(e && atoi(e) == 0));
+    }();
+    ggml_tensor * conv_out = nullptr;
+    if (lp235) {
+        PASCAL_FIRED("0235");
+        ggml_tensor * w2d = ggml_reshape_2d(ctx0, model.layers[il].ple_conv1d, kern, hc_dim);
+        for (int64_t k = 0; k < kern; ++k) {
+            // tap k reads (kern-1-k)*dilation positions back
+            const int64_t start = hist - (kern - 1 - k) * dil;
 
-    ggml_tensor * padded2 = ggml_reshape_3d(ctx0, padded, padded->ne[0], 1, hc_dim * n_seqs);
-    ggml_tensor * kshape = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, kern, 1);
-    ggml_tensor * im = ggml_im2col(ctx0, kshape, padded2, 1, 0, 0, 0, dil, 0, false, GGML_TYPE_F32);
-    ggml_tensor * x = ggml_reshape_4d(ctx0, im, kern, n_seq_tokens, hc_dim, n_seqs);
-    ggml_tensor * y = ggml_mul_mat(ctx0, w, x);
-    y = ggml_cont(ctx0, ggml_permute(ctx0, y, 2, 1, 0, 3));
-    ggml_tensor * conv_out = ggml_reshape_3d(ctx0, y, hc_dim, n_seq_tokens, n_seqs);
+            ggml_tensor * shifted = ggml_cont(ctx0,
+                    ggml_transpose(ctx0,
+                            ggml_view_3d(ctx0, padded, n_seq_tokens, hc_dim, n_seqs,
+                                    padded->nb[1], padded->nb[2],
+                                    ggml_row_size(padded->type, start))));
+
+            // column k of the [kern, hc_dim] kernel is one weight per channel
+            ggml_tensor * wk = ggml_cont(ctx0,
+                    ggml_view_2d(ctx0, w2d, 1, hc_dim, w2d->nb[1], k * w2d->nb[0]));
+            // this kernel keeps the file type, so cast it before it multiplies an f32 activation
+            wk = ggml_reshape_1d(ctx0, wk, hc_dim);
+            if (wk->type != GGML_TYPE_F32) {
+                wk = ggml_cast(ctx0, wk, GGML_TYPE_F32);
+            }
+
+            ggml_tensor * term = ggml_mul(ctx0, shifted, wk);
+            conv_out = conv_out ? ggml_add(ctx0, conv_out, term) : term;
+        }
+    } else {
+        ggml_tensor * w = model.layers[il].ple_conv1d;
+
+        ggml_tensor * padded2 = ggml_reshape_3d(ctx0, padded, padded->ne[0], 1, hc_dim * n_seqs);
+        ggml_tensor * kshape = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32, kern, 1);
+        ggml_tensor * im = ggml_im2col(ctx0, kshape, padded2, 1, 0, 0, 0, dil, 0, false, GGML_TYPE_F32);
+        ggml_tensor * x = ggml_reshape_4d(ctx0, im, kern, n_seq_tokens, hc_dim, n_seqs);
+        ggml_tensor * y = ggml_mul_mat(ctx0, w, x);
+        y = ggml_cont(ctx0, ggml_permute(ctx0, y, 2, 1, 0, 3));
+        conv_out = ggml_reshape_3d(ctx0, y, hc_dim, n_seq_tokens, n_seqs);
+    }
 
     conv_out = ggml_silu(ctx0, conv_out);
     conv_out = ggml_reshape_3d(ctx0, conv_out, n_embd, hc, n_tokens);
