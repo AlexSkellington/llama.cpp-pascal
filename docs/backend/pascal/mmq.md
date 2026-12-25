@@ -34,6 +34,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | pf-moe-jwide | wide-moe-tiles | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | `GGML_CUDA_PF_MOE_JWIDE`, `LLAMA_PASCAL_ON=pf-moe-jwide` | yes | opt-in |
 | q4i128 | q4_0-128-row-tiles | Q4_0 prefill kernel works on 128 rows per tile instead of 64 on Pascal (SM 6.1) | `build: -DPASCAL_BUILD_OFF_q4i128` | yes | default-on |
 | row-innermost | moe-row-first-order | Row-innermost MoE MMQ grid order (PascalForge P1) | `GGML_CUDA_MMQ_ROW_INNERMOST`, `LLAMA_PASCAL_OFF=row-innermost` | yes | default-on |
+| 0232 | dp2a-w4a16-prefill | Alex_C.T: W4A16 DP2A prefill matmul (Q4_0, Q4_K, IQ4_XS weights x int16 activations, 0 spills, occupancy 2 on sm_61) plus activation-aware native F16 (A16) -> DP2A dispatch. Native F16 src1 routes directly to DP2A for N >= 16 instead of falling back to cuBLAS dequant+SGEMM or down-quantizing to A8. For F32 src1, opt-in via GGML_CUDA_DP2A_W4A16=1 (or =N for min batch, or inherits GGML_CUDA_DP2A_PREFILL); GGML_CUDA_DP2A_W4A16=0 disables both W4A16 and native F16 DP2A. | `GGML_CUDA_DP2A_W4A16`, `LLAMA_PASCAL_OFF=0232` | yes | on (native F16 A16) / opt-in (F32 src1) |
 
 ## Switches
 

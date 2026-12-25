@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal dc1a795db",
+  "tree": "pascal 4d0be68f7",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -3389,7 +3389,7 @@
    "patch": "0221",
    "meaning": "Alex_C.T DP2A prefill matmul: Q8_0 weights x int16 activations (W8A16)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:219"
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:441"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3402,7 +3402,7 @@
    "patch": "0221",
    "meaning": "register prefetch of the next weight stage in the Alex_C.T DP2A prefill matmul (0221)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:211"
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:433"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3432,6 +3432,19 @@
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_DP2A_W4A16",
+   "kind": "env",
+   "default": "auto (on for native F16 src1 N>=16; follows GGML_CUDA_DP2A_PREFILL for F32 src1; =0 off, =1 N>=64, =N min batch)",
+   "category": "mmq",
+   "patch": "0232",
+   "meaning": "Alex_C.T DP2A W4A16 prefill matmul (Q4_0/Q4_K/IQ4_XS x int16) and native F16 A16 activation routing (0232)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:450"
+   ],
+   "origin": "pascal",
+   "source": "code"
   }
  ],
  "base": "115deee8e"
