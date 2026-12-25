@@ -1050,7 +1050,10 @@ void llama_context::split_ladder_probe(const llama_context_params & params) {
                 // the reserve's own shapes (sched_reserve_lane): every sequence at once, or a hybrid model's recurrent
                 // state does not fit the full-memory context (reshape asserts on 2x P5000, Qwen3.8 / Qwen4, 12-20)
                 const uint32_t n_seqs = cparams.n_seq_max;
-                const uint32_t n_pp   = std::max<uint32_t>(n_seqs, std::min(cparams.n_ctx, cparams.n_ubatch));
+                // match sched_reserve_lane (0175): cap probe ubatch to n_ubatch_res so split_ladder_probe
+                // does not allocate a multi-GiB full-ubatch compute buffer at full n_ctx and leave it held
+                const uint32_t n_ub   = cparams.n_ubatch_res < cparams.n_ubatch ? cparams.n_ubatch_res : cparams.n_ubatch;
+                const uint32_t n_pp   = std::max<uint32_t>(n_seqs, std::min(cparams.n_ctx, n_ub));
                 for (const uint32_t n_tokens : {n_seqs, std::min<uint32_t>(4u*n_seqs, n_pp), n_pp}) {
                     const uint32_t n_outputs = n_tokens == n_seqs ? n_seqs : std::min(n_tokens, cparams.n_outputs_max);
                     ggml_cgraph * gf = graph_reserve(n_tokens, n_seqs, n_outputs, mctx.get());
