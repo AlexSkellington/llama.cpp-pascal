@@ -9,8 +9,8 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_KD_KT` | env | 1 | kd-kt | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:95` | pascal | ledger |
-| `GGML_CUDA_KD_MMVF` | env | 1 | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:99` | pascal | ledger |
-| `GGML_CUDA_KD_MMVF_R` | env | -1 (table) | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:110` | pascal | ledger |
+| `GGML_CUDA_KD_MMVF` | env | 1 | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:217` | pascal | ledger |
+| `GGML_CUDA_KD_MMVF_R` | env | -1 (table) | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:228` | pascal | ledger |
 | `GGML_CUDA_KD_MOE` | env | 1 | kd-moe | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:13` | pascal | ledger |
 | `GGML_CUDA_KD_MOE_CFG` | env | unset (table: ncols 2..3 -> 4,1,1,1) | kd-moe, pf-moe-rpb8 | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:16` | pascal | ledger |
 | `GGML_CUDA_KSCALE_INT_VMMQ` | build macro | undefined (build-time off-switch) | 0117b | sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t) | `ggml/src/ggml-cuda/vecdotq.cuh:455` | pascal | ledger |
@@ -45,7 +45,7 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `GGML_CUDA_KTP_MMQ_Q8` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:530` | pascal | ledger |
 | `GGML_CUDA_KTP_MOE_PAIR` | env | on (=0 off) |  | kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61 | `ggml/src/ggml-cuda/pascal/mmq/ggml-cuda-moe-pair.cuh:25` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_QUANT` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:815` | pascal | ledger |
-| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4047` | pascal | ledger |
+| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4052` | pascal | ledger |
 | `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:515` | pascal | ledger |
 | `GGML_CUDA_MMQ_ROW_INNERMOST` | env | 1 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | `ggml/src/ggml-cuda/mmq.cu:20` | pascal | ledger |
 | `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:408` | #70 | code (read by eye) |
@@ -56,6 +56,7 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `GGML_CUDA_DP2A_PREFILL` | env | off (=1 batches of 64+, N = smallest batch) | 0221 | Alex_C.T DP2A prefill matmul: Q8_0 weights x int16 activations (W8A16) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:441` | pascal | code |
 | `GGML_CUDA_DP2A_PREFILL_PREFETCH` | env | 1 (=0 off) | 0221 | register prefetch of the next weight stage in the Alex_C.T DP2A prefill matmul (0221) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:433` | pascal | code |
 | `GGML_CUDA_DP2A_W4A16` | env | auto (on for native F16 src1 N>=16; follows GGML_CUDA_DP2A_PREFILL for F32 src1; =0 off, =1 N>=64, =N min batch) | 0232 | Alex_C.T DP2A W4A16 prefill matmul (Q4_0/Q4_K/IQ4_XS x int16) and native F16 A16 activation routing (0232) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:450` | pascal | code |
+| `GGML_CUDA_FFMA_PASCAL` | env | 1 (=0 off) | 0233 | Pascal Tier-3 FP32/FFMA fused matmul (generalized kd-mmvf N=1..8/K%512==0 + zero-dequant F16/BF16/F32 FFMA N=9..160) (0233) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-ffma.cu:416`<br>`ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:187` | pascal | code |
 
 ## fattn
 
@@ -135,7 +136,7 @@ Peer-to-peer all-reduce and host waits between the two GPUs. Page: [allreduce.md
 | `GGML_CUDA_LP0091` | env | off (=1 on; needs 0077 ready) | 0091 | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:388` | pascal | ledger |
 | `GGML_CUDA_LP0199` | env | on (=0 unlimited wait) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33` | pascal | ledger |
 | `GGML_CUDA_LP0199_TEST` | env | 0 (test hook: drop rank 1 kernel of the N-th all-reduce) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:58` | pascal | ledger |
-| `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:518` | pascal | ledger |
+| `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:519` | pascal | ledger |
 | `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/pascal/meta/meta-launch.h:46` | pascal | ledger |
 | `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/pascal/meta/meta-launch.h:42` | pascal | ledger |
 
@@ -340,7 +341,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3549`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:194`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:218` | pascal | code |
+| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3549`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:195`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:219` | pascal | code |
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:818` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT_EVERY` | env | 1000 | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14`<br>`ggml/src/pascal/diag/meta-launch-count.h:21` | pascal | ledger |
@@ -348,7 +349,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1707`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2299` | pascal | ledger |
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:177` | pascal | ledger |
 | `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2144` | pascal | ledger |
-| `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:594` | pascal | ledger |
+| `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:595` | pascal | ledger |
 | `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:2339` | pascal | code (read by eye) |
 | `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4203` | pascal | ledger |
 | `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:2230` | pascal | ledger |
