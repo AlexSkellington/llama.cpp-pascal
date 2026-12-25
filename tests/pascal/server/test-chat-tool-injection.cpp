@@ -342,7 +342,7 @@ static void test_prompt_tokenization(common_chat_templates * tmpls) {
         CHECK(old_toks == new_toks, "benign conversation tokenizes differently");
         if (getenv("TOOL_INJECTION_DEBUG")) {
             for (const auto & part : s.prompt().parts) {
-                printf("    part[%d] %s\n", part.is_input, json(part.text).dump().c_str());
+                printf("    part[%d] %s\n", (int) part.is_input(), json(part.text).dump().c_str());
             }
             size_t i = 0;
             while (i < old_toks.size() && i < new_toks.size() && old_toks[i] == new_toks[i]) i++;

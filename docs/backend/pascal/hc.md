@@ -10,6 +10,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 |---|---|---|---|---|---|
 | 0190 | fuse-hc-combine | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `GGML_CUDA_LP0190`, `LLAMA_PASCAL_ON=0190` | yes | opt-in |
 | 0191 | hc-writes-quantized-activation | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `GGML_CUDA_LP0191`, `LLAMA_PASCAL_ON=0191` | yes | opt-in |
+| 0235 | ple-conv-low-vram | Alex_C.T: keep the streaming 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380's ggml_im2col + K=3 mul_mat, which materializes a [kern, n_tokens, hc_dim] F32 tensor (+240 MiB/GPU at ubatch=2048, reducing Qwen4 KV context from 630k to 374k on 2x P5000) and is ~10% slower on Pascal sm_61. Disable via LLAMA_PLE_CONV_LOW_VRAM=0 or LLAMA_PASCAL_OFF=0235. | `LLAMA_PLE_CONV_LOW_VRAM`, `LLAMA_PASCAL_OFF=0235` | yes | on |
 
 ## Switches
 

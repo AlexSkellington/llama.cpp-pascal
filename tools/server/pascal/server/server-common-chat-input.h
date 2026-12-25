@@ -7,17 +7,18 @@ server_tokens tokenize_chat_prompt(
         const std::vector<raw_buffer> & files,
         bool add_special,
         const mtmd_helper_init_opt & init_opt,
-        bool is_placeholder) {
+        bool is_placeholder,
+        const std::string & media_marker) {
     // Only message text that spells a control token is tokenized on its own. Every other input part is
     // joined back to the template text around it, so a prompt without such text gives exactly the tokens of
     // the default path (common_tokenize of the whole string): no boundary changes, same prefix cache.
     common_chat_prompt merged;
     for (const auto & part : prompt.parts) {
         bool protect = false;
-        if (part.is_input) {
+        if (part.is_input()) {
             protect = common_tokenize(vocab, part.text, false, true) != common_tokenize(vocab, part.text, false, false);
         }
-        merged.append(part.text, protect);
+        merged.append(part.text, protect ? COMMON_CHAT_MARK_INPUT : 0u);
     }
 
     if (mctx == nullptr) {
@@ -27,7 +28,7 @@ server_tokens tokenize_chat_prompt(
             tokens.push_back(llama_vocab_bos(vocab));
         }
         for (const auto & part : merged.parts) {
-            auto tmp = common_tokenize(vocab, part.text, /* add_special */ false, /* parse_special */ !part.is_input);
+            auto tmp = common_tokenize(vocab, part.text, /* add_special */ false, /* parse_special */ !part.is_input());
             tokens.insert(tokens.end(), tmp.begin(), tmp.end());
         }
         if (add_special && llama_vocab_get_add_eos(vocab)) {
@@ -44,21 +45,21 @@ server_tokens tokenize_chat_prompt(
         bool        is_media;
     };
     std::vector<segment> segs;
-    const std::string marker = get_media_marker();
+    const std::string marker = media_marker.empty() ? get_media_marker() : media_marker;
     for (const auto & part : merged.parts) {
         size_t start = 0;
         if (!marker.empty()) {
             size_t pos;
             while ((pos = part.text.find(marker, start)) != std::string::npos) {
                 if (pos > start) {
-                    segs.push_back({ part.text.substr(start, pos - start), part.is_input, false });
+                    segs.push_back({ part.text.substr(start, pos - start), part.is_input(), false });
                 }
                 segs.push_back({ "", false, true });
                 start = pos + marker.size();
             }
         }
         if (start < part.text.size()) {
-            segs.push_back({ part.text.substr(start), part.is_input, false });
+            segs.push_back({ part.text.substr(start), part.is_input(), false });
         }
     }
 

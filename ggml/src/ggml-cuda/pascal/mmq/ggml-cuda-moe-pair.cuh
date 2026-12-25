@@ -38,7 +38,7 @@ static bool ktp_moe_pair_ok(ggml_backend_cuda_context & ctx, const ggml_tensor *
         const ggml_tensor * w = y->src[0];
         if (y->type != GGML_TYPE_F32 || !ggml_is_quantized(w->type) || ggml_get_src_scale(y, 0) != nullptr ||
                 y->src[3] != nullptr || y->ne[2] < 128 || y->ne[2] <= MMVQ_MOE_MAX_BATCH_SIZE ||
-                ggml_cuda_should_use_mmq_few(w, x, ids, cc) || !ggml_cuda_should_use_mmq(w->type, cc, x->ne[2], w->ne[2]) ||
+                ggml_cuda_should_use_mmq_few(w, x, ids, y, cc) || !ggml_cuda_should_use_mmq(w->type, cc, x->ne[2], w->ne[2]) ||
                 !ktp_mmq_prec_q8(w->type, y, cc) ||
                 ggml_nelements(y) > INT32_MAX) {
             return false;
