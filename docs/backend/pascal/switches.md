@@ -174,8 +174,8 @@ Gated delta net (linear attention) kernels and graph. Page: [gdn.md](gdn.md).
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_GDN_FUSE` | env | off (=1 on) | upstream-33868 | GDN conv-state / conv-history / prologue fusions (port, opt-in) | `ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:75` | pascal | ledger |
-| `GGML_CUDA_KTP_GDN_NC` | env | 64 |  | kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:424` | pascal | code (read by eye) |
-| `GGML_CUDA_LP0049` | env | on | 0049 | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:392` | pascal | ledger |
+| `GGML_CUDA_KTP_GDN_NC` | env | 64 |  | kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:430` | pascal | code (read by eye) |
+| `GGML_CUDA_LP0049` | env | on | 0049 | chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves) | `ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:393` | pascal | ledger |
 | `GGML_CUDA_LP0122` | env | on | 0122 | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `ggml/src/ggml-cuda/gated_delta_net.cu:634` | pascal | ledger |
 | `LLAMA_CONV_REPLAY_TIME_MAJOR` | env | on (=0 upstream layout) | 0119 | build the rs-replay conv input time-major (one strided concat, no transpose copy) | `src/models/delta-net-base.cpp:187` | pascal | ledger |
 
