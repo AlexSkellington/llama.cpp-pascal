@@ -1135,8 +1135,21 @@ server_tokens tokenize_chat_prompt(
         bool chat_input_special,
         const mtmd_helper_init_opt & init_opt,
         bool is_placeholder) {
-    // with chat_input_special, the whole prompt is one template part
-    const common_chat_prompt prompt = chat_input_special ? common_chat_prompt(session.prompt().str()) : session.prompt();
+    // with chat_input_special, the whole prompt is one template part; otherwise only input parts
+    // that actually spell a control token are kept separate so benign prompts stay token-identical
+    // to whole-string tokenization (no BPE boundary splits, same prefix cache).
+    common_chat_prompt prompt;
+    if (chat_input_special) {
+        prompt = common_chat_prompt(session.prompt().str());
+    } else {
+        for (const auto & part : session.prompt().parts) {
+            bool protect = false;
+            if (part.is_input()) {
+                protect = common_tokenize(vocab, part.text, false, true) != common_tokenize(vocab, part.text, false, false);
+            }
+            prompt.append(part.text, protect ? COMMON_CHAT_MARK_INPUT : 0u);
+        }
+    }
 
     if (mctx == nullptr) {
         // BOS and EOS go around the whole sequence, not around each part (same as mtmd_tokenize)
