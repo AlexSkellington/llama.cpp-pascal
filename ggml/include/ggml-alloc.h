@@ -89,6 +89,16 @@ GGML_API bool ggml_gallocr_arena_alloc(ggml_gallocr_t arena);
 GGML_API void ggml_gallocr_set_arena  (ggml_gallocr_t galloc, ggml_gallocr_t arena);
 GGML_API bool ggml_gallocr_is_borrowed(ggml_gallocr_t galloc, int buffer_id);
 
+// local patch 0236: keep reserved plans
+// An allocator has one plan (the offsets of one graph). A graph with other nodes replaces it by a plan at its own sizes,
+// and the worst-case plan of the last reserve is lost. A kept plan can be used again without a new one.
+// ggml_gallocr_set_n_kept_max: number of plans to keep, one per graph size (0 = off, the default)
+// ggml_gallocr_keep_plan:      keep the plan that ggml_gallocr_reserve_n just made for this graph
+// ggml_gallocr_restore_plan:   use a kept plan that fits the graph and the current buffers, returns false if there is none
+GGML_API void ggml_gallocr_set_n_kept_max(ggml_gallocr_t galloc, int n_kept_max);
+GGML_API void ggml_gallocr_keep_plan     (ggml_gallocr_t galloc, const struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
+GGML_API bool ggml_gallocr_restore_plan  (ggml_gallocr_t galloc, struct ggml_cgraph * graph, const int * node_buffer_ids, const int * leaf_buffer_ids);
+
 // Utils
 // Create a buffer and allocate all the tensors in a ggml_context
 
