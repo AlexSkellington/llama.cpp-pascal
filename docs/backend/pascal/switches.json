@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 66938dc48",
+  "tree": "pascal b8187541d",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -848,7 +848,7 @@
    "patch": "0079",
    "meaning": "1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn.cu:1052"
+    "ggml/src/ggml-cuda/fattn.cu:1053"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -900,7 +900,7 @@
    "patch": "0108, PR#28",
    "meaning": "allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn.cu:1084"
+    "ggml/src/ggml-cuda/fattn.cu:1085"
    ],
    "origin": "pascal",
    "source": "ledger"

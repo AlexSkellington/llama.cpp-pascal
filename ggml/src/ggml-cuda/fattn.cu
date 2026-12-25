@@ -77,6 +77,7 @@ void launch_fattn_mask_to_KV_max(const ggml_cuda_kernel_launch_params & params, 
 
 DECL_FATTN_MASK(1);
 DECL_FATTN_MASK(2);
+DECL_FATTN_MASK(3); // Pascal 3-token MTP verify tile
 DECL_FATTN_MASK(4);
 DECL_FATTN_MASK(8);
 DECL_FATTN_MASK(16);
