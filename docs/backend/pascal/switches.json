@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 4efe2d0e7",
+  "tree": "pascal c1be2839e",
   "upstream_base": "0a78c1a33",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -520,7 +520,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2698"
+    "ggml/src/ggml-cuda/fusion.cu:2699"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -533,7 +533,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2712"
+    "ggml/src/ggml-cuda/fusion.cu:2713"
    ],
    "origin": "pascal",
    "source": "ledger"
