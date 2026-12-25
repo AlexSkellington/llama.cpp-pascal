@@ -31,7 +31,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0084 | iq4_xs-decode-block-once | Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21) | `build: -DLP84=0` | yes | default-on |
 | 0117 | k-quant-fp32-scale-prefill | sm_61 MMQ K-quant scale multiply in fp32 (mmq_kscale_t) | `build: -DPASCAL_BUILD_OFF_0117` | yes | default-on |
 | 0117b | k-quant-fp32-scale-matvec | sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t) | `build: -DGGML_CUDA_KSCALE_INT_VMMQ` | yes | default-on |
-| 0145 | tiny-row-matvec | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `GGML_CUDA_LP145`, `LLAMA_PASCAL_OFF=0145` | yes | default-on |
+| 0145 | tiny-row-matvec | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0; extended to Q4_K and Q6_K (1 pass, 1x4, bit-identical). | `GGML_CUDA_LP145`, `LLAMA_PASCAL_OFF=0145` | yes | default-on |
 | 0145b |  | 0145: IQ4_XS max 1 pass | - | - | part of 0145 |
 | 0166 | q8_0-256-wide-matvec | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `GGML_CUDA_LP166_RPB`, `LLAMA_PASCAL_OFF=0166` | yes | default-on |
 | 0166b |  | down_inject launch-shape experiment (reverted) | - | - | archived |
@@ -44,7 +44,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | pascal-bf16-mmvf | bf16-narrow-matvec | Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `GGML_CUDA_PASCAL_BF16_MMVF`, `LLAMA_PASCAL_OFF=pascal-bf16-mmvf` | yes | default-on |
 | pascal-iq4-moe-mmvq |  | PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ) | - | - | archived |
 | pf-magic |  | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | - | - | build-time |
-| pf-moe-rpb8 | moe-matvec-8-rows-per-block | pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG | `GGML_CUDA_KD_MOE_CFG` | - | part of kd-moe |
+| pf-moe-rpb8 | moe-matvec-8-rows-per-block | pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG; extended to 4 tokens with {4, 0, 1, 1} (expert-major grid). | `GGML_CUDA_KD_MOE_CFG` | - | part of kd-moe |
 | pf-rpb | wide-matvec-rows-per-block | rows per block of dense IQ4_XS decode at 1, 2 and 3 columns; 4 when turned on, or set r1,r2,r3 | `GGML_CUDA_PF_DENSE_RPB`, `LLAMA_PASCAL_ON=pf-rpb` | yes | opt-in |
 | sam-qwen4-shapes | qwen4-matvec-shapes | Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2) | `GGML_CUDA_KT_MMVQ` | - | part of kt |
 | up25479-hazard |  | Upstream #25479 adds MMVQ_PARAMETERS_PASCAL_DP4A: every fork GENERIC-gated sm_61 tuning would silently stop applying | - | - | absent |

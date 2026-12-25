@@ -11,10 +11,11 @@
 #ifndef LP83_RPB
 #define LP83_RPB 4  // local patch 0083
 #endif
-// local patch kd-moe table: 2..3 tokens -> 4 rows per warp, slot-major grid, 64-bit IQ4_XS loads (rpb,swap,w8,minb = 4,1,1,1);
-// 1 token takes the dense ids path, 4+ tokens were not measured -> unmodified dispatch
+// local patch kd-moe table: 2..3 tokens -> 4 rows per warp, slot-major grid, 64-bit IQ4_XS loads (4,1,1,1);
+// 4 tokens -> 4 rows per warp, expert-major grid, 64-bit IQ4_XS loads (4,0,1,1; wins on both IQ4_XS gate/up and Q4_K down);
+// 1 token takes the dense ids path, 5+ tokens -> unmodified dispatch
 #ifndef KD_MOE_TABLE
-#define KD_MOE_TABLE(type, ncols_dst) ((ncols_dst) == 2 || (ncols_dst) == 3 ? kd_moe_cfg{4, 1, 1, 1} : kd_moe_cfg{0, 0, 0, 0})
+#define KD_MOE_TABLE(type, ncols_dst) ((ncols_dst) == 2 || (ncols_dst) == 3 ? kd_moe_cfg{4, 1, 1, 1} : (ncols_dst) == 4 ? kd_moe_cfg{4, 0, 1, 1} : kd_moe_cfg{0, 0, 0, 0})
 #endif
 #if __has_include("pascal/mmvq/mmvq-moe-tune.h")
 #include "pascal/mmvq/mmvq-moe-tune.h"
