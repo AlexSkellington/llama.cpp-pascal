@@ -3,6 +3,42 @@
  "max_todo": 0,
  "patches": [
   {
+   "id": "0004",
+   "name": "mask-padding-only-when-needed",
+   "category": "meta",
+   "description": "no-cache attention: pad the mask only for head size >= 512; skip ggml_pad of K/V when n_kv_pad == 0",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0005",
+   "name": "cpu-top-k-prefilter",
+   "category": "sampling",
+   "description": "CPU top-k prefilter when the chain starts with top-k",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0006",
+   "name": "cuda-graphs-on-pascal",
+   "category": "meta",
+   "description": "CUDA graphs enabled on Pascal (cut-off Volta -> Pascal)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0007",
+   "name": "split-state-cache-refresh",
+   "category": "meta",
+   "description": "split-state cache: a tensor whose bytes changed refreshes only its own entry when its split state is unchanged",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0008",
    "name": "",
    "category": "mmvq",
@@ -53,6 +89,182 @@
    "review": "KEEP"
   },
   {
+   "id": "0013",
+   "name": "moe-tile-width-cap",
+   "category": "mmq",
+   "description": "MMQ: Pascal MoE J<=64 cap; K-quant J 80..128 rows; IQ I=128",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0014",
+   "name": "fast-sequence-remove",
+   "category": "fit",
+   "description": "seq_rm with seq_id < 0 scans only [used_min, used_max_p1) per stream",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0015",
+   "name": "avx2-top-k-prefilter",
+   "category": "sampling",
+   "description": "AVX2 skip-below helper for the 0005 prefilter (runtime dispatch)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0017",
+   "name": "fuse-add-norm-scale",
+   "category": "fusion",
+   "description": "residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0018",
+   "name": "shared-quantized-activation",
+   "category": "fusion",
+   "description": "one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair)",
+   "switch": [
+    "GGML_CUDA_LP0018"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0022",
+   "name": "vision-attention-memory-guard",
+   "category": "fattn",
+   "description": "F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin",
+   "switch": [
+    "GGML_CUDA_LP0022"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0023",
+   "name": "fuse-gdn-output-norm",
+   "category": "fusion",
+   "description": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
+   "switch": [
+    "GGML_CUDA_LP0023",
+    "GGML_CUDA_LP0023_TRACE"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0023b",
+   "name": "",
+   "category": "fusion",
+   "description": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
+   "switch": [
+    "GGML_CUDA_LP0023_SIG"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0023",
+   "part_of": "0023"
+  },
+  {
+   "id": "0023c",
+   "name": "",
+   "category": "fusion",
+   "description": "0023 accepts a row-strided gate view",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0023",
+   "part_of": "0023"
+  },
+  {
+   "id": "0023d",
+   "name": "",
+   "category": "fusion",
+   "description": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
+   "switch": [
+    "GGML_CUDA_LP0023_Q8"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0023",
+   "part_of": "0023"
+  },
+  {
+   "id": "0024",
+   "name": "six-head-fold",
+   "category": "fattn",
+   "description": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
+   "switch": [
+    "GGML_CUDA_LP0024",
+    "GGML_CUDA_LP0024_MIN_KV",
+    "GGML_CUDA_LP0024_TRACE"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0025",
+   "name": "narrow-row-concat",
+   "category": "fusion",
+   "description": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
+   "switch": [
+    "GGML_CUDA_LP0025",
+    "GGML_CUDA_LP0025_TRACE"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0027",
+   "name": "dp4a-attention-prefill",
+   "category": "fattn",
+   "description": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
+   "switch": [
+    "GGML_CUDA_LP0027",
+    "GGML_CUDA_LP0027_TRACE"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "0029",
+   "name": "direct-small-all-reduce",
+   "category": "allreduce",
+   "description": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
+   "switch": [
+    "GGML_CUDA_LP0029",
+    "GGML_CUDA_LP0029_BLOCKS",
+    "GGML_CUDA_LP0029_MAX"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0031",
+   "name": "dp4a-attention-decode",
+   "category": "fattn",
+   "description": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
+   "switch": [
+    "GGML_CUDA_LP0031",
+    "GGML_CUDA_LP0031_MAX_TOKENS",
+    "GGML_CUDA_LP0031_MIN_KV"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "0032",
+   "name": "mid-width-tiles-for-single-tile-batches",
+   "category": "mmq",
+   "description": "MMQ mid-J (56/72/80) tiles only for single-tile verify batches",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0036",
    "name": "k-quant-16-byte-dot",
    "category": "mmvq",
@@ -86,540 +298,34 @@
    "review": "KEEP"
   },
   {
-   "id": "0061",
-   "name": "",
-   "category": "mmvq",
-   "description": "MoE MMVQ w16 for Q5_K",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0038",
-   "part_of": "0038"
-  },
-  {
-   "id": "0062",
-   "name": "moe-matvec-batch-limit",
-   "category": "mmvq",
-   "description": "MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE caps",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0063",
-   "name": "matvec-batch-limit-q4_1-q2_k",
-   "category": "mmvq",
-   "description": "Dense MMVQ ne11 cap for sm_61..6.x: Q4_1/Q2_K at 6 tokens",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0072",
-   "name": "iq4_xs-small-matrix-shape",
-   "category": "mmvq",
-   "description": "IQ4_XS small-matrix (rows<=512 or K<=512) 4..8 token shape: 1 warp x 2 rows",
-   "switch": [],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "0080",
-   "name": "small-float-matvec",
-   "category": "mmvq",
-   "description": "MMVF for Pascal small F32 matrices at 4..8 tokens",
-   "switch": [
-    "GGML_CUDA_LP0080"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0083",
-   "name": "",
-   "category": "mmvq",
-   "description": "IQ4_XS large matrix 4..8 tokens: 1 warp x 4 rows",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0010",
-   "part_of": "0010"
-  },
-  {
-   "id": "0084",
-   "name": "iq4_xs-decode-block-once",
-   "category": "mmvq",
-   "description": "Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21)",
-   "switch": [
-    "build: -DLP84=0"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0117",
-   "name": "k-quant-fp32-scale-prefill",
-   "category": "mmvq",
-   "description": "sm_61 MMQ K-quant scale multiply in fp32 (mmq_kscale_t)",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_0117"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0117b",
-   "name": "k-quant-fp32-scale-matvec",
-   "category": "mmvq",
-   "description": "sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t)",
-   "switch": [
-    "build: -DGGML_CUDA_KSCALE_INT_VMMQ"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0145",
-   "name": "tiny-row-matvec",
-   "category": "mmvq",
-   "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
-   "switch": [
-    "GGML_CUDA_LP145"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0145b",
-   "name": "",
-   "category": "mmvq",
-   "description": "0145: IQ4_XS max 1 pass",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0145",
-   "part_of": "0145"
-  },
-  {
-   "id": "0166",
-   "name": "q8_0-256-wide-matvec",
-   "category": "mmvq",
-   "description": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
-   "switch": [
-    "GGML_CUDA_LP166_RPB"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "0166b",
-   "name": "",
-   "category": "mmvq",
-   "description": "down_inject launch-shape experiment (reverted)",
-   "switch": [],
-   "state": "archived",
-   "review": "ARCHIVE"
-  },
-  {
-   "id": "PACKED-WARP-SUM",
-   "name": "packed-warp-sums",
-   "category": "mmvq",
-   "description": "packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles",
-   "switch": [
-    "build: -DGGML_CUDA_NO_PACKED_REDUCE"
-   ],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "kd-kt",
-   "name": "iq4_xs-256-wide-matvec",
-   "category": "mmvq",
-   "description": "IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8",
-   "switch": [
-    "GGML_CUDA_KD_KT"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "kd-mmvf",
-   "name": "unrolled-float-matvec",
-   "category": "mmvq",
-   "description": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
-   "switch": [
-    "GGML_CUDA_KD_MMVF",
-    "GGML_CUDA_KD_MMVF_R"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "kd-moe",
-   "name": "moe-matvec-launch-shape",
-   "category": "mmvq",
-   "description": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
-   "switch": [
-    "GGML_CUDA_KD_MOE",
-    "GGML_CUDA_KD_MOE_CFG"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "kt",
-   "name": "matvec-shape-table",
-   "category": "mmvq",
-   "description": "kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table)",
-   "switch": [
-    "GGML_CUDA_KT_MMVQ"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "pascal-bf16-mmvf",
-   "name": "bf16-narrow-matvec",
-   "category": "mmvq",
-   "description": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
-   "switch": [
-    "GGML_CUDA_PASCAL_BF16_MMVF"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "pascal-iq4-moe-mmvq",
-   "name": "",
-   "category": "mmvq",
-   "description": "PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ)",
-   "switch": [],
-   "state": "archived",
-   "review": "ARCHIVE"
-  },
-  {
-   "id": "pf-magic",
-   "name": "",
-   "category": "mmvq",
-   "description": "pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots",
-   "switch": [],
-   "state": "build-time",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "pf-moe-rpb8",
-   "name": "moe-matvec-8-rows-per-block",
-   "category": "mmvq",
-   "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG",
-   "switch": [
-    "GGML_CUDA_KD_MOE_CFG"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE",
-   "part_of": "kd-moe"
-  },
-  {
-   "id": "pf-rpb",
-   "name": "wide-matvec-rows-per-block",
-   "category": "mmvq",
-   "description": "rows per block of dense IQ4_XS decode at 1, 2 and 3 columns; 4 when turned on, or set r1,r2,r3",
-   "switch": [
-    "GGML_CUDA_PF_DENSE_RPB"
-   ],
-   "state": "opt-in",
-   "review": "REMOVE AFTER PROOF"
-  },
-  {
-   "id": "sam-qwen4-shapes",
-   "name": "qwen4-matvec-shapes",
-   "category": "mmvq",
-   "description": "Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2)",
-   "switch": [
-    "GGML_CUDA_KT_MMVQ"
-   ],
-   "state": "default-on",
-   "review": "KEEP",
-   "part_of": "kt"
-  },
-  {
-   "id": "up25479-hazard",
-   "name": "",
-   "category": "mmvq",
-   "description": "Upstream #25479 adds MMVQ_PARAMETERS_PASCAL_DP4A: every fork GENERIC-gated sm_61 tuning would silently stop applying",
-   "switch": [],
-   "state": "absent",
-   "review": "REWORK"
-  },
-  {
-   "id": "up32159",
-   "name": "moe-matvec-store-bound",
-   "category": "mmvq",
-   "description": "Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows)",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_up32159"
-   ],
-   "state": "default-on",
-   "review": "UPSTREAM REPLACED"
-  },
-  {
-   "id": "up32235",
-   "name": "float-matvec-one-write-per-warp",
-   "category": "mmvq",
-   "description": "MMVF warp reduction: one shared-memory write per warp",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_up32235"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "up32239",
-   "name": "no-quantized-matvec-fusion",
-   "category": "mmvq",
-   "description": "Disable quantized matvec fusion on all Pascal (cc < Volta)",
-   "switch": [],
-   "state": "in upstream",
-   "review": "UPSTREAM REPLACED"
-  },
-  {
-   "id": "0013",
-   "name": "moe-tile-width-cap",
-   "category": "mmq",
-   "description": "MMQ: Pascal MoE J<=64 cap; K-quant J 80..128 rows; IQ I=128",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0032",
-   "name": "mid-width-tiles-for-single-tile-batches",
-   "category": "mmq",
-   "description": "MMQ mid-J (56/72/80) tiles only for single-tile verify batches",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0068",
-   "name": "moe-tiles-with-128-threads",
-   "category": "mmq",
-   "description": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
-   "switch": [
-    "GGML_CUDA_LP0068"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0070",
-   "name": "",
-   "category": "mmq",
-   "description": "0068 extended to IQ4_XS",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0068",
-   "part_of": "0068"
-  },
-  {
-   "id": "0118",
-   "name": "dst-offset-32bit-assert",
-   "category": "mmq",
-   "description": "MMQ dst offsets 32-bit assert (revert of upstream #32374)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP",
-   "no_switch": "a safety check: without it a very large output would write to wrong addresses"
-  },
-  {
-   "id": "0210",
-   "name": "split-small-launches",
-   "category": "mmq",
-   "description": "Alex_C.T: launches with fewer tiles than SMs are split into equal K ranges, so tiny mat-muls use the whole card (128 rows x 64 columns x 2048: about 2.4x faster); large launches and MoE launches are unchanged",
-   "switch": [
-    "GGML_CUDA_ALEX_C_T_SPLIT"
-   ],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0211",
-   "name": "iq1m-prefill-kernel",
-   "category": "mmq",
-   "description": "First prefill kernel for IQ1_M (off: the decode kernel runs column by column) and exact int8 tiles for IQ1_S: 8 times the weight is an integer, so no sums over the activations are needed. The switch covers IQ1_M.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0211-rows",
-   "name": "four-row-low-bit-tiles",
-   "category": "mmq",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW",
-   "description": "Tiles with 128 rows for IQ1_S, IQ2_XS and IQ2_S. When it fires, the launch keeps the 64-row tiles because they measured faster at that size on a P5000."
-  },
-  {
-   "id": "0212",
-   "name": "scaled-q3_k-tile",
-   "category": "mmq",
-   "description": "Q3_K prefill kernel that multiplies the 6 bit scale into the int8 weight while loading and then runs the Q8_0 kernel. Same result bits. Fires at the sizes where it measured faster on a P5000.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0214",
-   "name": "tile-width-by-load",
-   "category": "mmq",
-   "description": "Picks the tile width of a dense prefill launch by the number of tiles on the busiest core group (SM), which works on two tiles at a time. Also compares with a launch that 0210 splits. Same result bits unless a width starts, stops or changes such a split (rounding only). Used for IQ4_XS, IQ4_NL, Q8_0, Q4_0 and the Q2_K to Q6_K formats, where it was measured. Fires when another width than the widest one is chosen.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0216",
-   "name": "integer-q2_k-prefill",
-   "category": "mmq",
-   "description": "Q2_K batch kernel in integers: the sub-block scale is multiplied into the int8 weight and the minimums are summed with DP2A, so there are two conversions to float per 64 weights. Its tile loader starts all reads before the first store. 1 to 62 % faster on a P5000 (108 sizes). Rounding differs from the older kernel.",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_0216"
-   ],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0223",
-   "name": "decode-sweep",
-   "category": "diag",
-   "description": "Alex_C.T: tests/pascal/mmvq/decode-sweep times the decode mat-vec kernels (MUL_MAT and MUL_MAT_ID at 1 to 4 tokens) on one GPU for every launch setting that the run-time switches of kd-moe, kt, kd-kt, pf-rpb, 0166, 0145 and kd-mmvf can choose, each in its own child process, with CUDA graphs and distinct weight copies so launch gaps and L2 stay out. It reports the current setting's median and spread, the fastest setting with the same output bits (a setting with other bits is listed, never picked), and the read bandwidth against a device copy and per SM, so a P6000 (30 SMs) and a P5000 (20 SMs) can be compared. Shapes from --defaults (the launch tables' comments), --gguf FILE --split N, or the command line. A standalone binary; nothing in the server or the kernels changes.",
-   "switch": [],
-   "state": "diagnostic-only",
-   "review": "NEW"
-  },
-  {
-   "id": "IQ4XS-WIDE",
-   "name": "iq4_xs-wide-conversion",
-   "category": "mmq",
-   "description": "opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT)",
-   "switch": [
-    "GGML_CUDA_PASCAL_IQ4_WIDE"
-   ],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "kt-prefill",
-   "name": "qwen4-prefill-tiles",
-   "category": "mmq",
-   "description": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
-   "switch": [
-    "GGML_CUDA_KTP_MMQ_Q5",
-    "GGML_CUDA_KTP_MMQ_Q6",
-    "GGML_CUDA_KTP_MMQ_Q8",
-    "GGML_CUDA_KTP_QUANT"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "lab-mmq-pack",
-   "name": "shared-prefill-activation",
-   "category": "mmq",
-   "description": "neighbouring prefill multiplications with the same input share one packed copy of it",
-   "switch": [
-    "GGML_CUDA_LAB_MMQ_PACK",
-    "GGML_CUDA_LAB_MMQ_PACK_TRACE"
-   ],
-   "state": "opt-in",
-   "review": "REMOVE AFTER PROOF"
-  },
-  {
-   "id": "pf-moe-jwide",
-   "name": "wide-moe-tiles",
-   "category": "mmq",
-   "description": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
-   "switch": [
-    "GGML_CUDA_PF_MOE_JWIDE"
-   ],
-   "state": "opt-in",
-   "review": "REMOVE AFTER PROOF"
-  },
-  {
-   "id": "q4i128",
-   "name": "q4_0-128-row-tiles",
-   "category": "mmq",
-   "description": "Q4_0 prefill kernel works on 128 rows per tile instead of 64 on Pascal (SM 6.1)",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_q4i128"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "row-innermost",
-   "name": "moe-row-first-order",
-   "category": "mmq",
-   "description": "Row-innermost MoE MMQ grid order (PascalForge P1)",
-   "switch": [
-    "GGML_CUDA_MMQ_ROW_INNERMOST"
-   ],
-   "state": "default-on",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0022",
-   "name": "vision-attention-memory-guard",
-   "category": "fattn",
-   "description": "F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin",
-   "switch": [
-    "GGML_CUDA_LP0022"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0024",
-   "name": "six-head-fold",
-   "category": "fattn",
-   "description": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
-   "switch": [
-    "GGML_CUDA_LP0024",
-    "GGML_CUDA_LP0024_MIN_KV",
-    "GGML_CUDA_LP0024_TRACE"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0027",
-   "name": "dp4a-attention-prefill",
-   "category": "fattn",
-   "description": "DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV",
-   "switch": [
-    "GGML_CUDA_LP0027",
-    "GGML_CUDA_LP0027_TRACE"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "0031",
-   "name": "dp4a-attention-decode",
-   "category": "fattn",
-   "description": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
-   "switch": [
-    "GGML_CUDA_LP0031",
-    "GGML_CUDA_LP0031_MAX_TOKENS",
-    "GGML_CUDA_LP0031_MIN_KV"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
    "id": "0044",
    "name": "",
    "category": "fattn",
    "description": "launch_bounds minimum blocks for the DP4A tiles (2 for q8 ncols2=8, else 3)",
    "switch": [],
    "state": "build-time",
+   "review": "KEEP"
+  },
+  {
+   "id": "0045",
+   "name": "small-vocabulary-draft-head",
+   "category": "spec",
+   "description": "reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out",
+   "switch": [
+    "LLAMA_MTP_DRAFT_VOCAB"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0049",
+   "name": "chunked-gdn-prefill",
+   "category": "gdn",
+   "description": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
+   "switch": [
+    "GGML_CUDA_LP0049"
+   ],
+   "state": "default-on",
    "review": "KEEP"
   },
   {
@@ -654,6 +360,110 @@
    "part_of": "0051"
   },
   {
+   "id": "0053",
+   "name": "vllm-token-bans",
+   "category": "sampling",
+   "description": "vLLM min_tokens/bad_words/spaces_between_special bans; p==0 candidates skipped in dist",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0054",
+   "name": "vllm-output-options",
+   "category": "sampling",
+   "description": "vLLM output extras: repetition_detection, stream_interval, logprob_token_ids, prompt_token_ids/prompt_text, return_tokens_as_token_ids",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0055",
+   "name": "vllm-structured-input",
+   "category": "sampling",
+   "description": "vLLM structural_tag, prompt_logprobs, mm_processor_kwargs/media_io_kwargs pixel/fps limits",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0056",
+   "name": "prefilter-safe-with-grammar",
+   "category": "sampling",
+   "description": "caller decides whether the prefilter may be used; grammar/reasoning-budget first pass gets the full vocab",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0057",
+   "name": "",
+   "category": "meta",
+   "description": "split-state cache as unordered_map, single lookup, GGML_BACKEND_META_MAX_DEVICES 16->4",
+   "switch": [],
+   "state": "build-time",
+   "review": "KEEP"
+  },
+  {
+   "id": "0058",
+   "name": "",
+   "category": "spec",
+   "description": "remember logits rows already holding the -inf draft pattern (no refill per step)",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0045",
+   "part_of": "0045"
+  },
+  {
+   "id": "0059",
+   "name": "prompt-cache-on-disk",
+   "category": "server",
+   "description": "disk tier for the server prompt cache",
+   "switch": [],
+   "state": "opt-in",
+   "review": "KEEP"
+  },
+  {
+   "id": "0061",
+   "name": "",
+   "category": "mmvq",
+   "description": "MoE MMVQ w16 for Q5_K",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0038",
+   "part_of": "0038"
+  },
+  {
+   "id": "0062",
+   "name": "moe-matvec-batch-limit",
+   "category": "mmvq",
+   "description": "MoE MMVQ token cap separate from dense (MMVQ_MOE_MAX_BATCH_SIZE=16) + sm_61 per-type MoE caps",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0063",
+   "name": "matvec-batch-limit-q4_1-q2_k",
+   "category": "mmvq",
+   "description": "Dense MMVQ ne11 cap for sm_61..6.x: Q4_1/Q2_K at 6 tokens",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0066",
+   "name": "gpu-top-k-lists",
+   "category": "sampling",
+   "description": "GPU top-k candidate lists under tensor split + lazy full-logits fetch",
+   "switch": [
+    "LLAMA_LP66",
+    "LLAMA_LP66_CHECK"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0067",
    "name": "six-head-fold-long-context",
    "category": "fattn",
@@ -663,6 +473,27 @@
    ],
    "state": "default-on",
    "review": "REWORK"
+  },
+  {
+   "id": "0068",
+   "name": "moe-tiles-with-128-threads",
+   "category": "mmq",
+   "description": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
+   "switch": [
+    "GGML_CUDA_LP0068"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0070",
+   "name": "",
+   "category": "mmq",
+   "description": "0068 extended to IQ4_XS",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0068",
+   "part_of": "0068"
   },
   {
    "id": "0071",
@@ -676,6 +507,15 @@
    "review": "KEEP"
   },
   {
+   "id": "0072",
+   "name": "iq4_xs-small-matrix-shape",
+   "category": "mmvq",
+   "description": "IQ4_XS small-matrix (rows<=512 or K<=512) 4..8 token shape: 1 warp x 2 rows",
+   "switch": [],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
    "id": "0073",
    "name": "",
    "category": "fattn",
@@ -686,12 +526,140 @@
    "part_of": "0111"
   },
   {
+   "id": "0077",
+   "name": "int8-all-reduce",
+   "category": "allreduce",
+   "description": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
+   "switch": [
+    "GGML_CUDA_LP0077",
+    "GGML_CUDA_LP0077_BLOCKS",
+    "GGML_CUDA_LP0077_MAX",
+    "GGML_CUDA_LP0077_MODE"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0077b",
+   "name": "",
+   "category": "allreduce",
+   "description": "0077 enabled for dense models too, quantisation mode per architecture",
+   "switch": [
+    "GGML_CUDA_LP0077_MODE"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0077",
+   "part_of": "0077"
+  },
+  {
    "id": "0079",
    "name": "dp4a-attention-1-2-tokens",
    "category": "fattn",
    "description": "1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly",
    "switch": [
     "GGML_CUDA_LP0079"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0080",
+   "name": "small-float-matvec",
+   "category": "mmvq",
+   "description": "MMVF for Pascal small F32 matrices at 4..8 tokens",
+   "switch": [
+    "GGML_CUDA_LP0080"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0081",
+   "name": "",
+   "category": "allreduce",
+   "description": "16-byte (float4) P2P payload in the 0029 kernel",
+   "switch": [
+    "GGML_CUDA_LP0081"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0029",
+   "part_of": "0029"
+  },
+  {
+   "id": "0083",
+   "name": "",
+   "category": "mmvq",
+   "description": "IQ4_XS large matrix 4..8 tokens: 1 warp x 4 rows",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0010",
+   "part_of": "0010"
+  },
+  {
+   "id": "0084",
+   "name": "iq4_xs-decode-block-once",
+   "category": "mmvq",
+   "description": "Dense IQ4_XS MMVQ: decode each weight block once for 2..6 tokens (PR #21)",
+   "switch": [
+    "build: -DLP84=0"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0085",
+   "name": "scheduler-per-draft-shape",
+   "category": "fit",
+   "description": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
+   "switch": [
+    "LLAMA_LP0085",
+    "LLAMA_LP0085_MAIN",
+    "LLAMA_LP0085_MTP_SLOTS",
+    "LLAMA_LP0085_SLOTS",
+    "LLAMA_LP137_KEYMOD"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "0090",
+   "name": "prefill-overlap",
+   "category": "meta",
+   "description": "split-overlap lanes: two meta backends alternate ubatches >=64 tokens so one AllReduce overlaps the other's compute (meta part: lane events/state-touch waits)",
+   "switch": [],
+   "state": "opt-in",
+   "review": "KEEP"
+  },
+  {
+   "id": "0091",
+   "name": "copy-engine-all-reduce",
+   "category": "allreduce",
+   "description": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
+   "switch": [
+    "GGML_CUDA_LP0091"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "0092",
+   "name": "pinned-state-copies",
+   "category": "server",
+   "description": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
+   "switch": [
+    "LLAMA_STATE_PINNED"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0093",
+   "name": "skip-repeated-checkpoints",
+   "category": "server",
+   "description": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
+   "switch": [
+    "LLAMA_CKPT_SKIP_RESTORED",
+    "LLAMA_CKPT_USER_MIN_GAP"
    ],
    "state": "default-on",
    "review": "KEEP"
@@ -753,6 +721,98 @@
    "part_of": "0111"
   },
   {
+   "id": "0112",
+   "name": "measured-context-planning",
+   "category": "fit",
+   "description": "measured KV capacity planning on the real devices (-c 0, --fit on, tensor split or --fit-util)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0113",
+   "name": "add-slots-at-full-context",
+   "category": "fit",
+   "description": "KV planner adds slots while each keeps >= 90% of the trained context",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0117",
+   "name": "k-quant-fp32-scale-prefill",
+   "category": "mmvq",
+   "description": "sm_61 MMQ K-quant scale multiply in fp32 (mmq_kscale_t)",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0117"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0117b",
+   "name": "k-quant-fp32-scale-matvec",
+   "category": "mmvq",
+   "description": "sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t)",
+   "switch": [
+    "build: -DGGML_CUDA_KSCALE_INT_VMMQ"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0118",
+   "name": "dst-offset-32bit-assert",
+   "category": "mmq",
+   "description": "MMQ dst offsets 32-bit assert (revert of upstream #32374)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP",
+   "no_switch": "a safety check: without it a very large output would write to wrong addresses"
+  },
+  {
+   "id": "0119",
+   "name": "time-major-conv-replay",
+   "category": "gdn",
+   "description": "build the rs-replay conv input time-major (one strided concat, no transpose copy); replay conv input built time-major (one strided concat into the ssm_conv layout)",
+   "switch": [
+    "LLAMA_CONV_REPLAY_TIME_MAJOR"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0120",
+   "name": "fast-single-row-copy",
+   "category": "meta",
+   "description": "single-row get/set of per-head split tensors: one strided copy per GPU and segment",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0121",
+   "name": "fewer-prompt-checkpoints",
+   "category": "server",
+   "description": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
+   "switch": [
+    "LLAMA_CKPT_DEEP"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0122",
+   "name": "gdn-replay-in-place",
+   "category": "gdn",
+   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
+   "switch": [
+    "GGML_CUDA_LP0122"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0123",
    "name": "",
    "category": "fattn",
@@ -762,603 +822,34 @@
    "review": "KEEP"
   },
   {
+   "id": "0124",
+   "name": "batched-state-copies",
+   "category": "server",
+   "description": "deferred per-device stream syncs for batched host state copies (CUDA side); state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
+   "switch": [
+    "LLAMA_CKPT_TIMING",
+    "LLAMA_STATE_DEFER",
+    "LLAMA_STATE_MEMCPY_THREADS"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0126",
+   "name": "one-sync-per-draft-batch",
+   "category": "spec",
+   "description": "one synchronize for the MTP nextn rows of a prompt batch (nosync getter)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0130",
    "name": "",
    "category": "fattn",
    "description": "DP4A prefill tiles with ncols2<8 (GQA 6) use min 2 blocks/SM (no spills)",
    "switch": [],
    "state": "build-time",
-   "review": "KEEP"
-  },
-  {
-   "id": "0162",
-   "name": "",
-   "category": "fattn",
-   "description": "one predicate (lp31_decode_eligible) shared by the 0031 launcher and the allocator, so no unused F16 reserve on the 0031 route",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0031",
-   "part_of": "0031"
-  },
-  {
-   "id": "0196",
-   "name": "",
-   "category": "fattn",
-   "description": "IQ4_NL decode on the 0111 DP4A route from 1024 KV rows (gate bypass)",
-   "switch": [],
-   "state": "archived",
-   "review": "ARCHIVE"
-  },
-  {
-   "id": "0209",
-   "name": "attention-tiles-without-spills",
-   "category": "fattn",
-   "description": "DP4A prefill tiles without register spills: GQA-8 loop state in shared memory by hand (CUDA 12.9 cannot spill there), packed P loaded from shared memory, P.V in two passes; fixed-length tile copy loops for every GQA",
-   "switch": [],
-   "state": "always on",
-   "review": "NEW",
-   "part_of": "0027"
-  },
-  {
-   "id": "FATTN-VEC-PACKED-KQ",
-   "name": "packed-attention-dots",
-   "category": "fattn",
-   "description": "build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers for one column",
-   "switch": [
-    "build: -DGGML_CUDA_FATTN_VEC_PACKED_KQ"
-   ],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "GGML_CUDA_PASCAL_DUAL_KV_STAGING",
-   "name": "staged-q8-prefill-switch",
-   "category": "fattn",
-   "description": "opt-out for #32/#34/#35 staged Q8 prefill",
-   "switch": [
-    "GGML_CUDA_PASCAL_DUAL_KV_STAGING"
-   ],
-   "state": "default-on",
-   "review": "KEEP",
-   "part_of": "PR#32"
-  },
-  {
-   "id": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL",
-   "name": "staged-iq4_nl-prefill-switch",
-   "category": "fattn",
-   "description": "opt-out for #37 staged IQ4_NL-V prefill",
-   "switch": [
-    "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL"
-   ],
-   "state": "default-on",
-   "review": "KEEP",
-   "part_of": "PR#37"
-  },
-  {
-   "id": "GGML_CUDA_PASCAL_Q8_SHORT_TILES",
-   "name": "short-query-tiles-switch",
-   "category": "fattn",
-   "description": "opt-out flag for the #30 1/2-query tiles (q8 and lp111)",
-   "switch": [
-    "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
-   ],
-   "state": "default-on",
-   "review": "KEEP",
-   "part_of": "PR#30"
-  },
-  {
-   "id": "GGML_CUDA_PASCAL_Q8_VERIFY_TILES",
-   "name": "verify-tile-switch",
-   "category": "fattn",
-   "description": "opt-out flag for the #31 3-query tile",
-   "switch": [
-    "GGML_CUDA_PASCAL_Q8_VERIFY_TILES"
-   ],
-   "state": "default-on",
-   "review": "KEEP",
-   "part_of": "PR#31"
-  },
-  {
-   "id": "IQ4NL-PACK-PAIR",
-   "name": "iq4_nl-paired-loads",
-   "category": "fattn",
-   "description": "opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by SM count",
-   "switch": [],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "PASCAL-POLICY",
-   "name": "attention-shape-policy",
-   "category": "fattn",
-   "description": "one shape policy header (pascal-attention-policy.h) for the DP4A decode and staged prefill gates, launcher and allocator",
-   "switch": [],
-   "state": "new",
-   "review": "KEEP",
-   "part_of": "0031"
-  },
-  {
-   "id": "PR#28",
-   "name": "",
-   "category": "fattn",
-   "description": "avoid unused F16 workspace in Pascal Q8 prefill (lp27_prefill_eligible shared with allocator; opt-in)",
-   "switch": [],
-   "state": "opt-in",
-   "review": "MERGE INTO 0108",
-   "part_of": "0108"
-  },
-  {
-   "id": "PR#30",
-   "name": "short-query-tiles",
-   "category": "fattn",
-   "description": "8/16-column DP4A tiles for 1-2 query q8_0 decode at KV>=8192 (GQA 6/8)",
-   "switch": [
-    "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "PR#31",
-   "name": "three-query-verify-tile",
-   "category": "fattn",
-   "description": "24-column 8-warp DP4A tile for exactly 3 queries (MTP verify)",
-   "switch": [
-    "GGML_CUDA_PASCAL_Q8_VERIFY_TILES"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "PR#32",
-   "name": "staged-q8-prefill",
-   "category": "fattn",
-   "description": "staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries",
-   "switch": [
-    "GGML_CUDA_PASCAL_DUAL_KV_STAGING"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "PR#33",
-   "name": "",
-   "category": "fattn",
-   "description": "integration merge of #32 staged prefill with #30/#31 short-query decode",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO PR#32",
-   "part_of": "PR"
-  },
-  {
-   "id": "PR#34",
-   "name": "",
-   "category": "fattn",
-   "description": "staged prefill reuses the tile's raw score maximum for the Q8 probability scale (one warp max-reduction fewer)",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO PR#32",
-   "part_of": "PR"
-  },
-  {
-   "id": "PR#35",
-   "name": "staged-prefill-to-262k",
-   "category": "fattn",
-   "description": "raise the staged Q8 prefill cap from 131072 to 262144 KV rows",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "PR#37",
-   "name": "staged-iq4_nl-prefill",
-   "category": "fattn",
-   "description": "staged-V prefill for IQ4_NL V (K q8_0 or iq4_nl), same gate as #32",
-   "switch": [
-    "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "fused-q8",
-   "name": "fused-q8-attention-loads",
-   "category": "fattn",
-   "description": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
-   "switch": [
-    "GGML_CUDA_TILE_FUSED_Q8",
-    "GGML_CUDA_TILE_FUSED_Q8_D512",
-    "GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "lp111-template-instances",
-   "name": "",
-   "category": "fattn",
-   "description": "fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> instances",
-   "switch": [],
-   "state": "build-time",
-   "review": "KEEP"
-  },
-  {
-   "id": "upstream-34597",
-   "name": "shared-attention-mask-scan",
-   "category": "fattn",
-   "description": "FA mask scan reads a mask shared by every sequence (fastmodulo(sequence, ne33))",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_upstream_34597"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0017",
-   "name": "fuse-add-norm-scale",
-   "category": "fusion",
-   "description": "residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0018",
-   "name": "shared-quantized-activation",
-   "category": "fusion",
-   "description": "one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair)",
-   "switch": [
-    "GGML_CUDA_LP0018"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0023",
-   "name": "fuse-gdn-output-norm",
-   "category": "fusion",
-   "description": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
-   "switch": [
-    "GGML_CUDA_LP0023",
-    "GGML_CUDA_LP0023_TRACE"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0023b",
-   "name": "",
-   "category": "fusion",
-   "description": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
-   "switch": [
-    "GGML_CUDA_LP0023_SIG"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0023",
-   "part_of": "0023"
-  },
-  {
-   "id": "0023c",
-   "name": "",
-   "category": "fusion",
-   "description": "0023 accepts a row-strided gate view",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0023",
-   "part_of": "0023"
-  },
-  {
-   "id": "0023d",
-   "name": "",
-   "category": "fusion",
-   "description": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
-   "switch": [
-    "GGML_CUDA_LP0023_Q8"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0023",
-   "part_of": "0023"
-  },
-  {
-   "id": "0025",
-   "name": "narrow-row-concat",
-   "category": "fusion",
-   "description": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
-   "switch": [
-    "GGML_CUDA_LP0025",
-    "GGML_CUDA_LP0025_TRACE"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0144",
-   "name": "fuse-depth-mix",
-   "category": "fusion",
-   "description": "Inkling decode depth-mix split over the hidden dimension",
-   "switch": [
-    "GGML_CUDA_LP144"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0146",
-   "name": "narrow-row-pad",
-   "category": "fusion",
-   "description": "PAD with narrow rows: one thread per dst element over the flattened dst",
-   "switch": [
-    "GGML_CUDA_LP146"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0148",
-   "name": "",
-   "category": "fusion",
-   "description": "0018 groups also for single-column (decode) consumers",
-   "switch": [
-    "GGML_CUDA_LP0148_N1"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0018",
-   "part_of": "0018"
-  },
-  {
-   "id": "0152",
-   "name": "fuse-relative-position-bias",
-   "category": "fusion",
-   "description": "PAD -> MUL_MAT -> SUB relative-position bias table in one kernel",
-   "switch": [
-    "GGML_CUDA_LP152"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0158",
-   "name": "iq4_nl-cache-write",
-   "category": "fusion",
-   "description": "IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical",
-   "switch": [
-    "GGML_CUDA_LP0158"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0192",
-   "name": "paired-matvec-launch",
-   "category": "fusion",
-   "description": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording); Record-then-merge paired launches for lp0018 groups (MMVQ part)",
-   "switch": [
-    "GGML_CUDA_LP0192",
-    "GGML_CUDA_LP0192_LOG"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0193",
-   "name": "fuse-linear-attention-gate",
-   "category": "fusion",
-   "description": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
-   "switch": [
-    "GGML_CUDA_LP0193"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "FUSE-STRIDED-GATE",
-   "name": "fuse-attention-output-gate",
-   "category": "fusion",
-   "description": "opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate)",
-   "switch": [],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "FUSE-VIEW-SUM",
-   "name": "fuse-slice-sum",
-   "category": "fusion",
-   "description": "opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices)",
-   "switch": [],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "inkling-short-conv-pr39",
-   "name": "in-place-short-conv",
-   "category": "fusion",
-   "description": "Inkling short-conv fusion allowed with in-place one-token history on sm_61",
-   "switch": [
-    "GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "kd-fuse",
-   "name": "fuse-decode-activations",
-   "category": "fusion",
-   "description": "sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "leejet-ops",
-   "name": "",
-   "category": "fusion",
-   "description": "leejet ggml ops: QUANTIZE_I8_CONVROT + I8 tensorwise matmul, F8_E5M2 type, SAGE_ATTN, SOL_ATTN, ROPE_APPLY (CPU/CUDA)",
-   "switch": [],
-   "state": "dead",
-   "review": "KEEP"
-  },
-  {
-   "id": "0029",
-   "name": "direct-small-all-reduce",
-   "category": "allreduce",
-   "description": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
-   "switch": [
-    "GGML_CUDA_LP0029",
-    "GGML_CUDA_LP0029_BLOCKS",
-    "GGML_CUDA_LP0029_MAX"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0077",
-   "name": "int8-all-reduce",
-   "category": "allreduce",
-   "description": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
-   "switch": [
-    "GGML_CUDA_LP0077",
-    "GGML_CUDA_LP0077_BLOCKS",
-    "GGML_CUDA_LP0077_MAX",
-    "GGML_CUDA_LP0077_MODE"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0077b",
-   "name": "",
-   "category": "allreduce",
-   "description": "0077 enabled for dense models too, quantisation mode per architecture",
-   "switch": [
-    "GGML_CUDA_LP0077_MODE"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0077",
-   "part_of": "0077"
-  },
-  {
-   "id": "0081",
-   "name": "",
-   "category": "allreduce",
-   "description": "16-byte (float4) P2P payload in the 0029 kernel",
-   "switch": [
-    "GGML_CUDA_LP0081"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0029",
-   "part_of": "0029"
-  },
-  {
-   "id": "0091",
-   "name": "copy-engine-all-reduce",
-   "category": "allreduce",
-   "description": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
-   "switch": [
-    "GGML_CUDA_LP0091"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0165",
-   "name": "exact-vision-all-reduce",
-   "category": "allreduce",
-   "description": "exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8)",
-   "switch": [
-    "MTMD_LP165"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0182",
-   "name": "spin-then-yield-wait",
-   "category": "allreduce",
-   "description": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
-   "switch": [
-    "GGML_CUDA_SCHED",
-    "GGML_META_LP170_PURE_US",
-    "GGML_META_LP170_YIELD"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0199",
-   "name": "all-reduce-timeout",
-   "category": "allreduce",
-   "description": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
-   "switch": [
-    "GGML_CUDA_LP0199",
-    "GGML_CUDA_LP0199_TEST"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0005",
-   "name": "cpu-top-k-prefilter",
-   "category": "sampling",
-   "description": "CPU top-k prefilter when the chain starts with top-k",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0015",
-   "name": "avx2-top-k-prefilter",
-   "category": "sampling",
-   "description": "AVX2 skip-below helper for the 0005 prefilter (runtime dispatch)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0053",
-   "name": "vllm-token-bans",
-   "category": "sampling",
-   "description": "vLLM min_tokens/bad_words/spaces_between_special bans; p==0 candidates skipped in dist",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0054",
-   "name": "vllm-output-options",
-   "category": "sampling",
-   "description": "vLLM output extras: repetition_detection, stream_interval, logprob_token_ids, prompt_token_ids/prompt_text, return_tokens_as_token_ids",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0055",
-   "name": "vllm-structured-input",
-   "category": "sampling",
-   "description": "vLLM structural_tag, prompt_logprobs, mm_processor_kwargs/media_io_kwargs pixel/fps limits",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0056",
-   "name": "prefilter-safe-with-grammar",
-   "category": "sampling",
-   "description": "caller decides whether the prefilter may be used; grammar/reasoning-budget first pass gets the full vocab",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0066",
-   "name": "gpu-top-k-lists",
-   "category": "sampling",
-   "description": "GPU top-k candidate lists under tensor split + lazy full-logits fetch",
-   "switch": [
-    "LLAMA_LP66",
-    "LLAMA_LP66_CHECK"
-   ],
-   "state": "default-on",
    "review": "KEEP"
   },
   {
@@ -1382,6 +873,65 @@
     "LLAMA_LP135"
    ],
    "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0136",
+   "name": "prompt-budget-while-writing",
+   "category": "server",
+   "description": "prompt-token budget while another slot generates",
+   "switch": [
+    "LLAMA_GEN_PROMPT_BUDGET"
+   ],
+   "state": "opt-in",
+   "review": "KEEP"
+  },
+  {
+   "id": "0137",
+   "name": "gpu-draft-chain",
+   "category": "spec",
+   "description": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
+   "switch": [
+    "LLAMA_LP137",
+    "LLAMA_MTP_STEP_TIMING"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0137b",
+   "name": "gpu-draft-state",
+   "category": "spec",
+   "description": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
+   "switch": [
+    "LLAMA_MTP_OPT_PICK_FUSED",
+    "LLAMA_MTP_OPT_RESULTS_ASYNC",
+    "LLAMA_MTP_OPT_SAMPLE_CACHE"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "part_of": "0137"
+  },
+  {
+   "id": "0137c",
+   "name": "",
+   "category": "spec",
+   "description": "model side: a chained draft step reads its token row + hidden state from device tensors",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0137",
+   "part_of": "0137"
+  },
+  {
+   "id": "0138",
+   "name": "shorter-drafts-at-long-context",
+   "category": "spec",
+   "description": "context-dependent MTP draft length cap",
+   "switch": [
+    "LLAMA_DRAFT_NMAX_LONG",
+    "LLAMA_DRAFT_NMAX_LONG_CTX"
+   ],
+   "state": "opt-in",
    "review": "KEEP"
   },
   {
@@ -1428,6 +978,61 @@
    "review": "KEEP"
   },
   {
+   "id": "0144",
+   "name": "fuse-depth-mix",
+   "category": "fusion",
+   "description": "Inkling decode depth-mix split over the hidden dimension",
+   "switch": [
+    "GGML_CUDA_LP144"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0145",
+   "name": "tiny-row-matvec",
+   "category": "mmvq",
+   "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
+   "switch": [
+    "GGML_CUDA_LP145"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0145b",
+   "name": "",
+   "category": "mmvq",
+   "description": "0145: IQ4_XS max 1 pass",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0145",
+   "part_of": "0145"
+  },
+  {
+   "id": "0146",
+   "name": "narrow-row-pad",
+   "category": "fusion",
+   "description": "PAD with narrow rows: one thread per dst element over the flattened dst",
+   "switch": [
+    "GGML_CUDA_LP146"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0148",
+   "name": "",
+   "category": "fusion",
+   "description": "0018 groups also for single-column (decode) consumers",
+   "switch": [
+    "GGML_CUDA_LP0148_N1"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0018",
+   "part_of": "0018"
+  },
+  {
    "id": "0149",
    "name": "",
    "category": "sampling",
@@ -1438,330 +1043,23 @@
    "part_of": "0140"
   },
   {
-   "id": "0164",
-   "name": "gpu-sampling-one-card",
-   "category": "sampling",
-   "description": "device sampling on one non-meta CUDA backend (separate drafts, -sm none/layer)",
-   "switch": [
-    "LLAMA_LP164"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0164b",
-   "name": "",
-   "category": "sampling",
-   "description": "single-GPU lists = the pair merged count; backend-sampled rows counted apart",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0164",
-   "part_of": "0164"
-  },
-  {
-   "id": "0171",
-   "name": "key-pool-marks-in-memory",
-   "category": "indexer",
-   "description": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
-   "switch": [
-    "LLAMA_LP171"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0171b",
-   "name": "",
-   "category": "indexer",
-   "description": "diagnostic LLAMA_LP171=0: old per-context marks for an A/B in one binary",
-   "switch": [
-    "LLAMA_LP171"
-   ],
-   "state": "diagnostic-only",
-   "review": "REMOVE AFTER PROOF"
-  },
-  {
-   "id": "0172",
-   "name": "skip-dead-attention-tiles",
-   "category": "indexer",
-   "description": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
-   "switch": [
-    "GGML_CUDA_LP172"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0172-live-tiles",
-   "name": "",
-   "category": "indexer",
-   "description": "named work: 0172 sparse-mask live tiles in the DP4A kernels",
-   "switch": [
-    "GGML_CUDA_LP172"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0172",
-   "part_of": "0172"
-  },
-  {
-   "id": "0172b",
-   "name": "",
-   "category": "indexer",
-   "description": "declare the live-tile pool buffer before dst_tmp (VMM pool frees LIFO)",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0172",
-   "part_of": "0172"
-  },
-  {
-   "id": "0173",
-   "name": "score-key-pools-in-place",
-   "category": "indexer",
-   "description": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
-   "switch": [
-    "LLAMA_LP173",
-    "LLAMA_LP173_MTP",
-    "LLAMA_LP173_DEP"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0174",
-   "name": "small-batch-indexer",
-   "category": "indexer",
-   "description": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
-   "switch": [
-    "GGML_CUDA_LP174"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0174b",
-   "name": "",
-   "category": "indexer",
-   "description": "one token per block + smaller blocks for short contexts",
-   "switch": [],
-   "state": "archived",
-   "review": "ARCHIVE"
-  },
-  {
-   "id": "0174c",
-   "name": "",
-   "category": "indexer",
-   "description": "back to one block per key range with token loop, 8-byte row loads, from 1024 pools up",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0174",
-   "part_of": "0174"
-  },
-  {
-   "id": "0176",
-   "name": "indexer-per-chunk",
-   "category": "indexer",
-   "description": "QSA scores/selects/attends per token chunk inside a large ubatch",
-   "switch": [
-    "LLAMA_QSA_CHUNK",
-    "LLAMA_QSA_CHUNK_KV"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0176b",
-   "name": "",
-   "category": "indexer",
-   "description": "chunks only for single-stream ubatches",
-   "switch": [],
-   "state": "opt-in",
-   "review": "MERGE INTO 0176",
-   "part_of": "0176"
-  },
-  {
-   "id": "0176c",
-   "name": "",
-   "category": "indexer",
-   "description": "chunks only at short KV (LLAMA_QSA_CHUNK_KV)",
-   "switch": [
-    "LLAMA_QSA_CHUNK_KV"
-   ],
-   "state": "opt-in",
-   "review": "MERGE INTO 0176",
-   "part_of": "0176"
-  },
-  {
-   "id": "0176d",
-   "name": "",
-   "category": "indexer",
-   "description": "QSA chunks opt-in (default 0)",
-   "switch": [
-    "LLAMA_QSA_CHUNK"
-   ],
-   "state": "opt-in",
-   "review": "MERGE INTO 0176",
-   "part_of": "0176"
-  },
-  {
-   "id": "0186",
-   "name": "skip-dead-tiles-in-prompts",
-   "category": "indexer",
-   "description": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
-   "switch": [
-    "GGML_CUDA_LP0186"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "IDX-POOLED-COMPACT",
-   "name": "compact-key-pools",
-   "category": "indexer",
-   "description": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
-   "switch": [
-    "LLAMA_IDX_POOLED_COMPACT"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "QSA-PREFIX-BYPASS",
-   "name": "indexer-bypass-short-context",
-   "category": "indexer",
-   "description": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
-   "switch": [
-    "LLAMA_QSA_PREFIX_BYPASS"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0049",
-   "name": "chunked-gdn-prefill",
-   "category": "gdn",
-   "description": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
-   "switch": [
-    "GGML_CUDA_LP0049"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0119",
-   "name": "time-major-conv-replay",
-   "category": "gdn",
-   "description": "build the rs-replay conv input time-major (one strided concat, no transpose copy); replay conv input built time-major (one strided concat into the ssm_conv layout)",
-   "switch": [
-    "LLAMA_CONV_REPLAY_TIME_MAJOR"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0122",
-   "name": "gdn-replay-in-place",
-   "category": "gdn",
-   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
-   "switch": [
-    "GGML_CUDA_LP0122"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "upstream-33868",
-   "name": "fuse-gdn-conv-state",
-   "category": "gdn",
-   "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
-   "switch": [
-    "GGML_CUDA_GDN_FUSE"
-   ],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "0190",
-   "name": "fuse-hc-combine",
-   "category": "hc",
-   "description": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
-   "switch": [
-    "GGML_CUDA_LP0190"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0191",
-   "name": "hc-writes-quantized-activation",
-   "category": "hc",
-   "description": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
-   "switch": [
-    "GGML_CUDA_LP0191"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0004",
-   "name": "mask-padding-only-when-needed",
-   "category": "meta",
-   "description": "no-cache attention: pad the mask only for head size >= 512; skip ggml_pad of K/V when n_kv_pad == 0",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0006",
-   "name": "cuda-graphs-on-pascal",
-   "category": "meta",
-   "description": "CUDA graphs enabled on Pascal (cut-off Volta -> Pascal)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0007",
-   "name": "split-state-cache-refresh",
-   "category": "meta",
-   "description": "split-state cache: a tensor whose bytes changed refreshes only its own entry when its split state is unchanged",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0057",
-   "name": "",
-   "category": "meta",
-   "description": "split-state cache as unordered_map, single lookup, GGML_BACKEND_META_MAX_DEVICES 16->4",
-   "switch": [],
-   "state": "build-time",
-   "review": "KEEP"
-  },
-  {
-   "id": "0090",
-   "name": "prefill-overlap",
-   "category": "meta",
-   "description": "split-overlap lanes: two meta backends alternate ubatches >=64 tokens so one AllReduce overlaps the other's compute (meta part: lane events/state-touch waits)",
-   "switch": [],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "0120",
-   "name": "fast-single-row-copy",
-   "category": "meta",
-   "description": "single-row get/set of per-head split tensors: one strided copy per GPU and segment",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
    "id": "0150",
    "name": "even-segment-split",
    "category": "meta",
    "description": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "switch": [
     "LLAMA_LP150"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0152",
+   "name": "fuse-relative-position-bias",
+   "category": "fusion",
+   "description": "PAD -> MUL_MAT -> SUB relative-position bias table in one kernel",
+   "switch": [
+    "GGML_CUDA_LP152"
    ],
    "state": "default-on",
    "review": "KEEP"
@@ -1788,11 +1086,160 @@
    "part_of": "0153"
   },
   {
+   "id": "0155",
+   "name": "draft-features-from-buckets",
+   "category": "spec",
+   "description": "DFlash/DSpark drafts gather target features from a row-bucketed view",
+   "switch": [
+    "LLAMA_LP155"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0157",
    "name": "prefill-overlap-with-host-table",
    "category": "meta",
    "description": "split overlap (0090) allowed with input-layer tensor overrides (PLE table on CPU)",
    "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0158",
+   "name": "iq4_nl-cache-write",
+   "category": "fusion",
+   "description": "IQ4_NL SET_ROWS with one warp per 32-value block (KV-cache writes), bit-identical",
+   "switch": [
+    "GGML_CUDA_LP0158"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0159",
+   "name": "",
+   "category": "spec",
+   "description": "0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0137",
+   "part_of": "0137"
+  },
+  {
+   "id": "0160",
+   "name": "split-separate-draft",
+   "category": "spec",
+   "description": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
+   "switch": [
+    "LLAMA_DRAFT_PIN"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0161",
+   "name": "",
+   "category": "spec",
+   "description": "stage B only on a tensor-split draft (refuse a single-device draft before any chained decode)",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0137",
+   "part_of": "0137"
+  },
+  {
+   "id": "0162",
+   "name": "",
+   "category": "fattn",
+   "description": "one predicate (lp31_decode_eligible) shared by the 0031 launcher and the allocator, so no unused F16 reserve on the 0031 route",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0031",
+   "part_of": "0031"
+  },
+  {
+   "id": "0163",
+   "name": "split-vision-projector",
+   "category": "mtmd",
+   "description": "tensor-split projector with -sm tensor",
+   "switch": [
+    "LLAMA_MMPROJ_SPLIT"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0164",
+   "name": "gpu-sampling-one-card",
+   "category": "sampling",
+   "description": "device sampling on one non-meta CUDA backend (separate drafts, -sm none/layer)",
+   "switch": [
+    "LLAMA_LP164"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0164b",
+   "name": "",
+   "category": "sampling",
+   "description": "single-GPU lists = the pair merged count; backend-sampled rows counted apart",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0164",
+   "part_of": "0164"
+  },
+  {
+   "id": "0165",
+   "name": "exact-vision-all-reduce",
+   "category": "allreduce",
+   "description": "exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8)",
+   "switch": [
+    "MTMD_LP165"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0165-mtmd",
+   "name": "",
+   "category": "mtmd",
+   "description": "mtmd side: split projector all-reduces in exact FP32",
+   "switch": [
+    "MTMD_LP165"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0163",
+   "part_of": "0163"
+  },
+  {
+   "id": "0166",
+   "name": "q8_0-256-wide-matvec",
+   "category": "mmvq",
+   "description": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
+   "switch": [
+    "GGML_CUDA_LP166_RPB"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "0166b",
+   "name": "",
+   "category": "mmvq",
+   "description": "down_inject launch-shape experiment (reverted)",
+   "switch": [],
+   "state": "archived",
+   "review": "ARCHIVE"
+  },
+  {
+   "id": "0167",
+   "name": "plan-with-draft-model",
+   "category": "fit",
+   "description": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
+   "switch": [
+    "LLAMA_LP167"
+   ],
    "state": "default-on",
    "review": "KEEP"
   },
@@ -1919,6 +1366,183 @@
    "part_of": "0170"
   },
   {
+   "id": "0171",
+   "name": "key-pool-marks-in-memory",
+   "category": "indexer",
+   "description": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
+   "switch": [
+    "LLAMA_LP171"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0171b",
+   "name": "",
+   "category": "indexer",
+   "description": "diagnostic LLAMA_LP171=0: old per-context marks for an A/B in one binary",
+   "switch": [
+    "LLAMA_LP171"
+   ],
+   "state": "diagnostic-only",
+   "review": "REMOVE AFTER PROOF"
+  },
+  {
+   "id": "0172",
+   "name": "skip-dead-attention-tiles",
+   "category": "indexer",
+   "description": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
+   "switch": [
+    "GGML_CUDA_LP172"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0172-live-tiles",
+   "name": "",
+   "category": "indexer",
+   "description": "named work: 0172 sparse-mask live tiles in the DP4A kernels",
+   "switch": [
+    "GGML_CUDA_LP172"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0172",
+   "part_of": "0172"
+  },
+  {
+   "id": "0172b",
+   "name": "",
+   "category": "indexer",
+   "description": "declare the live-tile pool buffer before dst_tmp (VMM pool frees LIFO)",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0172",
+   "part_of": "0172"
+  },
+  {
+   "id": "0173",
+   "name": "score-key-pools-in-place",
+   "category": "indexer",
+   "description": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
+   "switch": [
+    "LLAMA_LP173",
+    "LLAMA_LP173_MTP",
+    "LLAMA_LP173_DEP"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0174",
+   "name": "small-batch-indexer",
+   "category": "indexer",
+   "description": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
+   "switch": [
+    "GGML_CUDA_LP174"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0174b",
+   "name": "",
+   "category": "indexer",
+   "description": "one token per block + smaller blocks for short contexts",
+   "switch": [],
+   "state": "archived",
+   "review": "ARCHIVE"
+  },
+  {
+   "id": "0174c",
+   "name": "",
+   "category": "indexer",
+   "description": "back to one block per key range with token loop, 8-byte row loads, from 1024 pools up",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO 0174",
+   "part_of": "0174"
+  },
+  {
+   "id": "0175",
+   "name": "adaptive-batch-size",
+   "category": "ubatch",
+   "description": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
+   "switch": [
+    "LLAMA_UB_ADAPT",
+    "LLAMA_UB_RESERVE",
+    "LLAMA_UB_KV_LOG"
+   ],
+   "state": "opt-in",
+   "review": "KEEP"
+  },
+  {
+   "id": "0175b",
+   "name": "",
+   "category": "ubatch",
+   "description": "candidates in steps of res/2; batch bound taken once from the reserve split; table at WARN",
+   "switch": [],
+   "state": "opt-in",
+   "review": "MERGE INTO 0175",
+   "part_of": "0175"
+  },
+  {
+   "id": "0175c",
+   "name": "",
+   "category": "ubatch",
+   "description": "single-sequence ubatch table (stream-capped measurement) for non-unified caches",
+   "switch": [],
+   "state": "opt-in",
+   "review": "MERGE INTO 0175",
+   "part_of": "0175"
+  },
+  {
+   "id": "0176",
+   "name": "indexer-per-chunk",
+   "category": "indexer",
+   "description": "QSA scores/selects/attends per token chunk inside a large ubatch",
+   "switch": [
+    "LLAMA_QSA_CHUNK",
+    "LLAMA_QSA_CHUNK_KV"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "0176b",
+   "name": "",
+   "category": "indexer",
+   "description": "chunks only for single-stream ubatches",
+   "switch": [],
+   "state": "opt-in",
+   "review": "MERGE INTO 0176",
+   "part_of": "0176"
+  },
+  {
+   "id": "0176c",
+   "name": "",
+   "category": "indexer",
+   "description": "chunks only at short KV (LLAMA_QSA_CHUNK_KV)",
+   "switch": [
+    "LLAMA_QSA_CHUNK_KV"
+   ],
+   "state": "opt-in",
+   "review": "MERGE INTO 0176",
+   "part_of": "0176"
+  },
+  {
+   "id": "0176d",
+   "name": "",
+   "category": "indexer",
+   "description": "QSA chunks opt-in (default 0)",
+   "switch": [
+    "LLAMA_QSA_CHUNK"
+   ],
+   "state": "opt-in",
+   "review": "MERGE INTO 0176",
+   "part_of": "0176"
+  },
+  {
    "id": "0179",
    "name": "split-shared-expert",
    "category": "meta",
@@ -1943,174 +1567,36 @@
    "review": "KEEP"
   },
   {
-   "id": "0185b",
+   "id": "0181",
    "name": "",
-   "category": "meta",
-   "description": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
-   "switch": [
-    "GGML_META_PLAN_BY_GRAPH"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0185",
-   "part_of": "0185"
-  },
-  {
-   "id": "0187e",
-   "name": "refuse-oversized-buffers",
-   "category": "meta",
-   "description": "meta buffer type: min free memory of its devices; failed simple allocation returns NULL instead of aborting",
-   "switch": [
-    "LLAMA_LP0187E_LOG"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0188",
-   "name": "shared-compute-arena",
-   "category": "meta",
-   "description": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
-   "switch": [
-    "LLAMA_LP0188"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0188b",
-   "name": "no-recursion-in-split-state",
-   "category": "meta",
-   "description": "resolve split-state sources iteratively (no unbounded recursion after a cache clear)",
+   "category": "diag",
+   "description": "GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph",
    "switch": [],
+   "state": "diagnostic-only",
+   "review": "KEEP"
+  },
+  {
+   "id": "0182",
+   "name": "spin-then-yield-wait",
+   "category": "allreduce",
+   "description": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
+   "switch": [
+    "GGML_CUDA_SCHED",
+    "GGML_META_LP170_PURE_US",
+    "GGML_META_LP170_YIELD"
+   ],
    "state": "default-on",
    "review": "KEEP"
   },
   {
-   "id": "P6000-SPLIT",
-   "name": "split-by-total-memory",
-   "category": "meta",
-   "description": "-sm tensor splits by total memory when the GPUs differ by more than 1/16 (P5000 + P6000); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides",
-   "switch": [
-    "LLAMA_SPLIT_TENSOR_AUTO"
-   ],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "PLE-TENSOR-GATHER",
-   "name": "gpu-reads-of-host-table",
-   "category": "meta",
-   "description": "research switch: GPU reads of the mapped PLE table under -sm tensor",
-   "switch": [],
-   "state": "not merged",
-   "review": "REWORK"
-  },
-  {
-   "id": "PLE-UVA",
-   "name": "direct-host-table-reads",
-   "category": "meta",
-   "description": "Per-layer embedding table (Qwen4) read by the GPUs straight from host memory: the file mapping is pinned in place and each GPU gathers its rows. Same result bits. Off by default: the table (22 GB) stays locked in RAM while the model is loaded.",
-   "switch": [
-    "LLAMA_QWEN4_PLE_UVA",
-    "LLAMA_PLE_UVA"
-   ],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "QWEN4-IDX-UNMIRROR",
-   "name": "indexer-cache-on-one-gpu",
-   "category": "meta",
-   "description": "indexer cache of a layer on one device (devices alternate by layer)",
-   "switch": [
-    "LLAMA_QWEN4_IDX_UNMIRROR",
-    "LLAMA_SPLIT_LADDER"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "QWEN4-SPLIT-SHEXP",
+   "id": "0183",
    "name": "",
-   "category": "meta",
-   "description": "see 0179",
+   "category": "diag",
+   "description": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "switch": [
-    "LLAMA_QWEN4_SPLIT_SHEXP",
-    "LLAMA_SPLIT_SHEXP"
+    "LLAMA_GRAPH_REUSE_DEBUG"
    ],
-   "state": "default-on",
-   "review": "MERGE INTO 0179",
-   "part_of": "0179"
-  },
-  {
-   "id": "UP-33778",
-   "name": "mtp-input-full-width",
-   "category": "meta",
-   "description": "normalize the MTP hidden input over the full hc*n_embd width",
-   "switch": [],
-   "state": "in upstream",
-   "review": "UPSTREAM REPLACED"
-  },
-  {
-   "id": "upstream-27173",
-   "name": "subgraph-plan-cache",
-   "category": "meta",
-   "description": "meta per-graph subgraph plan cache (16 plans, per-uid shadows)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0014",
-   "name": "fast-sequence-remove",
-   "category": "fit",
-   "description": "seq_rm with seq_id < 0 scans only [used_min, used_max_p1) per stream",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0085",
-   "name": "scheduler-per-draft-shape",
-   "category": "fit",
-   "description": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
-   "switch": [
-    "LLAMA_LP0085",
-    "LLAMA_LP0085_MAIN",
-    "LLAMA_LP0085_MTP_SLOTS",
-    "LLAMA_LP0085_SLOTS",
-    "LLAMA_LP137_KEYMOD"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
-  },
-  {
-   "id": "0112",
-   "name": "measured-context-planning",
-   "category": "fit",
-   "description": "measured KV capacity planning on the real devices (-c 0, --fit on, tensor split or --fit-util)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0113",
-   "name": "add-slots-at-full-context",
-   "category": "fit",
-   "description": "KV planner adds slots while each keeps >= 90% of the trained context",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0167",
-   "name": "plan-with-draft-model",
-   "category": "fit",
-   "description": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
-   "switch": [
-    "LLAMA_LP167"
-   ],
-   "state": "default-on",
+   "state": "diagnostic-only",
    "review": "KEEP"
   },
   {
@@ -2147,6 +1633,18 @@
    "part_of": "0085"
   },
   {
+   "id": "0185b",
+   "name": "",
+   "category": "meta",
+   "description": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
+   "switch": [
+    "GGML_META_PLAN_BY_GRAPH"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0185",
+   "part_of": "0185"
+  },
+  {
    "id": "0185c",
    "name": "",
    "category": "fit",
@@ -2155,6 +1653,17 @@
    "state": "default-on",
    "review": "MERGE INTO 0085",
    "part_of": "0085"
+  },
+  {
+   "id": "0186",
+   "name": "skip-dead-tiles-in-prompts",
+   "category": "indexer",
+   "description": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
+   "switch": [
+    "GGML_CUDA_LP0186"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
   },
   {
    "id": "0187",
@@ -2203,6 +1712,17 @@
    "part_of": "0187"
   },
   {
+   "id": "0187e",
+   "name": "refuse-oversized-buffers",
+   "category": "meta",
+   "description": "meta buffer type: min free memory of its devices; failed simple allocation returns NULL instead of aborting",
+   "switch": [
+    "LLAMA_LP0187E_LOG"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
    "id": "0187e-fit",
    "name": "",
    "category": "fit",
@@ -2213,6 +1733,17 @@
    "state": "default-on",
    "review": "KEEP",
    "part_of": "0187e"
+  },
+  {
+   "id": "0188",
+   "name": "shared-compute-arena",
+   "category": "meta",
+   "description": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
+   "switch": [
+    "LLAMA_LP0188"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
   },
   {
    "id": "0188-fit",
@@ -2227,6 +1758,69 @@
    "part_of": "0187"
   },
   {
+   "id": "0188b",
+   "name": "no-recursion-in-split-state",
+   "category": "meta",
+   "description": "resolve split-state sources iteratively (no unbounded recursion after a cache clear)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0190",
+   "name": "fuse-hc-combine",
+   "category": "hc",
+   "description": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
+   "switch": [
+    "GGML_CUDA_LP0190"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "0191",
+   "name": "hc-writes-quantized-activation",
+   "category": "hc",
+   "description": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
+   "switch": [
+    "GGML_CUDA_LP0191"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "0192",
+   "name": "paired-matvec-launch",
+   "category": "fusion",
+   "description": "two dense MMVQs of one 0018 group in one launch (fusion part: group recording); Record-then-merge paired launches for lp0018 groups (MMVQ part)",
+   "switch": [
+    "GGML_CUDA_LP0192",
+    "GGML_CUDA_LP0192_LOG"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "0193",
+   "name": "fuse-linear-attention-gate",
+   "category": "fusion",
+   "description": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
+   "switch": [
+    "GGML_CUDA_LP0193"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "0196",
+   "name": "",
+   "category": "fattn",
+   "description": "IQ4_NL decode on the 0111 DP4A route from 1024 KV rows (gate bypass)",
+   "switch": [],
+   "state": "archived",
+   "review": "ARCHIVE"
+  },
+  {
    "id": "0198",
    "name": "reserved-slots-capped-length",
    "category": "fit",
@@ -2238,24 +1832,28 @@
    "review": "NEEDS HARDWARE"
   },
   {
-   "id": "0206",
-   "name": "count-released-buffers",
-   "category": "fit",
-   "description": "kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve)",
-   "switch": [],
-   "state": "always on",
-   "review": "NEW"
-  },
-  {
-   "id": "0205",
-   "name": "plan-at-working-batch-size",
-   "category": "fit",
-   "description": "kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length",
+   "id": "0199",
+   "name": "all-reduce-timeout",
+   "category": "allreduce",
+   "description": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
    "switch": [
-    "LLAMA_KV_PLAN_DEPTH"
+    "GGML_CUDA_LP0199",
+    "GGML_CUDA_LP0199_TEST"
    ],
    "state": "default-on",
-   "review": "NEW"
+   "review": "KEEP"
+  },
+  {
+   "id": "0200",
+   "name": "wait-for-draft-catch-up",
+   "category": "spec",
+   "description": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
+   "switch": [
+    "LLAMA_SPEC_SYNC_DFT",
+    "LLAMA_SPEC_TEST_NODRAFT"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
   },
   {
    "id": "0202",
@@ -2279,6 +1877,221 @@
    "review": "NEW"
   },
   {
+   "id": "0205",
+   "name": "plan-at-working-batch-size",
+   "category": "fit",
+   "description": "kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length",
+   "switch": [
+    "LLAMA_KV_PLAN_DEPTH"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0206",
+   "name": "count-released-buffers",
+   "category": "fit",
+   "description": "kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve)",
+   "switch": [],
+   "state": "always on",
+   "review": "NEW"
+  },
+  {
+   "id": "0209",
+   "name": "attention-tiles-without-spills",
+   "category": "fattn",
+   "description": "DP4A prefill tiles without register spills: GQA-8 loop state in shared memory by hand (CUDA 12.9 cannot spill there), packed P loaded from shared memory, P.V in two passes; fixed-length tile copy loops for every GQA",
+   "switch": [],
+   "state": "always on",
+   "review": "NEW",
+   "part_of": "0027"
+  },
+  {
+   "id": "0210",
+   "name": "split-small-launches",
+   "category": "mmq",
+   "description": "Alex_C.T: launches with fewer tiles than SMs are split into equal K ranges, so tiny mat-muls use the whole card (128 rows x 64 columns x 2048: about 2.4x faster); large launches and MoE launches are unchanged",
+   "switch": [
+    "GGML_CUDA_ALEX_C_T_SPLIT"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0211",
+   "name": "iq1m-prefill-kernel",
+   "category": "mmq",
+   "description": "First prefill kernel for IQ1_M (off: the decode kernel runs column by column) and exact int8 tiles for IQ1_S: 8 times the weight is an integer, so no sums over the activations are needed. The switch covers IQ1_M.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0211-rows",
+   "name": "four-row-low-bit-tiles",
+   "category": "mmq",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW",
+   "description": "Tiles with 128 rows for IQ1_S, IQ2_XS and IQ2_S. When it fires, the launch keeps the 64-row tiles because they measured faster at that size on a P5000."
+  },
+  {
+   "id": "0212",
+   "name": "scaled-q3_k-tile",
+   "category": "mmq",
+   "description": "Q3_K prefill kernel that multiplies the 6 bit scale into the int8 weight while loading and then runs the Q8_0 kernel. Same result bits. Fires at the sizes where it measured faster on a P5000.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0214",
+   "name": "tile-width-by-load",
+   "category": "mmq",
+   "description": "Picks the tile width of a dense prefill launch by the number of tiles on the busiest core group (SM), which works on two tiles at a time. Also compares with a launch that 0210 splits. Same result bits unless a width starts, stops or changes such a split (rounding only). Used for IQ4_XS, IQ4_NL, Q8_0, Q4_0 and the Q2_K to Q6_K formats, where it was measured. Fires when another width than the widest one is chosen.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0215",
+   "name": "direct-disk-loader",
+   "category": "load",
+   "description": "Loads the GPU tensors straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses.",
+   "switch": [
+    "LLAMA_DIRECT_LOAD"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
+  },
+  {
+   "id": "0216",
+   "name": "integer-q2_k-prefill",
+   "category": "mmq",
+   "description": "Q2_K batch kernel in integers: the sub-block scale is multiplied into the int8 weight and the minimums are summed with DP2A, so there are two conversions to float per 64 weights. Its tile loader starts all reads before the first store. 1 to 62 % faster on a P5000 (108 sizes). Rounding differs from the older kernel.",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0216"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0222",
+   "name": "gdn-scan-floor-by-sm",
+   "category": "gdn",
+   "description": "Alex_C.T: the chunked GDN scan (0049) runs from 4/5 of the SM count blocks up (16 at 20 SMs, as before; 24 at 30 SMs on a P6000) instead of a fixed 16. The probe fires where the floor differs from 16. Same result bits when the same path runs.",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0222"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0223",
+   "name": "decode-sweep",
+   "category": "diag",
+   "description": "Alex_C.T: tests/pascal/mmvq/decode-sweep times the decode mat-vec kernels (MUL_MAT and MUL_MAT_ID at 1 to 4 tokens) on one GPU for every launch setting that the run-time switches of kd-moe, kt, kd-kt, pf-rpb, 0166, 0145 and kd-mmvf can choose, each in its own child process, with CUDA graphs and distinct weight copies so launch gaps and L2 stay out. It reports the current setting's median and spread, the fastest setting with the same output bits (a setting with other bits is listed, never picked), and the read bandwidth against a device copy and per SM, so a P6000 (30 SMs) and a P5000 (20 SMs) can be compared. Shapes from --defaults (the launch tables' comments), --gguf FILE --split N, or the command line. A standalone binary; nothing in the server or the kernels changes.",
+   "switch": [],
+   "state": "diagnostic-only",
+   "review": "NEW"
+  },
+  {
+   "id": "0226",
+   "name": "kd-mmvf-sm-aware-rows",
+   "category": "mmvq",
+   "description": "Dynamic SM-wave kd-mmvf rows per block on sm_61 (F32 drops to 2 rows/block at 3..4 columns when nrows < 12*nsm so every Pascal GPU stays >=3 blocks/SM; F16 uses 4 rows/block at 1 column for <=128 rows); bit-identical.",
+   "switch": [
+    "GGML_CUDA_KD_MMVF_R",
+    "LLAMA_PASCAL_OFF=0226"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0227",
+   "name": "mmq-tile-width-j72-tail-wave",
+   "category": "mmq",
+   "description": "Allow 0214 tile-width selection to pick J=72 for Q8_0 when it eliminates a tail wave by >=25% in the SM-wave cost model (dynamic from device nsm).",
+   "switch": [
+    "LLAMA_PASCAL_OFF=0227"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0228",
+   "name": "compact-iq1m-iq2-dp4a-prefill",
+   "category": "mmq",
+   "description": "Compact-scale DP4A prefill kernels for IQ1_M, IQ2_XS, and IQ2_S on SM 6.1: IQ1_M packs 16 odd sub-block scales into 8 planar uint16_t pairs and combines each 16-weight DP4A pair with single-cycle DP2A (zero spills, rel_diff 1e-7); IQ2_XS and IQ2_S pack 16 scales into 8 planar half2s (32 B/row vs 64 B/row, rel_diff 2e-4). Unlocks I=128 at J=64..80 in 48 KB SMEM, uses load-all-first tile loaders, and enables 0214 wave-aware tile width selection. +6.5 to +28% on 30-SM GP102 and +9 to +40% on 20-SM GP104 across prefill batches 128-2048.",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0228"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0229",
+   "name": "q5-dp4a-prefill-tile-tuning",
+   "category": "mmq",
+   "description": "Q5_0 and Q5_1 DP4A prefill tile tuning and branchless Q5_0 5th-bit sign-extension on SM 6.1: unlocks I=128 for J=24..80 (fallback=false) and I=64 for J=8..64 (fallback=true), adds Q5_0/Q5_1 to Alex_C_T_small_tiles (J=64) and 0214 wave-aware tile width selection, and replaces Q5_0's 16 shift/mask/or + vsub4 ops with branchless __vcmpeq4 (-72 SASS ops/tile, 0 spills, rel_diff 0.0). Wins up to +73% on 30-SM GP102 and +91.5% on 20-SM GP104 across fallback and prefill batches.",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_0229"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "DISPATCH-TRACE",
+   "name": "",
+   "category": "diag",
+   "description": "GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py",
+   "switch": [],
+   "state": "diagnostic-only",
+   "review": "KEEP"
+  },
+  {
+   "id": "DRAFT-NMAX-LONG",
+   "name": "",
+   "category": "spec",
+   "description": "LLAMA_DRAFT_NMAX_LONG / _CTX",
+   "switch": [],
+   "state": "opt-in",
+   "review": "MERGE INTO 0138",
+   "part_of": "0138"
+  },
+  {
+   "id": "DRAFT-PIN",
+   "name": "",
+   "category": "spec",
+   "description": "LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft",
+   "switch": [
+    "LLAMA_DRAFT_PIN"
+   ],
+   "state": "opt-in",
+   "review": "MERGE INTO 0160",
+   "part_of": "0160"
+  },
+  {
+   "id": "DUP-PAIRS",
+   "name": "duplicate-commit-record",
+   "category": "other",
+   "description": "duplicated commit pairs (parallel cherry-picks later merged)",
+   "switch": [],
+   "state": "archived",
+   "review": "KEEP"
+  },
+  {
+   "id": "FATTN-VEC-PACKED-KQ",
+   "name": "packed-attention-dots",
+   "category": "fattn",
+   "description": "build opt-in: packed warp sums for the FA vec KQ dot products, same bits, more registers for one column",
+   "switch": [
+    "build: -DGGML_CUDA_FATTN_VEC_PACKED_KQ"
+   ],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
    "id": "FIT-LAZY",
    "name": "plan-counts-lazy-buffers",
    "category": "fit",
@@ -2286,6 +2099,135 @@
    "switch": [],
    "state": "opt-in",
    "review": "KEEP"
+  },
+  {
+   "id": "FUSE-STRIDED-GATE",
+   "name": "fuse-attention-output-gate",
+   "category": "fusion",
+   "description": "opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate)",
+   "switch": [],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "FUSE-VIEW-SUM",
+   "name": "fuse-slice-sum",
+   "category": "fusion",
+   "description": "opt-in CONT -> ADD of strided slices [-> SCALE] in one launch (sum or mean over slices)",
+   "switch": [],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "GGML_CUDA_LAUNCH_COUNT",
+   "name": "",
+   "category": "diag",
+   "description": "kernel-launch counter per graph compute (CUDA + per meta compute)",
+   "switch": [
+    "GGML_CUDA_LAUNCH_COUNT",
+    "GGML_CUDA_LAUNCH_COUNT_EVERY"
+   ],
+   "state": "diagnostic-only",
+   "review": "KEEP"
+  },
+  {
+   "id": "GGML_CUDA_PASCAL_DUAL_KV_STAGING",
+   "name": "staged-q8-prefill-switch",
+   "category": "fattn",
+   "description": "opt-out for #32/#34/#35 staged Q8 prefill",
+   "switch": [
+    "GGML_CUDA_PASCAL_DUAL_KV_STAGING"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "part_of": "PR#32"
+  },
+  {
+   "id": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL",
+   "name": "staged-iq4_nl-prefill-switch",
+   "category": "fattn",
+   "description": "opt-out for #37 staged IQ4_NL-V prefill",
+   "switch": [
+    "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "part_of": "PR#37"
+  },
+  {
+   "id": "GGML_CUDA_PASCAL_Q8_SHORT_TILES",
+   "name": "short-query-tiles-switch",
+   "category": "fattn",
+   "description": "opt-out flag for the #30 1/2-query tiles (q8 and lp111)",
+   "switch": [
+    "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "part_of": "PR#30"
+  },
+  {
+   "id": "GGML_CUDA_PASCAL_Q8_VERIFY_TILES",
+   "name": "verify-tile-switch",
+   "category": "fattn",
+   "description": "opt-out flag for the #31 3-query tile",
+   "switch": [
+    "GGML_CUDA_PASCAL_Q8_VERIFY_TILES"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "part_of": "PR#31"
+  },
+  {
+   "id": "GGML_CUDA_POOL_LOG",
+   "name": "",
+   "category": "diag",
+   "description": "log every CUDA pool growth (vmm and legacy pools)",
+   "switch": [
+    "GGML_CUDA_POOL_LOG"
+   ],
+   "state": "diagnostic-only",
+   "review": "KEEP"
+  },
+  {
+   "id": "GGML_META_DEBUG",
+   "name": "",
+   "category": "diag",
+   "description": "meta debug: split-state dump (upstream) + per-compute plan hit/miss log (fork)",
+   "switch": [],
+   "state": "diagnostic-only",
+   "review": "KEEP"
+  },
+  {
+   "id": "IDX-POOLED-COMPACT",
+   "name": "compact-key-pools",
+   "category": "indexer",
+   "description": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
+   "switch": [
+    "LLAMA_IDX_POOLED_COMPACT"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "IQ4NL-PACK-PAIR",
+   "name": "iq4_nl-paired-loads",
+   "category": "fattn",
+   "description": "opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by SM count",
+   "switch": [],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "IQ4XS-WIDE",
+   "name": "iq4_xs-wide-conversion",
+   "category": "mmq",
+   "description": "opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapted from Strata, MIT)",
+   "switch": [
+    "GGML_CUDA_PASCAL_IQ4_WIDE"
+   ],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
   },
   {
    "id": "KV-PAGED",
@@ -2320,39 +2262,6 @@
    "review": "NEEDS HARDWARE"
   },
   {
-   "id": "0175",
-   "name": "adaptive-batch-size",
-   "category": "ubatch",
-   "description": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
-   "switch": [
-    "LLAMA_UB_ADAPT",
-    "LLAMA_UB_RESERVE",
-    "LLAMA_UB_KV_LOG"
-   ],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "0175b",
-   "name": "",
-   "category": "ubatch",
-   "description": "candidates in steps of res/2; batch bound taken once from the reserve split; table at WARN",
-   "switch": [],
-   "state": "opt-in",
-   "review": "MERGE INTO 0175",
-   "part_of": "0175"
-  },
-  {
-   "id": "0175c",
-   "name": "",
-   "category": "ubatch",
-   "description": "single-sequence ubatch table (stream-capped measurement) for non-unified caches",
-   "switch": [],
-   "state": "opt-in",
-   "review": "MERGE INTO 0175",
-   "part_of": "0175"
-  },
-  {
    "id": "KV-UNIFIED-SIZING",
    "name": "shared-pool-buffer-size",
    "category": "ubatch",
@@ -2364,185 +2273,6 @@
    ],
    "state": "default-on",
    "review": "KEEP"
-  },
-  {
-   "id": "UB-KV-BUDGET",
-   "name": "",
-   "category": "ubatch",
-   "description": "LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models)",
-   "switch": [
-    "LLAMA_UB_KV_BUDGET",
-    "LLAMA_UB_KV_MIN_CTX",
-    "LLAMA_UB_KV_LOG"
-   ],
-   "state": "opt-in",
-   "review": "MERGE INTO 0175",
-   "part_of": "0175"
-  },
-  {
-   "id": "UB-SPEED-TABLE",
-   "name": "measured-batch-size-table",
-   "category": "ubatch",
-   "description": "LLAMA_UB_SPEED_TABLE: per-GPU-set table caps each prompt batch ubatch by its KV end, measured by ub_calibrate.py",
-   "switch": [
-    "LLAMA_UB_SPEED_TABLE"
-   ],
-   "state": "new",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0045",
-   "name": "small-vocabulary-draft-head",
-   "category": "spec",
-   "description": "reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out",
-   "switch": [
-    "LLAMA_MTP_DRAFT_VOCAB"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0058",
-   "name": "",
-   "category": "spec",
-   "description": "remember logits rows already holding the -inf draft pattern (no refill per step)",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0045",
-   "part_of": "0045"
-  },
-  {
-   "id": "0126",
-   "name": "one-sync-per-draft-batch",
-   "category": "spec",
-   "description": "one synchronize for the MTP nextn rows of a prompt batch (nosync getter)",
-   "switch": [],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0137",
-   "name": "gpu-draft-chain",
-   "category": "spec",
-   "description": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
-   "switch": [
-    "LLAMA_LP137",
-    "LLAMA_MTP_STEP_TIMING"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0137b",
-   "name": "gpu-draft-state",
-   "category": "spec",
-   "description": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
-   "switch": [
-    "LLAMA_MTP_OPT_PICK_FUSED",
-    "LLAMA_MTP_OPT_RESULTS_ASYNC",
-    "LLAMA_MTP_OPT_SAMPLE_CACHE"
-   ],
-   "state": "default-on",
-   "review": "KEEP",
-   "part_of": "0137"
-  },
-  {
-   "id": "0137c",
-   "name": "",
-   "category": "spec",
-   "description": "model side: a chained draft step reads its token row + hidden state from device tensors",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0137",
-   "part_of": "0137"
-  },
-  {
-   "id": "0138",
-   "name": "shorter-drafts-at-long-context",
-   "category": "spec",
-   "description": "context-dependent MTP draft length cap",
-   "switch": [
-    "LLAMA_DRAFT_NMAX_LONG",
-    "LLAMA_DRAFT_NMAX_LONG_CTX"
-   ],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "0155",
-   "name": "draft-features-from-buckets",
-   "category": "spec",
-   "description": "DFlash/DSpark drafts gather target features from a row-bucketed view",
-   "switch": [
-    "LLAMA_LP155"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0159",
-   "name": "",
-   "category": "spec",
-   "description": "0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0137",
-   "part_of": "0137"
-  },
-  {
-   "id": "0160",
-   "name": "split-separate-draft",
-   "category": "spec",
-   "description": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
-   "switch": [
-    "LLAMA_DRAFT_PIN"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0161",
-   "name": "",
-   "category": "spec",
-   "description": "stage B only on a tensor-split draft (refuse a single-device draft before any chained decode)",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0137",
-   "part_of": "0137"
-  },
-  {
-   "id": "0200",
-   "name": "wait-for-draft-catch-up",
-   "category": "spec",
-   "description": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
-   "switch": [
-    "LLAMA_SPEC_SYNC_DFT",
-    "LLAMA_SPEC_TEST_NODRAFT"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "DRAFT-NMAX-LONG",
-   "name": "",
-   "category": "spec",
-   "description": "LLAMA_DRAFT_NMAX_LONG / _CTX",
-   "switch": [],
-   "state": "opt-in",
-   "review": "MERGE INTO 0138",
-   "part_of": "0138"
-  },
-  {
-   "id": "DRAFT-PIN",
-   "name": "",
-   "category": "spec",
-   "description": "LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft",
-   "switch": [
-    "LLAMA_DRAFT_PIN"
-   ],
-   "state": "opt-in",
-   "review": "MERGE INTO 0160",
-   "part_of": "0160"
   },
   {
    "id": "MTP-CTX-FIT",
@@ -2585,6 +2315,187 @@
    "part_of": "0137"
   },
   {
+   "id": "NO-CHAT-INPUT-SPECIAL",
+   "name": "special-tokens-in-chat-input",
+   "category": "server",
+   "description": "--chat-input-special / --no-chat-input-special",
+   "switch": [],
+   "state": "default-on",
+   "review": "UPSTREAM REPLACED"
+  },
+  {
+   "id": "P6000-SPLIT",
+   "name": "split-by-total-memory",
+   "category": "meta",
+   "description": "-sm tensor splits by total memory when the GPUs differ by more than 1/16 (P5000 + P6000); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides",
+   "switch": [
+    "LLAMA_SPLIT_TENSOR_AUTO"
+   ],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "PACKED-WARP-SUM",
+   "name": "packed-warp-sums",
+   "category": "mmvq",
+   "description": "packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles",
+   "switch": [
+    "build: -DGGML_CUDA_NO_PACKED_REDUCE"
+   ],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "PASCAL-POLICY",
+   "name": "attention-shape-policy",
+   "category": "fattn",
+   "description": "one shape policy header (pascal-attention-policy.h) for the DP4A decode and staged prefill gates, launcher and allocator",
+   "switch": [],
+   "state": "new",
+   "review": "KEEP",
+   "part_of": "0031"
+  },
+  {
+   "id": "PLE-TENSOR-GATHER",
+   "name": "gpu-reads-of-host-table",
+   "category": "meta",
+   "description": "research switch: GPU reads of the mapped PLE table under -sm tensor",
+   "switch": [],
+   "state": "not merged",
+   "review": "REWORK"
+  },
+  {
+   "id": "PLE-UVA",
+   "name": "direct-host-table-reads",
+   "category": "meta",
+   "description": "Per-layer embedding table (Qwen4) read by the GPUs straight from host memory: the file mapping is pinned in place and each GPU gathers its rows. Same result bits. Off by default: the table (22 GB) stays locked in RAM while the model is loaded.",
+   "switch": [
+    "LLAMA_QWEN4_PLE_UVA",
+    "LLAMA_PLE_UVA"
+   ],
+   "state": "opt-in",
+   "review": "KEEP"
+  },
+  {
+   "id": "PR#28",
+   "name": "",
+   "category": "fattn",
+   "description": "avoid unused F16 workspace in Pascal Q8 prefill (lp27_prefill_eligible shared with allocator; opt-in)",
+   "switch": [],
+   "state": "opt-in",
+   "review": "MERGE INTO 0108",
+   "part_of": "0108"
+  },
+  {
+   "id": "PR#30",
+   "name": "short-query-tiles",
+   "category": "fattn",
+   "description": "8/16-column DP4A tiles for 1-2 query q8_0 decode at KV>=8192 (GQA 6/8)",
+   "switch": [
+    "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "PR#31",
+   "name": "three-query-verify-tile",
+   "category": "fattn",
+   "description": "24-column 8-warp DP4A tile for exactly 3 queries (MTP verify)",
+   "switch": [
+    "GGML_CUDA_PASCAL_Q8_VERIFY_TILES"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "PR#32",
+   "name": "staged-q8-prefill",
+   "category": "fattn",
+   "description": "staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries",
+   "switch": [
+    "GGML_CUDA_PASCAL_DUAL_KV_STAGING"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "PR#33",
+   "name": "",
+   "category": "fattn",
+   "description": "integration merge of #32 staged prefill with #30/#31 short-query decode",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO PR#32",
+   "part_of": "PR"
+  },
+  {
+   "id": "PR#34",
+   "name": "",
+   "category": "fattn",
+   "description": "staged prefill reuses the tile's raw score maximum for the Q8 probability scale (one warp max-reduction fewer)",
+   "switch": [],
+   "state": "default-on",
+   "review": "MERGE INTO PR#32",
+   "part_of": "PR"
+  },
+  {
+   "id": "PR#35",
+   "name": "staged-prefill-to-262k",
+   "category": "fattn",
+   "description": "raise the staged Q8 prefill cap from 131072 to 262144 KV rows",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "PR#37",
+   "name": "staged-iq4_nl-prefill",
+   "category": "fattn",
+   "description": "staged-V prefill for IQ4_NL V (K q8_0 or iq4_nl), same gate as #32",
+   "switch": [
+    "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "QSA-PREFIX-BYPASS",
+   "name": "indexer-bypass-short-context",
+   "category": "indexer",
+   "description": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
+   "switch": [
+    "LLAMA_QSA_PREFIX_BYPASS"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "QWEN4-IDX-UNMIRROR",
+   "name": "indexer-cache-on-one-gpu",
+   "category": "meta",
+   "description": "indexer cache of a layer on one device (devices alternate by layer)",
+   "switch": [
+    "LLAMA_QWEN4_IDX_UNMIRROR",
+    "LLAMA_SPLIT_LADDER"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "QWEN4-SPLIT-SHEXP",
+   "name": "",
+   "category": "meta",
+   "description": "see 0179",
+   "switch": [
+    "LLAMA_QWEN4_SPLIT_SHEXP",
+    "LLAMA_SPLIT_SHEXP"
+   ],
+   "state": "default-on",
+   "review": "MERGE INTO 0179",
+   "part_of": "0179"
+  },
+  {
    "id": "SPEC-N-ADAPT",
    "name": "adaptive-draft-length",
    "category": "spec",
@@ -2610,6 +2521,41 @@
    "review": "KEEP"
   },
   {
+   "id": "STATE-CKPT-FLAGS",
+   "name": "checkpoint-switch-family",
+   "category": "server",
+   "description": "LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124)",
+   "switch": [],
+   "state": "default-on",
+   "review": "REWORK",
+   "part_of": "0124"
+  },
+  {
+   "id": "UB-KV-BUDGET",
+   "name": "",
+   "category": "ubatch",
+   "description": "LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models)",
+   "switch": [
+    "LLAMA_UB_KV_BUDGET",
+    "LLAMA_UB_KV_MIN_CTX",
+    "LLAMA_UB_KV_LOG"
+   ],
+   "state": "opt-in",
+   "review": "MERGE INTO 0175",
+   "part_of": "0175"
+  },
+  {
+   "id": "UB-SPEED-TABLE",
+   "name": "measured-batch-size-table",
+   "category": "ubatch",
+   "description": "LLAMA_UB_SPEED_TABLE: per-GPU-set table caps each prompt batch ubatch by its KV end, measured by ub_calibrate.py",
+   "switch": [
+    "LLAMA_UB_SPEED_TABLE"
+   ],
+   "state": "new",
+   "review": "NEEDS HARDWARE"
+  },
+  {
    "id": "UP-31750",
    "name": "cache-only-draft-catch-up",
    "category": "spec",
@@ -2630,92 +2576,6 @@
    "review": "NEEDS HARDWARE"
   },
   {
-   "id": "0059",
-   "name": "prompt-cache-on-disk",
-   "category": "server",
-   "description": "disk tier for the server prompt cache",
-   "switch": [],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "0092",
-   "name": "pinned-state-copies",
-   "category": "server",
-   "description": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
-   "switch": [
-    "LLAMA_STATE_PINNED"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0093",
-   "name": "skip-repeated-checkpoints",
-   "category": "server",
-   "description": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
-   "switch": [
-    "LLAMA_CKPT_SKIP_RESTORED",
-    "LLAMA_CKPT_USER_MIN_GAP"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0121",
-   "name": "fewer-prompt-checkpoints",
-   "category": "server",
-   "description": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
-   "switch": [
-    "LLAMA_CKPT_DEEP"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0124",
-   "name": "batched-state-copies",
-   "category": "server",
-   "description": "deferred per-device stream syncs for batched host state copies (CUDA side); state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
-   "switch": [
-    "LLAMA_CKPT_TIMING",
-    "LLAMA_STATE_DEFER",
-    "LLAMA_STATE_MEMCPY_THREADS"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0136",
-   "name": "prompt-budget-while-writing",
-   "category": "server",
-   "description": "prompt-token budget while another slot generates",
-   "switch": [
-    "LLAMA_GEN_PROMPT_BUDGET"
-   ],
-   "state": "opt-in",
-   "review": "KEEP"
-  },
-  {
-   "id": "NO-CHAT-INPUT-SPECIAL",
-   "name": "special-tokens-in-chat-input",
-   "category": "server",
-   "description": "--chat-input-special / --no-chat-input-special",
-   "switch": [],
-   "state": "default-on",
-   "review": "UPSTREAM REPLACED"
-  },
-  {
-   "id": "STATE-CKPT-FLAGS",
-   "name": "checkpoint-switch-family",
-   "category": "server",
-   "description": "LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124)",
-   "switch": [],
-   "state": "default-on",
-   "review": "REWORK",
-   "part_of": "0124"
-  },
-  {
    "id": "UP-33777",
    "name": "clear-failed-slots",
    "category": "server",
@@ -2725,88 +2585,13 @@
    "review": "UPSTREAM REPLACED"
   },
   {
-   "id": "0163",
-   "name": "split-vision-projector",
-   "category": "mtmd",
-   "description": "tensor-split projector with -sm tensor",
-   "switch": [
-    "LLAMA_MMPROJ_SPLIT"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0165-mtmd",
-   "name": "",
-   "category": "mtmd",
-   "description": "mtmd side: split projector all-reduces in exact FP32",
-   "switch": [
-    "MTMD_LP165"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0163",
-   "part_of": "0163"
-  },
-  {
-   "id": "0181",
-   "name": "",
-   "category": "diag",
-   "description": "GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph",
+   "id": "UP-33778",
+   "name": "mtp-input-full-width",
+   "category": "meta",
+   "description": "normalize the MTP hidden input over the full hc*n_embd width",
    "switch": [],
-   "state": "diagnostic-only",
-   "review": "KEEP"
-  },
-  {
-   "id": "0183",
-   "name": "",
-   "category": "diag",
-   "description": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
-   "switch": [
-    "LLAMA_GRAPH_REUSE_DEBUG"
-   ],
-   "state": "diagnostic-only",
-   "review": "KEEP"
-  },
-  {
-   "id": "DISPATCH-TRACE",
-   "name": "",
-   "category": "diag",
-   "description": "GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py",
-   "switch": [],
-   "state": "diagnostic-only",
-   "review": "KEEP"
-  },
-  {
-   "id": "GGML_CUDA_LAUNCH_COUNT",
-   "name": "",
-   "category": "diag",
-   "description": "kernel-launch counter per graph compute (CUDA + per meta compute)",
-   "switch": [
-    "GGML_CUDA_LAUNCH_COUNT",
-    "GGML_CUDA_LAUNCH_COUNT_EVERY"
-   ],
-   "state": "diagnostic-only",
-   "review": "KEEP"
-  },
-  {
-   "id": "GGML_CUDA_POOL_LOG",
-   "name": "",
-   "category": "diag",
-   "description": "log every CUDA pool growth (vmm and legacy pools)",
-   "switch": [
-    "GGML_CUDA_POOL_LOG"
-   ],
-   "state": "diagnostic-only",
-   "review": "KEEP"
-  },
-  {
-   "id": "GGML_META_DEBUG",
-   "name": "",
-   "category": "diag",
-   "description": "meta debug: split-state dump (upstream) + per-compute plan hit/miss log (fork)",
-   "switch": [],
-   "state": "diagnostic-only",
-   "review": "KEEP"
+   "state": "in upstream",
+   "review": "UPSTREAM REPLACED"
   },
   {
    "id": "fa-trace-flags",
@@ -2821,24 +2606,295 @@
    "review": "REWORK"
   },
   {
-   "id": "DUP-PAIRS",
-   "name": "duplicate-commit-record",
-   "category": "other",
-   "description": "duplicated commit pairs (parallel cherry-picks later merged)",
-   "switch": [],
-   "state": "archived",
+   "id": "fused-q8",
+   "name": "fused-q8-attention-loads",
+   "category": "fattn",
+   "description": "GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no F16 conversion) for <=16 tokens",
+   "switch": [
+    "GGML_CUDA_TILE_FUSED_Q8",
+    "GGML_CUDA_TILE_FUSED_Q8_D512",
+    "GGML_CUDA_TILE_FUSED_Q8_MAX_TOKENS"
+   ],
+   "state": "default-on",
    "review": "KEEP"
   },
   {
-   "id": "0215",
-   "name": "direct-disk-loader",
-   "category": "load",
-   "description": "Loads the GPU tensors straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses.",
+   "id": "inkling-short-conv-pr39",
+   "name": "in-place-short-conv",
+   "category": "fusion",
+   "description": "Inkling short-conv fusion allowed with in-place one-token history on sm_61",
    "switch": [
-    "LLAMA_DIRECT_LOAD"
+    "GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "kd-fuse",
+   "name": "fuse-decode-activations",
+   "category": "fusion",
+   "description": "sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "kd-kt",
+   "name": "iq4_xs-256-wide-matvec",
+   "category": "mmvq",
+   "description": "IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8",
+   "switch": [
+    "GGML_CUDA_KD_KT"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "kd-mmvf",
+   "name": "unrolled-float-matvec",
+   "category": "mmvq",
+   "description": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
+   "switch": [
+    "GGML_CUDA_KD_MMVF",
+    "GGML_CUDA_KD_MMVF_R"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "kd-moe",
+   "name": "moe-matvec-launch-shape",
+   "category": "mmvq",
+   "description": "kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256",
+   "switch": [
+    "GGML_CUDA_KD_MOE",
+    "GGML_CUDA_KD_MOE_CFG"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "kt",
+   "name": "matvec-shape-table",
+   "category": "mmvq",
+   "description": "kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table)",
+   "switch": [
+    "GGML_CUDA_KT_MMVQ"
+   ],
+   "state": "default-on",
+   "review": "REWORK"
+  },
+  {
+   "id": "kt-prefill",
+   "name": "qwen4-prefill-tiles",
+   "category": "mmq",
+   "description": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
+   "switch": [
+    "GGML_CUDA_KTP_MMQ_Q5",
+    "GGML_CUDA_KTP_MMQ_Q6",
+    "GGML_CUDA_KTP_MMQ_Q8",
+    "GGML_CUDA_KTP_QUANT"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "lab-mmq-pack",
+   "name": "shared-prefill-activation",
+   "category": "mmq",
+   "description": "neighbouring prefill multiplications with the same input share one packed copy of it",
+   "switch": [
+    "GGML_CUDA_LAB_MMQ_PACK",
+    "GGML_CUDA_LAB_MMQ_PACK_TRACE"
    ],
    "state": "opt-in",
-   "review": "NEW"
+   "review": "REMOVE AFTER PROOF"
+  },
+  {
+   "id": "leejet-ops",
+   "name": "",
+   "category": "fusion",
+   "description": "leejet ggml ops: QUANTIZE_I8_CONVROT + I8 tensorwise matmul, F8_E5M2 type, SAGE_ATTN, SOL_ATTN, ROPE_APPLY (CPU/CUDA)",
+   "switch": [],
+   "state": "dead",
+   "review": "KEEP"
+  },
+  {
+   "id": "lp111-template-instances",
+   "name": "",
+   "category": "fattn",
+   "description": "fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> instances",
+   "switch": [],
+   "state": "build-time",
+   "review": "KEEP"
+  },
+  {
+   "id": "pascal-bf16-mmvf",
+   "name": "bf16-narrow-matvec",
+   "category": "mmvq",
+   "description": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
+   "switch": [
+    "GGML_CUDA_PASCAL_BF16_MMVF"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "pascal-iq4-moe-mmvq",
+   "name": "",
+   "category": "mmvq",
+   "description": "PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ)",
+   "switch": [],
+   "state": "archived",
+   "review": "ARCHIVE"
+  },
+  {
+   "id": "pf-magic",
+   "name": "",
+   "category": "mmvq",
+   "description": "pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots",
+   "switch": [],
+   "state": "build-time",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "pf-moe-jwide",
+   "name": "wide-moe-tiles",
+   "category": "mmq",
+   "description": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
+   "switch": [
+    "GGML_CUDA_PF_MOE_JWIDE"
+   ],
+   "state": "opt-in",
+   "review": "REMOVE AFTER PROOF"
+  },
+  {
+   "id": "pf-moe-rpb8",
+   "name": "moe-matvec-8-rows-per-block",
+   "category": "mmvq",
+   "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG",
+   "switch": [
+    "GGML_CUDA_KD_MOE_CFG"
+   ],
+   "state": "opt-in",
+   "review": "NEEDS HARDWARE",
+   "part_of": "kd-moe"
+  },
+  {
+   "id": "pf-rpb",
+   "name": "wide-matvec-rows-per-block",
+   "category": "mmvq",
+   "description": "rows per block of dense IQ4_XS decode at 1, 2 and 3 columns; 4 when turned on, or set r1,r2,r3",
+   "switch": [
+    "GGML_CUDA_PF_DENSE_RPB"
+   ],
+   "state": "opt-in",
+   "review": "REMOVE AFTER PROOF"
+  },
+  {
+   "id": "q4i128",
+   "name": "q4_0-128-row-tiles",
+   "category": "mmq",
+   "description": "Q4_0 prefill kernel works on 128 rows per tile instead of 64 on Pascal (SM 6.1)",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_q4i128"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "row-innermost",
+   "name": "moe-row-first-order",
+   "category": "mmq",
+   "description": "Row-innermost MoE MMQ grid order (PascalForge P1)",
+   "switch": [
+    "GGML_CUDA_MMQ_ROW_INNERMOST"
+   ],
+   "state": "default-on",
+   "review": "NEEDS HARDWARE"
+  },
+  {
+   "id": "sam-qwen4-shapes",
+   "name": "qwen4-matvec-shapes",
+   "category": "mmvq",
+   "description": "Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2)",
+   "switch": [
+    "GGML_CUDA_KT_MMVQ"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "part_of": "kt"
+  },
+  {
+   "id": "up25479-hazard",
+   "name": "",
+   "category": "mmvq",
+   "description": "Upstream #25479 adds MMVQ_PARAMETERS_PASCAL_DP4A: every fork GENERIC-gated sm_61 tuning would silently stop applying",
+   "switch": [],
+   "state": "absent",
+   "review": "REWORK"
+  },
+  {
+   "id": "up32159",
+   "name": "moe-matvec-store-bound",
+   "category": "mmvq",
+   "description": "Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows)",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_up32159"
+   ],
+   "state": "default-on",
+   "review": "UPSTREAM REPLACED"
+  },
+  {
+   "id": "up32235",
+   "name": "float-matvec-one-write-per-warp",
+   "category": "mmvq",
+   "description": "MMVF warp reduction: one shared-memory write per warp",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_up32235"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "up32239",
+   "name": "no-quantized-matvec-fusion",
+   "category": "mmvq",
+   "description": "Disable quantized matvec fusion on all Pascal (cc < Volta)",
+   "switch": [],
+   "state": "in upstream",
+   "review": "UPSTREAM REPLACED"
+  },
+  {
+   "id": "upstream-27173",
+   "name": "subgraph-plan-cache",
+   "category": "meta",
+   "description": "meta per-graph subgraph plan cache (16 plans, per-uid shadows)",
+   "switch": [],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "upstream-33868",
+   "name": "fuse-gdn-conv-state",
+   "category": "gdn",
+   "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
+   "switch": [
+    "GGML_CUDA_GDN_FUSE"
+   ],
+   "state": "opt-in",
+   "review": "KEEP"
+  },
+  {
+   "id": "upstream-34597",
+   "name": "shared-attention-mask-scan",
+   "category": "fattn",
+   "description": "FA mask scan reads a mask shared by every sequence (fastmodulo(sequence, ne33))",
+   "switch": [
+    "build: -DPASCAL_BUILD_OFF_upstream_34597"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
   }
  ]
 }

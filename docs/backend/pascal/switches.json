@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 3c885b093",
+  "tree": "pascal bdef9aa9f",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -346,7 +346,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:491"
+    "ggml/src/ggml-cuda/mmq.cu:531"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -359,7 +359,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:492"
+    "ggml/src/ggml-cuda/mmq.cu:532"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -372,7 +372,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:490"
+    "ggml/src/ggml-cuda/mmq.cu:530"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -424,7 +424,7 @@
    "patch": "0068",
    "meaning": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:475"
+    "ggml/src/ggml-cuda/mmq.cu:515"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -463,7 +463,7 @@
    "patch": "pf-moe-jwide",
    "meaning": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:531"
+    "ggml/src/ggml-cuda/mmq.cu:571"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1562,7 +1562,7 @@
    "patch": "",
    "meaning": "kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:424"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:430"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1575,7 +1575,7 @@
    "patch": "0049",
    "meaning": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:392"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:393"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2791,7 +2791,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:778"
+    "ggml/src/ggml-cuda/mmq.cu:818"
    ],
    "origin": "pascal",
    "source": "ledger"
