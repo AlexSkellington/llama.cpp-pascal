@@ -2079,6 +2079,18 @@
    "review": "NEW"
   },
   {
+   "id": "0230",
+   "name": "server-post-spec-warmup",
+   "category": "server",
+   "description": "Defer llama-server target warmup until after common_speculative_init() so scheduler reserve, adaptive ubatch table build, prefill/decode/verify CUDA kernels, and MTP/draft context warmup run on the final post-spec graph instead of stalling request 1 (eliminates 1.3-2.1 s cold first-request latency on speculative models; identical greedy outputs).",
+   "switch": [
+    "LLAMA_SERVER_POST_SPEC_WARMUP",
+    "LLAMA_PASCAL_OFF=0230"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
    "id": "DISPATCH-TRACE",
    "name": "",
    "category": "diag",
