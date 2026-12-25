@@ -466,7 +466,8 @@ def test_logprobs_stream():
 
 @pytest.mark.parametrize("chat_input_special,n_prompt", [
     (True,  48),
-    (False, 52),
+    # harmless input is tokenized together with the template text around it (019d40468), which saves a stray space token
+    (False, 51),
 ])
 def test_chat_input_special(chat_input_special, n_prompt):
     global server
