@@ -2002,6 +2002,18 @@
    "review": "NEW"
   },
   {
+   "id": "0221",
+   "name": "dp2a-w8a16-prefill",
+   "category": "mmq",
+   "description": "Alex_C.T: GGML_CUDA_DP2A_PREFILL=1: Q8_0 weights times int16 activations (one float scale per 32) with DP2A for prefill batches of 64 columns and more (a larger value is the smallest batch). The stage of a weight row is read as 8-byte words and the next stage's weights are fetched into registers while the current one is computed (GGML_CUDA_DP2A_PREFILL_PREFETCH=0 turns that off). An accuracy option (int16 activations), not a speed one. Off by default.",
+   "switch": [
+    "GGML_CUDA_DP2A_PREFILL",
+    "GGML_CUDA_DP2A_PREFILL_PREFETCH"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
+  },
+  {
    "id": "0222",
    "name": "gdn-scan-floor-by-sm",
    "category": "gdn",

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 71903b047",
+  "tree": "pascal 2bb58f17d",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -49,8 +49,8 @@
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:3549",
     "ggml/src/ggml-cuda/common.cuh:587",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:193",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:217"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:194",
+    "ggml/src/ggml-cuda/ggml-cuda.cu:218"
    ],
    "origin": "pascal",
    "source": "code"
@@ -440,7 +440,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4041"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:4047"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1358,7 +1358,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:593"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:594"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1371,7 +1371,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:517"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:518"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3377,6 +3377,32 @@
    "meaning": "ops printed per line of the Alex_C.T op timer (0218, =2)",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:143"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_DP2A_PREFILL",
+   "kind": "env",
+   "default": "off (=1 batches of 64+, N = smallest batch)",
+   "category": "mmq",
+   "patch": "0221",
+   "meaning": "Alex_C.T DP2A prefill matmul: Q8_0 weights x int16 activations (W8A16)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:219"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_DP2A_PREFILL_PREFETCH",
+   "kind": "env",
+   "default": "1 (=0 off)",
+   "category": "mmq",
+   "patch": "0221",
+   "meaning": "register prefetch of the next weight stage in the Alex_C.T DP2A prefill matmul (0221)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:211"
    ],
    "origin": "pascal",
    "source": "code"
