@@ -2990,6 +2990,17 @@
    ],
    "state": "opt-in",
    "review": "NEW"
+  },
+  {
+   "id": "0235",
+   "name": "ple-conv-low-vram",
+   "category": "hc",
+   "description": "Alex_C.T: keep the streaming 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380's ggml_im2col + K=3 mul_mat, which materializes a [kern, n_tokens, hc_dim] F32 tensor (+240 MiB/GPU at ubatch=2048, reducing Qwen4 KV context from 630k to 374k on 2x P5000) and is ~10% slower on Pascal sm_61. Disable via LLAMA_PLE_CONV_LOW_VRAM=0 or LLAMA_PASCAL_OFF=0235.",
+   "switch": [
+    "LLAMA_PLE_CONV_LOW_VRAM"
+   ],
+   "state": "on",
+   "review": "NEW"
   }
  ]
 }

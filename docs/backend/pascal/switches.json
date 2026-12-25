@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 8994eed9d",
+  "tree": "pascal 55d786246",
   "upstream_base": "9ccc71b78",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -3470,6 +3470,19 @@
    "read_at": [
     "ggml/src/pascal/meta/meta-bcast-pass.h:19",
     "tests/pascal/meta/test-meta-bcast-pass.cpp:91"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PLE_CONV_LOW_VRAM",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "hc",
+   "patch": "0235",
+   "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
+   "read_at": [
+    "src/models/qwen4exp.cpp:1865"
    ],
    "origin": "pascal",
    "source": "code"
