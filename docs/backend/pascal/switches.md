@@ -19,7 +19,7 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 | `GGML_CUDA_LP145` | env | 1 | 0145 | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:53` | pascal | ledger |
 | `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | 0166 | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:84` | pascal | ledger |
 | `GGML_CUDA_MMQ_MAGIC_I2F` | build macro | undefined (build-time) | pf-magic | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | `ggml/src/ggml-cuda/vecdotq.cuh:472` | pascal | ledger |
-| `GGML_CUDA_MMVQ_LOWBIT` | env | off (=1 dot products, =2 also grid tables in shared memory) | 0220 | Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits | `ggml/src/ggml-cuda/mmvq.cu:48` | pascal | code |
+| `GGML_CUDA_MMVQ_LOWBIT` | env | off (=1 dot products, =2 also grid tables in shared memory) | 0220 | Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits | `ggml/src/ggml-cuda/mmvq.cu:49` | pascal | code |
 | `GGML_CUDA_PASCAL_BF16_MMVF` | env | 1 | pascal-bf16-mmvf | Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `ggml/src/ggml-cuda/mmvf.cu:868` | pascal | ledger |
 | `GGML_CUDA_PF_DENSE_RPB` | env | 0,0,0 | pf-rpb | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:70` | pascal | ledger |
 | `KD_KT_IQ4_ENTRIES` | build macro | build-time macro | kd-kt | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/mmvq.cu:1716` | pascal | ledger |
@@ -45,7 +45,7 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `GGML_CUDA_KTP_MMQ_Q8` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/mmq.cu:530` | pascal | ledger |
 | `GGML_CUDA_KTP_MOE_PAIR` | env | on (=0 off) |  | kt-prefill: pair adjacent MUL_MAT_ID launches on sm_61 | `ggml/src/ggml-cuda/pascal/mmq/ggml-cuda-moe-pair.cuh:25` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_QUANT` | env | 1 | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:815` | pascal | ledger |
-| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4039` | pascal | ledger |
+| `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:4047` | pascal | ledger |
 | `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:515` | pascal | ledger |
 | `GGML_CUDA_MMQ_ROW_INNERMOST` | env | 1 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | `ggml/src/ggml-cuda/mmq.cu:20` | pascal | ledger |
 | `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:408` | #70 | code (read by eye) |
@@ -134,7 +134,7 @@ Peer-to-peer all-reduce and host waits between the two GPUs. Page: [allreduce.md
 | `GGML_CUDA_LP0091` | env | off (=1 on; needs 0077 ready) | 0091 | copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap) | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:388` | pascal | ledger |
 | `GGML_CUDA_LP0199` | env | on (=0 unlimited wait) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33` | pascal | ledger |
 | `GGML_CUDA_LP0199_TEST` | env | 0 (test hook: drop rank 1 kernel of the N-th all-reduce) | 0199 | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:58` | pascal | ledger |
-| `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:517` | pascal | ledger |
+| `GGML_CUDA_SCHED` | env | unset = driver auto; spin\|yield\|block; other non-empty = cudaDeviceScheduleAuto | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/ggml-cuda/ggml-cuda.cu:518` | pascal | ledger |
 | `GGML_META_LP170_PURE_US` | env | 50 | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/pascal/meta/meta-launch.h:46` | pascal | ledger |
 | `GGML_META_LP170_YIELD` | env | on | 0182 | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `ggml/src/pascal/meta/meta-launch.h:42` | pascal | ledger |
 
@@ -345,7 +345,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `GGML_CUDA_LP0024_TRACE` | env | off (diagnostic) | 0024, fa-trace-flags | GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template | `ggml/src/ggml-cuda/fattn-common.cuh:1707`<br>`ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2299` | pascal | ledger |
 | `GGML_CUDA_LP0025_TRACE` | env | off (set = trace) | 0025 | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `ggml/src/ggml-cuda/concat.cu:177` | pascal | ledger |
 | `GGML_CUDA_LP0027_TRACE` | env | off (diagnostic, getenv per call) | 0027, 0111, fa-trace-flags | DP4A prefill kernel (lpdp4a_tile, int8 Q blocks, FP32 softmax) for head 256 q8_0 K/V, >=128 queries, >=1024 KV | `ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2144` | pascal | ledger |
-| `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:593` | pascal | ledger |
+| `GGML_CUDA_POOL_LOG` | env | off | GGML_CUDA_POOL_LOG | log every CUDA pool growth (vmm and legacy pools) | `ggml/src/ggml-cuda/ggml-cuda.cu:594` | pascal | ledger |
 | `LLAMA_BUF_GROW_LOG` | env | off (=1 on) |  | log each compute buffer growth after load (main, decode slot or lazy slot) | `src/llama-context.cpp:2339` | pascal | code (read by eye) |
 | `LLAMA_CKPT_TIMING` | env | off (diag) | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4203` | pascal | ledger |
 | `LLAMA_GRAPH_REUSE_DEBUG` | env | off | 0183 | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `src/llama-context.cpp:2230` | pascal | ledger |
@@ -361,6 +361,11 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `LLAMA_PASCAL_REPORT` | env | 0 |  | 1 = print which patches fired, and how often, when the process ends | `ggml/src/pascal/diag/patch-registry.cpp:44` | pascal | code |
 | `LLAMA_UB_KV_LOG` | env | off (diag) | 0175, UB-KV-BUDGET | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/pascal/ubatch/llama-ubatch.cpp:124` | pascal | ledger |
 | `TOOL_INJECTION_DEBUG` | env | off (diag) | chat-tool-injection | test-chat-tool-injection: print each injected tool block | `tests/pascal/server/test-chat-tool-injection.cpp:343` | pascal | code (read by eye) |
+| `GGML_CUDA_ALEX_C_T_OPTIME` | env | off (=1 step times, =2 also op times, CUDA graphs off) | 0218 | Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:31` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_EVERY` | env | 200 | 0218 | computes per device between two lines of the Alex_C.T step timer (0218) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:217` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_HOLD` | env | on (=0 off) | 0218 | op mode of the Alex_C.T step timer (0218): hold the stream until a compute is enqueued, so op times leave out the host's launch gaps | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:242` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS` | env | 100 | 0218 | longest hold per compute in op mode of the Alex_C.T step timer (0218); a compute that waits for its own stream times out and its op times are left out | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:289` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_TOP` | env | 20 | 0218 | ops printed per line of the Alex_C.T op timer (0218, =2) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:143` | pascal | code |
 
 ## load
 

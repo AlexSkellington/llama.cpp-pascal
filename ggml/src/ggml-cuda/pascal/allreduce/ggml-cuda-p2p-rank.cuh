@@ -27,7 +27,11 @@ static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_ten
     if (dry) {
         return true;
     }
-    return lp0029_rank(&c->p2p, tensors, rank, ne);   // local patch 0170b: pascal/allreduce
+    ggml_backend_cuda_context * Alex_C_T_ctx = (ggml_backend_cuda_context *) c->backends[rank]->context;
+    Alex_C_T_optime_ar(Alex_C_T_ctx, true);    // Alex_C.T 0218: this rank's all-reduce time
+    const bool ok = lp0029_rank(&c->p2p, tensors, rank, ne);   // local patch 0170b: pascal/allreduce
+    Alex_C_T_optime_ar(Alex_C_T_ctx, false);
+    return ok;
 #else
     GGML_UNUSED(comm_ctx_v); GGML_UNUSED(tensors); GGML_UNUSED(rank); GGML_UNUSED(dry);
     return false;

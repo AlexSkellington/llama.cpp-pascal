@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d2776b992",
+  "tree": "pascal 2bb58f17d",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -440,7 +440,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4039"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:4047"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1199,7 +1199,7 @@
    "patch": "0220",
    "meaning": "Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:48"
+    "ggml/src/ggml-cuda/mmvq.cu:49"
    ],
    "origin": "pascal",
    "source": "code"
@@ -1358,7 +1358,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:593"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:594"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1371,7 +1371,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:517"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:518"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3315,6 +3315,71 @@
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
+  },
+  {
+   "name": "GGML_CUDA_ALEX_C_T_OPTIME",
+   "kind": "env",
+   "default": "off (=1 step times, =2 also op times, CUDA graphs off)",
+   "category": "diag",
+   "patch": "0218",
+   "meaning": "Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:31"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_ALEX_C_T_OPTIME_EVERY",
+   "kind": "env",
+   "default": "200",
+   "category": "diag",
+   "patch": "0218",
+   "meaning": "computes per device between two lines of the Alex_C.T step timer (0218)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:217"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_ALEX_C_T_OPTIME_HOLD",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "diag",
+   "patch": "0218",
+   "meaning": "op mode of the Alex_C.T step timer (0218): hold the stream until a compute is enqueued, so op times leave out the host's launch gaps",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:242"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS",
+   "kind": "env",
+   "default": "100",
+   "category": "diag",
+   "patch": "0218",
+   "meaning": "longest hold per compute in op mode of the Alex_C.T step timer (0218); a compute that waits for its own stream times out and its op times are left out",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:289"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_ALEX_C_T_OPTIME_TOP",
+   "kind": "env",
+   "default": "20",
+   "category": "diag",
+   "patch": "0218",
+   "meaning": "ops printed per line of the Alex_C.T op timer (0218, =2)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:143"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "GGML_CUDA_DP2A_PREFILL",
