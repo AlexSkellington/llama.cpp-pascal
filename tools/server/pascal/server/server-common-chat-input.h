@@ -15,10 +15,10 @@ server_tokens tokenize_chat_prompt(
     common_chat_prompt merged;
     for (const auto & part : prompt.parts) {
         bool protect = false;
-        if (part.is_input) {
+        if (part.is_input()) {
             protect = common_tokenize(vocab, part.text, false, true) != common_tokenize(vocab, part.text, false, false);
         }
-        merged.append(part.text, protect);
+        merged.append(part.text, protect ? COMMON_CHAT_MARK_INPUT : 0u);
     }
 
     if (mctx == nullptr) {
@@ -28,7 +28,7 @@ server_tokens tokenize_chat_prompt(
             tokens.push_back(llama_vocab_bos(vocab));
         }
         for (const auto & part : merged.parts) {
-            auto tmp = common_tokenize(vocab, part.text, /* add_special */ false, /* parse_special */ !part.is_input);
+            auto tmp = common_tokenize(vocab, part.text, /* add_special */ false, /* parse_special */ !part.is_input());
             tokens.insert(tokens.end(), tmp.begin(), tmp.end());
         }
         if (add_special && llama_vocab_get_add_eos(vocab)) {
@@ -52,14 +52,14 @@ server_tokens tokenize_chat_prompt(
             size_t pos;
             while ((pos = part.text.find(marker, start)) != std::string::npos) {
                 if (pos > start) {
-                    segs.push_back({ part.text.substr(start, pos - start), part.is_input, false });
+                    segs.push_back({ part.text.substr(start, pos - start), part.is_input(), false });
                 }
                 segs.push_back({ "", false, true });
                 start = pos + marker.size();
             }
         }
         if (start < part.text.size()) {
-            segs.push_back({ part.text.substr(start), part.is_input, false });
+            segs.push_back({ part.text.substr(start), part.is_input(), false });
         }
     }
 
