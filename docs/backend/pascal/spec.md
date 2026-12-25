@@ -34,6 +34,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | SPEC-SELECT | choose-ngram-or-model-draft | --spec-select: per-step choice between n-gram and model drafts | `--spec-select`, `LLAMA_PASCAL_OFF=SPEC-SELECT` | yes | opt-in |
 | UP-31750 | cache-only-draft-catch-up | KV-only graphs for MTP draft catch-up (build_attn_kv_store) | `LLAMA_PASCAL_OFF=UP-31750` | yes | default-on |
 | UP-33767 | no-draft-pipeline-parallelism | opt-in: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP`, `LLAMA_PASCAL_ON=UP-33767` | yes | opt-in |
+| 0231 | spec-goodput-self-calibrate | Self-calibrating, concurrency-aware goodput draft-length controller (--spec-draft-n-adapt-goodput): replaces the hardcoded 0.40 draft-cost prior with live measured draft_us ratio + verify margin, stores direct drift-scaled per-length round times t_len[L] to capture non-linear MMVQ->MMQ cliffs without context-depth staleness, adds self-scaled switch-cost prior + warm reset() + step-by-1 unmeasured exploration guard to cut CUDA-graph recapture thrashing by 68-92%, and adds per-concurrency shared-batch timing buckets for multi-chat. Validated on 2x GP102 and 2x GP104 across Qwen3.6/3.8/4 (+3.0% to +15.6% 1-chat, up to +18.5% 4-chat, 3/3 vision PASS). | `LLAMA_SPEC_N_ADAPT_SELF`, `LLAMA_PASCAL_OFF=0231`, `LLAMA_PASCAL_OFF=0231` | yes | default-on |
 
 ## Switches
 
