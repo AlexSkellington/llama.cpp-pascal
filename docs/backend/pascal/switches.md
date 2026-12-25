@@ -297,8 +297,8 @@ Speculative decoding: MTP chain, draft length, placement, sync. Page: [spec.md](
 | `LLAMA_SPEC_N_ADAPT` | env | default weights 0.10,0.88,0.92,0.94,0.60,0.72 | SPEC-N-ADAPT | adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning | `common/speculative.cpp:2801` | pascal | ledger |
 | `LLAMA_SPEC_N_ADAPT_GP` | env | 0.85,0.03,0.40,0.70,0.05 | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time | `common/speculative.cpp:2129` | pascal | code |
 | `LLAMA_SPEC_N_ADAPT_TRACE` | env | off | SPEC-N-ADAPT | --spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length) | `common/speculative.cpp:2127` | pascal | code |
-| `LLAMA_SPEC_SYNC_DFT` | env | on | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `common/pascal/spec/speculative-mtp-chain.h:122`<br>`tools/server/server-context.cpp:4988` | pascal | ledger |
-| `LLAMA_SPEC_TEST_NODRAFT` | env | 0 (test hook) | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `tools/server/server-context.cpp:4107` | pascal | ledger |
+| `LLAMA_SPEC_SYNC_DFT` | env | on | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `common/pascal/spec/speculative-mtp-chain.h:122`<br>`tools/server/server-context.cpp:5000` | pascal | ledger |
+| `LLAMA_SPEC_TEST_NODRAFT` | env | 0 (test hook) | 0200 | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `tools/server/server-context.cpp:4119` | pascal | ledger |
 
 ## server
 
@@ -311,14 +311,15 @@ Server: batching, prompt cache, checkpoints, disk cache. Page: [server.md](serve
 | `LLAMA_ARG_CACHE_DISK_MIN_TOKENS` | CLI env alias | as --cache-disk-min-tokens |  | env form of --cache-disk-min-tokens: prompts shorter than this are neither saved to nor looked up in the on-disk prompt cache | `common/arg.cpp:1797` | pascal | code (arg help) |
 | `LLAMA_ARG_CACHE_DISK_PATH` | CLI env alias | as --cache-disk-path |  | env form of --cache-disk-path: directory for the on-disk prompt cache (one subdirectory per model file): slot states are saved when the server is idle and on... | `common/arg.cpp:1775` | pascal | code (arg help) |
 | `LLAMA_ARG_CHAT_INPUT_SPECIAL` | CLI env alias | as --chat-input-special |  | env form of --chat-input-special / --no-chat-input-special: whether special tokens written in chat message text (user, tool, system and assistant history) are... | `common/arg.cpp:3982` | pascal | code (arg help) |
-| `LLAMA_CKPT_DEEP` | env | auto: on unless -sm tensor | 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `tools/server/server-context.cpp:4795` | pascal | ledger |
-| `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:2915` | pascal | ledger |
-| `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4777` | pascal | ledger |
-| `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4238` | pascal | ledger |
+| `LLAMA_CKPT_DEEP` | env | auto: on unless -sm tensor | 0121 | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `tools/server/server-context.cpp:4807` | pascal | ledger |
+| `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:2927` | pascal | ledger |
+| `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4789` | pascal | ledger |
+| `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4250` | pascal | ledger |
 | `LLAMA_ROUTER_PREFETCH` | env | on | 0204 | local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off | `tools/server/server-models.cpp:1163` | pascal | code |
 | `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4180` | pascal | ledger |
 | `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4211` | pascal | ledger |
 | `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4127` | pascal | ledger |
+| `LLAMA_SERVER_POST_SPEC_WARMUP` | env | 1 = on | 0230 | defer llama-server warmup until after common_speculative_init() and warm target prefill/decode/verify + draft context | `tools/server/pascal/server/server-post-spec-warmup.h:16` | pascal | ledger |
 
 ## mtmd
 

@@ -22,6 +22,7 @@
 #include "log.h"
 #include "sampling.h"
 #include "speculative.h"
+#include "pascal/server/server-post-spec-warmup.h"
 #include "mtmd.h"
 #include "mtmd-helper.h"
 #include "base64.hpp"
@@ -1406,7 +1407,14 @@ private:
             params_base.load_progress_callback_user_data = &load_progress_text;
         }
 
+        const bool lp0230_defer_warmup = params_base.warmup && has_spec && lp0230_on();
+        if (lp0230_defer_warmup) {
+            params_base.warmup = false;
+        }
         llama_init = common_init_from_params(params_base);
+        if (lp0230_defer_warmup) {
+            params_base.warmup = true;
+        }
 
         model_tgt = llama_init->model();
         ctx_tgt   = llama_init->context();
@@ -1632,6 +1640,10 @@ private:
             spec_init.reset();
             ctx_dft   = nullptr;
             model_dft = nullptr;
+        }
+
+        if (params_base.warmup && lp0230_on() && (lp0230_defer_warmup || spec != nullptr)) {
+            lp0230_run_warmup(model_tgt, ctx_tgt, ctx_dft, vocab, params_base, llama_init.get(), spec.get());
         }
 
         if (!spec && params_base.speculative.has_synth()) {

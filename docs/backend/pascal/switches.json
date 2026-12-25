@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal aa31d79cb",
+  "tree": "pascal 33dfa7d70",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1811,7 +1811,7 @@
    "patch": "0121",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:4795"
+    "tools/server/server-context.cpp:4807"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1824,7 +1824,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:2915"
+    "tools/server/server-context.cpp:2927"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1850,7 +1850,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:4777"
+    "tools/server/server-context.cpp:4789"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1968,7 +1968,7 @@
    "patch": "0136",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:4238"
+    "tools/server/server-context.cpp:4250"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2972,7 +2972,7 @@
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
     "common/pascal/spec/speculative-mtp-chain.h:122",
-    "tools/server/server-context.cpp:4988"
+    "tools/server/server-context.cpp:5000"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2985,7 +2985,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4107"
+    "tools/server/server-context.cpp:4119"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3315,6 +3315,19 @@
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_SERVER_POST_SPEC_WARMUP",
+   "kind": "env",
+   "default": "1 = on",
+   "category": "server",
+   "patch": "0230",
+   "meaning": "defer llama-server warmup until after common_speculative_init() and warm target prefill/decode/verify + draft context",
+   "read_at": [
+    "tools/server/pascal/server/server-post-spec-warmup.h:16"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
   }
  ],
  "base": "115deee8e"
