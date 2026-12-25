@@ -495,6 +495,9 @@ extern DECL_MMQ_CASE(GGML_TYPE_NVFP4);
 extern DECL_MMQ_CASE_W4A4(GGML_TYPE_MXFP4);
 extern DECL_MMQ_CASE_W4A4(GGML_TYPE_NVFP4);
 
+// a319373bc row-innermost MoE grid order on sm_61: on unless GGML_CUDA_MMQ_ROW_INNERMOST=0 (read once, mmq.cu).
+bool ggml_cuda_mmq_row_innermost_enabled();
+
 // Alex_C.T 0210: on unless GGML_CUDA_ALEX_C_T_SPLIT=0 (read once, mmq.cu).
 bool Alex_C_T_split_enabled();
 

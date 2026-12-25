@@ -1071,10 +1071,6 @@ static __global__ void mul_mat_q_stream_k_fixup(
     }
 }
 
-// a319373bc row-innermost MoE grid order on sm_61: on unless GGML_CUDA_MMQ_ROW_INNERMOST=0 (read once, mmq.cu).
-// Declared before launch_mul_mat_q: the call there does not depend on a template parameter, so it must be visible here.
-bool ggml_cuda_mmq_row_innermost_enabled();
-
 // The kernels that always tile are compiled for HIP and, for the fork's K split (0210), if Pascal or older is a target.
 static constexpr bool mmq_has_force_tiling() {
 #if defined(__CUDA_ARCH_LIST__) && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
