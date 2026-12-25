@@ -227,6 +227,7 @@ static bool ggml_cuda_p2p_enabled() {
 }
 
 #include "pascal/diag/ggml-cuda-launch-count.cuh"   // D5 fragment: 0190: GGML_CUDA_LAUNCH_COUNT kernel counts per graph compute
+#include "pascal/diag/alex-c-t-optime.cuh"          // Alex_C.T 0218: GGML_CUDA_ALEX_C_T_OPTIME step and op times per device
 bool ggml_cuda_pool_debug_enabled() {
     static const bool enabled = ggml_cuda_env_flag("GGML_CUDA_POOL_DEBUG");
     return enabled;
@@ -1910,10 +1911,17 @@ static bool ggml_backend_cuda_comm_allreduce_tensor(void * comm_ctx_v, struct gg
         return false;
     }
     auto * comm_ctx = static_cast<ggml_backend_cuda_comm_context *>(comm_ctx_v);
-    if (ggml_backend_cuda_comm_bcast(comm_ctx, tensors)) {
-        return true;
+    for (auto * b : comm_ctx->backends) {   // Alex_C.T 0218: the all-reduce's GPU time on each device
+        Alex_C_T_optime_ar((ggml_backend_cuda_context *) b->context, true);
     }
-    return comm_ctx->try_allreduce(comm_ctx, tensors);
+    bool ok = ggml_backend_cuda_comm_bcast(comm_ctx, tensors);
+    if (!ok) {
+        ok = comm_ctx->try_allreduce(comm_ctx, tensors);
+    }
+    for (auto * b : comm_ctx->backends) {
+        Alex_C_T_optime_ar((ggml_backend_cuda_context *) b->context, false);
+    }
+    return ok;
 }
 
 // host buffer type
@@ -4045,6 +4053,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     ggml_cuda_dispatch_trace(cuda_ctx->device, dt_ev, i, node, "fused-earlier");
                     continue;
                 }
+                Alex_C_T_optime_node(cuda_ctx, node); // Alex_C.T 0218, op mode only
 #ifdef USE_CUDA_GRAPH
                 // fused nodes are skipped together, so a cut never splits a fusion
                 // a concurrent region must join before its capture can end
@@ -4271,6 +4280,13 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     }
 #endif // USE_CUDA_GRAPH
 
+    // Alex_C.T 0218: op mode times every node, so it runs without CUDA graphs
+    if (Alex_C_T_optime_mode() == 2) {
+        use_cuda_graph             = false;
+        cuda_graph_update_required = false;
+    }
+    Alex_C_T_optime_begin(cuda_ctx, cgraph->n_nodes);
+
     if (use_cuda_graph && cuda_graph_update_required) {
         // Start CUDA graph capture
         {
@@ -4282,6 +4298,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     }
 
     ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
+    Alex_C_T_optime_end(cuda_ctx, use_cuda_graph); // Alex_C.T 0218
 
     if (lp0190_lc_on()) { // local patch 0190
         lp0190_lc_compute_done(cuda_ctx->device, !use_cuda_graph);
