@@ -53,8 +53,9 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `KTP_QUANT_NT` | build macro | 4 (build-time) | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:787` | pascal | ledger |
 | `LP70_IQ4_JMAX` | build macro | 32 (build-time) | 0070 | 0068 extended to IQ4_XS | `ggml/src/ggml-cuda/mmq.cuh:224` | pascal | ledger |
 | `LP70_IQ4_NT/OCC/I/JMAX` | build macro | 128/3/64/32 (build-time) | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cuh:215` | pascal | ledger |
-| `GGML_CUDA_DP2A_PREFILL` | env | off (=1 batches of 64+, N = smallest batch) | 0221 | Alex_C.T DP2A prefill matmul: Q8_0 weights x int16 activations (W8A16) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:219` | pascal | code |
-| `GGML_CUDA_DP2A_PREFILL_PREFETCH` | env | 1 (=0 off) | 0221 | register prefetch of the next weight stage in the Alex_C.T DP2A prefill matmul (0221) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:211` | pascal | code |
+| `GGML_CUDA_DP2A_PREFILL` | env | off (=1 batches of 64+, N = smallest batch) | 0221 | Alex_C.T DP2A prefill matmul: Q8_0 weights x int16 activations (W8A16) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:441` | pascal | code |
+| `GGML_CUDA_DP2A_PREFILL_PREFETCH` | env | 1 (=0 off) | 0221 | register prefetch of the next weight stage in the Alex_C.T DP2A prefill matmul (0221) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:433` | pascal | code |
+| `GGML_CUDA_DP2A_W4A16` | env | auto (on for native F16 src1 N>=16; follows GGML_CUDA_DP2A_PREFILL for F32 src1; =0 off, =1 N>=64, =N min batch) | 0232 | Alex_C.T DP2A W4A16 prefill matmul (Q4_0/Q4_K/IQ4_XS x int16) and native F16 A16 activation routing (0232) | `ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:450` | pascal | code |
 
 ## fattn
 

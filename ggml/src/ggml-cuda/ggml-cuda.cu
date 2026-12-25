@@ -2838,15 +2838,15 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     // Therefore, in such cases use cuBLAS.
     const bool bad_padding_clear = ggml_backend_buffer_get_usage(src0->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE
         && ggml_nbytes(src0) != ggml_backend_buffer_get_alloc_size(src0->buffer, src0) && src0->view_src;
+    // Alex_C.T: DP2A prefill (0221 W8A16, 0232 W4A16 & native F16 A16 dispatch); runs before src1_type cuBLAS fallback
+    if (!bad_padding_clear && ggml_cuda_alex_c_t_dp2a_mul_mat(ctx, src0, src1, dst)) {
+        return false;
+    }
+
     // MMVQ, MMQ and MMVF (BF16 and FP8 weights) also read a BF16 src1, MMF only an F32 src1
     if (bad_padding_clear || (src1->type != GGML_TYPE_F32 && src1->type != GGML_TYPE_BF16) || dst->type != GGML_TYPE_F32) {
         ggml_cuda_trace_unpack(bad_padding_clear ? "mul_mat_cublas_padding" : "mul_mat_cublas_src1_type", dst, src0);
         ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);
-        return false;
-    }
-
-    // Alex_C.T: opt-in DP2A prefill (GGML_CUDA_DP2A_PREFILL), int16 activations; returns false when it does not apply
-    if (ggml_cuda_alex_c_t_dp2a_mul_mat(ctx, src0, src1, dst)) {
         return false;
     }
 
@@ -4974,7 +4974,14 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
 #endif
                 }
                 if (b->type == GGML_TYPE_F16 && a->type != GGML_TYPE_F16 && !ggml_cuda_op_mul_mat_use_fwht(op)) {
-                    return false;
+                    // Alex_C.T (0232): native F16 (A16) activations supported directly by DP2A on sm_61+ for Q8_0/Q4_0/Q4_K/IQ4_XS
+                    const int cc_dev_dp2a = ggml_cuda_info().devices[dev_ctx->device].cc;
+                    const bool dp2a_f16_ok = op->op == GGML_OP_MUL_MAT && op->type == GGML_TYPE_F32 &&
+                        cc_dev_dp2a >= 610 && !GGML_CUDA_CC_IS_AMD(cc_dev_dp2a) &&
+                        (a->type == GGML_TYPE_Q8_0 || a->type == GGML_TYPE_Q4_0 || a->type == GGML_TYPE_Q4_K || a->type == GGML_TYPE_IQ4_XS);
+                    if (!dp2a_f16_ok) {
+                        return false;
+                    }
                 }
                 if (op->op == GGML_OP_MUL_MAT_ID && b->type != GGML_TYPE_F32 && b->type != GGML_TYPE_BF16) {
                     return false;
