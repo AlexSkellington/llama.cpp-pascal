@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 4d0be68f7",
+  "tree": "pascal 8e4bf17a6",
   "upstream_base": "115deee8e",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -49,8 +49,8 @@
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:3549",
     "ggml/src/ggml-cuda/common.cuh:587",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:194",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:218"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:195",
+    "ggml/src/ggml-cuda/ggml-cuda.cu:219"
    ],
    "origin": "pascal",
    "source": "code"
@@ -206,7 +206,7 @@
    "patch": "kd-mmvf",
    "meaning": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:99"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:217"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -219,7 +219,7 @@
    "patch": "kd-mmvf",
    "meaning": "kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:110"
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:228"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -440,7 +440,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:4047"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:4052"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1358,7 +1358,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:594"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:595"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1371,7 +1371,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:518"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:519"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3442,6 +3442,20 @@
    "meaning": "Alex_C.T DP2A W4A16 prefill matmul (Q4_0/Q4_K/IQ4_XS x int16) and native F16 A16 activation routing (0232)",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:450"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_FFMA_PASCAL",
+   "kind": "env",
+   "default": "1 (=0 off)",
+   "category": "mmq",
+   "patch": "0233",
+   "meaning": "Pascal Tier-3 FP32/FFMA fused matmul (generalized kd-mmvf N=1..8/K%512==0 + zero-dequant F16/BF16/F32 FFMA N=9..160) (0233)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-ffma.cu:416",
+    "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:187"
    ],
    "origin": "pascal",
    "source": "code"

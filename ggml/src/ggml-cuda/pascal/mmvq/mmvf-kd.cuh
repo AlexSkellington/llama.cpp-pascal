@@ -95,6 +95,124 @@ static __global__ void kd_mmvf_k2048(const T * __restrict__ x, const float * __r
     }
 }
 
+// local patch 0233 (ffma-pascal): generalized multi-row MMVF for K % 512 == 0 (K >= 512) and 1..8 columns.
+// Keeps exact float2 + 8-warp butterfly reduction order of mul_mat_vec_f (bit-identical results) while sharing
+// activation loads across R rows per block. Handles N=5..8 at K=2048 (4-chat / spec-verify routers) and general K!=2048.
+template <typename T, int ncols_dst, int R>
+__launch_bounds__(256, 1)
+static __global__ void kd_mmvf_gen(const T * __restrict__ x, const float * __restrict__ y, float * __restrict__ dst,
+        const int niter, const int64_t stride_row, const int stride_col_y2, const int stride_col_dst) {
+    constexpr int block_size = 256;
+    constexpr int warp_size  = 32;
+    const int tid  = threadIdx.x;
+    const int row0 = blockIdx.x*R;
+
+    __shared__ float buf[R*ncols_dst][block_size/warp_size];
+
+    float sumf[R][ncols_dst];
+#pragma unroll
+    for (int r = 0; r < R; ++r) {
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            sumf[r][j] = 0.0f;
+        }
+    }
+
+    const float2 * y2 = (const float2 *) y;
+#pragma unroll 4
+    for (int i = 0; i < niter; ++i) {
+        const int col2 = tid + i*block_size;
+        float2 tmpy[ncols_dst];
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            tmpy[j] = y2[j*stride_col_y2 + col2];
+        }
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+            const T * xr = x + int64_t(row0 + r)*stride_row;
+            if constexpr (std::is_same_v<T, float>) {
+                const float2 tmpx = ((const float2 *) xr)[col2];
+#pragma unroll
+                for (int j = 0; j < ncols_dst; ++j) {
+                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
+                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                }
+            } else if constexpr (std::is_same_v<T, half>) {
+                const float2 tmpx = __half22float2(((const half2 *) xr)[col2]);
+#pragma unroll
+                for (int j = 0; j < ncols_dst; ++j) {
+                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
+                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                }
+            } else {
+                static_assert(std::is_same_v<T, nv_bfloat16>, "unsupported type");
+                const nv_bfloat162 tmpx = ((const nv_bfloat162 *) xr)[col2];
+#pragma unroll
+                for (int j = 0; j < ncols_dst; ++j) {
+                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
+                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                }
+            }
+        }
+    }
+
+#pragma unroll
+    for (int r = 0; r < R; ++r) {
+#pragma unroll
+        for (int j = 0; j < ncols_dst; ++j) {
+            const float s = warp_reduce_sum<warp_size>(sumf[r][j]);
+            if (tid % warp_size == 0) {
+                buf[r*ncols_dst + j][tid/warp_size] = s;
+            }
+        }
+    }
+    __syncthreads();
+    if (tid < warp_size) {
+#pragma unroll
+        for (int r = 0; r < R; ++r) {
+#pragma unroll
+            for (int j = 0; j < ncols_dst; ++j) {
+                float v = tid < block_size/warp_size ? buf[r*ncols_dst + j][tid] : 0.0f;
+                v = warp_reduce_sum<warp_size>(v);
+                if (tid == j) {
+                    dst[j*stride_col_dst + row0 + r] = v;
+                }
+            }
+        }
+    }
+}
+
+static bool kd_mmvf_gen_enabled() {
+    static const bool v = [] {
+        const char * e = getenv("GGML_CUDA_FFMA_PASCAL");
+        return PASCAL_ON("0233", !(e && atoi(e) == 0));
+    }();
+    return v;
+}
+
+static int kd_mmvf_gen_rows(const int64_t nrows, const int64_t ncols_dst, const bool is_16bit) {
+    const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
+    if (is_16bit) {
+        if (nrows % 4 == 0 && (ncols_dst >= 2 || nrows <= 256)) {
+            return 4;
+        }
+        if (nrows % 2 == 0) {
+            return 2;
+        }
+        return 0;
+    }
+    if (ncols_dst >= 7) {
+        return (nrows % 2 == 0) ? 2 : 0;
+    }
+    if (ncols_dst >= 4 && nrows % 4 == 0) {
+        return 4;
+    }
+    if (ncols_dst >= 2 && nrows < 12 * nsm && nrows % 2 == 0) {
+        return 2;
+    }
+    return 0;
+}
+
 static bool kd_mmvf_enabled() {
     static const bool v = [] { const char * e = getenv("GGML_CUDA_KD_MMVF"); return PASCAL_ON("kd-mmvf", !(e && atoi(e) == 0)); }();
     return v;
@@ -136,12 +254,48 @@ static bool kd_mmvf_try(const T * x, const float * y, const int32_t * ids, const
     if (ids || fusion.gate || fusion.x_bias || fusion.gate_bias || fusion.x_scale || fusion.gate_scale) {
         return false;
     }
-    if (ncols != 2048 || ncols_dst < 1 || ncols_dst > 4 || nrows < 1 ||
+    if (ncols < 512 || ncols % 512 != 0 || ncols_dst < 1 || ncols_dst > 8 || nrows < 1 ||
             nchannels_x != 1 || nchannels_y != 1 || nchannels_dst != 1 || nsamples_x != 1 || nsamples_dst != 1 ||
             stride_row % 2 != 0 || stride_col_y % 2 != 0) {
         return false;
     }
-    if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A || !kd_mmvf_enabled()) {
+    if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    if (ncols != 2048 || ncols_dst > 4) {
+        if (!kd_mmvf_gen_enabled()) {
+            return false;
+        }
+        const int R = kd_mmvf_gen_rows(nrows, ncols_dst, sizeof(T) == 2);
+        if (R <= 0) {
+            return false;
+        }
+        const int niter = int(ncols / 512);
+        const int sy2   = int(stride_col_y / 2);
+        const auto launch_g = [&](auto nc_tag, auto r_tag) {
+            constexpr int nc = decltype(nc_tag)::value;
+            constexpr int rr = decltype(r_tag)::value;
+            kd_mmvf_gen<T, nc, rr><<<dim3(nrows / rr), dim3(256), 0, stream>>>(x, y, dst, niter, stride_row, sy2, stride_col_dst);
+            PASCAL_FIRED("0233");
+        };
+        const auto by_r = [&](auto nc_tag) {
+            if (R == 4) { launch_g(nc_tag, std::integral_constant<int, 4>{}); return true; }
+            if (R == 2) { launch_g(nc_tag, std::integral_constant<int, 2>{}); return true; }
+            return false;
+        };
+        switch (ncols_dst) {
+            case 1: return by_r(std::integral_constant<int, 1>{});
+            case 2: return by_r(std::integral_constant<int, 2>{});
+            case 3: return by_r(std::integral_constant<int, 3>{});
+            case 4: return by_r(std::integral_constant<int, 4>{});
+            case 5: return by_r(std::integral_constant<int, 5>{});
+            case 6: return by_r(std::integral_constant<int, 6>{});
+            case 7: return by_r(std::integral_constant<int, 7>{});
+            case 8: return by_r(std::integral_constant<int, 8>{});
+            default: return false;
+        }
+    }
+    if (!kd_mmvf_enabled()) {
         return false;
     }
     const int R = kd_mmvf_rows(nrows, ncols_dst, sizeof(T) == 2);

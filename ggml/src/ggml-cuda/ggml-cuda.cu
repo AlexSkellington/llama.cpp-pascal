@@ -40,6 +40,7 @@
 #include "ggml-cuda/mmf.cuh"
 #include "ggml-cuda/mmq.cuh"
 #include "ggml-cuda/pascal/mmq/alex-c-t-dp2a.cuh"   // Alex_C.T: opt-in DP2A prefill matmul
+#include "ggml-cuda/pascal/mmq/alex-c-t-ffma.cuh"   // Alex_C.T: Pascal Tier-3 FP32/FFMA fused matmul (0233)
 #include "ggml-cuda/mmq-few.cuh"
 #include "ggml-cuda/mmvf.cuh"
 #include "ggml-cuda/mmvq.cuh"
@@ -2903,6 +2904,10 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         if (ggml_cuda_mul_mat_fp8(ctx, src0, src1, dst, weight_scale)) {
             return weight_scale != nullptr;
         }
+    }
+    // Alex_C.T: Pascal Tier-3 FP32/FFMA fused matmul (0233) for F16/BF16 mid-N (9..160) & skinny-M F32 routers (9..48)
+    if (ggml_cuda_alex_c_t_ffma_mul_mat(ctx, src0, src1, dst)) {
+        return false;
     }
     ggml_cuda_trace_unpack("mul_mat_cublas", dst, src0);
     ggml_cuda_mul_mat_cublas(ctx, src0, src1, dst);

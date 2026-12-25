@@ -2968,6 +2968,17 @@
    ],
    "state": "on (native F16 A16) / opt-in (F32 src1)",
    "review": "NEW"
+  },
+  {
+   "id": "0233",
+   "name": "ffma-pascal",
+   "category": "mmq",
+   "description": "Alex_C.T: Pascal Tier-3 FP32/FFMA matmul acceleration for F16, BF16, and F32 weights on sm_61. (1) Generalizes multi-row kd-mmvf to K % 512 == 0 (K >= 512) and N = 1..8 (covering 4-chat/spec-verify routers and non-2048 shapes, bit-identical reduction). (2) Adds zero-spill fused F16/BF16 -> F32 FFMA kernels (warp-streaming for N=9..48 or M<=512 N<=64, 64x32 for N=49..96, 128x64 for N=97..160) eliminating the VRAM dequant pass before cublasSgemm, plus skinny-M F32 warp-streaming (M<=512, N=9..48). Large dense N > 160 stays on cuBLAS SGEMM. GGML_CUDA_FFMA_PASCAL=0 disables.",
+   "switch": [
+    "GGML_CUDA_FFMA_PASCAL"
+   ],
+   "state": "on",
+   "review": "NEW"
   }
  ]
 }
