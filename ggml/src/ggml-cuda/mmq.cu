@@ -195,16 +195,21 @@ static ggml_prec ggml_cuda_mmq_get_prec_src1(const ggml_type type, const ggml_pr
 // Alex_C.T 0211: IQ1_S/IQ2_XS/IQ2_S have 128-row tiles and, as their row fallback, 64-row tiles. The 64-row tile wins (P5000) when 128-row tiles
 // give each SM at most one block, and for narrow single-column launches up to 3 blocks per SM unless both sizes fill the SMs evenly.
 static bool Alex_C_T_small_tiles(const ggml_type type, const int64_t nrows, const int64_t ncols, const int nsm, const int cc) {
+#ifndef PASCAL_BUILD_OFF_0229
+    const bool is_q5 = (type == GGML_TYPE_Q5_0 || type == GGML_TYPE_Q5_1);
+#else
+    const bool is_q5 = false;
+#endif
 #ifndef PASCAL_BUILD_OFF_0228
-    if ((type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ1_M && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A || !PASCAL_ON("0211-rows", true)) {
+    if ((!is_q5 && type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ1_M && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A || !PASCAL_ON("0211-rows", true)) {
         return false;
     }
     const int64_t J     = type == GGML_TYPE_IQ1_S ? (ncols <= 80 ? 80 : 64) : 64;
 #else
-    if ((type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A || !PASCAL_ON("0211-rows", true)) {
+    if ((!is_q5 && type != GGML_TYPE_IQ1_S && type != GGML_TYPE_IQ2_XS && type != GGML_TYPE_IQ2_S) || cc != GGML_CUDA_CC_DP4A || !PASCAL_ON("0211-rows", true)) {
         return false;
     }
-    const int64_t J     = type == GGML_TYPE_IQ1_S ? (ncols <= 80 ? 80 : 64) : 48;
+    const int64_t J     = type == GGML_TYPE_IQ1_S ? (ncols <= 80 ? 80 : 64) : (is_q5 ? 64 : 48);
 #endif
     const int64_t tiles = ((nrows + 127) / 128) * ((ncols + J - 1) / J);
     const int64_t per_sm_128 = (tiles + nsm - 1) / nsm;
@@ -232,7 +237,8 @@ static int ggml_cuda_mmq_get_J_best(
         // whose widest tile was 64 (Q8_0, IQ4_XS/NL, IQ3_S) picked J=72 (15 tiles instead of 16) and ran 2-13% slower.
         if ((J == 56 || J == 72 || (J == 80 && (type == GGML_TYPE_Q8_0 || type == GGML_TYPE_IQ4_XS ||
                                                type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ1_S ||
-                                               type == GGML_TYPE_IQ1_M || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S))) && ncols > J && PASCAL_ON("0032", true)) {
+                                               type == GGML_TYPE_IQ1_M || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S ||
+                                               type == GGML_TYPE_Q5_0 || type == GGML_TYPE_Q5_1))) && ncols > J && PASCAL_ON("0032", true)) {
             PASCAL_FIRED("0032");
             continue;
         }
@@ -303,6 +309,10 @@ static int Alex_C_T_tile_width(
         case GGML_TYPE_IQ1_M:
         case GGML_TYPE_IQ2_XS:
         case GGML_TYPE_IQ2_S:
+#endif
+#ifndef PASCAL_BUILD_OFF_0229
+        case GGML_TYPE_Q5_0:
+        case GGML_TYPE_Q5_1:
 #endif
             break;
         case GGML_TYPE_Q2_K:
@@ -403,6 +413,11 @@ static void mmq_count_built_in(const ggml_type type, const int cc) {
 #ifndef PASCAL_BUILD_OFF_0228
     if (type == GGML_TYPE_IQ1_M || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S) {
         PASCAL_FIRED("0228");
+    }
+#endif
+#ifndef PASCAL_BUILD_OFF_0229
+    if (type == GGML_TYPE_Q5_0 || type == GGML_TYPE_Q5_1) {
+        PASCAL_FIRED("0229");
     }
 #endif
 #ifndef PASCAL_BUILD_OFF_q4i128

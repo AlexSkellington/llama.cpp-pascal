@@ -558,6 +558,7 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
 #include "pascal/mmq/alex-c-t-kquant.cuh"   // D5 fragment: Alex_C.T 0212
 #include "pascal/mmq/alex-c-t-q2k.cuh"   // Alex_C.T 0216
 #include "pascal/mmq/alex-c-t-iq-int.cuh" // Alex_C.T 0228
+#include "pascal/mmq/alex-c-t-q5.cuh"    // Alex_C.T 0229
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
         const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, float * __restrict__ dst,
@@ -727,7 +728,11 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
             case GGML_TYPE_Q5_0:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q5_0_Q8_1_MMQ,
+#ifndef PASCAL_BUILD_OFF_0229
+                    Alex_C_T_load_tiles_q5_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#else
                     ggml_cuda_mmq_load_tiles_q5_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q5_1:
