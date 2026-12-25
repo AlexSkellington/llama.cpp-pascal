@@ -7,7 +7,8 @@ server_tokens tokenize_chat_prompt(
         const std::vector<raw_buffer> & files,
         bool add_special,
         const mtmd_helper_init_opt & init_opt,
-        bool is_placeholder) {
+        bool is_placeholder,
+        const std::string & media_marker) {
     // Only message text that spells a control token is tokenized on its own. Every other input part is
     // joined back to the template text around it, so a prompt without such text gives exactly the tokens of
     // the default path (common_tokenize of the whole string): no boundary changes, same prefix cache.
@@ -44,7 +45,7 @@ server_tokens tokenize_chat_prompt(
         bool        is_media;
     };
     std::vector<segment> segs;
-    const std::string marker = get_media_marker();
+    const std::string marker = media_marker.empty() ? get_media_marker() : media_marker;
     for (const auto & part : merged.parts) {
         size_t start = 0;
         if (!marker.empty()) {
