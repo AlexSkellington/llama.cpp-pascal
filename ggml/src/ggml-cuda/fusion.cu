@@ -2100,6 +2100,9 @@ static int ggml_cuda_try_fuse_rel_bias(ggml_backend_cuda_context * cuda_ctx, ggm
 static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i) {
     switch (cgraph->nodes[i]->op) {
         case GGML_OP_PAD:
+            if (int n = ggml_cuda_try_fuse_rel_bias(cuda_ctx, cgraph, i)) {
+                return n;
+            }
             return ggml_cuda_try_fuse_rel_table(cuda_ctx, cgraph, i);
         case GGML_OP_CONCAT:
             if (int n = ggml_cuda_try_fuse_short_conv(cuda_ctx, cgraph, i)) {
@@ -2118,8 +2121,6 @@ static int ggml_cuda_try_fuse_inkling2(ggml_backend_cuda_context * cuda_ctx, ggm
             return ggml_cuda_try_fuse_l2_clip(cuda_ctx, cgraph, i);
         case GGML_OP_SCALE:
             return ggml_cuda_try_fuse_situ(cuda_ctx, cgraph, i);
-        case GGML_OP_PAD:
-            return ggml_cuda_try_fuse_rel_bias(cuda_ctx, cgraph, i);
         default:
             return 0;
     }
