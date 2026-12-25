@@ -337,7 +337,7 @@ static void test_prompt_tokenization(common_chat_templates * tmpls) {
     {
         common_chat_session s(tmpls, g_vocab, make_inputs("What is the weather in Paris?", "Sunny, 21 C."));
         const auto old_toks = common_tokenize(g_vocab, s.prompt().str(), true, true);
-        const auto new_toks = tokenize_chat_prompt(g_vocab, nullptr, s.prompt(), {}, true, opt).get_tokens();
+        const auto new_toks = tokenize_chat_prompt(g_vocab, nullptr, s, {}, false, opt).get_tokens();
         printf("  benign: %zu tokens (old) vs %zu (new), parts=%zu\n", old_toks.size(), new_toks.size(), s.prompt().parts.size());
         CHECK(old_toks == new_toks, "benign conversation tokenizes differently");
         if (getenv("TOOL_INJECTION_DEBUG")) {
@@ -360,8 +360,8 @@ static void test_prompt_tokenization(common_chat_templates * tmpls) {
         common_chat_session b(tmpls, g_vocab, benign);
 
         const auto old_toks    = common_tokenize(g_vocab, s.prompt().str(), true, true);
-        const auto new_toks    = tokenize_chat_prompt(g_vocab, nullptr, s.prompt(), {}, true, opt).get_tokens();
-        const auto benign_toks = tokenize_chat_prompt(g_vocab, nullptr, b.prompt(), {}, true, opt).get_tokens();
+        const auto new_toks    = tokenize_chat_prompt(g_vocab, nullptr, s, {}, false, opt).get_tokens();
+        const auto benign_toks = tokenize_chat_prompt(g_vocab, nullptr, b, {}, false, opt).get_tokens();
 
         const char * name = where == 0 ? "tool result" : "user message";
         printf("  %s: <tool_call> control tokens old=%zu new=%zu template=%zu, <|im_end|> old=%zu new=%zu template=%zu\n", name,
@@ -399,7 +399,7 @@ static void test_prompt_tokenization(common_chat_templates * tmpls) {
         inputs.enable_thinking        = false;
         inputs.reasoning_format       = COMMON_REASONING_FORMAT_AUTO;
         common_chat_session s(tmpls, g_vocab, inputs);
-        const auto new_toks = tokenize_chat_prompt(g_vocab, nullptr, s.prompt(), {}, true, opt).get_tokens();
+        const auto new_toks = tokenize_chat_prompt(g_vocab, nullptr, s, {}, false, opt).get_tokens();
         const auto old_toks = common_tokenize(g_vocab, s.prompt().str(), true, true);
         printf("  continued assistant prefill: <|im_end|> old=%zu new=%zu\n", count_token(old_toks, tok_im_end), count_token(new_toks, tok_im_end));
         CHECK(count_token(old_toks, tok_im_end) == count_token(new_toks, tok_im_end) + 1, "prefill <|im_end|> became a control token");

@@ -165,6 +165,6 @@ Please add measurements with the card, the model and the command. General llama.
 next to the code, for example [SageAttention](ggml/src/ggml-cuda/pascal/fattn/sageattention).
 
 Libraries used by upstream: [cpp-httplib](https://github.com/yhirose/cpp-httplib) (MIT),
-[stb](https://github.com/nothings/stb) (public domain), [nlohmann/json](https://github.com/nlohmann/json) (MIT),
+[wuffs](https://github.com/google/wuffs) (Apache 2.0 / MIT), [nlohmann/json](https://github.com/nlohmann/json) (MIT),
 [miniaudio](https://github.com/mackron/miniaudio) (public domain),
 [subprocess.h](https://github.com/sheredom/subprocess.h) (public domain).

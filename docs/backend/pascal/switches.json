@@ -1,7 +1,7 @@
 {
  "generated_from": {
-  "tree": "pascal c1be2839e",
-  "upstream_base": "0a78c1a33",
+  "tree": "pascal 25d30449a",
+  "upstream_base": "0f8f3d7b9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
  "categories": {
@@ -401,7 +401,7 @@
    "patch": "kt-prefill",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/quantize.cu:865"
+    "ggml/src/ggml-cuda/quantize.cu:868"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -861,7 +861,7 @@
    "patch": "0080",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1030"
+    "ggml/src/ggml-cuda/mmvf.cu:1047"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1251,7 +1251,7 @@
    "patch": "",
    "meaning": "opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept)",
    "read_at": [
-    "ggml/src/ggml-cuda/convert.cu:438"
+    "ggml/src/ggml-cuda/convert.cu:440"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -1344,8 +1344,8 @@
    "patch": "PLE-UVA",
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
-    "ggml/src/ggml-backend.cpp:1541",
-    "src/llama-model.cpp:2282"
+    "ggml/src/ggml-backend.cpp:1543",
+    "src/llama-model.cpp:2284"
    ],
    "origin": "pascal",
    "source": "code"
@@ -1798,7 +1798,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2357"
+    "src/llama-context.cpp:2388"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1811,7 +1811,7 @@
    "patch": "0121",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:4825"
+    "tools/server/server-context.cpp:4841"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1824,7 +1824,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:2942"
+    "tools/server/server-context.cpp:2957"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1837,7 +1837,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4276"
+    "src/llama-context.cpp:4309"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1850,7 +1850,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:4807"
+    "tools/server/server-context.cpp:4823"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1968,7 +1968,7 @@
    "patch": "0136",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:4273"
+    "tools/server/server-context.cpp:4288"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1981,7 +1981,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2248"
+    "src/llama-context.cpp:2279"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2047,7 +2047,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "src/models/qwen4exp.cpp:1157"
+    "src/models/qwen4exp.cpp:1161"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2128,7 +2128,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:417"
+    "src/llama-context.cpp:448"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2154,7 +2154,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:915"
+    "src/llama-context.cpp:946"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2167,7 +2167,7 @@
    "patch": "0085, 0185",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:909"
+    "src/llama-context.cpp:940"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2180,7 +2180,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:942"
+    "src/llama-context.cpp:973"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2193,7 +2193,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:919"
+    "src/llama-context.cpp:950"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2219,7 +2219,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:3903"
+    "src/llama-context.cpp:3936"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2375,7 +2375,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2143"
+    "src/llama-context.cpp:2174"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2455,7 +2455,7 @@
    "patch": "0150",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1268"
+    "src/llama-model.cpp:1270"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2468,7 +2468,7 @@
    "patch": "0153",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:917"
+    "src/llama-model.cpp:919"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2533,8 +2533,8 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2154",
-    "src/models/qwen4exp.cpp:1074"
+    "src/llama-context.cpp:2185",
+    "src/models/qwen4exp.cpp:1078"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2547,7 +2547,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/models/qwen4exp.cpp:1079"
+    "src/models/qwen4exp.cpp:1083"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2560,8 +2560,8 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2154",
-    "src/models/qwen4exp.cpp:1076"
+    "src/llama-context.cpp:2185",
+    "src/models/qwen4exp.cpp:1080"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2657,7 +2657,7 @@
    "read_at": [
     "src/models/qwen35.cpp:707",
     "src/models/qwen35moe.cpp:735",
-    "src/models/qwen4exp.cpp:735"
+    "src/models/qwen4exp.cpp:739"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2696,7 +2696,7 @@
    "patch": "MTP-OPT",
    "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
    "read_at": [
-    "ggml/src/ggml-backend.cpp:2332"
+    "ggml/src/ggml-backend.cpp:2334"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2802,7 +2802,7 @@
    "patch": "PLE-UVA",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2271"
+    "src/llama-model.cpp:2273"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -2815,7 +2815,7 @@
    "patch": "PLE-UVA",
    "meaning": "=1 with LLAMA_PLE_UVA: a pinned copy of the PLE table instead of registering its file mapping in place",
    "read_at": [
-    "src/llama-model.cpp:2289"
+    "src/llama-model.cpp:2291"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2828,7 +2828,7 @@
    "patch": "0176, 0176d",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1482"
+    "src/models/qwen4exp.cpp:1486"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2841,7 +2841,7 @@
    "patch": "0176, 0176c",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1486"
+    "src/models/qwen4exp.cpp:1490"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2854,7 +2854,7 @@
    "patch": "QSA-PREFIX-BYPASS",
    "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
    "read_at": [
-    "src/models/qwen4exp.cpp:792"
+    "src/models/qwen4exp.cpp:796"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2880,7 +2880,7 @@
    "patch": "PLE-UVA",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2271"
+    "src/llama-model.cpp:2273"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2893,7 +2893,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:539"
+    "src/llama-model.cpp:541"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2906,7 +2906,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:3776"
+    "src/llama-context.cpp:3809"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2972,7 +2972,7 @@
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
     "common/pascal/spec/speculative-mtp-chain.h:122",
-    "tools/server/server-context.cpp:5013"
+    "tools/server/server-context.cpp:5029"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2985,7 +2985,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4142"
+    "tools/server/server-context.cpp:4157"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2998,7 +2998,7 @@
    "patch": "0180",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:458"
+    "src/llama-model.cpp:460"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3024,8 +3024,8 @@
    "patch": "0180",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1318",
-    "src/llama-model.cpp:1408"
+    "src/llama-model.cpp:1320",
+    "src/llama-model.cpp:1410"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3038,7 +3038,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:539"
+    "src/llama-model.cpp:541"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -3051,7 +3051,7 @@
    "patch": "",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:500"
+    "src/llama-model.cpp:502"
    ],
    "origin": "#67",
    "source": "code (read by eye)"
@@ -3064,7 +3064,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4253"
+    "src/llama-context.cpp:4286"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3077,7 +3077,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4284"
+    "src/llama-context.cpp:4317"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3090,7 +3090,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4200"
+    "src/llama-context.cpp:4233"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3155,7 +3155,7 @@
    "patch": "0175",
    "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "read_at": [
-    "src/llama-context.cpp:368"
+    "src/llama-context.cpp:399"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3298,7 +3298,7 @@
    "patch": "0165",
    "meaning": "mtmd side: split projector all-reduces in exact FP32",
    "read_at": [
-    "tools/mtmd/mtmd-subcontext.cpp:98"
+    "tools/mtmd/mtmd-subcontext.cpp:100"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3482,7 +3482,7 @@
    "patch": "0235",
    "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
    "read_at": [
-    "src/models/qwen4exp.cpp:1977"
+    "src/models/qwen4exp.cpp:1981"
    ],
    "origin": "pascal",
    "source": "code"
