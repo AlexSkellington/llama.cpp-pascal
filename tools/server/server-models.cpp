@@ -776,9 +776,24 @@ void server_models::load_models() {
         final_presets[name] = preset;
         source_map[name] = SERVER_MODEL_SOURCE_MODELS_DIR;
     }
+    // with --models-dir the folder is the catalogue (local "production folder", Alex_C.T 2026-12-19): a preset section
+    // that names a folder entry only says how that model is served; a section without a folder entry and without a
+    // model source of its own is not advertised, so removing a model from the folder removes it from /v1/models
+    auto has_own_source = [](const common_preset & p) {
+        std::string v;
+        for (const char * key : {"LLAMA_ARG_MODEL", "LLAMA_ARG_MODEL_URL", "LLAMA_ARG_HF_REPO", "LLAMA_ARG_DOCKER_REPO"}) {
+            if (p.get_option(key, v) && !v.empty()) {
+                return true;
+            }
+        }
+        return false;
+    };
     for (const auto & [name, custom] : custom_presets) {
         if (final_presets.find(name) != final_presets.end()) {
             final_presets[name].merge(custom);
+        } else if (!base_params.models_dir.empty() && !has_own_source(custom)) {
+            SRV_INF("preset '%s' is not in --models-dir and has no model of its own, not advertised\n", name.c_str());
+            continue;
         } else {
             final_presets[name] = custom;
         }
