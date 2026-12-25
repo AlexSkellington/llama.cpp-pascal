@@ -2021,6 +2021,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     bool    gp_clean = false;
     bool    gp_rejected = false;
     bool    gp_trace    = false; // LLAMA_SPEC_N_ADAPT_TRACE=1: one log line per verified draft
+    bool    gp_self     = false; // local patch 0231: self-calibrating cost + concurrency-aware shared timing
+    float   gp_tdft     = 0.0f;  // measured wall time (us) of the last draft() call
+    int32_t gp_sh_active = 0;    // active drafting sequences in the previous multi-chat round
+    int32_t gp_sh_len    = 0;    // shared draft length used in the previous multi-chat round
+    int32_t gp_sh_ver_n  = 0;    // verified sequences seen in the current multi-chat round
+    int32_t gp_sh_ver_toks = 0;  // sum(n_draft + 1) across verified sequences in the current multi-chat round
+    int32_t gp_sh_nbatch = 0;
+    bool    gp_sh_clean  = false;
+    bool    gp_sh_rej    = false;
 
     // LLAMA_MTP_DRAFT_KV_WINDOW=N: the draft context keeps (and its block attends over) only the last ~N positions of
     // each sequence. Its QSA indexer, top-k, masks and the host-side pool inputs follow the draft context's n_kv, so
@@ -2126,7 +2135,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (gp_on) {
                 const char * tr = getenv("LLAMA_SPEC_N_ADAPT_TRACE");
                 gp_trace = tr && atoi(tr) != 0;
-                gp.init(n_seq, n_adapt_min, this->params.n_max, common_draft_n_goodput::config_from_env(getenv("LLAMA_SPEC_N_ADAPT_GP")));
+                const char * sc = getenv("LLAMA_SPEC_N_ADAPT_SELF");
+                gp_self = PASCAL_ON("0231", !(sc && atoi(sc) == 0));
+                if (gp_self) {
+                    PASCAL_FIRED("0231");
+                }
+                gp.init(n_seq, n_adapt_min, this->params.n_max, common_draft_n_goodput::config_from_env(getenv("LLAMA_SPEC_N_ADAPT_GP")), gp_self);
             }
             LOG_INF("%s: draft-mtp adaptive draft length %d..%d, %s\n", __func__, n_adapt_min, this->params.n_max,
                     gp_on ? "goodput rule" : this->params.n_adapt_streak > 0 ? "streak rule" : "accept-rate rule");
@@ -2222,6 +2236,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n_adapt_rate[seq_id] = 0.0f;
             if (gp_on) {
                 gp.reset(seq_id);
+                if (gp_self) {
+                    n_adapt[seq_id] = gp.seqs[seq_id].n;
+                }
                 if (gp_seq == seq_id) {
                     gp_seq = -1;
                 }
@@ -2508,9 +2525,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             gp_time(dparams);
         }
 
-        // the adaptive length is chosen from round times with one chat; several chats share a batch, so they use the base length
-        const bool adapt_shared = n_adapt_min > 0 &&
-            std::count_if(dparams.begin(), dparams.end(), [](const common_speculative_draft_params & dp) { return dp.drafting; }) > 1;
+        const int n_draft_active = (int) std::count_if(dparams.begin(), dparams.end(), [](const common_speculative_draft_params & dp) { return dp.drafting; });
+        const bool adapt_shared = n_adapt_min > 0 && n_draft_active > 1;
+        const int32_t adapt_shared_n = (gp_on && gp_self && adapt_shared) ? gp.shared_n(n_draft_active) : n_adapt_min;
 
         batch.clear();
 
@@ -2533,7 +2550,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 PASCAL_FIRED("0138");
             }
             if (n_adapt_min > 0) {
-                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], adapt_shared ? n_adapt_min : n_adapt[seq_id]);
+                n_max_seq[seq_id] = std::min(n_max_seq[seq_id], adapt_shared ? adapt_shared_n : n_adapt[seq_id]);
                 PASCAL_FIRED("SPEC-N-ADAPT");
                 n_adapt_last[seq_id] = 0;
             }
@@ -2715,6 +2732,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
             adapt_note(seq_id, dp);
         }
+        if (gp_on && gp_self) {
+            gp_tdft = (float) (ggml_time_us() - gp_t0);
+        }
     }
 
     // the draft length that the verify of this round judges (the caller cuts a draft to dp.n_max)
@@ -2727,8 +2747,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             n = std::min(n, dp.n_max);
         }
         n_adapt_last[seq_id] = n;
-        if (gp_on && seq_id == gp_seq) {
-            gp_len = n;
+        if (gp_on) {
+            if (seq_id == gp_seq) {
+                gp_len = n;
+            } else if (gp_self && gp_sh_active >= 2 && n > 0) {
+                gp_sh_len = gp_sh_len == 0 ? n : std::min(gp_sh_len, n);
+            }
         }
     }
 
@@ -2736,23 +2760,42 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         const int64_t now = ggml_time_us();
         int32_t sole = -1;
         int n_drafting = 0;
+        std::vector<uint32_t> active_seqs;
         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
             if (dparams[seq_id].drafting) {
                 sole = seq_id;
                 n_drafting++;
+                active_seqs.push_back((uint32_t) seq_id);
             }
         }
         if (n_drafting != 1) {
             sole = -1;
         }
         if (sole >= 0 && sole == gp_seq && gp_clean && gp_len > 0) {
-            gp.learn_time(gp_len, (float) (now - gp_t0), gp_rejected);
-            SPC_DBG("goodput: seq %d, length %d%s, round %.0f us\n", sole, gp_len, gp_rejected ? " rejected" : "", (float) (now - gp_t0));
+            gp.learn_time(gp_len, (float) (now - gp_t0), gp_rejected, gp_self ? gp_tdft : 0.0f);
+            SPC_DBG("goodput: seq %d, length %d%s, round %.0f us (draft %.0f us, c=%.3f)\n",
+                    sole, gp_len, gp_rejected ? " rejected" : "", (float) (now - gp_t0), gp_tdft, gp.effective_cost());
+        } else if (gp_self && n_drafting >= 2 && gp_sh_active == n_drafting && gp_sh_len > 0 &&
+                   gp_sh_clean && gp_sh_ver_n == gp_sh_active && gp_sh_nbatch == gp_sh_ver_toks) {
+            gp.learn_shared_time(gp_sh_active, gp_sh_len, (float) (now - gp_t0), gp_sh_rej, gp_tdft);
+            const int32_t sh_next = gp.choose_shared(gp_sh_active, active_seqs);
+            if (gp_trace) {
+                SPC_INF("goodput shared: active %d drafted %d round %.0f us draft %.0f us next %d\n",
+                        gp_sh_active, gp_sh_len, (float) (now - gp_t0), gp_tdft, sh_next);
+            }
         }
-        gp_t0    = now;
-        gp_seq   = sole;
-        gp_len   = 0;
-        gp_clean = false;
+        gp_t0          = now;
+        gp_seq         = sole;
+        gp_len         = 0;
+        gp_clean       = false;
+        gp_tdft        = 0.0f;
+        gp_sh_active   = n_drafting >= 2 ? n_drafting : 0;
+        gp_sh_len      = 0;
+        gp_sh_ver_n    = 0;
+        gp_sh_ver_toks = 0;
+        gp_sh_nbatch   = 0;
+        gp_sh_clean    = n_drafting >= 2;
+        gp_sh_rej      = false;
     }
 
     // n_adapt_streak > 0: all drafted tokens accepted counts the run, the length goes up by one after n_adapt_streak such
@@ -2778,6 +2821,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (seq_id == gp_seq) {
                 gp_clean = clean && n_batch == n_draft + 1;
                 gp_rejected = (int32_t) n_accepted < n_draft;
+            } else if (gp_self && gp_sh_active >= 2) {
+                gp_sh_ver_n++;
+                gp_sh_ver_toks += n_draft + 1;
+                gp_sh_nbatch    = n_batch;
+                gp_sh_clean     = gp_sh_clean && clean;
+                gp_sh_rej       = gp_sh_rej || ((int32_t) n_accepted < n_draft);
             }
             const int32_t n_old = n;
             n = gp.learn(seq_id, n_draft, n_accepted);

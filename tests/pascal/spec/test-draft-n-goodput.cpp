@@ -344,6 +344,45 @@ int main() {
         CHECK(std::fabs(common_draft_n_goodput::config_from_env("0.85,0.03,0.4,0.7,0.05,48").horizon - 48.0f) < 1e-6f);
     }
 
+    // local patch 0231: self-measured draft cost ratio (cheap draft on dense target, n_min = 1)
+    {
+        common_draft_n_goodput gp;
+        gp.init(1, 1, 5, cfg, /*enable_self_cal=*/true);
+        // Simulate a 27B dense target where verify is 30 ms and 1 draft step is 2.5 ms (c_true ~ 0.083)
+        // With legacy hardcoded cost=0.40, n_min=1 stays trapped at 1; with self_cal, draft_us calibrates c_est immediately.
+        for (int i = 0; i < 6; ++i) {
+            gp.learn_time(1, 32500.0f, false, 2500.0f);
+            gp.learn(0, 1, 1);
+        }
+        CHECK(gp.effective_cost() < 0.25f);
+        CHECK(gp.seqs[0].n >= 2);
+        // Warm reset starts a new chat above n_min once GPU timing is learned
+        gp.reset(0);
+        CHECK(gp.seqs[0].n >= 2);
+    }
+
+    // local patch 0231: concurrency-aware shared-batch timing detects non-linear MMVQ->MMQ cliff at L=2
+    {
+        common_draft_n_goodput gp;
+        gp.init(4, 1, 5, cfg, /*enable_self_cal=*/true);
+        const std::vector<uint32_t> active = { 0, 1, 2, 3 };
+        // 4 chats at L=1 (B=8, MMVQ): 30 ms; at L=2 (B=12, MMQ cliff): 55 ms
+        for (int i = 0; i < 5; ++i) {
+            gp.learn_shared_time(4, 1, 30000.0f, true, 3000.0f);
+            for (uint32_t s : active) { gp.learn(s, 1, 1); }
+        }
+        // Directly observe L=2 cliff
+        gp.learn_shared_time(4, 2, 70000.0f, true, 6000.0f); // change round
+        for (int i = 0; i < 5; ++i) {
+            gp.learn_shared_time(4, 2, 55000.0f, true, 6000.0f);
+        }
+        // Direct t_len must preserve L=1 (30 ms) vs L=2 (55 ms) without linear-fit amnesia
+        const auto & b4 = gp.shared_buckets[gp.bucket_idx(4)];
+        CHECK(gp.shared_round_time(b4, 1) < 35000.0f);
+        CHECK(gp.shared_round_time(b4, 2) > 50000.0f);
+        CHECK(gp.choose_shared(4, active) == 1);
+    }
+
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);
         return 1;
