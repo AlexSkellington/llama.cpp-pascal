@@ -2286,7 +2286,18 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
     }
 
     // allocate graph
-    if (backend_ids_changed || !ggml_gallocr_alloc_graph(sched->galloc, &sched->graph)) {
+    bool need_realloc = backend_ids_changed || !ggml_gallocr_alloc_graph(sched->galloc, &sched->graph);
+
+    // local patch 0236: back to a reserved graph after a graph with other nodes, use its reserved plan again
+    if (need_realloc && ggml_gallocr_restore_plan(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids)) {
+        // the split inputs can move, as below
+        for (int i = 0; i < sched->n_backends; i++) {
+            ggml_backend_synchronize(sched->backends[i]);
+        }
+        need_realloc = !ggml_gallocr_alloc_graph(sched->galloc, &sched->graph);
+    }
+
+    if (need_realloc) {
 #ifndef NDEBUG
         GGML_LOG_DEBUG("%s: failed to allocate graph, reserving (backend_ids_changed = %d)\n", __func__, backend_ids_changed);
 #endif
@@ -2726,10 +2737,15 @@ bool ggml_backend_sched_reserve_measured(ggml_backend_sched_t sched) {
     if (!ggml_gallocr_reserve_n(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids)) {
         return false;
     }
+    ggml_gallocr_keep_plan(sched->galloc, &sched->graph, sched->node_backend_ids, sched->leaf_backend_ids); // local patch 0236
 
     ggml_backend_sched_reset(sched);
 
     return true;
+}
+
+void ggml_backend_sched_set_n_kept_plans(ggml_backend_sched_t sched, int n) { // local patch 0236
+    ggml_gallocr_set_n_kept_max(sched->galloc, n);
 }
 
 #include "pascal/meta/ggml-backend-arena.h"   // D5 fragment: 0188: scheduler side of the shared compute arena

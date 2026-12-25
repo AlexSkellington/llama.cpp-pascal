@@ -563,6 +563,15 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
         n_nodes_tg         = ggml_graph_n_nodes(gf);
         n_inputs_tg        = get_gf_res_reserve()->inputs.size();
         n_input_tensors_tg = this->n_input_tensors;
+
+        // local patch 0236: a speculative decode step has the token and up to n_rs_seq drafts per sequence
+        const uint32_t n_tokens_draft = std::min(n_seqs*(1 + cparams.n_rs_seq), n_tokens);
+        if (n_tokens_draft > n_seqs && PASCAL_ON("0236", true)) {
+            // not fatal: without it the first draft step is planned when it comes, the pp reserve below allocates the buffers again
+            if (!graph_reserve(n_tokens_draft, n_seqs, std::min(n_tokens_draft, cparams.n_outputs_max), mctx.get(), model.no_alloc())) {
+                LLAMA_LOG_WARN("%s: the draft step of %u tokens was not reserved\n", __func__, n_tokens_draft);
+            }
+        }
     }
 
     // reserve again with pp graph to avoid ggml-alloc reallocations during inference

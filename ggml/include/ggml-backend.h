@@ -364,6 +364,10 @@ extern "C" {
     // Allocate the split just measured by ggml_backend_sched_reserve_size, with no intervening graph or scheduler changes.
     GGML_API bool                 ggml_backend_sched_reserve_measured(ggml_backend_sched_t sched);
 
+    // local patch 0236: keep the plans of up to n (at most 4) reserved graphs, so that a graph of a reserved shape is not
+    // planned again at a smaller size after a graph of another shape (0 = off, the default), see ggml_gallocr_keep_plan
+    GGML_API void                 ggml_backend_sched_set_n_kept_plans(ggml_backend_sched_t sched, int n);
+
     // local patch 0188: schedulers whose graphs never compute at the same time can share one set of compute buffers (an
     // arena, see ggml_gallocr_set_arena); each keeps its own graph and allocation plan
     // ggml_backend_sched_arena_fit:     grow the arena plan to hold the last ggml_backend_sched_reserve_size of sched

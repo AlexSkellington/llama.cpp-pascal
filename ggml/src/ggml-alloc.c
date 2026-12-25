@@ -477,6 +477,20 @@ struct node_alloc {
     struct tensor_alloc src[GGML_MAX_SRC];
 };
 
+// local patch 0236: a reserved plan that stays valid while other graphs use the buffers, see ggml_gallocr_keep_plan
+#define GGML_GALLOCR_MAX_KEPT_PLANS 4
+
+struct kept_plan {
+    int n_nodes;
+    int n_leafs;
+    struct node_alloc * node_allocs; // [n_nodes]
+    struct leaf_alloc * leaf_allocs; // [n_leafs]
+    enum ggml_op * node_ops;         // [n_nodes]
+    int * node_buffer_ids;           // [n_nodes]
+    int * leaf_buffer_ids;           // [n_leafs]
+    size_t * chunk_sizes;            // [n_buffers*GGML_VBUFFER_MAX_CHUNKS]
+};
+
 struct ggml_gallocr {
     ggml_backend_buffer_type_t * bufts; // [n_buffers]
     struct vbuffer ** buffers; // [n_buffers]
@@ -495,6 +509,11 @@ struct ggml_gallocr {
     // local patch 0188: shared compute arena, see ggml_gallocr_set_arena
     struct ggml_gallocr * arena;    // NULL = buffers of its own only
     bool * buf_borrowed;            // [n_buffers] buffers[i] belongs to the arena: never freed or reallocated here
+
+    // local patch 0236
+    struct kept_plan kept[GGML_GALLOCR_MAX_KEPT_PLANS]; // oldest first
+    int n_kept;
+    int n_kept_max;                 // 0 = off
 };
 
 ggml_gallocr_t ggml_gallocr_new_n(ggml_backend_buffer_type_t * bufts, int n_bufs) {
@@ -573,6 +592,8 @@ void ggml_gallocr_free(ggml_gallocr_t galloc) {
             }
         }
     }
+
+    ggml_gallocr_set_n_kept_max(galloc, 0); // local patch 0236
 
     ggml_hash_set_free(&galloc->hash_set);
     free(galloc->hash_values);
@@ -1137,6 +1158,7 @@ bool ggml_gallocr_alloc_graph(ggml_gallocr_t galloc, struct ggml_cgraph * graph)
 }
 
 #include "pascal/meta/ggml-alloc-arena.h"   // D5 fragment: 0188: shared compute arena
+#include "pascal/meta/ggml-alloc-keep.h"    // D5 fragment: 0236: kept allocation plans
 size_t ggml_gallocr_get_buffer_size(ggml_gallocr_t galloc, int buffer_id) {
     GGML_ASSERT(buffer_id >= 0 && buffer_id < galloc->n_buffers);
 

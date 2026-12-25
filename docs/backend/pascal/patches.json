@@ -3001,6 +3001,15 @@
    ],
    "state": "on",
    "review": "NEW"
+  },
+  {
+   "id": "0236",
+   "name": "keep-reserved-graph-plans",
+   "category": "meta",
+   "description": "Alex_C.T: the scheduler keeps the allocation plans of up to 4 reserved graphs (prompt, decode, draft step). A graph with other nodes, for example a prompt ubatch without outputs, replaced the worst-case plan, and the next graph was planned again at its own small size and once more each time it grew. Now the reserved plan is used again when it fits. Same buffers, no other kernels. Also reserves the draft step (1 + n_rs_seq tokens per sequence).",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
