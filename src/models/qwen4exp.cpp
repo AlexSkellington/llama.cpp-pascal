@@ -801,8 +801,9 @@ static bool qsa_prefix_bypass() {
 // chat holds. With one KV cache per sequence the span is the chat; in a shared pool (--kv-unified) it is every chat, so
 // a short chat next to a 665k one built masks over 670k cells that no reserve measures (2.5 GiB, out of memory). Take
 // the bypass only while the span is at most twice the cells the top-k keeps.
-static bool qsa_want_prefix(bool by_order, bool causal, uint32_t n_pool, uint32_t top_k, uint32_t kpool, uint32_t n_kv) {
-    const bool bypass = qsa_prefix_bypass() && by_order && causal && n_pool > 0 && n_pool - 1 <= top_k / kpool &&
+// causal_attn is not a condition: the indexer path orders by rank too, and graph shapes must not depend on it (set_causal_attn).
+static bool qsa_want_prefix(bool by_order, uint32_t n_pool, uint32_t top_k, uint32_t kpool, uint32_t n_kv) {
+    const bool bypass = qsa_prefix_bypass() && by_order && n_pool > 0 && n_pool - 1 <= top_k / kpool &&
            n_kv <= std::max<uint32_t>(1024, 2*top_k);
     if (bypass) {
         PASCAL_FIRED("QSA-PREFIX-BYPASS");
@@ -835,7 +836,7 @@ public:
         }
 
         const uint32_t n_pool = mctx->get_n_kpool();
-        const bool want_prefix = qsa_want_prefix(by_order, params.cparams.causal_attn, n_pool, top_k, kpool, idx->get_n_kv());
+        const bool want_prefix = qsa_want_prefix(by_order, n_pool, top_k, kpool, idx->get_n_kv());
 
         bool res = true;
 
@@ -904,7 +905,7 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
 
     const uint32_t kpool       = hparams.indexer_kpool;
     const uint32_t n_pool      = mctx_hyb->get_n_kpool();
-    const bool     want_prefix = qsa_want_prefix(hparams.indexer_kpool_by_order, cparams.causal_attn, n_pool,
+    const bool     want_prefix = qsa_want_prefix(hparams.indexer_kpool_by_order, n_pool,
                                                  hparams.indexer_top_k, kpool, mctx_idx->get_n_kv());
 
     auto inp = std::make_unique<llm_graph_input_kpool>(mctx_hyb, kpool, hparams.indexer_top_k, hparams.indexer_kpool_by_order);

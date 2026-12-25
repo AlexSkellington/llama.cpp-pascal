@@ -645,6 +645,73 @@ static void test_reallocation() {
     }
 }
 
+// A graph of another shape replaces the plan of a reserved graph. The kept plan must come back at its reserved sizes,
+// and only for a graph that it was made for.
+static void test_restore_kept_plan() {
+    dummy_backend backend = dummy_backend_init(SIZE_MAX, /*align*/ 4);
+    ggml_backend_buffer_type_t bufts[2] = { &backend.buffer_type, &backend.buffer_type };
+    ggml_gallocr_ptr galloc(ggml_gallocr_new_n(bufts, 2));
+
+    const int node_ids[2]  = { 0, 0 };
+    const int leaf_ids[2]  = { 0, 0 };
+
+    enum shape { LONG, SHORT, OTHER_OP };
+    const auto build = [&](ggml_context * ctx, ggml_cgraph * graph, size_t size, shape sh) {
+        ggml_tensor * a = make_input_with_size(ctx, size);
+        ggml_tensor * b = make_input_with_size(ctx, size);
+        ggml_tensor * x = sh == OTHER_OP ? ggml_mul(ctx, a, b) : ggml_add(ctx, a, b);
+        if (sh != SHORT) {
+            x = ggml_scale(ctx, x, 2.0f);
+        }
+        assign_names(ctx);
+        ggml_set_output(x);
+        ggml_build_forward_expand(graph, x);
+    };
+    const auto reserve = [&](size_t size, shape sh, bool keep) {
+        auto [ctx, graph, ctx_ptr] = make_context();
+        build(ctx, graph, size, sh);
+        GGML_ASSERT(ggml_gallocr_reserve_n(galloc.get(), graph, node_ids, leaf_ids));
+        if (keep) {
+            ggml_gallocr_keep_plan(galloc.get(), graph, node_ids, leaf_ids);
+        }
+    };
+    const auto alloc = [&](size_t size, shape sh) {
+        auto [ctx, graph, ctx_ptr] = make_context();
+        build(ctx, graph, size, sh);
+        const bool ok = ggml_gallocr_alloc_graph(galloc.get(), graph);
+        if (ok) {
+            check_all_allocated(graph);
+            check_no_overlap(graph);
+        }
+        return ok;
+    };
+    const auto restore = [&](size_t size, shape sh) {
+        auto [ctx, graph, ctx_ptr] = make_context();
+        build(ctx, graph, size, sh);
+        return ggml_gallocr_restore_plan(galloc.get(), graph, node_ids, leaf_ids);
+    };
+
+    // off by default
+    reserve(64, LONG, true);
+    reserve(16, SHORT, false);
+    GGML_ASSERT(!restore(16, LONG));
+
+    ggml_gallocr_set_n_kept_max(galloc.get(), 2);
+    reserve(64, LONG, true);
+    const size_t total = backend.context->allocated_total();
+
+    reserve(16, SHORT, false);
+    GGML_ASSERT(!alloc(16, LONG));
+    GGML_ASSERT(!restore(68, LONG));     // larger than the reserve
+    GGML_ASSERT(!restore(16, OTHER_OP)); // same number of nodes, other graph
+    GGML_ASSERT(!restore(16, SHORT));    // not kept
+    GGML_ASSERT(restore(16, LONG));
+    GGML_ASSERT(alloc(16, LONG));
+    GGML_ASSERT(alloc(64, LONG));        // the reserved size, not the size of the graph that came back
+    GGML_ASSERT(!alloc(68, LONG));
+    GGML_ASSERT(backend.context->allocated_total() == total);
+}
+
 static void test_backend_graph_optimize(ggml_backend_t /*backend*/, ggml_cgraph * graph, ggml_backend_graph_optimize_params * params) {
     GGML_ASSERT(graph->n_nodes == 3);
     params->add_alloc_dep(params->user_data, graph->nodes[0], graph->nodes[2]);
@@ -1287,6 +1354,7 @@ int main() {
     run("test_multiple_buffer_types", test_multiple_buffer_types);
     run("test_buffer_size_zero", test_buffer_size_zero);
     run("test_reallocation", test_reallocation);
+    run("test_restore_kept_plan", test_restore_kept_plan);
     run("test_graph_optimize_alloc_dep", test_graph_optimize_alloc_dep);
     run("test_graph_optimize_scratch", test_graph_optimize_scratch);
     run("test_sched_grow_graph_size", test_sched_grow_graph_size);
