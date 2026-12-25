@@ -19,6 +19,7 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 | `GGML_CUDA_LP145` | env | 1 | 0145 | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:53` | pascal | ledger |
 | `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | 0166 | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:84` | pascal | ledger |
 | `GGML_CUDA_MMQ_MAGIC_I2F` | build macro | undefined (build-time) | pf-magic | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | `ggml/src/ggml-cuda/vecdotq.cuh:472` | pascal | ledger |
+| `GGML_CUDA_MMVQ_LOWBIT` | env | off (=1 dot products, =2 also grid tables in shared memory) | 0220 | Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits | `ggml/src/ggml-cuda/mmvq.cu:48` | pascal | code |
 | `GGML_CUDA_PASCAL_BF16_MMVF` | env | 1 | pascal-bf16-mmvf | Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `ggml/src/ggml-cuda/mmvf.cu:868` | pascal | ledger |
 | `GGML_CUDA_PF_DENSE_RPB` | env | 0,0,0 | pf-rpb | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:70` | pascal | ledger |
 | `KD_KT_IQ4_ENTRIES` | build macro | build-time macro | kd-kt | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/mmvq.cu:1716` | pascal | ledger |
@@ -334,11 +335,6 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_ALEX_C_T_OPTIME` | env | off (=1 step times, =2 also op times, CUDA graphs off) | 0218 | Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:31` | pascal | code |
-| `GGML_CUDA_ALEX_C_T_OPTIME_EVERY` | env | 200 | 0218 | computes per device between two lines of the Alex_C.T step timer (0218) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:217` | pascal | code |
-| `GGML_CUDA_ALEX_C_T_OPTIME_HOLD` | env | on (=0 off) | 0218 | op mode of the Alex_C.T step timer (0218): hold the stream until a compute is enqueued, so op times leave out the host's launch gaps | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:242` | pascal | code |
-| `GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS` | env | 100 | 0218 | longest hold per compute in op mode of the Alex_C.T step timer (0218); a compute that waits for its own stream times out and its op times are left out | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:289` | pascal | code |
-| `GGML_CUDA_ALEX_C_T_OPTIME_TOP` | env | 20 | 0218 | ops printed per line of the Alex_C.T op timer (0218, =2) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:143` | pascal | code |
 | `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3549`<br>`ggml/src/ggml-cuda/common.cuh:587`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:193`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:217` | pascal | code |
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:818` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |
@@ -363,6 +359,11 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 | `LLAMA_PASCAL_REPORT` | env | 0 |  | 1 = print which patches fired, and how often, when the process ends | `ggml/src/pascal/diag/patch-registry.cpp:44` | pascal | code |
 | `LLAMA_UB_KV_LOG` | env | off (diag) | 0175, UB-KV-BUDGET | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/pascal/ubatch/llama-ubatch.cpp:124` | pascal | ledger |
 | `TOOL_INJECTION_DEBUG` | env | off (diag) | chat-tool-injection | test-chat-tool-injection: print each injected tool block | `tests/pascal/server/test-chat-tool-injection.cpp:343` | pascal | code (read by eye) |
+| `GGML_CUDA_ALEX_C_T_OPTIME` | env | off (=1 step times, =2 also op times, CUDA graphs off) | 0218 | Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:31` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_EVERY` | env | 200 | 0218 | computes per device between two lines of the Alex_C.T step timer (0218) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:217` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_HOLD` | env | on (=0 off) | 0218 | op mode of the Alex_C.T step timer (0218): hold the stream until a compute is enqueued, so op times leave out the host's launch gaps | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:242` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS` | env | 100 | 0218 | longest hold per compute in op mode of the Alex_C.T step timer (0218); a compute that waits for its own stream times out and its op times are left out | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:289` | pascal | code |
+| `GGML_CUDA_ALEX_C_T_OPTIME_TOP` | env | 20 | 0218 | ops printed per line of the Alex_C.T op timer (0218, =2) | `ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:143` | pascal | code |
 
 ## load
 
