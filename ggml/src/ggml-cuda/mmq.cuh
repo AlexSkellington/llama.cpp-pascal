@@ -456,6 +456,8 @@ static constexpr __device__ int ggml_cuda_mmq_get_rows_per_warp(ggml_type type, 
 #define MMQ_DP4A_TXS_Q4_1    tile_x_sizes{I*MMQ_TILE_NE_K   + I, I*MMQ_TILE_NE_K/QI4_1   + I/QI4_1,     0}
 #define MMQ_DP4A_TXS_Q8_0    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*2/QI8_0 + I/(QI8_0/2), 0}
 #define MMQ_DP4A_TXS_Q8_0_16 tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*4/QI8_0 + I/(QI8_0/4), 0}
+#define MMQ_DP4A_TXS_IQ1_M   tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I,                                    4*I}
+#define MMQ_DP4A_TXS_IQ2_H2  tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, 8*I,                                  0}
 #define MMQ_DP4A_TXS_Q8_1    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K*2/QI8_1 + I/(QI8_1/2), 0}
 #define MMQ_DP4A_TXS_Q2_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I*MMQ_TILE_NE_K         + I,           0}
 #define MMQ_DP4A_TXS_Q3_K    tile_x_sizes{I*MMQ_TILE_NE_K*2 + I, I,                                     I*MMQ_TILE_NE_K/4 + I/4 - I}  // room for the Alex_C.T 0212 tile
@@ -480,12 +482,21 @@ static constexpr __host__ __device__ tile_x_sizes mmq_get_dp4a_tile_x_sizes(ggml
         case GGML_TYPE_Q5_K:    return MMQ_DP4A_TXS_Q5_K;
         case GGML_TYPE_Q6_K:    return MMQ_DP4A_TXS_Q6_K;
         case GGML_TYPE_IQ2_XXS: return MMQ_DP4A_TXS_Q8_0;
+#ifndef PASCAL_BUILD_OFF_0228
+        case GGML_TYPE_IQ2_XS:  return MMQ_DP4A_TXS_IQ2_H2;
+        case GGML_TYPE_IQ2_S:   return MMQ_DP4A_TXS_IQ2_H2;
+#else
         case GGML_TYPE_IQ2_XS:  return MMQ_DP4A_TXS_Q8_0_16;
         case GGML_TYPE_IQ2_S:   return MMQ_DP4A_TXS_Q8_0_16;
+#endif
         case GGML_TYPE_IQ3_XXS: return MMQ_DP4A_TXS_Q8_0;
         case GGML_TYPE_IQ3_S:   return MMQ_DP4A_TXS_Q8_0;
         case GGML_TYPE_IQ1_S:   return MMQ_DP4A_TXS_Q8_0;
+#ifndef PASCAL_BUILD_OFF_0228
+        case GGML_TYPE_IQ1_M:   return MMQ_DP4A_TXS_IQ1_M;
+#else
         case GGML_TYPE_IQ1_M:   return MMQ_DP4A_TXS_Q8_0_16;
+#endif
         case GGML_TYPE_IQ4_XS:  return MMQ_DP4A_TXS_Q8_0;
         case GGML_TYPE_IQ4_NL:  return MMQ_DP4A_TXS_Q8_0;
         default:                return tile_x_sizes{0, 0, 0};
@@ -546,6 +557,8 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
 #include "mmq-vec-dot.cuh"
 #include "pascal/mmq/alex-c-t-kquant.cuh"   // D5 fragment: Alex_C.T 0212
 #include "pascal/mmq/alex-c-t-q2k.cuh"   // Alex_C.T 0216
+#include "pascal/mmq/alex-c-t-iq-int.cuh" // Alex_C.T 0228
+#include "pascal/mmq/alex-c-t-q5.cuh"    // Alex_C.T 0229
 
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1> static __device__ __forceinline__ void ggml_cuda_mmq_write_back_dp4a(
         const float * __restrict__ sum, const int32_t * __restrict__ ids_dst, float * __restrict__ dst,
@@ -715,7 +728,11 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
             case GGML_TYPE_Q5_0:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_Q5_0_Q8_1_MMQ,
+#ifndef PASCAL_BUILD_OFF_0229
+                    Alex_C_T_load_tiles_q5_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#else
                     ggml_cuda_mmq_load_tiles_q5_0<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_Q5_1:
@@ -783,20 +800,35 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
             case GGML_TYPE_IQ2_XS:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ2_XS_Q8_1_MMQ,
+#ifndef PASCAL_BUILD_OFF_0228
+                    Alex_C_T_load_tiles_iq2_xs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_iq2_h2<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#else
                     ggml_cuda_mmq_load_tiles_iq2_xs<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_IQ1_M:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ1_M_Q8_1_MMQ,
+#ifndef PASCAL_BUILD_OFF_0228
+                    Alex_C_T_load_tiles_iq1_m<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_iq1_m_dp2a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#else
                     ggml_cuda_mmq_load_tiles_iq1_m<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_IQ2_S:
                 return ggml_cuda_mmq_util_funcs(
                     VDR_IQ2_S_Q8_1_MMQ,
+#ifndef PASCAL_BUILD_OFF_0228
+                    Alex_C_T_load_tiles_iq2_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+                    Alex_C_T_vec_dot_iq2_h2<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#else
                     ggml_cuda_mmq_load_tiles_iq2_s<type, J, fallback, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_vec_dot_q8_0_16_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>,
+#endif
                     ggml_cuda_mmq_write_back_dp4a<type, J, fallback, prec_src1>);
             case GGML_TYPE_IQ3_XXS:
                 return ggml_cuda_mmq_util_funcs(
