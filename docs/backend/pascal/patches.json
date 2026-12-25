@@ -2979,6 +2979,17 @@
    ],
    "state": "on",
    "review": "NEW"
+  },
+  {
+   "id": "0234",
+   "name": "meta-bcast-pass",
+   "category": "meta",
+   "description": "Alex_C.T: opt-in pre-allocation broadcast pass (graph_optimize) in the meta backend (LLAMA_META_BCAST_PASS=1). Walks each graph split before allocation to flag one-device tensors that meet split or partial sources with GGML_TENSOR_FLAG_BCAST so they compute on their device and broadcast instead of aborting load. Off by default; production placement rules remain unchanged.",
+   "switch": [
+    "LLAMA_META_BCAST_PASS"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
   }
  ]
 }

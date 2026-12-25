@@ -692,6 +692,15 @@ static int ggml_backend_meta_view_slab_dim(const struct ggml_tensor * view, cons
     return -1;
 }
 
+// Alex_C.T meta broadcast pass (LLAMA_META_BCAST_PASS, pascal/meta/meta-bcast-pass.h): while it runs, a tensor
+// without a buffer gets its split state from its sources' states, kept here instead of in a buffer's cache.
+struct ggml_backend_meta_bcast_pass {
+    size_t n_bufs = 0;
+    std::unordered_set<const ggml_tensor *> nodes;   // the nodes of the graph split being optimized
+    std::map<std::pair<const ggml_tensor *, bool>, ggml_backend_meta_split_state> states;
+};
+static thread_local ggml_backend_meta_bcast_pass * g_meta_bcast_pass = nullptr;
+
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(const struct ggml_tensor * tensor, bool assume_sync);
 
 #include "pascal/meta/meta-split-state-cache.h"   // D5 fragment: 0188b: split state resolved from cached source states
@@ -700,9 +709,16 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     // FIXME Currently this function preserves/erases the information in n_segments and nr in an inconsistent way.
     // Since the operations in question are developed specifically for llama.cpp this currently does not manifest as a bug there.
     // However, in a broader ggml context with arbitrary ggml graphs this can lead to unexpected results.
-    const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(tensor->buffer);
-    ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) tensor->buffer->context;
-    if (ggml_backend_buffer_get_usage(tensor->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
+    ggml_backend_meta_bcast_pass * const pass = g_meta_bcast_pass;
+    const bool pass_mode = pass != nullptr && tensor->buffer == nullptr;
+    if (pass != nullptr && (pass_mode ? pass->nodes.count(tensor) == 0 : !ggml_backend_buffer_is_meta(tensor->buffer))) {
+        // not computed by the graph split being optimized: the scheduler copies it in as an input, the same data on
+        // every device
+        return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
+    }
+    const size_t n_bufs = pass_mode ? pass->n_bufs : ggml_backend_meta_buffer_n_bufs(tensor->buffer);
+    ggml_backend_meta_buffer_context * buf_ctx = pass_mode ? nullptr : (ggml_backend_meta_buffer_context *) tensor->buffer->context;
+    if (!pass_mode && ggml_backend_buffer_get_usage(tensor->buffer) == GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
         // only compute buffers can hold what a probe's placeholders produced; a weight or cache keeps the split state
         // it was allocated with (its callback is not asked again)
         buf_ctx->check_probe_epoch();
@@ -1152,7 +1168,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         if (ggml_nelements(tensor) == 0) {
             return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
         }
-        if (ggml_backend_buffer_get_usage(tensor->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE && tensor->view_src == nullptr) {
+        if (!pass_mode && ggml_backend_buffer_get_usage(tensor->buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE && tensor->view_src == nullptr) {
             ggml_backend_dev_t dev = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(tensor->buffer));
             const ggml_backend_meta_device_context * dev_ctx = (const ggml_backend_meta_device_context *) dev->context;
             ggml_backend_meta_split_state ret = dev_ctx->get_split_state(tensor, dev_ctx->get_split_state_ud);
@@ -1527,7 +1543,6 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
         if (!lp153_exact && split_state.axis >= 0 && split_state.axis < GGML_MAX_DIMS) {   // 0153: exact tail-trim sizes stay
             bool first_src_split_by_axis = true;
-            const size_t n_bufs = ggml_backend_meta_buffer_n_bufs(tensor->buffer);
 
             for (size_t i = 0; i < GGML_MAX_SRC; i++) {
                 if (tensor->src[i] == nullptr || src_ss[i].axis < 0 || src_ss[i].axis >= GGML_MAX_DIMS) {
@@ -1569,6 +1584,15 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     const std::pair key = std::make_pair(tensor, assume_sync);
+    if (pass_mode) {
+        const auto itp = pass->states.find(key);
+        if (itp != pass->states.end()) {
+            return itp->second;
+        }
+        const ggml_backend_meta_split_state ss_pass = calculate_split_state();
+        pass->states[key] = ss_pass;
+        return ss_pass;
+    }
     {   // local patch 0188b: resolve the sources first, iteratively, when this entry has to be computed
         const auto it0 = buf_ctx->split_state_cache.find(key);
         if (PASCAL_ON("0188b", true) && (it0 == buf_ctx->split_state_cache.end() || memcmp(it0->second.second, (const char *) tensor, sizeof(it0->second.second)) != 0)) {
@@ -1659,6 +1683,8 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
 #endif // NDEBUG
     return ret;
 }
+
+#include "pascal/meta/meta-bcast-pass.h"   // Alex_C.T: pre-allocation broadcast pass (graph_optimize)
 
 static bool ggml_backend_meta_is_host_view(const struct ggml_tensor * tensor) {
     return ggml_is_view(tensor) && ggml_backend_buffer_is_host(tensor->view_src->buffer);
@@ -3577,7 +3603,7 @@ static const ggml_backend_i ggml_backend_meta_i = {
     /* .graph_compute           = */ ggml_backend_meta_graph_compute,
     /* .event_record            = */ nullptr,
     /* .event_wait              = */ nullptr,
-    /* .graph_optimize          = */ nullptr,
+    /* .graph_optimize          = */ ggml_backend_meta_graph_optimize,
 };
 
 bool ggml_backend_is_meta(ggml_backend_t backend) {
