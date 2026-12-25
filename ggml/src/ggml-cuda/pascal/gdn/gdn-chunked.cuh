@@ -2,6 +2,7 @@
 // Alex_C.T Pascal fork, D5 category "gdn". Fragment of ggml-cuda/gated_delta_net.cu: included there at its old position (it
 // uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/gdn.md.
 // local patch 0049 v2: chunked GDN prefill for Pascal.
+#include "gdn-gate.h"   // Alex_C.T: SM-relative floor of the chunked scan
 #define LP49_C  16   // chunk length
 #define LP49_D  128  // S_k == S_v
 #define LP49_NC 64   // state columns per scan block (v6: 512 threads, W/K/Q chunk read by 2 blocks per head)
@@ -399,10 +400,15 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
     const int64_t nblk = H*n_seqs*(LP49_D/LP49_NC);
     if (!on49 || S_v != LP49_D || S_k != LP49_D || n_tokens < 256 || !aligned || warp_size != 32 ||
-            nblk < 16 || nblk > 2*nsm) {
+            !alex_c_t_gdn_scan_grid_ok(nblk, nsm)) {   // floor 16 blocks at 20 SMs, 4/5 of the SMs elsewhere (gdn-gate.h)
         return false;
     }
     PASCAL_FIRED("0049");
+#ifndef PASCAL_BUILD_OFF_0222
+    if (alex_c_t_gdn_scan_min_blocks(nsm) != 16) {
+        PASCAL_FIRED("0222");   // the SM-relative floor differs from the fixed 16 of the P5000 here
+    }
+#endif
     pre(); // e.g. replay the pending rs tokens into state_d first (in-place scan below)
     const int64_t n_tail = keep_rs ? (K < n_tokens ? (int64_t) K : n_tokens) : 0;
     const int64_t n_main = n_tokens - n_tail;
