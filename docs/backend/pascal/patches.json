@@ -992,7 +992,7 @@
    "id": "0145",
    "name": "tiny-row-matvec",
    "category": "mmvq",
-   "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
+   "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0; extended to Q4_K and Q6_K (1 pass, 1x4, bit-identical).",
    "switch": [
     "GGML_CUDA_LP145"
    ],
@@ -2798,7 +2798,7 @@
    "id": "pf-moe-rpb8",
    "name": "moe-matvec-8-rows-per-block",
    "category": "mmvq",
-   "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG",
+   "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG; extended to 4 tokens with {4, 0, 1, 1} (expert-major grid).",
    "switch": [
     "GGML_CUDA_KD_MOE_CFG"
    ],
