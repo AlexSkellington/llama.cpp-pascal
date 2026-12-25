@@ -740,7 +740,7 @@ static __global__ void lpt_flash_attn_tile(
                             const int32_t nb21, const int32_t nb22, const int64_t nb23,
                             const int32_t ne31, const int32_t ne32, const int32_t ne33,
                             const int32_t s31,  const int64_t s32,  const int64_t s33,
-        const fattn_indexed_bias bias) {
+        const fattn_bias_indexed bias) {
     // lab kernels keep byte strides: launched with T_K_stride = T_V_stride = char, Q/mask strides converted back here.
     // The indexed bias is never routed here (ggml_cuda_flash_attn_ext_tile_case sends it to the upstream kernel).
     const char * Q_ptr     = (const char *) Q_f2;
@@ -1714,7 +1714,7 @@ static __global__ void lpdp4a_tile(
                             const int32_t nb21, const int32_t nb22, const int64_t nb23,
                             const int32_t ne31, const int32_t ne32, const int32_t ne33,
                             const int32_t s31,  const int64_t s32,  const int64_t s33,
-        const fattn_indexed_bias bias) {
+        const fattn_bias_indexed bias) {
     // lab kernels keep byte strides: launched with T_K_stride = T_V_stride = char, Q/mask strides converted back here.
     // The indexed bias is never routed here (ggml_cuda_flash_attn_ext_tile_case sends it to the upstream kernel).
     const char * Q_ptr     = (const char *) Q_f2;
