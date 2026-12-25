@@ -46,6 +46,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | QWEN4-SPLIT-SHEXP |  | see 0179 | `LLAMA_QWEN4_SPLIT_SHEXP`, `LLAMA_SPLIT_SHEXP` | - | part of 0179 |
 | UP-33778 | mtp-input-full-width | normalize the MTP hidden input over the full hc*n_embd width | - | - | in upstream |
 | upstream-27173 | subgraph-plan-cache | meta per-graph subgraph plan cache (16 plans, per-uid shadows) | `LLAMA_PASCAL_OFF=upstream-27173` | yes | default-on |
+| 0234 | meta-bcast-pass | Alex_C.T: opt-in pre-allocation broadcast pass (graph_optimize) in the meta backend (LLAMA_META_BCAST_PASS=1). Walks each graph split before allocation to flag one-device tensors that meet split or partial sources with GGML_TENSOR_FLAG_BCAST so they compute on their device and broadcast instead of aborting load. Off by default; production placement rules remain unchanged. | `LLAMA_META_BCAST_PASS`, `LLAMA_PASCAL_ON=0234` | yes | opt-in |
 
 ## Switches
 
