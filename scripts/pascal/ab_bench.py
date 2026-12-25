@@ -795,7 +795,7 @@ class Bench:
                     lines.append(f"- {group}, build {k.upper()}: {sum(c['ok'] for c in g)}/{len(g)}")
                 (real if k == "b" else old).extend(f"{c['model']}, {group} {c['name']}: {c['detail']}" for c in g if not c["ok"])
         real += [f"{r['model']} (drafting {r['drafting']}), build {r['build'].upper()}, {r['tag']}: {r['error']}"
-                  for r in self.runs if not r["ok"] and r["tag"] != "checks"]
+                 for r in self.runs if not r["ok"] and r["tag"] != "checks"]
         lines += [f"- FAILED: {f}" for f in real] + [f"- Old build A fails this, does not count: {f}" for f in old]
         lines += [f"- SLOWER: {s}" for s in slower]
         if incomplete:
