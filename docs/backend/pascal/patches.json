@@ -1976,6 +1976,17 @@
    "review": "NEW"
   },
   {
+   "id": "0220",
+   "name": "low-bit-matvec",
+   "category": "mmvq",
+   "description": "Alex_C.T: GGML_CUDA_MMVQ_LOWBIT=1: decode dot products for IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S with the sign masks built in registers and the signed dot as two native DP4A; =2 also copies the type's grid table (1 to 8 KB) into shared memory per block and reads it there. Same result bits. Off by default.",
+   "switch": [
+    "GGML_CUDA_MMVQ_LOWBIT"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
+  },
+  {
    "id": "0221",
    "name": "dp2a-w8a16-prefill",
    "category": "mmq",
@@ -1996,6 +2007,15 @@
     "build: -DPASCAL_BUILD_OFF_0222"
    ],
    "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0223",
+   "name": "decode-sweep",
+   "category": "diag",
+   "description": "Alex_C.T: tests/pascal/mmvq/decode-sweep times the decode mat-vec kernels (MUL_MAT and MUL_MAT_ID at 1 to 4 tokens) on one GPU for every launch setting that the run-time switches of kd-moe, kt, kd-kt, pf-rpb, 0166, 0145 and kd-mmvf can choose, each in its own child process, with CUDA graphs and distinct weight copies so launch gaps and L2 stay out. It reports the current setting's median and spread, the fastest setting with the same output bits (a setting with other bits is listed, never picked), and the read bandwidth against a device copy and per SM, so a P6000 (30 SMs) and a P5000 (20 SMs) can be compared. Shapes from --defaults (the launch tables' comments), --gguf FILE --split N, or the command line. A standalone binary; nothing in the server or the kernels changes.",
+   "switch": [],
+   "state": "diagnostic-only",
    "review": "NEW"
   },
   {
