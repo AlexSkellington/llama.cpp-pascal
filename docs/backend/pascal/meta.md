@@ -47,6 +47,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | UP-33778 | mtp-input-full-width | normalize the MTP hidden input over the full hc*n_embd width | - | - | in upstream |
 | upstream-27173 | subgraph-plan-cache | meta per-graph subgraph plan cache (16 plans, per-uid shadows) | `LLAMA_PASCAL_OFF=upstream-27173` | yes | default-on |
 | 0234 | meta-bcast-pass | Alex_C.T: opt-in pre-allocation broadcast pass (graph_optimize) in the meta backend (LLAMA_META_BCAST_PASS=1). Walks each graph split before allocation to flag one-device tensors that meet split or partial sources with GGML_TENSOR_FLAG_BCAST so they compute on their device and broadcast instead of aborting load. Off by default; production placement rules remain unchanged. | `LLAMA_META_BCAST_PASS`, `LLAMA_PASCAL_ON=0234` | yes | opt-in |
+| 0236 | keep-reserved-graph-plans | Alex_C.T: the scheduler keeps the allocation plans of up to 4 reserved graphs (prompt, decode, draft step). A graph with other nodes, for example a prompt ubatch without outputs, replaced the worst-case plan, and the next graph was planned again at its own small size and once more each time it grew. Now the reserved plan is used again when it fits. Same buffers, no other kernels. Also reserves the draft step (1 + n_rs_seq tokens per sequence). | `LLAMA_PASCAL_OFF=0236` | yes | default-on |
 
 ## Switches
 

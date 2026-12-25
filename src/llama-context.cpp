@@ -1026,6 +1026,10 @@ void llama_context::sched_new(const sched_params & params) {
 
     ggml_backend_sched_set_copy_callback(sched.get(), sched_copy_experts, this);
     ggml_backend_sched_set_realloc_callback(sched.get(), sched_graph_realloc, this);
+    if (PASCAL_ON("0236", true)) { // the prompt, decode and draft graphs of sched_reserve_lane
+        PASCAL_FIRED("0236");
+        ggml_backend_sched_set_n_kept_plans(sched.get(), 4);
+    }
 
     sched_params_cur = params;
 
