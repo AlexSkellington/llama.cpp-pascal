@@ -327,7 +327,7 @@ static bool alexct_vit_fattn_applies(const int device, const ggml_tensor * dst) 
     }
     if (!alexct_vit_fattn_head_ok(Q->ne[0]) || K->ne[0] != Q->ne[0] || V->ne[0] != Q->ne[0] || V->ne[1] != K->ne[1] ||
             Q->nb[0] != 4 || K->nb[0] != 4 || V->nb[0] != 4 || Q->ne[2] % K->ne[2] != 0 || K->ne[2] != V->ne[2] ||
-            K->ne[3] != Q->ne[3] || dst->src[4] != nullptr || dst->src[5] != nullptr || ggml_flash_attn_ext_has_indexed_bias(dst)) {
+            K->ne[3] != Q->ne[3] || dst->src[4] != nullptr || dst->src[5] != nullptr || ggml_flash_attn_ext_has_bias(dst)) {
         return false;
     }
     float max_bias, softcap;

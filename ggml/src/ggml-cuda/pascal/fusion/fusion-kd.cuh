@@ -160,7 +160,7 @@ static bool kd_prequant_ok(const ggml_tensor * y, const ggml_tensor * x, int cc)
     }
     const ggml_tensor * w   = y->src[0];
     const ggml_tensor * ids = y->op == GGML_OP_MUL_MAT_ID ? y->src[2] : nullptr;
-    if (ggml_cuda_should_use_mmq_few(w, x, ids, cc)) {
+    if (ggml_cuda_should_use_mmq_few(w, x, ids, y, cc)) {
         return false;
     }
     if (y->op == GGML_OP_MUL_MAT) {
