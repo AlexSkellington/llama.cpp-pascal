@@ -1520,7 +1520,9 @@ static void mul_mat_vec_q_switch_fusion(
         const dim3 & block_nums, const dim3 & block_dims, const int nbytes_shared_in,
         const uint32_t ids_stride, cudaStream_t stream) {
     // Alex_C.T lowbit =2: room for the grid table, which the kernel then reads from shared memory
-    const int nbytes_shared = nbytes_shared_in + (alex_c_t_lowbit_mode() == 2 ? alex_c_t_lowbit_grid_bytes<type>() : 0);
+    constexpr int grid_bytes = alex_c_t_lowbit_grid_bytes<type>();
+    const bool use_grid_smem = alex_c_t_lowbit_mode() == 2 && grid_bytes > 0 && grid_bytes <= 4096 && ncols_x >= 8192;
+    const int nbytes_shared = nbytes_shared_in + (use_grid_smem ? grid_bytes : 0);
 
     const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
                             fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
