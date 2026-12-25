@@ -992,7 +992,7 @@
    "id": "0145",
    "name": "tiny-row-matvec",
    "category": "mmvq",
-   "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0",
+   "description": "Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0; extended to Q4_K and Q6_K (1 pass, 1x4, bit-identical).",
    "switch": [
     "GGML_CUDA_LP145"
    ],
@@ -1976,12 +1976,39 @@
    "review": "NEW"
   },
   {
+   "id": "0218",
+   "name": "step-and-op-timer",
+   "category": "diag",
+   "description": "Alex_C.T: GGML_CUDA_ALEX_C_T_OPTIME=1 logs per device and graph size the time of one step, the GPU time inside it, the host enqueue time and the idle rest, with CUDA graphs left on, and the GPU timeline split into computes, all-reduces (with the wait for the other device) and the gaps between them; =2 also logs the GPU time per op and shape, with CUDA graphs off and the stream held until each compute is enqueued, so launch gaps stay out. Events are read once done, so it adds no synchronization. For comparing decode on cards with different SM counts and clocks (P5000 against P6000).",
+   "switch": [
+    "GGML_CUDA_ALEX_C_T_OPTIME",
+    "GGML_CUDA_ALEX_C_T_OPTIME_EVERY",
+    "GGML_CUDA_ALEX_C_T_OPTIME_TOP",
+    "GGML_CUDA_ALEX_C_T_OPTIME_HOLD",
+    "GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS"
+   ],
+   "state": "diagnostic-only",
+   "review": "NEW"
+  },
+  {
    "id": "0220",
    "name": "low-bit-matvec",
    "category": "mmvq",
    "description": "Alex_C.T: GGML_CUDA_MMVQ_LOWBIT=1: decode dot products for IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S with the sign masks built in registers and the signed dot as two native DP4A; =2 also copies the type's grid table (1 to 8 KB) into shared memory per block and reads it there. Same result bits. Off by default.",
    "switch": [
     "GGML_CUDA_MMVQ_LOWBIT"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
+  },
+  {
+   "id": "0221",
+   "name": "dp2a-w8a16-prefill",
+   "category": "mmq",
+   "description": "Alex_C.T: GGML_CUDA_DP2A_PREFILL=1: Q8_0 weights times int16 activations (one float scale per 32) with DP2A for prefill batches of 64 columns and more (a larger value is the smallest batch). The stage of a weight row is read as 8-byte words and the next stage's weights are fetched into registers while the current one is computed (GGML_CUDA_DP2A_PREFILL_PREFETCH=0 turns that off). An accuracy option (int16 activations), not a speed one. Off by default.",
+   "switch": [
+    "GGML_CUDA_DP2A_PREFILL",
+    "GGML_CUDA_DP2A_PREFILL_PREFETCH"
    ],
    "state": "opt-in",
    "review": "NEW"
@@ -2795,7 +2822,7 @@
    "id": "pf-moe-rpb8",
    "name": "moe-matvec-8-rows-per-block",
    "category": "mmvq",
-   "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG",
+   "description": "pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG; extended to 4 tokens with {4, 0, 1, 1} (expert-major grid).",
    "switch": [
     "GGML_CUDA_KD_MOE_CFG"
    ],
