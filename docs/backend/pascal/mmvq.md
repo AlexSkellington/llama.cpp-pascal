@@ -35,6 +35,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0145b |  | 0145: IQ4_XS max 1 pass | - | - | part of 0145 |
 | 0166 | q8_0-256-wide-matvec | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `GGML_CUDA_LP166_RPB`, `LLAMA_PASCAL_OFF=0166` | yes | default-on |
 | 0166b |  | down_inject launch-shape experiment (reverted) | - | - | archived |
+| 0226 | kd-mmvf-sm-aware-rows | Dynamic SM-wave kd-mmvf rows per block on sm_61 (F32 drops to 2 rows/block at 3..4 columns when nrows < 12*nsm so every Pascal GPU stays >=3 blocks/SM; F16 uses 4 rows/block at 1 column for <=128 rows); bit-identical. | `GGML_CUDA_KD_MMVF_R`, `LLAMA_PASCAL_OFF=0226`, `LLAMA_PASCAL_OFF=0226` | yes | default-on |
 | PACKED-WARP-SUM | packed-warp-sums | packed warp sums in mul_mat_vec_q and its MoE kernel: same bits, about a third of the shuffles | `build: -DGGML_CUDA_NO_PACKED_REDUCE` | yes | new |
 | kd-kt | iq4_xs-256-wide-matvec | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `GGML_CUDA_KD_KT`, `LLAMA_PASCAL_OFF=kd-kt` | yes | default-on |
 | kd-mmvf | unrolled-float-matvec | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `GGML_CUDA_KD_MMVF`, `GGML_CUDA_KD_MMVF_R`, `LLAMA_PASCAL_OFF=kd-mmvf` | yes | default-on |
@@ -50,7 +51,6 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | `build: -DPASCAL_BUILD_OFF_up32159` | yes | default-on |
 | up32235 | float-matvec-one-write-per-warp | MMVF warp reduction: one shared-memory write per warp | `build: -DPASCAL_BUILD_OFF_up32235` | yes | default-on |
 | up32239 | no-quantized-matvec-fusion | Disable quantized matvec fusion on all Pascal (cc < Volta) | - | - | in upstream |
-| 0226 | kd-mmvf-sm-aware-rows | Dynamic SM-wave kd-mmvf rows per block on sm_61 (F32 drops to 2 rows/block at 3..4 columns when nrows < 12*nsm so every Pascal GPU stays >=3 blocks/SM; F16 uses 4 rows/block at 1 column for <=128 rows); bit-identical. | `GGML_CUDA_KD_MMVF_R`, `LLAMA_PASCAL_OFF=0226`, `LLAMA_PASCAL_OFF=0226` | yes | default-on |
 
 ## Switches
 
