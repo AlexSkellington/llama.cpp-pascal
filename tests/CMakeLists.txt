@@ -301,6 +301,15 @@ set_tests_properties(test-llama-context PROPERTIES
 llama_build(test-fusion.cpp)
 llama_build(pascal/ple/test-cuda-host-mapped.cpp) # LLAMA_QWEN4_PLE_UVA: gather from mapped pinned host memory
 llama_build(pascal/fattn/test-fattn-v8t-masked.cpp) # local patch 0201: hidden keys never change the DP4A prefill output
+# Alex_C.T 0223: decode mat-vec launch settings timed on one GPU, run by hand (not a ctest)
+llama_build(pascal/mmvq/decode-sweep.cpp)
+if (GGML_CUDA)
+    find_package(CUDAToolkit QUIET)
+    if (CUDAToolkit_FOUND)
+        target_link_libraries(decode-sweep PRIVATE CUDA::cudart)
+        target_compile_definitions(decode-sweep PRIVATE DECODE_SWEEP_CUDART)
+    endif()
+endif()
 
 llama_build_and_test(test-chat-peg-parser.cpp peg-parser/simple-tokenize.cpp  LABEL behavior)
 llama_build_and_test(test-jinja.cpp  LABEL behavior)
