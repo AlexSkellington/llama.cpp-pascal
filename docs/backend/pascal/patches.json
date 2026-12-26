@@ -3082,6 +3082,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0246",
+   "name": "replan-with-more-free-memory",
+   "category": "fit",
+   "description": "Alex_C_T: a stored kv-plan made while another program held GPU memory is planned again once clearly more is free. Before, only less free memory made a plan stale, so one start under memory pressure kept its small context on every later start. Clearly more: over 256 MiB and over 1/16 of the memory the plan could spend, on any GPU. A plan at the trained maximum is kept.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
