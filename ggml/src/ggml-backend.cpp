@@ -2341,7 +2341,7 @@ static bool ggml_backend_sched_alloc_splits(ggml_backend_sched_t sched) {
     return true;
 }
 
-bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct ggml_tensor * tensor); // 0242, pascal/meta/meta-api.h
+bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct ggml_tensor * tensor); // 0169, pascal/meta/meta-api.h
 
 static bool ggml_backend_sched_one_input_sync(void) {
     static const bool on = [] { const char * e = getenv("LLAMA_MTP_OPT_INPUT_SYNC"); return e && atoi(e) != 0; }();
@@ -2381,7 +2381,7 @@ static bool ggml_backend_sched_copy_input(ggml_backend_sched_t sched, struct ggm
             ggml_backend_event_synchronize(sched->events[split_backend_id][sched->cur_copy]);
         } else if (ggml_backend_buffer_is_host(input_buf) && ggml_is_contiguous(input) && ggml_nbytes(input) == ggml_nbytes(input_cpy) &&
                 ggml_backend_meta_staged_in_order(split_backend, input_cpy)) {
-            // 0242: the copy below only stages the data, it reaches the devices after the previous graph
+            // 0169: the copy below only stages the data, it reaches the devices after the previous graph
         } else if (!(ggml_backend_sched_one_input_sync() && sched->input_synced)) {
             // LLAMA_MTP_OPT_INPUT_SYNC=1: once per split. The sync makes sure that the previous graph no longer reads the
             // input copies; user-input copies enqueue nothing on the split backend, so a second sync would find it idle

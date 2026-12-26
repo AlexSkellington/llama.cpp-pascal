@@ -17,11 +17,11 @@ bool ggml_backend_meta_set_exact_allreduce(ggml_backend_t meta_backend, bool exa
     return true;
 }
 
-// 0242 (Alex_C_T): true if a write of the whole tensor is staged (0169) and uploaded on the streams of meta_backend, after
+// 0169 (Alex_C_T): true if a write of the whole tensor is staged (0169) and uploaded on the streams of meta_backend, after
 // everything it runs now. Then the caller need not wait for the graph that still reads the old values
 bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct ggml_tensor * tensor); // also declared in ggml-backend.cpp
 bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct ggml_tensor * tensor) {
-    if (!PASCAL_ON("0242", true) || !ggml_backend_is_meta(meta_backend) || tensor->view_src != nullptr || tensor->buffer == nullptr || !ggml_backend_buffer_is_meta(tensor->buffer)) {
+    if (!PASCAL_ON("0169", true) || !ggml_backend_is_meta(meta_backend) || tensor->view_src != nullptr || tensor->buffer == nullptr || !ggml_backend_buffer_is_meta(tensor->buffer)) {
         return false;
     }
     const size_t n = ggml_backend_meta_n_backends(meta_backend);
@@ -30,7 +30,7 @@ bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct
             !lp169::would_defer(tensor->buffer, tensor, n, ggml_nbytes(tensor))) {
         return false;
     }
-    PASCAL_FIRED("0242");
+    PASCAL_FIRED("0169");
     for (size_t j = 0; j < n; j++) {
         lp169::add_in_flight(ggml_backend_meta_simple_backend(meta_backend, j));
     }

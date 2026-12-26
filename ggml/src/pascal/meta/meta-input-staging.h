@@ -107,7 +107,7 @@ static void fake_tensor(ggml_tensor & t, const entry & e) {
     t.data   = e.dst;
 }
 
-// 0242 (Alex_C_T): the devices whose earlier graph may still read the old values of staged inputs. The upload is safe without
+// 0169 (Alex_C_T): the devices whose earlier graph may still read the old values of staged inputs. The upload is safe without
 // a wait as long as it goes through the streams of that graph, see flush_async()
 static std::vector<ggml_backend_t> in_flight;
 
@@ -181,7 +181,7 @@ static void drop(ggml_backend_buffer_t mbuf) {
     }
 }
 
-// 0242: whether defer() will take a write of the whole tensor
+// 0169: whether defer() will take a write of the whole tensor
 static bool would_defer(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, size_t n_bufs, size_t size) {
     if (!enabled() || size == 0 || size > max_bytes() || n_bufs > 16 || ggml_backend_buffer_get_usage(buffer) != GGML_BACKEND_BUFFER_USAGE_COMPUTE) {
         return false;
@@ -244,7 +244,7 @@ static dev_state & state_for(ggml_backend_dev_t dev) {
 
 static void flush_async(ggml_backend_t const * backends, size_t n) {
     std::lock_guard<std::mutex> lk(mtx);
-    wait_in_flight(backends, n); // 0242: the streams of these backends keep the order, others do not
+    wait_in_flight(backends, n); // 0169: the streams of these backends keep the order, others do not
     if (pending.empty()) {
         // a graph of another meta backend may read inputs uploaded on the last flusher's streams
         for (size_t j = 0; j < n; j++) {

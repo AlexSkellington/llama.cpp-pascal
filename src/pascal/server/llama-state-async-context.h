@@ -1,4 +1,4 @@
-// 0245 state-async (Alex_C_T): llama_context side, see llama-state-async.h.
+// 0092 state-async (Alex_C_T): llama_context side, see llama-state-async.h.
 // Alex_C.T Pascal fork, D5 category "server". Fragment of src/llama-context.cpp, not a standalone header.
 
 // LLAMA_CKPT_CHECK=N (diag): log a hash of every saved sequence state, so that two runs can be compared. A background save also
@@ -116,9 +116,9 @@ static const char * llama_state_async_queue(std::vector<ggml_backend_t> & devs, 
         std::vector<llama_io_write_async::range> ranges, uint8_t * dst, size_t n_bytes, llama_seq_id seq_id, int check_n, bool & pending) {
     auto & stage = llama_state_stage_get();
 
-    // 0247: nothing to read (a draft without recurrent state). The order between the contexts needs no wait: prompt reads of the
+    // 0239: nothing to read (a draft without recurrent state). The order between the contexts needs no wait: prompt reads of the
     // draft hold no all-reduce, and 0200 waits for its other catch-up decodes
-    if (ranges.empty() && PASCAL_ON("0247", true) && PASCAL_ON("0200", true)) {
+    if (ranges.empty() && PASCAL_ON("0200", true)) {
         if (check_n >= 0) {
             llama_ckpt_check_log(check_n, seq_id, dst, n_bytes);
         }
@@ -164,7 +164,7 @@ static const char * llama_state_async_queue(std::vector<ggml_backend_t> & devs, 
     ops.queued(h_raw);
     std::shared_ptr<void> h(h_raw, ops.free);
 
-    PASCAL_FIRED("0245");
+    PASCAL_FIRED("0092");
 
     if (ranges.empty()) {
         // nothing to read, begin() and queued() still keep the order between the contexts
@@ -250,7 +250,7 @@ size_t llama_context::state_seq_get_data_async(llama_seq_id seq_id, uint8_t * ds
     llama_context * other[2] = { cparams.ctx_other, cparams.ctx_state_src };
 
     auto fallback = [&](const char * reason) {
-        PASCAL_SKIPPED("0245", reason);
+        PASCAL_SKIPPED("0092", reason);
         for (llama_context * ctx : other) {
             if (ctx != nullptr) {
                 ctx->synchronize();
@@ -306,7 +306,7 @@ size_t llama_context::state_seq_get_data_async(llama_seq_id seq_id, uint8_t * ds
     return reason != nullptr ? fallback(reason) : n_bytes;
 }
 
-// 0247: the row is written by the queue of this context (llama_nextn_keep_row), so only this queue has to be kept in order
+// 0239: the row is written by the queue of this context (llama_nextn_keep_row), so only this queue has to be kept in order
 bool llama_context::nextn_get_row_async(int64_t row, float * dst, bool & pending) {
     pending = false;
     const ggml_tensor * t = cparams.ctx_state_src ? cparams.ctx_state_src->h_nextn_dev : nullptr;
@@ -314,7 +314,7 @@ bool llama_context::nextn_get_row_async(int64_t row, float * dst, bool & pending
     std::vector<ggml_backend_t> devs;
     state_async_backends(devs);
     llama_state_async_ops ops;
-    if (t == nullptr || row < 0 || row >= t->ne[1] || !PASCAL_ON("0245", true) || !llama_state_stage::enabled() ||
+    if (t == nullptr || row < 0 || row >= t->ne[1] || !PASCAL_ON("0092", true) || !llama_state_stage::enabled() ||
             llama_state_stage_get().buft == nullptr || !llama_state_async_get_ops(devs, ops)) {
         return false;
     }

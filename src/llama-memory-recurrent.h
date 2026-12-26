@@ -209,7 +209,7 @@ public:
     bool     get_rs_snapshots() const; // rollback keeps per-seq snapshots: the states are never in place
     uint32_t get_rs_rep(int i) const; // pending tokens replayed by ubatch seq i
 
-    // 0244: no cell of the ubatch has pending tokens to replay, and no other cell is moved; false when reserving
+    // 0122: no cell of the ubatch has pending tokens to replay, and no other cell is moved; false when reserving
     bool get_rs_rep_none(uint32_t n_seqs) const;
 
 private:

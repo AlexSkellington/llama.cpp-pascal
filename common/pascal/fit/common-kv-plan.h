@@ -24,7 +24,7 @@ llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode
 // 0213: stored next to the model (LLAMA_KV_PLAN_CACHE_DIR, or <llama.cpp cache dir>/kv-plan when that folder is
 // read-only) and used without a probe. If the last such start never became ready, or with LLAMA_KV_PLAN_CACHE_VERIFY=1,
 // one probe at the stored size runs first; if the context cannot be created, the entry is dropped and planned again.
-// 0246: with clearly more free memory than when it was measured, the entry is planned again too.
+// 0203: with clearly more free memory than when it was measured, the entry is planned again too.
 #include "build-info.h"
 #include <set>
 #if !defined(_WIN32)
@@ -469,7 +469,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
         if (!file.empty()) {
-            // Alex_C_T 0246: a plan at the trained maximum cannot grow, unless its capacity still decides the slots (0113)
+            // Alex_C_T 0203: a plan at the trained maximum cannot grow, unless its capacity still decides the slots (0113)
             const bool sizes_slots = capacity && params.fit_params_slots != 0 && !cparams.kv_unified && !cparams.embeddings;
             const bool can_grow    = ce.n_ctx < n_cap - n_cap % align || sizes_slots;
             std::vector<int64_t> budget(nd, 0);
@@ -477,9 +477,9 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 budget[j] = budget_of(ce.free0[j], j);
             }
             size_t j_dev = 0;
-            const kvp_reuse reuse = kvp_entry_reuse(ce, free0, budget, can_grow && PASCAL_ON("0246", true), j_dev);
+            const kvp_reuse reuse = kvp_entry_reuse(ce, free0, budget, can_grow && PASCAL_ON("0203", true), j_dev);
             if (reuse == KVP_MORE_FREE) {
-                PASCAL_FIRED("0246");
+                PASCAL_FIRED("0203");
             }
             if (reuse != KVP_REUSE) {
                 LOG_INF("kv-plan cache: STALE %s: %s has %" PRId64 " MiB free, %" PRId64 " MiB when the plan (n_ctx %" PRIu64 ") was measured; planning again%s",

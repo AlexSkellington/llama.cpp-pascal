@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Restore points saved in the background (Alex_C_T, 0245): correctness check and speed.
+"""Restore points saved in the background (Alex_C_T, 0092): correctness check and speed.
 
   python3 scripts/pascal/ckpt_check.py check --server BIN --model GGUF [--tokens 12000] [-- server args]
   python3 scripts/pascal/ckpt_check.py race  --server BIN --model GGUF [--tokens 12000] [-- server args]
   python3 scripts/pascal/ckpt_check.py speed --server BIN --model GGUF [--tokens 16400] [--rounds 3] [-- server args]
 
-check  Runs the same requests one after the other with 0245 on and off. The hash of every saved state (LLAMA_CKPT_CHECK), the tokens
-       and a saved slot file have to match. With 0245 on every copy is held back for 40 ms, so a reader that does not wait gets
+check  Runs the same requests one after the other with 0092 on and off. The hash of every saved state (LLAMA_CKPT_CHECK), the tokens
+       and a saved slot file have to match. With 0092 on every copy is held back for 40 ms, so a reader that does not wait gets
        wrong bytes. Use a fixed draft length: an adaptive one follows the clock, and then the two runs save different states.
 race   The same, but the next ubatch does not wait for the copies (GGML_CUDA_STATE_READ_NOWAIT). The hashes have to DIFFER, which
-       shows that check sees this error on this machine. "same" means that nothing was overwritten in time, not that 0245 is wrong.
-speed  Reads one prompt with 0245 off / on / on / off ... on fresh servers, and prints the median of each.
+       shows that check sees this error on this machine. "same" means that nothing was overwritten in time, not that 0092 is wrong.
+speed  Reads one prompt with 0092 off / on / on / off ... on fresh servers, and prints the median of each.
 
 The last line is PASS or FAIL (exit code 0 or 1).
 """
@@ -106,22 +106,22 @@ def requests(args, env):
 
 
 def fired(text):
-    m = re.search(r'"0245": \{"on": (\w+), "fired": (\d+), "skipped": (\{[^}]*\})', text)
+    m = re.search(r'"0092": \{"on": (\w+), "fired": (\d+), "skipped": (\{[^}]*\})', text)
     return (m[1], int(m[2]), m[3]) if m else ("?", 0, "{}")
 
 
 def compare(args, race):
     env = {"LLAMA_PASCAL_REPORT": "1"}
     on = requests(args, {**env, "LLAMA_CKPT_CHECK": "40", **({"GGML_CUDA_STATE_READ_NOWAIT": "1"} if race else {})})
-    off = requests(args, {**env, "LLAMA_CKPT_CHECK": "1", "LLAMA_PASCAL_OFF": ",".join(filter(None, [os.environ.get("LLAMA_PASCAL_OFF"), "0245"]))})
+    off = requests(args, {**env, "LLAMA_CKPT_CHECK": "1", "LLAMA_PASCAL_OFF": ",".join(filter(None, [os.environ.get("LLAMA_PASCAL_OFF"), "0092"]))})
     n_on = fired(on[3])
     bad = [i for i, (x, y) in enumerate(zip(on[1], off[1])) if x != y]
-    print(f"0245: {n_on[1]} background saves, fallbacks {n_on[2]}")
+    print(f"0092: {n_on[1]} background saves, fallbacks {n_on[2]}")
     print(f"saved states: {len(on[1])} on, {len(off[1])} off, {len(bad)} differ" + (f" (first: save {bad[0]})" if bad else ""))
     print(f"answers: {'same' if on[0] == off[0] else 'DIFFERENT'}, slot file: {'same' if on[2] == off[2] else 'DIFFERENT'}")
     print(f"logs: {on[4]} {off[4]}")
     if n_on[1] == 0 or not on[1]:
-        print("0245 did not run, nothing was checked")
+        print("0092 did not run, nothing was checked")
         return False
     same = len(on[1]) == len(off[1]) and not bad and on[0] == off[0] and on[2] == off[2]
     return not same if race else same
@@ -132,14 +132,14 @@ def speed(args):
     prompt = tokens(random.Random(9), args.tokens)
     for r in range(args.rounds):
         for name in (("off", "on") if r % 2 == 0 else ("on", "off")):
-            env = {} if name == "on" else {"LLAMA_PASCAL_OFF": ",".join(filter(None, [os.environ.get("LLAMA_PASCAL_OFF"), "0245"]))}
+            env = {} if name == "on" else {"LLAMA_PASCAL_OFF": ",".join(filter(None, [os.environ.get("LLAMA_PASCAL_OFF"), "0092"]))}
             with Server(args, env) as s:
                 s.complete(prompt[:2000][::-1], 0, 16)   # warm up
                 t = s.complete(prompt, 0, 16)["timings"]
             ms[name].append(t["prompt_ms"])
             print(f"round {r + 1} {name:3}: {t['prompt_ms']:.0f} ms for {t['prompt_n']} tokens")
     off, on = statistics.median(ms["off"]), statistics.median(ms["on"])
-    print(f"median off {off:.0f} ms, on {on:.0f} ms: {100 * (off - on) / off:+.1f} % (positive = 0245 is faster)")
+    print(f"median off {off:.0f} ms, on {on:.0f} ms: {100 * (off - on) / off:+.1f} % (positive = 0092 is faster)")
     return on <= off * 1.005
 
 

@@ -1201,7 +1201,7 @@ static void ggml_backend_cuda_defer_sync_end(void) {
     lp124_mask = 0;
 }
 
-#include "pascal/server/state-async.cuh"   // D5 fragment: 0245: reads into pinned memory that nobody waits for
+#include "pascal/server/state-async.cuh"   // D5 fragment: 0092: reads into pinned memory that nobody waits for
 
 static void ggml_backend_cuda_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
     lp0077_note_tensor(tensor);   // local patch 0077
@@ -3086,7 +3086,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
 
     ggml_cuda_set_device(cuda_ctx->device);
-    ggml_cuda_state_read_order(cuda_ctx); // 0245
+    ggml_cuda_state_read_order(cuda_ctx); // 0092
 
     bool use_cuda_graph             = false;
     bool cuda_graph_update_required = false;
@@ -4608,7 +4608,7 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     if (strcmp(name, "ggml_backend_cuda_defer_sync_end") == 0) {
         return (void *)ggml_backend_cuda_defer_sync_end;
     }
-    if (strcmp(name, "ggml_backend_state_read_begin") == 0) {   // 0245
+    if (strcmp(name, "ggml_backend_state_read_begin") == 0) {   // 0092
         return (void *)ggml_backend_cuda_state_read_begin;
     }
     if (strcmp(name, "ggml_backend_state_read_queued") == 0) {

@@ -15783,7 +15783,7 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
         test_cases.emplace_back(new test_rope(type, {512,  8, 512, 1}, 128, GGML_ROPE_TYPE_NEOX,   512, 1.0f, 0.0f, 1.0f, true,  0, true)); // gemma4 E4B global
     }
 
-    // conv input of a recurrent layer with token rollback: both sources are transposed views (0243), around the 32x32 tile
+    // conv input of a recurrent layer with token rollback: both sources are transposed views (0025), around the 32x32 tile
     for (ggml_type type : { GGML_TYPE_F32, GGML_TYPE_F16 }) {
         test_cases.emplace_back(new test_concat(type, {  3, 2048, 1, 1}, 1856, 0, 48));
         test_cases.emplace_back(new test_concat(type, {  3, 2047, 1, 1},   61, 0, 48));

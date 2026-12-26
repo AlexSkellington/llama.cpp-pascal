@@ -374,7 +374,7 @@ public:
 
     // rs_replay: the ubatch first replays the kept pending tokens of the last ubatch (none is a no-op)
     bool          has_rep  = false;
-    bool          rep_none = false;   // 0244: known at build time that nothing is replayed
+    bool          rep_none = false;   // 0122: known at build time that nothing is replayed
     int64_t       n_conv   = 0;       // conv window columns, the widest conv of the model
     int64_t       n_pend   = 0;       // pending slots per seq
     ggml_tensor * rep_n    = nullptr; // I32 [n_seqs], kept pending tokens

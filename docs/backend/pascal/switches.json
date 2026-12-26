@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 458ad51ad",
+  "tree": "pascal b33b3b7bb",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1798,7 +1798,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2550"
+    "src/llama-context.cpp:2548"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1863,7 +1863,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4571"
+    "src/llama-context.cpp:4569"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2007,7 +2007,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2436"
+    "src/llama-context.cpp:2434"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2245,7 +2245,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4167"
+    "src/llama-context.cpp:4165"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2401,7 +2401,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2331"
+    "src/llama-context.cpp:2329"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2559,7 +2559,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2342",
+    "src/llama-context.cpp:2340",
     "src/models/qwen4exp.cpp:1188"
    ],
    "origin": "pascal",
@@ -2586,7 +2586,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2342",
+    "src/llama-context.cpp:2340",
     "src/models/qwen4exp.cpp:1190"
    ],
    "origin": "pascal",
@@ -2932,7 +2932,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4040"
+    "src/llama-context.cpp:4038"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3090,7 +3090,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4548"
+    "src/llama-context.cpp:4546"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3103,7 +3103,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4579"
+    "src/llama-context.cpp:4577"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3116,7 +3116,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4467"
+    "src/llama-context.cpp:4465"
    ],
    "origin": "pascal",
    "source": "ledger"
