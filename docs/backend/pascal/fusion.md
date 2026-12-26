@@ -31,6 +31,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | inkling-short-conv-pr39 | in-place-short-conv | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE`, `LLAMA_PASCAL_OFF=inkling-short-conv-pr39` | yes | default-on |
 | kd-fuse | fuse-decode-activations | sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only) | `LLAMA_PASCAL_OFF=kd-fuse` | yes | default-on |
 | leejet-ops |  | leejet ggml ops: QUANTIZE_I8_CONVROT + I8 tensorwise matmul, F8_E5M2 type, SAGE_ATTN, SOL_ATTN, ROPE_APPLY (CPU/CUDA) | - | - | dead |
+| 0243 | concat-both-transposed | Alex_C_T: tiled dim-0 concat for two transposed sources. Recurrent layers build their conv input this way as soon as drafting asks for token rollback, for every prompt token, also while the draft is idle. The stock kernel reads both sources across the rows. Pure copy, bit-identical. | `LLAMA_PASCAL_OFF=0243` | yes | default-on |
 
 ## Switches
 

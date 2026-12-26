@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 11bb04d3f",
+  "tree": "pascal 8d8bef593",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -613,7 +613,7 @@
    "patch": "0025",
    "meaning": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/concat-ktp.cuh:43"
+    "ggml/src/ggml-cuda/pascal/fusion/concat-ktp.cuh:72"
    ],
    "origin": "pascal",
    "source": "ledger"
