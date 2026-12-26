@@ -17,6 +17,7 @@ struct entry {
     size_t                size;
     size_t                soff;
 };
+static constexpr int SLOTS = 128; // uploads that can be under way
 struct dev_state {
     ggml_backend_dev_t   dev         = nullptr;
     ggml_backend_event_t ev          = nullptr;
@@ -25,8 +26,8 @@ struct dev_state {
     bool                 looked      = false; // 0169b
     scatter_fn_t         scatter     = nullptr;
     ggml_backend_buffer_t stage      = nullptr; // 0169c: device copy of the packed blob (one DMA, then the scatter reads VRAM)
-    ggml_backend_event_t ring_ev[8]    = {};      // 0169f: per staging slot, recorded after that slot's uploads
-    bool                 ring_valid[8] = {};
+    ggml_backend_event_t ring_ev[SLOTS]    = {};  // 0169f: per upload, recorded after it
+    bool                 ring_valid[SLOTS] = {};
     int                  last_k        = -1;
 };
 static std::mutex             mtx;
@@ -37,10 +38,42 @@ static std::vector<dev_state> devs;
 // 0169f: ring of pinned staging slots (and matching regions of each GPU's VRAM staging buffer). A flush waits only
 // for the uploads of the slot it reuses, RING flushes ago; 0169e waited for the previous flush, which blocked the host
 // behind queued graphs (test box 2 q38 32k +3.5 %).
-static constexpr int          RING = 8;
-static ggml_backend_buffer_t  ring_pin[RING] = {};
-static size_t                 ring_cap = 0;
+// Alex_C_T: an upload takes only the bytes that it needs, and a flush waits for the uploads in the bytes it reuses. With 8 fixed
+// slots the draft, which reads a prompt ubatch in 32 small graphs, made the host wait for the target.
+static constexpr int          RING = 8;             // the ring holds RING uploads of the largest size
+static ggml_backend_buffer_t  ring_pin = nullptr;
+static size_t                 ring_cap = 0;         // largest upload
+static size_t                 ring_head = 0;
 static int                    ring_i   = 0;
+static size_t                 slot_off[SLOTS] = {};
+static size_t                 slot_len[SLOTS] = {}; // 0 = free
+
+static void ring_wait(int k) {
+    for (dev_state & d : devs) {
+        if (d.ring_valid[k]) {
+            ggml_backend_event_synchronize(d.ring_ev[k]);
+            d.ring_valid[k] = false;
+        }
+    }
+    slot_len[k] = 0;
+}
+
+// the bytes [off, off + len) of the ring for upload slot k
+static size_t ring_take(int k, size_t len) {
+    if (ring_head + len > RING*ring_cap) {
+        ring_head = 0;
+    }
+    const size_t off = ring_head;
+    for (int i = 0; i < SLOTS; i++) {
+        if (i == k || (slot_len[i] > 0 && off < slot_off[i] + slot_len[i] && slot_off[i] < off + len)) {
+            ring_wait(i);
+        }
+    }
+    ring_head   = off + len;
+    slot_off[k] = off;
+    slot_len[k] = len;
+    return off;
+}
 
 // 0 = off, 1 = async copy per input, 2 (default) = one scatter kernel per GPU (0169b, CUDA only; falls back to 1)
 static int mode() {
@@ -227,43 +260,37 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
     const size_t need = data_bytes + pending.size()*sizeof(seg) + 64*16;
     if (need > ring_cap) {
         // grow every slot: wait for all outstanding uploads first (rare: the first flushes only)
+        for (int k = 0; k < SLOTS; k++) {
+            ring_wait(k);
+        }
         for (dev_state & d : devs) {
-            for (int k = 0; k < RING; k++) {
-                if (d.ring_valid[k]) {
-                    ggml_backend_event_synchronize(d.ring_ev[k]);
-                }
-            }
             if (d.stage != nullptr) {
                 ggml_backend_buffer_free(d.stage);
                 d.stage = nullptr;
             }
         }
-        for (int k = 0; k < RING; k++) {
-            if (ring_pin[k] != nullptr) {
-                ggml_backend_buffer_free(ring_pin[k]);
-                ring_pin[k] = nullptr;
-            }
+        if (ring_pin != nullptr) {
+            ggml_backend_buffer_free(ring_pin);
+            ring_pin = nullptr;
         }
-        ring_cap = std::max<size_t>(2*need, 1u << 20);
+        ring_cap  = (std::max<size_t>(2*need, 1u << 20) + 4095) & ~size_t(4095);
+        ring_head = 0;
     }
     const int slot = ring_i;
-    ring_i = (ring_i + 1) % RING;
-    for (dev_state & d : devs) {
-        if (d.ring_valid[slot]) {
-            ggml_backend_event_synchronize(d.ring_ev[slot]); // RING flushes ago: normally long done
-        }
-    }
-    if (ring_pin[slot] == nullptr) {
+    ring_i = (ring_i + 1) % SLOTS;
+    const size_t slot_size = (need + 4095) & ~size_t(4095);
+    const size_t base      = ring_take(slot, slot_size);
+    if (ring_pin == nullptr) {
         ggml_backend_buffer_type_t hbt = ggml_backend_dev_host_buffer_type(ggml_backend_get_device(backends[0]));
         if (hbt != nullptr) {
-            ring_pin[slot] = ggml_backend_buft_alloc_buffer(hbt, ring_cap);
+            ring_pin = ggml_backend_buft_alloc_buffer(hbt, RING*ring_cap);
         }
     }
-    ggml_backend_buffer_t pinned = ring_pin[slot];
+    char * pinned = ring_pin != nullptr ? (char *) ggml_backend_buffer_get_base(ring_pin) + base : nullptr;
     const uint8_t * src = host.data();
     if (pinned != nullptr) {
-        memcpy(ggml_backend_buffer_get_base(pinned), host.data(), host.size());
-        src = (const uint8_t *) ggml_backend_buffer_get_base(pinned);
+        memcpy(pinned, host.data(), host.size());
+        src = (const uint8_t *) pinned;
     }
     bool used[16] = {};
     bool done[16] = {};
@@ -291,7 +318,7 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
             }
             const size_t tab_bytes = ((cnt*sizeof(seg)) + 63) & ~size_t(63);
             const size_t blob      = tab_off + tab_bytes; // data + earlier GPUs' tables (unused here) + this table
-            if (blob > ring_cap) {
+            if (blob > slot_size) {
                 continue;
             }
             if (d.stage == nullptr) {
@@ -300,8 +327,8 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
             if (d.stage == nullptr) {
                 continue;
             }
-            char * dbase = (char *) ggml_backend_buffer_get_base(d.stage) + (size_t) slot*ring_cap;
-            seg * tab = (seg *) ((char *) ggml_backend_buffer_get_base(pinned) + tab_off);
+            char * dbase = (char *) ggml_backend_buffer_get_base(d.stage) + base;
+            seg * tab = (seg *) (pinned + tab_off);
             int k = 0;
             for (const entry & e : pending) {
                 if (ggml_backend_buffer_get_type(e.sbuf) == bt) {
@@ -312,7 +339,7 @@ static void flush_async(ggml_backend_t const * backends, size_t n) {
             ggml_tensor st;
             entry se = { nullptr, d.stage, dbase, blob, 0 };
             fake_tensor(st, se);
-            ggml_backend_tensor_set_async(backends[j], &st, ggml_backend_buffer_get_base(pinned), 0, blob);
+            ggml_backend_tensor_set_async(backends[j], &st, pinned, 0, blob);
             if (d.scatter(backends[j], dbase + tab_off, cnt)) {
                 used[j] = true;
                 done[j] = true;
