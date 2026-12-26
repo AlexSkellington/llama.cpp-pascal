@@ -1583,14 +1583,9 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                 // room for all the experts that are used, so after the first tokens every lookup is a hit
                 dev_configs.emplace_back(std::vector<ggml_backend_dev_t>{devices_meta[0]}, "MoE cache, no eviction", LLAMA_SPLIT_MODE_LAYER, host_experts_overrides, 4096*1024);
                 max_device_label_length = std::max(max_device_label_length, dev_configs.back().label.length());
-                // the scheduler cannot read these experts, so there is no fallback for a device that cannot run the lookup
-                if (supports_moe_cache_lookup(devices_meta[0])) {
-                    // the cache reads the experts with ggml_backend_tensor_get
-                    dev_configs.emplace_back(std::vector<ggml_backend_dev_t>{devices_meta[0]}, "MoE cache, non-host", LLAMA_SPLIT_MODE_LAYER, non_host_experts_overrides, 1536*1024);
-                    max_device_label_length = std::max(max_device_label_length, dev_configs.back().label.length());
-                } else {
-                    LOG_INF("%s: %s cannot compute the experts from the MoE cache, skipping \"MoE cache, non-host\"\n", __func__, ggml_backend_dev_name(devices_meta[0]));
-                }
+                // the cache reads the experts with ggml_backend_tensor_get
+                dev_configs.emplace_back(std::vector<ggml_backend_dev_t>{devices_meta[0]}, "MoE cache, non-host", LLAMA_SPLIT_MODE_LAYER, non_host_experts_overrides, 1536*1024);
+                max_device_label_length = std::max(max_device_label_length, dev_configs.back().label.length());
                 // each GPU caches the layers assigned to it, the budget is split between the GPUs
                 if (devices_meta.size() > 1) {
                     dev_configs.emplace_back(devices_meta, "MoE cache, layer split", LLAMA_SPLIT_MODE_LAYER, host_experts_overrides, 1536*1024*devices_meta.size());
@@ -1671,6 +1666,8 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                 char mixed_str[12] = {0};
 
                 bool skip = !arch_supported(arch) || (dc.split_mode == LLAMA_SPLIT_MODE_TENSOR && dc.devs.empty());
+                // the scheduler cannot read experts that are not in host memory, so there is no fallback for a device that cannot run the lookup
+                skip = skip || (dc.experts == non_host_experts_overrides && !supports_moe_cache_lookup(dc.devs[0]));
                 bool test_executed = false;
                 bool test_ok = true;
                 if (!skip) {
