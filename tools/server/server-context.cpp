@@ -4592,7 +4592,7 @@ private:
                                         reuse = {};
                                     } else {
                                         // restore the draft's speculative state
-                                        common_speculative_set_state(spec.get(), slot.id, cur.data_spec);
+                                        common_speculative_set_state(spec.get(), slot.id, { cur.data_spec.data(), cur.data_spec.data() + cur.data_spec.size() });
                                         slot.lab_ckpt_restored = cur.n_tokens;   // local patch 0093
 
                                         SLT_TRC(slot, "restored context checkpoint (pos_min = %d, pos_max = %d, n_tokens = %" PRId64 ", n_past = %d, size = %.3f MiB)\n", cur.pos_min, cur.pos_max, cur.n_tokens, reuse.n_past, (float) cur.size() / 1024 / 1024);

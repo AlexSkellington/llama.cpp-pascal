@@ -144,6 +144,10 @@ struct llama_context {
     int64_t get_nextn_reader_rows() const { return nextn_reader_rows; }
     void    nextn_reader_flush();
 
+    // 0247: see llama_nextn_keep_row(), llama_nextn_get_row_async()
+    bool nextn_keep_row(int64_t row_src, int64_t row_dst);
+    bool nextn_get_row_async(int64_t row, float * dst, bool & pending);
+
     // state rows read from the h_nextn device buffer of ctx_src, see llama_set_ctx_state_src()
     bool set_ctx_state_src(llama_context * ctx_src);
     bool supports_state_row() const;
@@ -744,6 +748,7 @@ private:
     };
 
     bool nextn_reader_takes(const llama_ubatch & ubatch) const;
+    void nextn_reads_synchronize(); // the host waits for all reads of the rows
     void nextn_reader_run(const nextn_open_ubatch & ub);
 
     llama_nextn_reader     nextn_reader      = nullptr;
@@ -762,6 +767,14 @@ private:
     ggml_backend_event_ptr  ev_h_nextn_read;
     bool ev_h_nextn_written_recorded = false;
     bool ev_h_nextn_read_recorded    = false;
+
+    // 0247: ev_h_nextn_read covers the rows [nextn_read_r0, nextn_read_r1), the event before it everything older
+    ggml_backend_event_ptr  ev_h_nextn_read_prev;
+    bool    ev_h_nextn_read_prev_recorded = false;
+    int64_t nextn_read_r0 = 0;
+    int64_t nextn_read_r1 = INT64_MAX;
+
+    ggml_backend_t nextn_reader_backend() const; // on the reader: the queue that reads the source rows, nullptr = wait on the host
 
     // keep copies of the per-sequence memory on the device
     std::map<llama_seq_id, llama_memory_buffers> mem_storage;

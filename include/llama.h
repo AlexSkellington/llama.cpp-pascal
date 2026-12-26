@@ -1361,6 +1361,13 @@ extern "C" {
     LLAMA_API int64_t llama_nextn_reader_rows(const struct llama_context * ctx);
     LLAMA_API void    llama_nextn_reader_flush(struct llama_context * ctx);
 
+    // 0247 (Alex_C_T), ctx is the context that reads the rows: copy a row to a free row (>= n_batch) behind the decodes of ctx,
+    // the host does not wait. Only while the reader runs. false: not possible, use the host functions above
+    LLAMA_API bool llama_nextn_keep_row(struct llama_context * ctx, int64_t row_src, int64_t row_dst);
+
+    // Copy such a free row to dst in the background: if *pending is set, dst is complete after llama_state_seq_data_wait(dst)
+    LLAMA_API bool llama_nextn_get_row_async(struct llama_context * ctx, int64_t row, float * dst, bool * pending);
+
     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
     // Returns whether decode accepts batches with state rows.
     LLAMA_API bool llama_set_ctx_state_src(struct llama_context * ctx, struct llama_context * ctx_src);
