@@ -17,6 +17,25 @@ bool ggml_backend_meta_set_exact_allreduce(ggml_backend_t meta_backend, bool exa
     return true;
 }
 
+// 0242 (Alex_C_T): true if a write of the whole tensor is staged (0169) and uploaded on the streams of meta_backend, after
+// everything it runs now. Then the caller need not wait for the graph that still reads the old values
+bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct ggml_tensor * tensor) {
+    if (!PASCAL_ON("0242", true) || !ggml_backend_is_meta(meta_backend) || tensor->view_src != nullptr || tensor->buffer == nullptr || !ggml_backend_buffer_is_meta(tensor->buffer)) {
+        return false;
+    }
+    const size_t n = ggml_backend_meta_n_backends(meta_backend);
+    const ggml_backend_meta_split_state ss = ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false);
+    if (ss.axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED || ss.n_segments != 1 || ss.nr[0] != 1 || ggml_backend_meta_buffer_n_bufs(tensor->buffer) != n ||
+            !lp169::would_defer(tensor->buffer, tensor, n, ggml_nbytes(tensor))) {
+        return false;
+    }
+    PASCAL_FIRED("0242");
+    for (size_t j = 0; j < n; j++) {
+        lp169::add_in_flight(ggml_backend_meta_simple_backend(meta_backend, j));
+    }
+    return true;
+}
+
 // local patch 0066
 struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index) {
     return ggml_backend_meta_buffer_simple_tensor(tensor, index);
