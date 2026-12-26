@@ -13,6 +13,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0122 | gdn-replay-in-place | rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens) | `GGML_CUDA_LP0122`, `LLAMA_PASCAL_OFF=0122` | yes | default-on |
 | 0222 | gdn-scan-floor-by-sm | Alex_C.T: the chunked GDN scan (0049) runs from 4/5 of the SM count blocks up (16 at 20 SMs, as before; 24 at 30 SMs on a P6000) instead of a fixed 16. The probe fires where the floor differs from 16. Same result bits when the same path runs. | `build: -DPASCAL_BUILD_OFF_0222` | yes | default-on |
 | upstream-33868 | fuse-gdn-conv-state | GDN conv-state / conv-history / prologue fusions (port, opt-in) | `GGML_CUDA_GDN_FUSE`, `LLAMA_PASCAL_ON=upstream-33868` | yes | opt-in |
+| 0244 | no-replay-in-long-ubatch | Alex_C_T: with drafting, recurrent layers keep the inputs of short ubatches so that rejected tokens can be rolled back. A long prompt ubatch can never be rolled back, but every layer still stored and read these rows. It now builds the same delta net nodes as without drafting. | `LLAMA_PASCAL_OFF=0244` | yes | default-on |
 
 ## Switches
 

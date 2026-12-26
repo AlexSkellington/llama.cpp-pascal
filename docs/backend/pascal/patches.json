@@ -3073,6 +3073,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0244",
+   "name": "no-replay-in-long-ubatch",
+   "category": "gdn",
+   "description": "Alex_C_T: with drafting, recurrent layers keep the inputs of short ubatches so that rejected tokens can be rolled back. A long prompt ubatch can never be rolled back, but every layer still stored and read these rows. It now builds the same delta net nodes as without drafting.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
