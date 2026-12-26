@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 4b791b133",
+  "tree": "pascal eba7e3e92",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -47,7 +47,7 @@
    "patch": "PLE-UVA",
    "meaning": "N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3578",
+    "ggml/src/ggml-backend-meta.cpp:3579",
     "ggml/src/ggml-cuda/common.cuh:596",
     "ggml/src/ggml-cuda/ggml-cuda.cu:197",
     "ggml/src/ggml-cuda/ggml-cuda.cu:221"
@@ -1514,7 +1514,7 @@
    "patch": "0185b",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:2858"
+    "ggml/src/ggml-backend-meta.cpp:2859"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1837,7 +1837,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4320"
+    "src/llama-context.cpp:4326"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2219,7 +2219,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:3947"
+    "src/llama-context.cpp:3953"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2906,7 +2906,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:3820"
+    "src/llama-context.cpp:3826"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3064,7 +3064,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4297"
+    "src/llama-context.cpp:4303"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3077,7 +3077,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4328"
+    "src/llama-context.cpp:4334"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3090,7 +3090,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4244"
+    "src/llama-context.cpp:4250"
    ],
    "origin": "pascal",
    "source": "ledger"

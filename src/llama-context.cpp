@@ -3025,6 +3025,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     const bool write_h_nextn = cparams.embeddings_nextn_dev && h_nextn_dev != nullptr;
     if (write_h_nextn && ev_h_nextn_read_recorded) {
         ggml_backend_event_wait(h_nextn_backend, ev_h_nextn_read.get());
+        if (lanes) { // 0239: both lanes write the rows
+            ggml_backend_event_wait(backend_lane1.get(), ev_h_nextn_read.get());
+        }
     }
 
     do {
@@ -3275,8 +3278,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         ggml_backend_event_record(ev_layer_inp_written.get(), layer_inp_backend);
     }
     if (write_h_nextn) {
-        ggml_backend_event_record(ev_h_nextn_written.get(), h_nextn_backend);
-        ev_h_nextn_written_recorded = true;
+        // 0239: one event cannot cover the queues of two lanes, then the readers synchronize this context instead
+        ev_h_nextn_written_recorded = !lanes;
+        if (!lanes) {
+            ggml_backend_event_record(ev_h_nextn_written.get(), h_nextn_backend);
+        }
     }
     if (state_src) {
         if (state_backend) {

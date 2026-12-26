@@ -3028,6 +3028,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0239",
+   "name": "meta-events",
+   "category": "meta",
+   "description": "Alex_C_T: events for the meta backend, one per device. With them the MTP draft reads the target's hidden rows from the device buffer under tensor split; before, every row went through host memory and was uploaded to all devices again. With split overlap (0090) the reader synchronizes both lanes.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
