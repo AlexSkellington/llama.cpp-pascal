@@ -2021,6 +2021,22 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     // pending_h stays on the host: process() and accept() fetch it before the next target decode overwrites the rows
     bool    dev_rows    = false;
     int32_t n_batch_tgt = 0;
+
+    // 0241 (Alex_C_T): prompt ubatches come from the target decode itself, one ubatch late, see llama_set_nextn_reader()
+    bool         reader_on = false;
+    int64_t      row_off   = 0;  // device row of the first token that process_rows() gets
+    common_batch reader_batch;
+
+    static void read_rows(void * user_data, int32_t n_tokens, const llama_token * tokens, const llama_pos * pos, const llama_seq_id * seq_id, int64_t row0) {
+        auto * self = (common_speculative_impl_draft_mtp *) user_data;
+        self->reader_batch.clear();
+        for (int32_t i = 0; i < n_tokens; ++i) {
+            self->reader_batch.add(tokens[i], pos[i], seq_id[i], false);
+        }
+        self->row_off = row0;
+        self->process_rows(self->reader_batch);
+        self->row_off = 0;
+    }
     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
 
     // local patch 0138: context-dependent MTP draft length. A longer draft (spec-draft-n-max) pays at short context,
@@ -2213,6 +2229,11 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
         }
         SPC_TRC("- target h rows on the device: %s\n", dev_rows ? "yes" : "no");
+        if (dev_rows && PASCAL_ON("0241", true)) {
+            reader_batch = common_batch(ctx_dft);
+            reader_on    = true;
+            llama_set_nextn_reader(ctx_tgt, read_rows, this);
+        }
         LOG_INF("%s: draft-mtp target h rows %s (device buffer %s, draft context reads it %s), chained draft steps %s\n",
                 __func__, dev_rows ? "on the device" : "through the host", dev_alloc ? "yes" : "no", dev_src ? "yes" : "no",
                 (!chain_heads && !is_mem_shared) ? "possible" : "off");
@@ -2237,6 +2258,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         auto * ctx_dft = this->params.ctx_dft;
         if (dev_rows) {
             llama_set_ctx_state_src(ctx_dft, nullptr);
+            llama_set_nextn_reader(this->params.ctx_tgt, nullptr, nullptr);
             llama_set_embeddings_nextn_dev(this->params.ctx_tgt, false);
         }
         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) backend_chains.size(); ++seq_id) {
@@ -2253,6 +2275,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
 #include "pascal/spec/speculative-draft-memory.h"   // D5 fragment: new prompt: rows kept from the last request continue the draft memory
     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
+        reader_flush();
+
         // reset here rather than per round, or two identical requests differ
         common_sampler_reset(smpls[seq_id].get());
 
@@ -2293,7 +2317,41 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
     }
 
+    // 0241: the open prompt ubatch goes in before anything reads or continues the draft memory
+    void reader_flush() {
+        if (reader_on) {
+            llama_nextn_reader_flush(this->params.ctx_tgt);
+        }
+    }
+
     bool process(const common_batch & batch_in) override {
+        // 0241: the target decode has passed on its first rows, the last ubatch of them is still open. If the prompt goes on,
+        // it goes in during the next decode. The tokens after these rows, and a batch with outputs, are handled here
+        const int64_t n_read = reader_on ? std::min<int64_t>(llama_nextn_reader_rows(this->params.ctx_tgt), batch_in.size()) : 0;
+        if (n_read == 0) {
+            reader_flush();
+            return process_rows(batch_in);
+        }
+        if (n_read == batch_in.size()) {
+            return true;
+        }
+        reader_flush();
+        common_batch rest(this->params.ctx_dft);
+        for (int32_t k = (int32_t) n_read; k < batch_in.size(); ++k) {
+            const auto & t = batch_in.tokens[k];
+            if (t.id != LLAMA_TOKEN_NULL) {
+                rest.add(t.id, t.pos[0], t.seq_id, t.output);
+            } else {
+                rest.add_embd(t.embd, t.pos.data(), t.seq_id, t.output);
+            }
+        }
+        row_off = n_read;
+        const bool ok = process_rows(rest);
+        row_off = 0;
+        return ok;
+    }
+
+    bool process_rows(const common_batch & batch_in) {
         if (batch_in.size() <= 0) {
             return true;
         }
@@ -2414,7 +2472,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     : batch.add_embd(t.embd, t.pos.data(), seq_id, false);
 
                 if (dev_rows) {
-                    batch.set_embd_state_row(idx, k == i_batch_beg[seq_id] ? n_batch_tgt + seq_id : k - 1);
+                    batch.set_embd_state_row(idx, k == i_batch_beg[seq_id] ? n_batch_tgt + seq_id : (int32_t) row_off + k - 1);
                     continue;
                 }
 
@@ -2510,9 +2568,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 // deferred catch-up: all target rows of the batch come to the host in the same read, the folded first
                 // draft step (or a later flush) pairs token k with row k - 1, accept() picks its row without a device read
                 auto & r = fold[seq_id];
-                verify_row0[seq_id] = h_offset;
+                verify_row0[seq_id] = (int32_t) row_off + h_offset;
                 r.tgt.resize((size_t) h_rows * n_embd);
-                llama_get_embeddings_nextn_rows(ctx_tgt, h_offset, h_rows, r.tgt.data());
+                llama_get_embeddings_nextn_rows(ctx_tgt, row_off + h_offset, h_rows, r.tgt.data());
                 if (h_rows > 1) {
                     std::memcpy(r.h.data() + n_embd, r.tgt.data(), (size_t) (h_rows - 1) * row_bytes);
                 }
@@ -2523,8 +2581,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
             if (dev_rows) {
                 // the rows stay on the device until the next target decode, only the pending row comes to the host
-                verify_row0[seq_id] = h_offset;
-                llama_get_embeddings_nextn_rows(ctx_tgt, h_offset + h_rows - 1, 1, pending_h[seq_id].data());
+                verify_row0[seq_id] = (int32_t) row_off + h_offset;
+                llama_get_embeddings_nextn_rows(ctx_tgt, row_off + h_offset + h_rows - 1, 1, pending_h[seq_id].data());
                 continue;
             }
 
@@ -2562,6 +2620,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     }
 
     void draft(common_speculative_draft_params_vec & dparams) override {
+        // 0241: the draft steps hold all-reduce kernels in which the devices wait for each other. They must not run beside a prompt
+        // ubatch of another sequence, which holds such kernels too (see 0200)
+        if (reader_on && llama_nextn_reader_rows(this->params.ctx_tgt) > 0) {
+            reader_flush();
+            llama_synchronize(this->params.ctx_tgt);
+        }
+
         auto & ctx_dft = params.ctx_dft;
         const int64_t tm_t0 = tm_on ? ggml_time_us() : 0;
 

@@ -2,6 +2,7 @@
 // Alex_C.T Pascal fork, D5 category "spec". Fragment of common/speculative.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/spec.md.
     void set_prompt_end(llama_seq_id seq_id, llama_pos pos_end) override {
         // a new prompt: rows kept from the last request go in first if they still continue the draft memory
+        reader_flush();
         flush(seq_id);
         if (kv_win > 0 && seq_id >= 0 && seq_id < (llama_seq_id) n_seq) {
             kv_win_skip[seq_id] = pos_end - kv_win;

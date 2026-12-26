@@ -1339,6 +1339,16 @@ extern "C" {
     // outputs runs as if the extraction was off, its rows are undefined. pos_min <= 0: all rows are needed (default).
     LLAMA_API void llama_set_embeddings_nextn_min_pos(struct llama_context * ctx, llama_seq_id seq_id, llama_pos pos_min);
 
+    // Reader of the h_nextn device rows of prompt ubatches. During decode it is called with ubatch j - 1 after ubatch j was
+    // queued: token i has its row at row0 + i. The last ubatch stays open until the next decode or the flush.
+    // The reader may decode with another context (see llama_set_ctx_state_src), not with ctx.
+    typedef void (*llama_nextn_reader)(void * user_data, int32_t n_tokens, const llama_token * tokens, const llama_pos * pos, const llama_seq_id * seq_id, int64_t row0);
+    LLAMA_API void llama_set_nextn_reader(struct llama_context * ctx, llama_nextn_reader reader, void * user_data);
+
+    // The rows [0, n) of the last decode that went or will go to the reader
+    LLAMA_API int64_t llama_nextn_reader_rows(const struct llama_context * ctx);
+    LLAMA_API void    llama_nextn_reader_flush(struct llama_context * ctx);
+
     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
     // Returns whether decode accepts batches with state rows.
     LLAMA_API bool llama_set_ctx_state_src(struct llama_context * ctx, struct llama_context * ctx_src);
