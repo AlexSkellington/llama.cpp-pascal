@@ -3147,8 +3147,11 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         // 0240: the graph of an ubatch whose h_nextn rows nobody reads is the graph without the extraction. It is smaller
         // than the reserved one, so nothing has to be reserved again
         const bool nextn_unused = nextn_rows_unused(ubatch);
+        const bool nextn_dev    = cparams.embeddings_nextn_dev;
         if (nextn_unused) {
-            cparams.embeddings_nextn = false;
+            // the device rows too: some models still set t_h_nextn, cropped to the outputs
+            cparams.embeddings_nextn     = false;
+            cparams.embeddings_nextn_dev = false;
         }
 
         // 0241: this ubatch must not overwrite rows that the reader still has to get
@@ -3165,7 +3168,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
 
         if (nextn_unused) {
-            cparams.embeddings_nextn = true;
+            cparams.embeddings_nextn     = true;
+            cparams.embeddings_nextn_dev = nextn_dev;
         }
 
         if (!res) {
