@@ -3055,6 +3055,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0242",
+   "name": "no-wait-for-staged-inputs",
+   "category": "meta",
+   "description": "Alex_C_T: the scheduler waited for the previous graph of a device pair before every small graph input, 24 waits for one draft ubatch. 0169 uploads these inputs on the streams of that graph, so the order holds without a wait. If another queue uploads them, or they are written directly, it waits first.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
