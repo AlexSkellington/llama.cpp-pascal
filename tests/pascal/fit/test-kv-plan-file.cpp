@@ -112,7 +112,7 @@ static void test_file(const fs::path & dir) {
 }
 
 int main() {
-    const fs::path dir = fs::temp_directory_path() / ("test-kv-plan-file-" + std::to_string(fs::file_time_type::clock::now().time_since_epoch().count()));
+    const fs::path dir = fs::temp_directory_path() / ("test-kv-plan-file-" + std::to_string((long long) fs::file_time_type::clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     test_reuse();
     test_starts(dir);
