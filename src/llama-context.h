@@ -136,6 +136,8 @@ struct llama_context {
     bool set_embeddings_nextn_dev(bool value);
     bool get_h_nextn_rows(int64_t row0, int64_t n_rows, float * out);
     bool set_h_nextn_rows(int64_t row0, int64_t n_rows, const float * data);
+    void set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos pos_min); // 0240
+    bool nextn_rows_unused(const llama_ubatch & ubatch) const;                 // 0240
 
     // state rows read from the h_nextn device buffer of ctx_src, see llama_set_ctx_state_src()
     bool set_ctx_state_src(llama_context * ctx_src);
@@ -720,6 +722,8 @@ private:
     // device buffer with the h_nextn rows, F32 [n_embd_out, n_batch + n_seq_max]:
     // row r < n_batch is the token at batch index r of the last decode, row n_batch + s is set by the host for seq s
     // ordered with the reader context like the layer input buffer
+    std::vector<llama_pos> nextn_min_pos; // 0240: [seq] h_nextn rows below this position are not needed
+
     ggml_context_ptr        ctx_h_nextn_dev;
     ggml_backend_buffer_ptr buf_h_nextn_dev;
     ggml_tensor *           h_nextn_dev = nullptr;

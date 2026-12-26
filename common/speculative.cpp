@@ -2258,6 +2258,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         // the prompt is done: from here on every target position is ingested
         kv_win_skip[seq_id] = std::numeric_limits<llama_pos>::min();
+        llama_set_embeddings_nextn_min_pos(this->params.ctx_tgt, seq_id, 0); // 0240
 
         if (n_adapt_min > 0) {
             n_adapt[seq_id]      = n_adapt_min;
@@ -2322,6 +2323,19 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         auto * ctx_dft = this->params.ctx_dft;
 
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
+
+        // 0240: a prompt batch that lies before the draft window: no row of it is read, not even the last one, which would
+        // pair with the first token of the next batch. Do not wait for the target here, it goes on with the next batch
+        if (kv_win > 0 && PASCAL_ON("0240", true)) {
+            bool unused = true;
+            for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq && unused; ++seq_id) {
+                unused = i_batch_end[seq_id] < 0 || batch_in.tokens[i_batch_end[seq_id]].pos[0] < (int64_t) kv_win_skip[seq_id] - 1;
+            }
+            if (unused) {
+                std::fill(verify_h_rows.begin(), verify_h_rows.end(), 0);
+                return true;
+            }
+        }
 
         // LLAMA_MTP_OPT_FOLD_CATCHUP: rows deferred by the previous batch go in first, up to this batch's first position
         // (the next target decode has run, so draft() did not take them)

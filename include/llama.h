@@ -1335,6 +1335,10 @@ extern "C" {
     LLAMA_API bool llama_get_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, float * out);
     LLAMA_API bool llama_set_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, const float * data);
 
+    // The unmasked h_nextn rows of seq_id below position pos_min are not needed. An ubatch with only such tokens and without
+    // outputs runs as if the extraction was off, its rows are undefined. pos_min <= 0: all rows are needed (default).
+    LLAMA_API void llama_set_embeddings_nextn_min_pos(struct llama_context * ctx, llama_seq_id seq_id, llama_pos pos_min);
+
     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
     // Returns whether decode accepts batches with state rows.
     LLAMA_API bool llama_set_ctx_state_src(struct llama_context * ctx, struct llama_context * ctx_src);
