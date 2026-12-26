@@ -15,6 +15,7 @@ extern "C" {
     size_t         ggml_backend_meta_n_backends(ggml_backend_t meta_backend);
     ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index);
     struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index);
+    size_t         ggml_backend_meta_buffer_n_parts(ggml_backend_buffer_t buf); // 0245
     struct ggml_backend_meta_split_state ggml_backend_meta_tensor_split_state(const struct ggml_tensor * tensor);
 }
 

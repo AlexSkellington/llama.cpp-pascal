@@ -22,11 +22,14 @@
 #include "pascal/ubatch/llama-ubatch.h" // D5: adaptive ubatch (0175) lives in src/pascal/ubatch/
 #include "pascal/sampling/llama-sampling.h" // D5: device sampling (0045/0066/0140/0164) lives in src/pascal/sampling/
 #include "pascal/spec/llama-spec.h" // D5: MTP draft chain on the devices (local patch 0137, MTP step timing) lives in src/pascal/spec/
+#include "pascal/server/llama-state-async.h" // 0245
 #include "pascal/fit/llama-fit.h" // D5: Decode slots, lane reserve and KV-unified floor (local patches 0087, 0187, 0198, KV-UNIFIED-SIZING) lives in src/pascal/fit/
 #include "llama.h"
 
 #include <algorithm>
 #include <atomic> // local patch 0066
+#include <chrono>
+#include <mutex>
 #include <thread> // local patch 0124
 #include <unordered_set>
 #include <cinttypes>
@@ -775,6 +778,7 @@ llama_context::llama_context(
 llama_context::~llama_context() {
     // wait for any pending asynchronous copies into the output buffers before they are freed
     synchronize();
+    llama_state_async_finish_all(); // 0245
 
     // local patch 0140
     for (int j = 0; j < 2; ++j) {
@@ -1212,6 +1216,7 @@ void llama_context::synchronize() {
     for (auto & s : lp85_pool) {   // local patch 0085
         ggml_backend_sched_synchronize(s.sched.get());
     }
+    llama_state_async_sync_device();   // 0245: the caller may write the state next
 
     // FIXME: if multiple single tokens are evaluated without a synchronization,
     // the stats will be added to the prompt evaluation stats
@@ -4371,6 +4376,9 @@ struct llama_state_stage {
     ggml_backend_buffer_t      buf  = nullptr;
     size_t                     size = 0;
 
+    llama_state_async          async;     // 0245: background saves that still use a part of the buffer
+    std::mutex                 async_mtx; // 0245: one background save is queued at a time
+
     static bool enabled() {
         static const bool en = [] {
             const char * e = getenv("LLAMA_STATE_PINNED");
@@ -4384,6 +4392,28 @@ struct llama_state_stage {
             return nullptr;
         }
         PASCAL_FIRED("0092");
+        async.finish_all(); // 0245
+        return grow(n);
+    }
+
+    // 0245: n free bytes at offset off, next to the open background saves. The buffer grows until the saves of a target and its
+    // draft fit together. When there is no room, the open saves are finished first
+    uint8_t * get_shared(size_t n, size_t & off) {
+        const size_t max_shared = (size_t) 256 << 20;
+        if (!enabled() || buft == nullptr || n > ((size_t) 512 << 20)) {
+            return nullptr;
+        }
+        off = async.place(n, size);
+        if (off == SIZE_MAX) {
+            const size_t both = async.n_used() + n;
+            async.finish_all();
+            off = 0;
+            return grow(both <= max_shared ? both : n);
+        }
+        return (uint8_t *) ggml_backend_buffer_get_base(buf) + off;
+    }
+
+    uint8_t * grow(size_t n) {
         if (n > size) {
             if (buf != nullptr) {
                 ggml_backend_buffer_free(buf);
@@ -4402,11 +4432,14 @@ struct llama_state_stage {
     }
 
     ~llama_state_stage() {
+        async.finish_all(); // 0245
         if (buf != nullptr) {
             ggml_backend_buffer_free(buf);
         }
     }
 };
+
+static int llama_ckpt_check(); // 0245
 
 static llama_state_stage & llama_state_stage_get() {
     static llama_state_stage stage;
@@ -4417,6 +4450,9 @@ static void llama_state_stage_init(const llama_model & model) {
     auto & st = llama_state_stage_get();
     if (st.buft == nullptr && !model.devices.empty()) {
         st.buft = ggml_backend_dev_host_buffer_type(model.devices[0].dev);
+    }
+    if (st.buft == nullptr && llama_ckpt_check() > 0) { // 0245
+        st.buft = ggml_backend_cpu_buffer_type();
     }
 }
 
@@ -5093,6 +5129,8 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
         return 0;
     }
 }
+
+#include "pascal/server/llama-state-async-context.h"   // D5 fragment: 0245: sequence state saves that finish in the background
 
 size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags) {
     llama_state_stage_init(model);   // local patch 0092
@@ -6195,6 +6233,9 @@ void llama_memory_clear(llama_memory_t mem, bool data) {
         return;
     }
 
+    if (data) {
+        llama_state_async_sync_device(); // 0245
+    }
     mem->clear(data);
 }
 
@@ -6349,8 +6390,27 @@ size_t llama_state_seq_get_size_ext(llama_context * ctx, llama_seq_id seq_id, ll
 size_t llama_state_seq_get_data_ext(llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags) {
     ctx->synchronize();
 
-    return ctx->state_seq_get_data(seq_id, dst, size, flags);
+    const size_t res = ctx->state_seq_get_data(seq_id, dst, size, flags);
+    if (llama_ckpt_check() > 0 && !(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE)) {
+        llama_ckpt_check_log(llama_ckpt_check_n++, seq_id, dst, res);
+    }
+    return res;
 }
+
+// 0245
+size_t llama_state_seq_get_data_async(llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags, bool * pending) {
+    *pending = false;
+    if (!PASCAL_ON("0245", true)) {
+        return llama_state_seq_get_data_ext(ctx, dst, size, seq_id, flags);
+    }
+    const int check_n = llama_ckpt_check() > 0 && !(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) ? llama_ckpt_check_n++ : -1;
+    return ctx->state_seq_get_data_async(seq_id, dst, size, flags, check_n, *pending);
+}
+
+void llama_state_seq_data_wait(const uint8_t * dst) {
+    llama_state_stage_get().async.finish(dst);
+}
+
 size_t llama_state_seq_set_data_ext(llama_context * ctx, const uint8_t * src, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags) {
     ctx->synchronize();
 
