@@ -67,9 +67,19 @@ static std::vector<uint8_t> get_mtp_catchup_state(
     return state;
 }
 
+// A preallocated KV cache cannot fall back to CPU for an unsupported in-place write.
+static bool supports_iq4_nl_cache(ggml_backend_dev_t dev) {
+    ggml_context_ptr ctx(ggml_init({ 4*ggml_tensor_overhead(), nullptr, true }));
+    auto * cache = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_IQ4_NL, 256, 64);
+    auto * rows  = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32,    256,  4);
+    auto * ids   = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_I64,           4);
+    return ggml_backend_dev_supports_op(dev, ggml_set_rows(ctx.get(), cache, rows, ids));
+}
+
 // a catch-up batch without outputs must store the same K/V as the full graph, with fewer nodes
 static bool check_mtp_catchup(
-        llama_model * model, const std::vector<llama_token> & tokens, const size_t seed, const float stdev) {
+        llama_model * model, const std::vector<llama_token> & tokens, const size_t seed, const float stdev,
+        const std::vector<ggml_backend_dev_t> & devs) {
     std::vector<float> h(llama_model_n_embd_out(model)*tokens.size());
     std::mt19937 gen(seed);
     std::normal_distribution<float> dis(0.0f, stdev);
@@ -79,6 +89,10 @@ static bool check_mtp_catchup(
 
     bool ok = true;
     for (const ggml_type type_kv : { GGML_TYPE_F16, GGML_TYPE_Q8_0, GGML_TYPE_IQ4_NL }) {
+        if (type_kv == GGML_TYPE_IQ4_NL && !std::all_of(devs.begin(), devs.end(), supports_iq4_nl_cache)) {
+            LOG_DBG("%s: backend does not support IQ4_NL SET_ROWS, skipping this cache format\n", __func__);
+            continue;
+        }
         size_t n_nodes_full = 0;
         size_t n_nodes_kv   = 0;
         const std::vector<uint8_t> state_full = get_mtp_catchup_state(model, tokens, h, type_kv, true,  n_nodes_full);
