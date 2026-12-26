@@ -2609,7 +2609,7 @@
    "id": "UP-31750",
    "name": "cache-only-draft-catch-up",
    "category": "spec",
-   "description": "KV-only graphs for MTP draft catch-up (build_attn_kv_store)",
+   "description": "KV-only MTP catch-up including Qwen4 sparse index updates (build_attn_kv_store)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP"
