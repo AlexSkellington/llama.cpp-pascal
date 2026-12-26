@@ -2003,6 +2003,33 @@ bool llama_context::set_h_nextn_rows(int64_t row0, int64_t n_rows, const float *
     return true;
 }
 
+// 0240 (Alex_C_T)
+void llama_context::set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos pos_min) {
+    if (seq_id < 0 || seq_id >= LLAMA_MAX_SEQ) {
+        return;
+    }
+    if (nextn_min_pos.size() <= (size_t) seq_id) {
+        nextn_min_pos.resize(seq_id + 1, 0);
+    }
+    nextn_min_pos[seq_id] = pos_min;
+}
+
+bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
+    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !PASCAL_ON("0240", true)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
+        for (int32_t s = 0; s < ubatch.n_seq_id[i]; ++s) {
+            const llama_seq_id seq_id = ubatch.seq_id[i][s];
+            if ((size_t) seq_id >= nextn_min_pos.size() || ubatch.pos[i] >= nextn_min_pos[seq_id]) {
+                return false;
+            }
+        }
+    }
+    PASCAL_FIRED("0240");
+    return true;
+}
+
 bool llama_context::set_ctx_state_src(llama_context * ctx_src) {
     if (cparams.ctx_state_src != ctx_src) {
         sched_need_reserve = true;
@@ -3064,7 +3091,18 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
         mtp_tm_mark(MTP_TM_PREP, false); // batch split, KV slot search, output buffer, event waits
 
+        // 0240: the graph of an ubatch whose h_nextn rows nobody reads is the graph without the extraction. It is smaller
+        // than the reserved one, so nothing has to be reserved again
+        const bool nextn_unused = nextn_rows_unused(ubatch);
+        if (nextn_unused) {
+            cparams.embeddings_nextn = false;
+        }
+
         const auto * res = process_ubatch(ubatch, ctx_type_to_graph_type(cparams.ctx_type), mctx.get(), status);
+
+        if (nextn_unused) {
+            cparams.embeddings_nextn = true;
+        }
 
         if (!res) {
             lane_switch(0);   // local patch 0090
@@ -3238,7 +3276,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             const int64_t offset = masked ? n_outputs_prev  : n_tokens_prev;
 
             // the device buffer replaces the host extraction, see build_h_nextn_dev()
-            if (!lp137_now && embd_nextn.data && t_h_nextn && n_rows > 0 && cparams.pooling_type == LLAMA_POOLING_TYPE_NONE && !write_h_nextn) {
+            if (!lp137_now && !nextn_unused && embd_nextn.data && t_h_nextn && n_rows > 0 && cparams.pooling_type == LLAMA_POOLING_TYPE_NONE && !write_h_nextn) {
                 ggml_backend_t backend_h = ggml_backend_sched_get_tensor_backend(sched_cur(), t_h_nextn);
                 GGML_ASSERT(backend_h != nullptr);
 
@@ -5905,6 +5943,10 @@ bool llama_get_embeddings_nextn_rows(llama_context * ctx, int64_t row0, int64_t 
 
 bool llama_set_embeddings_nextn_rows(llama_context * ctx, int64_t row0, int64_t n_rows, const float * data) {
     return ctx->set_h_nextn_rows(row0, n_rows, data);
+}
+
+void llama_set_embeddings_nextn_min_pos(llama_context * ctx, llama_seq_id seq_id, llama_pos pos_min) {
+    ctx->set_embeddings_nextn_min_pos(seq_id, pos_min);
 }
 
 bool llama_set_ctx_state_src(llama_context * ctx, llama_context * ctx_src) {

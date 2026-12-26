@@ -3037,6 +3037,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0240",
+   "name": "mtp-skip-old-prompt",
+   "category": "spec",
+   "description": "Alex_C_T: prompt text before the part the MTP draft reads costs nothing extra. Those ubatches run like without drafting (no hidden rows, the last layer stops at its cache write), and the server does not wait for them. The draft still reads the end of the prompt, so its proposals and the output do not change.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
