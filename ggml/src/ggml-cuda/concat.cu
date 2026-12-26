@@ -293,13 +293,13 @@ static void concat_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml
             const size_t ts = sizeof(T);
             if (ktp && dim == 0 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610 &&
                     src1->nb[1] == ts && src1->nb[0] % ts == 0 && src1->nb[0] > ts && dst->nb[0] == ts &&
-                    (src0->nb[0] == ts || (src0->nb[1] == ts && src0->nb[0] % ts == 0 && PASCAL_ON("0243", true))) &&
+                    (src0->nb[0] == ts || (src0->nb[1] == ts && src0->nb[0] % ts == 0 && PASCAL_ON("0025", true))) &&
                     src0->nb[1] % ts == 0 && src0->nb[2] % ts == 0 && src1->nb[2] % ts == 0 && dst->nb[1] % ts == 0 && dst->nb[2] % ts == 0 &&
                     dst->ne[3] == 1 && dst->ne[2] <= 65535 && dst->ne[0] < INT32_MAX && dst->ne[1] < 65535*32 &&
                     src0->ne[1] == dst->ne[1] && src1->ne[1] == dst->ne[1] && src0->ne[2] == dst->ne[2] && src1->ne[2] == dst->ne[2]) {
                 const dim3 tg((unsigned) ((dst->ne[0] + 31)/32), (unsigned) ((dst->ne[1] + 31)/32), (unsigned) dst->ne[2]);
                 if (src0->nb[0] != ts) {
-                    PASCAL_FIRED("0243");
+                    PASCAL_FIRED("0025");
                     Alex_C_T_concat0_tr2<T><<<tg, dim3(32, 8, 1), 0, stream>>>((const T *) src0->data, (const T *) src1->data, (T *) dst->data,
                         (int) src0->ne[0], (int) dst->ne[0], (int) dst->ne[1], src0->nb[0]/ts, src0->nb[2]/ts, src1->nb[0]/ts,
                         src1->nb[2]/ts, dst->nb[1]/ts, dst->nb[2]/ts);

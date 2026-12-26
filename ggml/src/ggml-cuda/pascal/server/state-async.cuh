@@ -1,4 +1,4 @@
-// 0245 state-async (Alex_C_T): reads of device tensors into pinned host memory that nobody waits for.
+// 0092 state-async (Alex_C_T): reads of device tensors into pinned host memory that nobody waits for.
 // Alex_C.T Pascal fork, D5 category "server". Fragment of ggml/src/ggml-cuda/ggml-cuda.cu, not a standalone header.
 //
 // Between begin() and queued() the buffer reads of this thread go to a stream of their own per device. The stream first waits

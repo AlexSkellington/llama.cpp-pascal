@@ -209,7 +209,7 @@
    "id": "0025",
    "name": "narrow-row-concat",
    "category": "fusion",
-   "description": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
+   "description": "CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback",
    "switch": [
     "GGML_CUDA_LP0025",
     "GGML_CUDA_LP0025_TRACE"
@@ -643,11 +643,13 @@
   },
   {
    "id": "0092",
-   "name": "pinned-state-copies",
+   "name": "pinned-background-state-copies",
    "category": "server",
-   "description": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
+   "description": "pinned staging buffer for host-side sequence state reads and writes, THP-aligned checkpoint vectors. Saving a restore point does not stop the devices: the copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the direct save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device.",
    "switch": [
-    "LLAMA_STATE_PINNED"
+    "LLAMA_STATE_PINNED",
+    "LLAMA_CKPT_CHECK",
+    "GGML_CUDA_STATE_READ_NOWAIT"
    ],
    "state": "default-on",
    "review": "KEEP"
@@ -805,7 +807,7 @@
    "id": "0122",
    "name": "gdn-replay-in-place",
    "category": "gdn",
-   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
+   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens). A prompt ubatch that is too long to be rolled back takes the plain path and stores no replay rows.",
    "switch": [
     "GGML_CUDA_LP0122"
    ],
@@ -1247,7 +1249,7 @@
    "id": "0169",
    "name": "deferred-small-uploads",
    "category": "meta",
-   "description": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
+   "description": "deferred upload of small mirrored compute-buffer inputs: staged on the host, one DMA per GPU into a VRAM staging ring at the next meta graph_compute, one scatter kernel per GPU. Only inputs up to GGML_META_LP169_MAX; a direct write flushes staged ones only on range overlap. An upload takes only the bytes it needs from the ring, a flush waits only for the uploads in the bytes it reuses. The scheduler does not wait for the previous graph before such an input, because the upload runs on the streams of that graph",
    "switch": [
     "GGML_META_LP169",
     "GGML_META_LP169_MAX"
@@ -1256,54 +1258,10 @@
    "review": "KEEP"
   },
   {
-   "id": "0169b",
-   "name": "",
-   "category": "meta",
-   "description": "one scatter kernel per GPU uploads all staged inputs (mode 2)",
-   "switch": [
-    "GGML_META_LP169"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
-   "id": "0169c",
-   "name": "",
-   "category": "meta",
-   "description": "one H2D DMA of packed inputs + per-GPU segment table into a VRAM staging buffer, scatter reads VRAM",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
    "id": "0169d",
    "name": "",
    "category": "meta",
    "description": "no flush in meta synchronize",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
-   "id": "0169e",
-   "name": "",
-   "category": "meta",
-   "description": "stage only inputs <= GGML_META_LP169_MAX; direct writes flush staged ones only on range overlap",
-   "switch": [
-    "GGML_META_LP169_MAX"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
-   "id": "0169f",
-   "name": "",
-   "category": "meta",
-   "description": "ring of 8 pinned/VRAM staging slots; a flush waits only for the slot it reuses",
    "switch": [],
    "state": "default-on",
    "review": "MERGE INTO 0169",
@@ -1868,7 +1826,7 @@
    "id": "0203",
    "name": "saved-context-plan",
    "category": "fit",
-   "description": "kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe",
+   "description": "kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe. A stored plan is made again when a GPU has less free memory than then, or clearly more: more than 256 MiB and more than 1/16 of what the plan could spend.",
    "switch": [
     "LLAMA_KV_PLAN_CACHE",
     "LLAMA_KV_PLAN_CACHE_DIR"
@@ -2339,7 +2297,7 @@
    "id": "MTP-KV-WINDOW",
    "name": "draft-context-window",
    "category": "spec",
-   "description": "MTP draft KV window (keep last N positions per sequence in the draft context)",
+   "description": "MTP draft KV window (keep last N positions per sequence in the draft context). Prompt text older than the window costs nothing: the target does not extract hidden rows for such ubatches and the draft does not wait for them.",
    "switch": [
     "LLAMA_MTP_DRAFT_KV_WINDOW"
    ],
@@ -3031,84 +2989,9 @@
   },
   {
    "id": "0239",
-   "name": "meta-events",
+   "name": "draft-reads-on-devices",
    "category": "meta",
-   "description": "Alex_C_T: events for the meta backend, one per device. With them the MTP draft reads the target's hidden rows from the device buffer under tensor split; before, every row went through host memory and was uploaded to all devices again. With split overlap (0090) the reader synchronizes both lanes.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0240",
-   "name": "mtp-skip-old-prompt",
-   "category": "spec",
-   "description": "Alex_C_T: prompt text before the part the MTP draft reads costs nothing extra. Those ubatches run like without drafting (no hidden rows, the last layer stops at its cache write), and the server does not wait for them. The draft still reads the end of the prompt, so its proposals and the output do not change.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0241",
-   "name": "mtp-read-behind",
-   "category": "spec",
-   "description": "Alex_C_T: while the target reads a prompt, the MTP draft reads the rows of one ubatch as soon as the next ubatch is queued, inside the target decode. Before, the server waited after every prompt batch until the target was done, let the draft read, and only then prepared the next batch, with idle devices. Same tokens and hidden rows for the draft. Only for prompt ubatches of at least 64 text tokens without outputs, whose draft graphs hold no all-reduce (see 0200).",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0242",
-   "name": "no-wait-for-staged-inputs",
-   "category": "meta",
-   "description": "Alex_C_T: the scheduler waited for the previous graph of a device pair before every small graph input, 24 waits for one draft ubatch. 0169 uploads these inputs on the streams of that graph, so the order holds without a wait. If another queue uploads them, or they are written directly, it waits first.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0243",
-   "name": "concat-both-transposed",
-   "category": "fusion",
-   "description": "Alex_C_T: tiled dim-0 concat for two transposed sources. Recurrent layers build their conv input this way as soon as drafting asks for token rollback, for every prompt token, also while the draft is idle. The stock kernel reads both sources across the rows. Pure copy, bit-identical.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0244",
-   "name": "no-replay-in-long-ubatch",
-   "category": "gdn",
-   "description": "Alex_C_T: with drafting, recurrent layers keep the inputs of short ubatches so that rejected tokens can be rolled back. A long prompt ubatch can never be rolled back, but every layer still stored and read these rows. It now builds the same delta net nodes as without drafting.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0246",
-   "name": "replan-with-more-free-memory",
-   "category": "fit",
-   "description": "Alex_C_T: a stored kv-plan made while another program held GPU memory is planned again once clearly more is free. Before, only less free memory made a plan stale, so one start under memory pressure kept its small context on every later start. Clearly more: over 256 MiB and over 1/16 of the memory the plan could spend, on any GPU. A plan at the trained maximum is kept.",
-   "switch": [],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0245",
-   "name": "background-restore-points",
-   "category": "server",
-   "description": "Alex_C_T: saving a restore point no longer stops the devices. The copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the usual save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device.",
-   "switch": [
-    "LLAMA_CKPT_CHECK",
-    "GGML_CUDA_STATE_READ_NOWAIT"
-   ],
-   "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0247",
-   "name": "mtp-read-in-queue-order",
-   "category": "spec",
-   "description": "Alex_C_T: while a prompt is read, the draft waits for the target rows on the devices, not on the host, and the last row stays on the device for the next ubatch. A restore point takes it from there in the background (0245). Before, the host stood still at every restore point until the target was done, although the draft part of it is a few bytes. A target ubatch waits only for reads of the rows that it overwrites.",
+   "description": "Alex_C_T: events for the meta backend, one per device, and an MTP draft that reads the target's hidden rows on the devices under tensor split. While a prompt is read, the draft gets the rows of one ubatch as soon as the next ubatch is queued, inside the target decode, and waits for them on the device. The last row stays there for the next ubatch. Before, every row went through host memory, and the devices ran dry after every prompt batch and at every restore point. Same tokens and rows for the draft. Prompt ubatches of at least 64 text tokens without outputs only, whose draft graphs hold no all-reduce (see 0200).",
    "switch": [],
    "state": "default-on",
    "review": "NEW"

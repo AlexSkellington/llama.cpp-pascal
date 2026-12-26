@@ -314,11 +314,11 @@ ggml_tensor * llm_build_delta_net_base::build_recurrent_attn(
         ggml_tensor *        b,
         ggml_tensor *        s,
         int                  il) {
-    // 0244 (Alex_C_T): an ubatch that is too long to be rolled back keeps nothing pending (see find_slot), and here nothing is left
+    // 0122 (Alex_C_T): an ubatch that is too long to be rolled back keeps nothing pending (see find_slot), and here nothing is left
     // to replay either. Then only the final state counts, as without rollback: no pending rows are read or written
-    const bool plain = cparams.rs_replay && inp->rep_none && (int64_t) ubatch.n_seq_tokens > (int64_t) cparams.n_rs_seq + 1 && PASCAL_ON("0244", true);
+    const bool plain = cparams.rs_replay && inp->rep_none && (int64_t) ubatch.n_seq_tokens > (int64_t) cparams.n_rs_seq + 1 && PASCAL_ON("0122", true);
     if (plain) {
-        PASCAL_FIRED("0244");
+        PASCAL_FIRED("0122");
     }
     if (cparams.rs_replay && !plain) {
         return build_recurrent_attn_replay(inp, ssm_states_all, q, k, v, g, b, s, il);

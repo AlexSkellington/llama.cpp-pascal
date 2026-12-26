@@ -22,7 +22,7 @@
 #include "pascal/ubatch/llama-ubatch.h" // D5: adaptive ubatch (0175) lives in src/pascal/ubatch/
 #include "pascal/sampling/llama-sampling.h" // D5: device sampling (0045/0066/0140/0164) lives in src/pascal/sampling/
 #include "pascal/spec/llama-spec.h" // D5: MTP draft chain on the devices (local patch 0137, MTP step timing) lives in src/pascal/spec/
-#include "pascal/server/llama-state-async.h" // 0245
+#include "pascal/server/llama-state-async.h" // 0092
 #include "pascal/fit/llama-fit.h" // D5: Decode slots, lane reserve and KV-unified floor (local patches 0087, 0187, 0198, KV-UNIFIED-SIZING) lives in src/pascal/fit/
 #include "llama.h"
 
@@ -778,7 +778,7 @@ llama_context::llama_context(
 llama_context::~llama_context() {
     // wait for any pending asynchronous copies into the output buffers before they are freed
     synchronize();
-    llama_state_async_finish_all(); // 0245
+    llama_state_async_finish_all(); // 0092
 
     // local patch 0140
     for (int j = 0; j < 2; ++j) {
@@ -1216,7 +1216,7 @@ void llama_context::synchronize() {
     for (auto & s : lp85_pool) {   // local patch 0085
         ggml_backend_sched_synchronize(s.sched.get());
     }
-    llama_state_async_sync_device();   // 0245: the caller may write the state next
+    llama_state_async_sync_device();   // 0092: the caller may write the state next
 
     // FIXME: if multiple single tokens are evaluated without a synchronization,
     // the stats will be added to the prompt evaluation stats
@@ -1998,14 +1998,14 @@ bool llama_context::get_h_nextn_rows(int64_t row0, int64_t n_rows, float * out) 
     if (h_nextn_dev == nullptr || row0 < 0 || n_rows < 0 || row0 + n_rows > h_nextn_dev->ne[1]) {
         return false;
     }
-    if (ev_nextn_src) { // 0241
+    if (ev_nextn_src) { // 0239
         ggml_backend_event_synchronize(ev_nextn_src);
     } else if (ev_h_nextn_written_recorded) {
         ggml_backend_event_synchronize(ev_h_nextn_written.get());
     } else {
         synchronize();
     }
-    if (row0 + n_rows > (int64_t) cparams.n_batch) { // 0247: the reader may still write its own rows
+    if (row0 + n_rows > (int64_t) cparams.n_batch) { // 0239: the reader may still write its own rows
         nextn_reads_synchronize();
     }
     ggml_backend_tensor_get(h_nextn_dev, out, row0*h_nextn_dev->nb[1], n_rows*h_nextn_dev->nb[1]);
@@ -2018,17 +2018,17 @@ bool llama_context::set_h_nextn_rows(int64_t row0, int64_t n_rows, const float *
     }
     // a reader may still read these rows
     nextn_reads_synchronize();
-    llama_state_async_sync_device(); // 0247: and a background save
+    llama_state_async_sync_device(); // 0239: and a background save
     ggml_backend_tensor_set(h_nextn_dev, data, row0*h_nextn_dev->nb[1], n_rows*h_nextn_dev->nb[1]);
     return true;
 }
 
-// 0241 (Alex_C_T)
+// 0239 (Alex_C_T)
 void llama_context::set_nextn_reader(llama_nextn_reader reader, void * user_data) {
     nextn_open.valid  = false;
     nextn_reader_rows = 0;
     nextn_reader      = nullptr;
-    if (reader == nullptr || !PASCAL_ON("0241", true) || h_nextn_dev == nullptr) {
+    if (reader == nullptr || !PASCAL_ON("0239", true) || h_nextn_dev == nullptr) {
         return;
     }
     for (auto & ev : ev_nextn_ub) {
@@ -2058,17 +2058,15 @@ bool llama_context::nextn_reader_takes(const llama_ubatch & ubatch) const {
 }
 
 void llama_context::nextn_reader_run(const nextn_open_ubatch & ub) {
-    PASCAL_FIRED("0241");
+    PASCAL_FIRED("0239");
     ev_nextn_src = ev_nextn_ub[ub.ev].get();
-    if (PASCAL_ON("0247", true)) {
-        if (ev_h_nextn_read_recorded) {
-            std::swap(ev_h_nextn_read, ev_h_nextn_read_prev);
-            ev_h_nextn_read_prev_recorded = true;
-            ev_h_nextn_read_recorded      = false;
-        }
-        nextn_read_r0 = ub.row0;
-        nextn_read_r1 = ub.row0 + (int64_t) ub.tokens.size();
+    if (ev_h_nextn_read_recorded) {
+        std::swap(ev_h_nextn_read, ev_h_nextn_read_prev);
+        ev_h_nextn_read_prev_recorded = true;
+        ev_h_nextn_read_recorded      = false;
     }
+    nextn_read_r0 = ub.row0;
+    nextn_read_r1 = ub.row0 + (int64_t) ub.tokens.size();
     nextn_reader(nextn_reader_ud, (int32_t) ub.tokens.size(), ub.tokens.data(), ub.pos.data(), ub.seq_id.data(), ub.row0);
     ev_nextn_src = nullptr;
 }
@@ -2080,10 +2078,10 @@ void llama_context::nextn_reader_flush() {
     }
 }
 
-// 0247 (Alex_C_T): the draft reads prompt rows in the order of the device queues, the host does not wait for the target
+// 0239 (Alex_C_T): the draft reads prompt rows in the order of the device queues, the host does not wait for the target
 ggml_backend_t llama_context::nextn_reader_backend() const {
     const llama_context * src = cparams.ctx_state_src;
-    if (src == nullptr || src->ev_nextn_src == nullptr || src->h_nextn_dev == nullptr || backend_lane1 || !PASCAL_ON("0247", true)) {
+    if (src == nullptr || src->ev_nextn_src == nullptr || src->h_nextn_dev == nullptr || backend_lane1) {
         return nullptr;
     }
     return backend_from_dev(src->h_nextn_dev_dev);
@@ -2127,7 +2125,7 @@ bool llama_context::nextn_keep_row(int64_t row_src, int64_t row_dst) {
     return true;
 }
 
-// 0240 (Alex_C_T)
+// MTP-KV-WINDOW (Alex_C_T)
 void llama_context::set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos pos_min) {
     if (seq_id < 0 || seq_id >= LLAMA_MAX_SEQ) {
         return;
@@ -2139,7 +2137,7 @@ void llama_context::set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos 
 }
 
 bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
-    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !PASCAL_ON("0240", true)) {
+    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !PASCAL_ON("MTP-KV-WINDOW", true)) {
         return false;
     }
     for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
@@ -2150,7 +2148,7 @@ bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
             }
         }
     }
-    PASCAL_FIRED("0240");
+    PASCAL_FIRED("MTP-KV-WINDOW");
     return true;
 }
 
@@ -3167,9 +3165,9 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
     ggml_backend_t  state_backend = nullptr;
     if (state_src) {
         state_backend = backend_from_dev(state_src->h_nextn_dev_dev);
-        if (state_src->ev_nextn_src) { // 0241: only that ubatch, the source goes on with the next one
+        if (state_src->ev_nextn_src) { // 0239: only that ubatch, the source goes on with the next one
             if (n_outputs_all == 0 && nextn_reader_backend() != nullptr) {
-                PASCAL_FIRED("0247");
+                PASCAL_FIRED("0239");
                 ggml_backend_event_wait(state_backend, state_src->ev_nextn_src);
             } else {
                 ggml_backend_event_synchronize(state_src->ev_nextn_src);
@@ -3181,13 +3179,13 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         }
     }
     const bool write_h_nextn = cparams.embeddings_nextn_dev && h_nextn_dev != nullptr;
-    if (write_h_nextn && ev_h_nextn_read_recorded && !(nextn_reader && PASCAL_ON("0247", true))) { // with a reader: per ubatch, below
+    if (write_h_nextn && ev_h_nextn_read_recorded && !nextn_reader) { // with a reader: per ubatch, below
         ggml_backend_event_wait(h_nextn_backend, ev_h_nextn_read.get());
         if (lanes) { // 0239: both lanes write the rows
             ggml_backend_event_wait(backend_lane1.get(), ev_h_nextn_read.get());
         }
     }
-    nextn_reader_rows = 0; // 0241
+    nextn_reader_rows = 0; // 0239
 
     do {
         const auto & ubatch = mctx->get_ubatch();
@@ -3223,7 +3221,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
 
         mtp_tm_mark(MTP_TM_PREP, false); // batch split, KV slot search, output buffer, event waits
 
-        // 0240: the graph of an ubatch whose h_nextn rows nobody reads is the graph without the extraction. It is smaller
+        // MTP-KV-WINDOW: the graph of an ubatch whose h_nextn rows nobody reads is the graph without the extraction. It is smaller
         // than the reserved one, so nothing has to be reserved again
         const bool nextn_unused = nextn_rows_unused(ubatch);
         const bool nextn_dev    = cparams.embeddings_nextn_dev;
@@ -3233,13 +3231,13 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             cparams.embeddings_nextn_dev = false;
         }
 
-        // 0241: this ubatch must not overwrite rows that the reader still has to get
+        // 0239: this ubatch must not overwrite rows that the reader still has to get
         const bool nextn_lagged = !nextn_unused && nextn_reader_takes(ubatch);
         if (write_h_nextn && !nextn_unused) {
             if (nextn_open.valid && n_tokens_prev < nextn_open.row0 + (int64_t) nextn_open.tokens.size() && nextn_open.row0 < n_tokens_prev + (int64_t) ubatch.n_tokens) {
                 nextn_reader_flush();
             }
-            // 0247: the last read counts only if this ubatch overwrites its rows, the one before covers all older reads
+            // 0239: the last read counts only if this ubatch overwrites its rows, the one before covers all older reads
             ggml_backend_t b = lane_active == 1 ? backend_lane1.get() : h_nextn_backend;
             if (nextn_reader && ev_h_nextn_read_recorded && n_tokens_prev < nextn_read_r1 && nextn_read_r0 < n_tokens_prev + (int64_t) ubatch.n_tokens) {
                 ggml_backend_event_wait(b, ev_h_nextn_read.get());
@@ -3458,7 +3456,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             copy_tensor_async_rows(res->t_candidates,     sampling.candidates, stride, n_outputs_prev, sched_cur(), &sampling.candidates_count);
         }
 
-        // 0241: this ubatch is queued and keeps the devices busy, now the reader gets the one before
+        // 0239: this ubatch is queued and keeps the devices busy, now the reader gets the one before
         if (nextn_lagged) {
             nextn_open_ubatch prev = std::move(nextn_open);
             nextn_open = {};
@@ -3498,7 +3496,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         if (state_backend) {
             ggml_backend_event_record(state_src->ev_h_nextn_read.get(), state_backend);
             state_src->ev_h_nextn_read_recorded = true;
-            if (state_src->ev_nextn_src == nullptr) { // 0247: not a prompt ubatch, any row
+            if (state_src->ev_nextn_src == nullptr) { // 0239: not a prompt ubatch, any row
                 state_src->nextn_read_r0 = 0;
                 state_src->nextn_read_r1 = INT64_MAX;
             }
@@ -4459,8 +4457,8 @@ struct llama_state_stage {
     ggml_backend_buffer_t      buf  = nullptr;
     size_t                     size = 0;
 
-    llama_state_async          async;     // 0245: background saves that still use a part of the buffer
-    std::mutex                 async_mtx; // 0245: one background save is queued at a time
+    llama_state_async          async;     // 0092: background saves that still use a part of the buffer
+    std::mutex                 async_mtx; // 0092: one background save is queued at a time
 
     static bool enabled() {
         static const bool en = [] {
@@ -4475,11 +4473,11 @@ struct llama_state_stage {
             return nullptr;
         }
         PASCAL_FIRED("0092");
-        async.finish_all(); // 0245
+        async.finish_all(); // 0092
         return grow(n);
     }
 
-    // 0245: n free bytes at offset off, next to the open background saves. The buffer grows until the saves of a target and its
+    // 0092: n free bytes at offset off, next to the open background saves. The buffer grows until the saves of a target and its
     // draft fit together. When there is no room, the open saves are finished first
     uint8_t * get_shared(size_t n, size_t & off) {
         const size_t max_shared = (size_t) 256 << 20;
@@ -4515,14 +4513,14 @@ struct llama_state_stage {
     }
 
     ~llama_state_stage() {
-        async.finish_all(); // 0245
+        async.finish_all(); // 0092
         if (buf != nullptr) {
             ggml_backend_buffer_free(buf);
         }
     }
 };
 
-static int llama_ckpt_check(); // 0245
+static int llama_ckpt_check(); // 0092
 
 static llama_state_stage & llama_state_stage_get() {
     static llama_state_stage stage;
@@ -4534,7 +4532,7 @@ static void llama_state_stage_init(const llama_model & model) {
     if (st.buft == nullptr && !model.devices.empty()) {
         st.buft = ggml_backend_dev_host_buffer_type(model.devices[0].dev);
     }
-    if (st.buft == nullptr && llama_ckpt_check() > 0) { // 0245
+    if (st.buft == nullptr && llama_ckpt_check() > 0) { // 0092
         st.buft = ggml_backend_cpu_buffer_type();
     }
 }
@@ -5213,7 +5211,7 @@ size_t llama_context::state_seq_get_data(llama_seq_id seq_id, uint8_t * dst, siz
     }
 }
 
-#include "pascal/server/llama-state-async-context.h"   // D5 fragment: 0245: sequence state saves that finish in the background
+#include "pascal/server/llama-state-async-context.h"   // D5 fragment: 0092: sequence state saves that finish in the background
 
 size_t llama_context::state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags) {
     llama_state_stage_init(model);   // local patch 0092
@@ -6325,7 +6323,7 @@ void llama_memory_clear(llama_memory_t mem, bool data) {
     }
 
     if (data) {
-        llama_state_async_sync_device(); // 0245
+        llama_state_async_sync_device(); // 0092
     }
     mem->clear(data);
 }
@@ -6488,10 +6486,10 @@ size_t llama_state_seq_get_data_ext(llama_context * ctx, uint8_t * dst, size_t s
     return res;
 }
 
-// 0245
+// 0092
 size_t llama_state_seq_get_data_async(llama_context * ctx, uint8_t * dst, size_t size, llama_seq_id seq_id, llama_state_seq_flags flags, bool * pending) {
     *pending = false;
-    if (!PASCAL_ON("0245", true)) {
+    if (!PASCAL_ON("0092", true)) {
         return llama_state_seq_get_data_ext(ctx, dst, size, seq_id, flags);
     }
     const int check_n = llama_ckpt_check() > 0 && !(flags & LLAMA_STATE_SEQ_FLAGS_ON_DEVICE) ? llama_ckpt_check_n++ : -1;

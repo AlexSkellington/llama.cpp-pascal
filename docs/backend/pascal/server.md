@@ -13,7 +13,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
 | 0059 | prompt-cache-on-disk | disk tier for the server prompt cache | `LLAMA_PASCAL_ON=0059` | yes | opt-in |
-| 0092 | pinned-state-copies | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `LLAMA_STATE_PINNED`, `LLAMA_PASCAL_OFF=0092` | yes | default-on |
+| 0092 | pinned-background-state-copies | pinned staging buffer for host-side sequence state reads and writes, THP-aligned checkpoint vectors. Saving a restore point does not stop the devices: the copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the direct save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device. | `LLAMA_STATE_PINNED`, `LLAMA_CKPT_CHECK`, `GGML_CUDA_STATE_READ_NOWAIT`, `LLAMA_PASCAL_OFF=0092` | yes | default-on |
 | 0093 | skip-repeated-checkpoints | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `LLAMA_CKPT_SKIP_RESTORED`, `LLAMA_CKPT_USER_MIN_GAP`, `LLAMA_PASCAL_OFF=0093` | yes | default-on |
 | 0121 | fewer-prompt-checkpoints | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `LLAMA_CKPT_DEEP`, `LLAMA_PASCAL_OFF=0121` | yes | default-on |
 | 0124 | batched-state-copies | deferred per-device stream syncs for batched host state copies (CUDA side); state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `LLAMA_CKPT_TIMING`, `LLAMA_STATE_DEFER`, `LLAMA_STATE_MEMCPY_THREADS`, `LLAMA_PASCAL_OFF=0124` | yes | default-on |
@@ -22,7 +22,6 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | NO-CHAT-INPUT-SPECIAL | special-tokens-in-chat-input | --chat-input-special / --no-chat-input-special | `LLAMA_PASCAL_OFF=NO-CHAT-INPUT-SPECIAL` | yes | default-on |
 | STATE-CKPT-FLAGS | checkpoint-switch-family | LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124) | - | - | part of 0124 |
 | UP-33777 | clear-failed-slots | clear the prompt of slots aborted by a failed decode | - | - | in upstream |
-| 0245 | background-restore-points | Alex_C_T: saving a restore point no longer stops the devices. The copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the usual save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device. | `LLAMA_CKPT_CHECK`, `GGML_CUDA_STATE_READ_NOWAIT`, `LLAMA_PASCAL_OFF=0245` | yes | default-on |
 
 ## Switches
 

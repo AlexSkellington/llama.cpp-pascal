@@ -598,7 +598,7 @@ void llm_graph_input_rs::set_input_rep(const llama_memory_recurrent_context * mc
 
     const int64_t n_seqs = ubatch->n_seqs;
 
-    // 0244: a graph that replays nothing does not read rep_n, then it has no buffer
+    // 0122: a graph that replays nothing does not read rep_n, then it has no buffer
     GGML_ASSERT(rep_none || rep_n->buffer);
     int32_t * reps = rep_n->buffer ? (int32_t *) rep_n->data : nullptr;
     int32_t * cols = (int32_t *) rep_cols->data;
@@ -636,7 +636,7 @@ bool llm_graph_input_rs::can_reuse(const llm_graph_params & params) {
     res &= rs_z == mctx->get_rs_z();
     res &= rs_in_place == mctx->get_rs_in_place();
 
-    res &= !has_rep || rep_none == mctx->get_rs_rep_none(params.ubatch.n_seqs); // 0244
+    res &= !has_rep || rep_none == mctx->get_rs_rep_none(params.ubatch.n_seqs); // 0122
 
     return res;
 }

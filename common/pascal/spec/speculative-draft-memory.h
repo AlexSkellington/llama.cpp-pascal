@@ -6,7 +6,7 @@
         flush(seq_id);
         if (kv_win > 0 && seq_id >= 0 && seq_id < (llama_seq_id) n_seq) {
             kv_win_skip[seq_id] = pos_end - kv_win;
-            llama_set_embeddings_nextn_min_pos(this->params.ctx_tgt, seq_id, kv_win_skip[seq_id] - 1); // 0240: the first token pairs with the row before it
+            llama_set_embeddings_nextn_min_pos(this->params.ctx_tgt, seq_id, kv_win_skip[seq_id] - 1); // MTP-KV-WINDOW: the first token pairs with the row before it
             // the cache may still hold anything from an earlier request (prefix reuse, a restored state): check from 0
             kv_win_lo[seq_id]   = 0;
         }

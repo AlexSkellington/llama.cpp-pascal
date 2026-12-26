@@ -1422,7 +1422,7 @@ struct common_no_init_allocator : std::allocator<T> {
 // sequence state data, filled by llama_state_seq_get_data_ext()
 using common_state_data = std::vector<uint8_t, common_no_init_allocator<uint8_t>>;
 
-// 0245 (Alex_C_T): the state data of a checkpoint. A save can still be running in the background, whoever takes the bytes, resizes
+// 0092 (Alex_C_T): the state data of a checkpoint. A save can still be running in the background, whoever takes the bytes, resizes
 // or frees them waits for it here
 struct common_checkpoint_data {
     common_checkpoint_data() = default;
@@ -1448,7 +1448,7 @@ struct common_checkpoint_data {
     // fill with the state of a sequence. background: return before the copy is done, if the context can do that
     void save(llama_context * ctx, llama_seq_id seq_id, llama_state_seq_flags flags, bool background);
 
-    // 0247: fill with a kept row of the draft in the background, false if that is not possible
+    // 0239: fill with a kept row of the draft in the background, false if that is not possible
     bool save_row(llama_context * ctx_dft, int64_t row, size_t n_embd);
 
 private:

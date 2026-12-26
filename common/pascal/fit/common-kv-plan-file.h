@@ -16,7 +16,7 @@ struct kvp_cache_entry {
     std::vector<int64_t> free0;   // free bytes per GPU before the context, when the plan was made
 };
 
-// Alex_C_T 0246: does a stored plan still fit the free memory? Less free: the stored size may not fit. Clearly more
+// Alex_C_T 0203: does a stored plan still fit the free memory? Less free: the stored size may not fit. Clearly more
 // free: the plan was made beside another program and is too small. "Clearly" is 4 times what the planner itself does not
 // resolve: its 64 MiB headroom and its search step of 1/64 of the size, so 256 MiB or 1/16 of the memory it could spend.
 enum kvp_reuse { KVP_REUSE, KVP_LESS_FREE, KVP_MORE_FREE };

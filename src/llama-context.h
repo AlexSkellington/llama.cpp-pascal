@@ -136,15 +136,15 @@ struct llama_context {
     bool set_embeddings_nextn_dev(bool value);
     bool get_h_nextn_rows(int64_t row0, int64_t n_rows, float * out);
     bool set_h_nextn_rows(int64_t row0, int64_t n_rows, const float * data);
-    void set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos pos_min); // 0240
-    bool nextn_rows_unused(const llama_ubatch & ubatch) const;                 // 0240
+    void set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos pos_min); // MTP-KV-WINDOW
+    bool nextn_rows_unused(const llama_ubatch & ubatch) const;                 // MTP-KV-WINDOW
 
-    // 0241: see llama_set_nextn_reader()
+    // 0239: see llama_set_nextn_reader()
     void    set_nextn_reader(llama_nextn_reader reader, void * user_data);
     int64_t get_nextn_reader_rows() const { return nextn_reader_rows; }
     void    nextn_reader_flush();
 
-    // 0247: see llama_nextn_keep_row(), llama_nextn_get_row_async()
+    // 0239: see llama_nextn_keep_row(), llama_nextn_get_row_async()
     bool nextn_keep_row(int64_t row_src, int64_t row_dst);
     bool nextn_get_row_async(int64_t row, float * dst, bool & pending);
 
@@ -195,7 +195,7 @@ struct llama_context {
     size_t state_seq_get_data(llama_seq_id seq_id,       uint8_t * dst, size_t size, llama_state_seq_flags flags);
     size_t state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags);
 
-    // 0245: see llama_state_seq_get_data_async(). check_n: number of this save for LLAMA_CKPT_CHECK, -1 = off
+    // 0092: see llama_state_seq_get_data_async(). check_n: number of this save for LLAMA_CKPT_CHECK, -1 = off
     size_t state_seq_get_data_async(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags, int check_n, bool & pending);
     void   state_async_backends(std::vector<ggml_backend_t> & res) const;
 
@@ -735,9 +735,9 @@ private:
     // device buffer with the h_nextn rows, F32 [n_embd_out, n_batch + n_seq_max]:
     // row r < n_batch is the token at batch index r of the last decode, row n_batch + s is set by the host for seq s
     // ordered with the reader context like the layer input buffer
-    std::vector<llama_pos> nextn_min_pos; // 0240: [seq] h_nextn rows below this position are not needed
+    std::vector<llama_pos> nextn_min_pos; // MTP-KV-WINDOW: [seq] h_nextn rows below this position are not needed
 
-    // 0241: the ubatch whose rows the reader has not got yet
+    // 0239: the ubatch whose rows the reader has not got yet
     struct nextn_open_ubatch {
         std::vector<llama_token>  tokens;
         std::vector<llama_pos>    pos;
@@ -768,7 +768,7 @@ private:
     bool ev_h_nextn_written_recorded = false;
     bool ev_h_nextn_read_recorded    = false;
 
-    // 0247: ev_h_nextn_read covers the rows [nextn_read_r0, nextn_read_r1), the event before it everything older
+    // 0239: ev_h_nextn_read covers the rows [nextn_read_r0, nextn_read_r1), the event before it everything older
     ggml_backend_event_ptr  ev_h_nextn_read_prev;
     bool    ev_h_nextn_read_prev_recorded = false;
     int64_t nextn_read_r0 = 0;

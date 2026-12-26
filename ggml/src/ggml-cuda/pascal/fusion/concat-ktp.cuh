@@ -38,7 +38,7 @@ static __global__ void ktp_concat0_tr(const T * __restrict__ src0, const T * __r
     }
 }
 
-// 0243 (Alex_C_T): the same tile walk when both sources are transposed views. With token rollback (rs_replay, used by drafting)
+// 0025 (Alex_C_T): the same tile walk when both sources are transposed views. With token rollback (rs_replay, used by drafting)
 // the conv history is gathered as columns too, so the kernel above did not apply and the stock one read both sources with a
 // stride of one row per thread. Pure copy -> bit-identical.
 template <typename T>

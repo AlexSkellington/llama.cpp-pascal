@@ -33,14 +33,13 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0188-fit |  | reserved decode slots share one compute arena (ggml_gallocr arena) | `LLAMA_LP0188` | - | part of 0187 |
 | 0198 | reserved-slots-capped-length | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | `LLAMA_LP0187_KV`, `LLAMA_PASCAL_ON=0198` | yes | opt-in |
 | 0202 | bisect-largest-context | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | `LLAMA_PASCAL_OFF=0202` | yes | default-on |
-| 0203 | saved-context-plan | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe | `LLAMA_KV_PLAN_CACHE`, `LLAMA_KV_PLAN_CACHE_DIR`, `LLAMA_PASCAL_OFF=0203` | yes | default-on |
+| 0203 | saved-context-plan | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe. A stored plan is made again when a GPU has less free memory than then, or clearly more: more than 256 MiB and more than 1/16 of what the plan could spend. | `LLAMA_KV_PLAN_CACHE`, `LLAMA_KV_PLAN_CACHE_DIR`, `LLAMA_PASCAL_OFF=0203` | yes | default-on |
 | 0205 | plan-at-working-batch-size | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length | `LLAMA_KV_PLAN_DEPTH`, `LLAMA_PASCAL_OFF=0205` | yes | default-on |
 | 0206 | count-released-buffers | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | `LLAMA_PASCAL_OFF=0206` | yes | always on |
 | FIT-LAZY | plan-counts-lazy-buffers | --fit-lazy: KV planner counts the lazy 0085 slot buffers | `LLAMA_PASCAL_ON=FIT-LAZY` | yes | opt-in |
 | KV-PAGED | gather-own-cells | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `LLAMA_KV_PAGED`, `LLAMA_KV_PAGED_MIN_RATIO`, `LLAMA_PASCAL_ON=KV-PAGED` | yes | opt-in |
 | KV-POOL-SCHED | shared-context-scheduler | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool | `--kv-pool-sched`, `LLAMA_PASCAL_OFF=KV-POOL-SCHED` | yes | opt-in |
 | KV-POOL-SPEC-RESERVE | reserve-next-draft-step | shared KV pool reserves the next speculative step by the active draft depth, not the whole generation budget | `LLAMA_PASCAL_OFF=KV-POOL-SPEC-RESERVE` | yes | new |
-| 0246 | replan-with-more-free-memory | Alex_C_T: a stored kv-plan made while another program held GPU memory is planned again once clearly more is free. Before, only less free memory made a plan stale, so one start under memory pressure kept its small context on every later start. Clearly more: over 256 MiB and over 1/16 of the memory the plan could spend, on any GPU. A plan at the trained maximum is kept. | `LLAMA_PASCAL_OFF=0246` | yes | default-on |
 
 ## Switches
 
@@ -94,14 +93,14 @@ What they do:
   start dies, the next one verifies the size with one probe first. If the context cannot be created at the stored size,
   the entry is dropped and measured again in the same start. The key also covers the NVIDIA driver version; API keys are
   never written. Test: `tests/pascal/fit/test-kv-plan-file.cpp`.
-- **0246, plan again with more free memory.** The file holds the free memory of every GPU when the plan was made. 0203
+- **0203, plan again with more free memory.** The file holds the free memory of every GPU when the plan was made. 0203
   only checked for less. A plan made while another program held GPU memory was therefore reused forever: 56320 cells
   instead of 2192384. Now the plan is also measured again when a GPU has clearly more free memory than then: more than
   256 MiB and more than 1/16 of the memory the plan could spend on that GPU (its free memory then, minus the fit
   target). Both are 4 times what the planner does not resolve (64 MiB headroom, 1/64 search step), so drift between
   loads never costs a new plan, and a new plan can be about 6 % larger or more. The new plan replaces the file, also
   when it is not larger, so the same memory is planned once. A plan at the trained maximum is kept: more memory cannot
-  change it. Off: `LLAMA_PASCAL_OFF=0246` (the switch is part of the key, so it uses another file).
+  change it. Off: `LLAMA_PASCAL_OFF=0203` (the switch is part of the key, so it uses another file).
 
 Is it firing: every load logs one of
 
@@ -109,7 +108,7 @@ Is it firing: every load logs one of
 - `kv-plan cache: HIT <key>: n_ctx N (capacity C cells), one verification probe in X ms instead of the full plan (Y ms when measured)`
 - `kv-plan cache: MISS <key>: planning (stored for the next load ...)`, then `kv-plan cache: stored <key> (plan took Y ms)`
 - `kv-plan cache: STALE <key>: <GPU> has X MiB free, Y MiB when the plan (n_ctx N) was measured; planning again` (less free
-  memory, or with 0246 clearly more), or `STALE <key>: the stored n_ctx N no longer verifies`
+  memory, or with 0203 clearly more), or `STALE <key>: the stored n_ctx N no longer verifies`
 - `kv-plan cache: off (LLAMA_KV_PLAN_CACHE=0)`
 - 0202: `kv-plan: bisected the verified size A -> B cells (C does not fit the margins or cannot be built)`
 

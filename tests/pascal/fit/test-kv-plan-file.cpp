@@ -1,4 +1,4 @@
-// Alex_C_T 0213 / 0246: the stored kv-plan file and when a start may reuse it. No model or GPU needed.
+// Alex_C_T 0213 / 0203: the stored kv-plan file and when a start may reuse it. No model or GPU needed.
 #include "../../../common/pascal/fit/common-kv-plan-file.h"
 
 #include <chrono>
@@ -52,7 +52,7 @@ static void test_reuse() {
     CHECK(reuse(e, { 9216, 9729 }, true, &j) == KVP_MORE_FREE && j == 1);
     CHECK(reuse(e, { 20000, 9000 }, true, &j) == KVP_LESS_FREE && j == 1);   // less on one GPU is the stronger reason
 
-    // more memory cannot change the plan (trained maximum, or 0246 is off); less memory still counts
+    // more memory cannot change the plan (trained maximum, or 0203 is off); less memory still counts
     CHECK(reuse(e, { 20000, 20000 }, false) == KVP_REUSE);
     CHECK(reuse(e, { 20000, 9000 }, false) == KVP_LESS_FREE);
 

@@ -235,7 +235,7 @@ struct common_speculative_impl {
     virtual bool get_state(llama_seq_id /*seq_id*/, std::vector<uint8_t> & /*data*/) const { return false; }
     virtual void set_state(llama_seq_id /*seq_id*/, const std::vector<uint8_t> & /*data*/) {}
 
-    // 0247: as get_state(), the bytes may arrive in the background
+    // 0239: as get_state(), the bytes may arrive in the background
     virtual bool save_state(llama_seq_id seq_id, common_checkpoint_data & data) const {
         std::vector<uint8_t> v;
         if (!get_state(seq_id, v)) {
@@ -2016,7 +2016,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     // call to pair with, so it's stashed here until that next call fires.
     mutable std::vector<std::vector<float>> pending_h; // [n_seq][n_embd]
 
-    // 0247 (Alex_C_T): the pending row is in device row n_batch_tgt + seq_id, pending_h is stale until someone needs it on the host
+    // 0239 (Alex_C_T): the pending row is in device row n_batch_tgt + seq_id, pending_h is stale until someone needs it on the host
     mutable std::vector<uint8_t> pend_dev; // [n_seq]
     bool in_reader = false;
 
@@ -2045,7 +2045,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     bool    dev_rows    = false;
     int32_t n_batch_tgt = 0;
 
-    // 0241 (Alex_C_T): prompt ubatches come from the target decode itself, one ubatch late, see llama_set_nextn_reader()
+    // 0239 (Alex_C_T): prompt ubatches come from the target decode itself, one ubatch late, see llama_set_nextn_reader()
     bool         reader_on = false;
     int64_t      row_off   = 0;  // device row of the first token that process_rows() gets
     common_batch reader_batch;
@@ -2255,7 +2255,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
         }
         SPC_TRC("- target h rows on the device: %s\n", dev_rows ? "yes" : "no");
-        if (dev_rows && PASCAL_ON("0241", true)) {
+        if (dev_rows && PASCAL_ON("0239", true)) {
             reader_batch = common_batch(ctx_dft);
             reader_on    = true;
             llama_set_nextn_reader(ctx_tgt, read_rows, this);
@@ -2308,7 +2308,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         // the prompt is done: from here on every target position is ingested
         kv_win_skip[seq_id] = std::numeric_limits<llama_pos>::min();
-        llama_set_embeddings_nextn_min_pos(this->params.ctx_tgt, seq_id, 0); // 0240
+        llama_set_embeddings_nextn_min_pos(this->params.ctx_tgt, seq_id, 0); // MTP-KV-WINDOW
 
         if (n_adapt_min > 0) {
             n_adapt[seq_id]      = n_adapt_min;
@@ -2343,7 +2343,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
     }
 
-    // 0241: the open prompt ubatch goes in before anything reads or continues the draft memory
+    // 0239: the open prompt ubatch goes in before anything reads or continues the draft memory
     void reader_flush() {
         if (reader_on) {
             llama_nextn_reader_flush(this->params.ctx_tgt);
@@ -2351,7 +2351,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     }
 
     bool process(const common_batch & batch_in) override {
-        // 0241: the target decode has passed on its first rows, the last ubatch of them is still open. If the prompt goes on,
+        // 0239: the target decode has passed on its first rows, the last ubatch of them is still open. If the prompt goes on,
         // it goes in during the next decode. The tokens after these rows, and a batch with outputs, are handled here
         const int64_t n_read = reader_on ? std::min<int64_t>(llama_nextn_reader_rows(this->params.ctx_tgt), batch_in.size()) : 0;
         if (n_read == 0) {
@@ -2408,9 +2408,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
 
-        // 0240: a prompt batch that lies before the draft window: no row of it is read, not even the last one, which would
+        // MTP-KV-WINDOW: a prompt batch that lies before the draft window: no row of it is read, not even the last one, which would
         // pair with the first token of the next batch. Do not wait for the target here, it goes on with the next batch
-        if (kv_win > 0 && PASCAL_ON("0240", true)) {
+        if (kv_win > 0 && PASCAL_ON("MTP-KV-WINDOW", true)) {
             bool unused = true;
             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq && unused; ++seq_id) {
                 unused = i_batch_end[seq_id] < 0 || batch_in.tokens[i_batch_end[seq_id]].pos[0] < (int64_t) kv_win_skip[seq_id] - 1;
@@ -2609,7 +2609,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (dev_rows) {
                 // the rows stay on the device until the next target decode, only the pending row comes to the host
                 verify_row0[seq_id] = (int32_t) row_off + h_offset;
-                // 0247: in a prompt it stays on the device too (behind the draft decode, which still reads the old pending row)
+                // 0239: in a prompt it stays on the device too (behind the draft decode, which still reads the old pending row)
                 pend_dev[seq_id] = in_reader && batch.size() > 0 && llama_nextn_keep_row(ctx_dft, row_off + h_offset + h_rows - 1, n_batch_tgt + seq_id);
                 if (!pend_dev[seq_id]) {
                     llama_get_embeddings_nextn_rows(ctx_tgt, row_off + h_offset + h_rows - 1, 1, pending_h[seq_id].data());
@@ -2652,7 +2652,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     }
 
     void draft(common_speculative_draft_params_vec & dparams) override {
-        // 0241: the draft steps hold all-reduce kernels in which the devices wait for each other. They must not run beside a prompt
+        // 0239: the draft steps hold all-reduce kernels in which the devices wait for each other. They must not run beside a prompt
         // ubatch of another sequence, which holds such kernels too (see 0200)
         if (reader_on && llama_nextn_reader_rows(this->params.ctx_tgt) > 0) {
             reader_flush();

@@ -1361,7 +1361,7 @@ extern "C" {
     LLAMA_API int64_t llama_nextn_reader_rows(const struct llama_context * ctx);
     LLAMA_API void    llama_nextn_reader_flush(struct llama_context * ctx);
 
-    // 0247 (Alex_C_T), ctx is the context that reads the rows: copy a row to a free row (>= n_batch) behind the decodes of ctx,
+    // 0239 (Alex_C_T), ctx is the context that reads the rows: copy a row to a free row (>= n_batch) behind the decodes of ctx,
     // the host does not wait. Only while the reader runs. false: not possible, use the host functions above
     LLAMA_API bool llama_nextn_keep_row(struct llama_context * ctx, int64_t row_src, int64_t row_dst);
 
