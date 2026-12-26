@@ -2474,6 +2474,11 @@ void common_checkpoint_data::save(llama_context * ctx, llama_seq_id seq_id, llam
     }
 }
 
+bool common_checkpoint_data::save_row(llama_context * ctx_dft, int64_t row, size_t n_embd) {
+    resize(n_embd*sizeof(float));
+    return llama_nextn_get_row_async(ctx_dft, row, (float *) buf.data(), &pending);
+}
+
 size_t common_prompt_checkpoint::size() const {
     return data_tgt.size() + data_dft.size() + data_spec.size();
 }

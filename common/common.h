@@ -1448,6 +1448,9 @@ struct common_checkpoint_data {
     // fill with the state of a sequence. background: return before the copy is done, if the context can do that
     void save(llama_context * ctx, llama_seq_id seq_id, llama_state_seq_flags flags, bool background);
 
+    // 0247: fill with a kept row of the draft in the background, false if that is not possible
+    bool save_row(llama_context * ctx_dft, int64_t row, size_t n_embd);
+
 private:
     void wait() const {
         if (pending) {
@@ -1474,7 +1477,7 @@ struct common_prompt_checkpoint {
 
     // (optional) speculative-decoding implementation state stashed with the checkpoint
     // (e.g. eagle3's deferred-boundary g_embd row)
-    std::vector<uint8_t> data_spec;
+    common_checkpoint_data data_spec;
 
     size_t size() const;
 

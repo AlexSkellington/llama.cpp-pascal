@@ -3103,6 +3103,15 @@
    ],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0247",
+   "name": "mtp-read-in-queue-order",
+   "category": "spec",
+   "description": "Alex_C_T: while a prompt is read, the draft waits for the target rows on the devices, not on the host, and the last row stays on the device for the next ubatch. A restore point takes it from there in the background (0245). Before, the host stood still at every restore point until the target was done, although the draft part of it is a few bytes. A target ubatch waits only for reads of the rows that it overwrites.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
