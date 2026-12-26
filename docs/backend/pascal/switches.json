@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal a0b867ffc",
+  "tree": "pascal 24058995e",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2060,7 +2060,7 @@
    "patch": "0203",
    "meaning": "local patch 0203: reuse a stored kv-plan result (fast model switching; one verification probe instead of the probe contexts); 0 = off",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:36"
+    "common/pascal/fit/common-kv-plan.h:37"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2073,8 +2073,8 @@
    "patch": "0203",
    "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:41",
-    "common/pascal/fit/common-kv-plan.h:452"
+    "common/pascal/fit/common-kv-plan.h:42",
+    "common/pascal/fit/common-kv-plan.h:462"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2087,7 +2087,7 @@
    "patch": "0213",
    "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:475"
+    "common/pascal/fit/common-kv-plan.h:489"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2100,9 +2100,9 @@
    "patch": "0205",
    "meaning": "local patch 0205: the kv-plan measures the kernels' run-time scratch at the adaptive ubatch's operating point and counts it; 0 = off",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:89",
-    "common/pascal/fit/common-kv-plan.h:89",
-    "common/pascal/fit/common-kv-plan.h:316"
+    "common/pascal/fit/common-kv-plan.h:90",
+    "common/pascal/fit/common-kv-plan.h:90",
+    "common/pascal/fit/common-kv-plan.h:317"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2115,7 +2115,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:652"
+    "common/pascal/fit/common-kv-plan.h:662"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2507,7 +2507,7 @@
    "patch": "0167",
    "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:261"
+    "common/pascal/fit/common-kv-plan.h:262"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2613,7 +2613,7 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:351",
+    "common/pascal/fit/common-kv-plan.h:352",
     "common/speculative.cpp:3869"
    ],
    "origin": "pascal",
@@ -2627,7 +2627,7 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:349",
+    "common/pascal/fit/common-kv-plan.h:350",
     "common/speculative.cpp:2199",
     "common/speculative.cpp:3868"
    ],
