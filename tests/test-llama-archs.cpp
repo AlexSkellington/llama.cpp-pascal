@@ -271,6 +271,31 @@ static bool host_experts_test(const llm_arch arch) {
     }
 }
 
+// asks the device for the same ops as llama_moe_cache::build_lookup, with the shapes of the host_experts_test model
+// the layers read the cached experts through views of a shared tensor, a device can support the op for a whole tensor only
+static bool supports_moe_cache_lookup(ggml_backend_dev_t dev) {
+    const int64_t n_embd   = 128;
+    const int64_t n_ff     = 192;
+    const int64_t n_expert = 64;
+    const int64_t n_used   = 2;
+    const int64_t n_slots  = 4;
+
+    ggml_context_ptr ctx(ggml_init({ 16*ggml_tensor_overhead(), nullptr, true }));
+    ggml_tensor * ids = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, n_used, 1);
+
+    auto supports_experts = [&](int64_t n_in, int64_t n_out, int64_t n_rows) {
+        ggml_tensor * bank   = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, n_in, n_out, n_slots + 1);
+        ggml_tensor * cached = ggml_view_3d(ctx.get(), bank, n_in, n_out, n_slots, bank->nb[1], bank->nb[2], 0);
+        ggml_tensor * cur    = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, n_in, n_rows, 1);
+        return ggml_backend_dev_supports_op(dev, ggml_mul_mat_id(ctx.get(), cached, cur, ids));
+    };
+
+    ggml_tensor * slot_map = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, 1, n_expert);
+    ggml_tensor * slots    = ggml_get_rows(ctx.get(), slot_map, ggml_reshape_1d(ctx.get(), ids, n_used));
+
+    return supports_experts(n_embd, 2*n_ff, 1) && supports_experts(n_ff, n_embd, n_used) && ggml_backend_dev_supports_op(dev, slots);
+}
+
 // writes arch-resolved GGUF keys into the fixture context, the test-side equivalent of llama_model_saver
 struct kv_writer {
     struct gguf_context * gguf_ctx;
@@ -1558,17 +1583,9 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                 // room for all the experts that are used, so after the first tokens every lookup is a hit
                 dev_configs.emplace_back(std::vector<ggml_backend_dev_t>{devices_meta[0]}, "MoE cache, no eviction", LLAMA_SPLIT_MODE_LAYER, host_experts_overrides, 4096*1024);
                 max_device_label_length = std::max(max_device_label_length, dev_configs.back().label.length());
-                // The non-host fixture cannot use the host fallback in llama_moe_cache::build_lookup.
-                // Probe its F32 down projection (four cached experts, top two routed for one token).
-                ggml_context_ptr probe(ggml_init({ 4*ggml_tensor_overhead(), nullptr, true }));
-                auto * weights = ggml_new_tensor_3d(probe.get(), GGML_TYPE_F32, 192, 128, 4);
-                auto * input   = ggml_new_tensor_3d(probe.get(), GGML_TYPE_F32, 192,   2, 1);
-                auto * ids     = ggml_new_tensor_2d(probe.get(), GGML_TYPE_I32,   2,   1);
-                if (ggml_backend_dev_supports_op(devices_meta[0], ggml_mul_mat_id(probe.get(), weights, input, ids))) {
-                    // the cache reads the experts with ggml_backend_tensor_get
-                    dev_configs.emplace_back(std::vector<ggml_backend_dev_t>{devices_meta[0]}, "MoE cache, non-host", LLAMA_SPLIT_MODE_LAYER, non_host_experts_overrides, 1536*1024);
-                    max_device_label_length = std::max(max_device_label_length, dev_configs.back().label.length());
-                }
+                // the cache reads the experts with ggml_backend_tensor_get
+                dev_configs.emplace_back(std::vector<ggml_backend_dev_t>{devices_meta[0]}, "MoE cache, non-host", LLAMA_SPLIT_MODE_LAYER, non_host_experts_overrides, 1536*1024);
+                max_device_label_length = std::max(max_device_label_length, dev_configs.back().label.length());
                 // each GPU caches the layers assigned to it, the budget is split between the GPUs
                 if (devices_meta.size() > 1) {
                     dev_configs.emplace_back(devices_meta, "MoE cache, layer split", LLAMA_SPLIT_MODE_LAYER, host_experts_overrides, 1536*1024*devices_meta.size());
@@ -1649,6 +1666,8 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                 char mixed_str[12] = {0};
 
                 bool skip = !arch_supported(arch) || (dc.split_mode == LLAMA_SPLIT_MODE_TENSOR && dc.devs.empty());
+                // the scheduler cannot read experts that are not in host memory, so there is no fallback for a device that cannot run the lookup
+                skip = skip || (dc.experts == non_host_experts_overrides && !supports_moe_cache_lookup(dc.devs[0]));
                 bool test_executed = false;
                 bool test_ok = true;
                 if (!skip) {
