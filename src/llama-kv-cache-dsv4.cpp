@@ -5,6 +5,7 @@
 #include "llama-batch.h"
 #include "llama-io.h"
 #include "llama-model.h"
+#include "pascal/server/llama-state-async.h" // 0245
 
 #include <algorithm>
 #include <cassert>
@@ -35,6 +36,7 @@ static void dsv4_clear_tensor_stream(ggml_tensor * tensor, uint32_t stream) {
     GGML_ASSERT(stream < (uint32_t) tensor->ne[2]);
 
     const size_t stream_size = tensor->nb[2];
+    llama_state_async_sync_device(); // 0245
     ggml_backend_tensor_memset(tensor, 0, stream*stream_size, stream_size);
 }
 

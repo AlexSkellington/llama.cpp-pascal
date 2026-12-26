@@ -1422,6 +1422,44 @@ struct common_no_init_allocator : std::allocator<T> {
 // sequence state data, filled by llama_state_seq_get_data_ext()
 using common_state_data = std::vector<uint8_t, common_no_init_allocator<uint8_t>>;
 
+// 0245 (Alex_C_T): the state data of a checkpoint. A save can still be running in the background, whoever takes the bytes, resizes
+// or frees them waits for it here
+struct common_checkpoint_data {
+    common_checkpoint_data() = default;
+    ~common_checkpoint_data() { wait(); }
+
+    common_checkpoint_data(const common_checkpoint_data & other) : buf((other.wait(), other.buf)) {}
+    common_checkpoint_data(common_checkpoint_data && other) noexcept : buf((other.wait(), std::move(other.buf))) {}
+    common_checkpoint_data & operator=(common_checkpoint_data other) noexcept {
+        wait();
+        buf.swap(other.buf);
+        return *this;
+    }
+
+    size_t size()  const { return buf.size(); }
+    bool   empty() const { return buf.empty(); }
+
+    uint8_t *       data()       { wait(); return buf.data(); }
+    const uint8_t * data() const { wait(); return buf.data(); }
+
+    void resize(size_t n) { wait(); buf.resize(n); }
+    void clear()          { wait(); buf.clear(); }
+
+    // fill with the state of a sequence. background: return before the copy is done, if the context can do that
+    void save(llama_context * ctx, llama_seq_id seq_id, llama_state_seq_flags flags, bool background);
+
+private:
+    void wait() const {
+        if (pending) {
+            llama_state_seq_data_wait(buf.data());
+            pending = false;
+        }
+    }
+
+    common_state_data buf;
+    mutable bool      pending = false;
+};
+
 struct common_prompt_checkpoint {
     int64_t n_tokens;
 
@@ -1431,8 +1469,8 @@ struct common_prompt_checkpoint {
     llama_pos pos_min;
     llama_pos pos_max;
 
-    common_state_data data_tgt;
-    common_state_data data_dft;
+    common_checkpoint_data data_tgt;
+    common_checkpoint_data data_dft;
 
     // (optional) speculative-decoding implementation state stashed with the checkpoint
     // (e.g. eagle3's deferred-boundary g_embd row)
@@ -1448,15 +1486,18 @@ struct common_prompt_checkpoint {
             llama_pos pos_min,
             llama_pos pos_max);
 
+    // background: see common_checkpoint_data::save()
     void update_tgt(
             llama_context * ctx,
             llama_seq_id seq_id,
-            llama_state_seq_flags flags);
+            llama_state_seq_flags flags,
+            bool background = false);
 
     void update_dft(
             llama_context * ctx,
             llama_seq_id seq_id,
-            llama_state_seq_flags flags);
+            llama_state_seq_flags flags,
+            bool background = false);
 
     // return false if the state could not be restored
     bool load_tgt(

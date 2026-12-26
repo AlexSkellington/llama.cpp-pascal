@@ -1083,6 +1083,9 @@ ggml_backend_cuda_context::~ggml_backend_cuda_context() {
     if (copy_event != nullptr) {
         CUDA_CHECK(cudaEventDestroy(copy_event));
     }
+    if (state_event != nullptr) {
+        CUDA_CHECK(cudaEventDestroy(state_event));
+    }
     for (int i = 0; i < GGML_CUDA_MAX_DEVICES; ++i) {
         for (int j = 0; j < GGML_CUDA_MAX_STREAMS; ++j) {
             if (streams[i][j] != nullptr) {
@@ -1198,6 +1201,8 @@ static void ggml_backend_cuda_defer_sync_end(void) {
     lp124_mask = 0;
 }
 
+#include "pascal/server/state-async.cuh"   // D5 fragment: 0245: reads into pinned memory that nobody waits for
+
 static void ggml_backend_cuda_buffer_set_tensor(ggml_backend_buffer_t buffer, ggml_tensor * tensor, const void * data, size_t offset, size_t size) {
     lp0077_note_tensor(tensor);   // local patch 0077
     ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *) buffer->context;
@@ -1213,8 +1218,8 @@ static void ggml_backend_cuda_buffer_get_tensor(ggml_backend_buffer_t buffer, co
     ggml_backend_cuda_buffer_context * ctx = (ggml_backend_cuda_buffer_context *) buffer->context;
 
     ggml_cuda_set_device(ctx->device);
-    CUDA_CHECK(cudaMemcpyAsync(data, (const char *) tensor->data + offset, size, cudaMemcpyDeviceToHost, cudaStreamPerThread));
-    if (!lp124_skip_sync(ctx->device)) {   // local patch 0124
+    CUDA_CHECK(cudaMemcpyAsync(data, (const char *) tensor->data + offset, size, cudaMemcpyDeviceToHost, ggml_cuda_host_read_stream(ctx->device)));
+    if (lp0245_read == nullptr && !lp124_skip_sync(ctx->device)) {   // local patch 0124
         CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
     }
 }
@@ -1238,8 +1243,8 @@ static void ggml_backend_cuda_buffer_get_tensor_2d(ggml_backend_buffer_t buffer,
 
     ggml_cuda_set_device(ctx->device);
     CUDA_CHECK(cudaMemcpy2DAsync(
-        data, stride_data, (const char *) tensor->data + offset, stride_tensor, size, n_copies, cudaMemcpyDeviceToHost, cudaStreamPerThread));
-    if (!lp124_skip_sync(ctx->device)) {   // local patch 0124
+        data, stride_data, (const char *) tensor->data + offset, stride_tensor, size, n_copies, cudaMemcpyDeviceToHost, ggml_cuda_host_read_stream(ctx->device)));
+    if (lp0245_read == nullptr && !lp124_skip_sync(ctx->device)) {   // local patch 0124
         CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
     }
 }
@@ -1275,7 +1280,7 @@ static void ggml_backend_cuda_buffer_get_tensor_n(ggml_backend_buffer_t buffer, 
 
     ggml_cuda_set_device(ctx->device);
 
-    if (!ggml_cuda_pinned_memory_disabled() &&
+    if (lp0245_read == nullptr && !ggml_cuda_pinned_memory_disabled() &&
             ggml_cuda_get_tensor_n(ctx->device, tensors, data, offsets, sizes, n_tensors)) {
         return;
     }
@@ -1289,9 +1294,12 @@ static void ggml_backend_cuda_buffer_get_tensor_n(ggml_backend_buffer_t buffer, 
             (const char *) tensors[i]->data + offsets[i],
             sizes[i],
             cudaMemcpyDeviceToHost,
-            cudaStreamPerThread));
+            ggml_cuda_host_read_stream(ctx->device)));
     }
 
+    if (lp0245_read != nullptr) {
+        return;
+    }
     CUDA_CHECK(cudaStreamSynchronize(cudaStreamPerThread));
 }
 
@@ -3078,6 +3086,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) backend->context;
 
     ggml_cuda_set_device(cuda_ctx->device);
+    ggml_cuda_state_read_order(cuda_ctx); // 0245
 
     bool use_cuda_graph             = false;
     bool cuda_graph_update_required = false;
@@ -4598,6 +4607,18 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     }
     if (strcmp(name, "ggml_backend_cuda_defer_sync_end") == 0) {
         return (void *)ggml_backend_cuda_defer_sync_end;
+    }
+    if (strcmp(name, "ggml_backend_state_read_begin") == 0) {   // 0245
+        return (void *)ggml_backend_cuda_state_read_begin;
+    }
+    if (strcmp(name, "ggml_backend_state_read_queued") == 0) {
+        return (void *)ggml_backend_cuda_state_read_queued;
+    }
+    if (strcmp(name, "ggml_backend_state_read_wait") == 0) {
+        return (void *)ggml_backend_cuda_state_read_wait;
+    }
+    if (strcmp(name, "ggml_backend_state_read_free") == 0) {
+        return (void *)ggml_backend_cuda_state_read_free;
     }
     if (strcmp(name, "ggml_backend_get_features") == 0) {
         return (void *)ggml_backend_cuda_get_features;

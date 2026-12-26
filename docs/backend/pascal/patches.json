@@ -3082,6 +3082,18 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0245",
+   "name": "background-restore-points",
+   "category": "server",
+   "description": "Alex_C_T: saving a restore point no longer stops the devices. The copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the usual save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device.",
+   "switch": [
+    "LLAMA_CKPT_CHECK",
+    "GGML_CUDA_STATE_READ_NOWAIT"
+   ],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
