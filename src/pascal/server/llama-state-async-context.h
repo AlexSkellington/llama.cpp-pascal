@@ -318,5 +318,5 @@ bool llama_context::nextn_get_row_async(int64_t row, float * dst, bool & pending
             llama_state_stage_get().buft == nullptr || !llama_state_async_get_ops(devs, ops)) {
         return false;
     }
-    return llama_state_async_queue(devs, ops, false, { { t, row*t->nb[1], 0, t->nb[1] } }, (uint8_t *) dst, t->nb[1], -1, -1, pending) == nullptr;
+    return llama_state_async_queue(devs, ops, false, { { t, (size_t) row*t->nb[1], 0, t->nb[1] } }, (uint8_t *) dst, t->nb[1], -1, -1, pending) == nullptr;
 }
