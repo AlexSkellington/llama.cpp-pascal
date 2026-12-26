@@ -38,6 +38,35 @@ static __global__ void ktp_concat0_tr(const T * __restrict__ src0, const T * __r
     }
 }
 
+// 0243 (Alex_C_T): the same tile walk when both sources are transposed views. With token rollback (rs_replay, used by drafting)
+// the conv history is gathered as columns too, so the kernel above did not apply and the stock one read both sources with a
+// stride of one row per thread. Pure copy -> bit-identical.
+template <typename T>
+static __global__ void Alex_C_T_concat0_tr2(const T * __restrict__ src0, const T * __restrict__ src1, T * __restrict__ dst,
+        const int ne00, const int ne0, const int ne1, const int64_t s00, const int64_t s02, const int64_t s10,
+        const int64_t s12, const int64_t s1, const int64_t s2) {
+    __shared__ T tile[32][33];
+    const int i0b = blockIdx.x*32, i1b = blockIdx.y*32;
+    const int64_t i2 = blockIdx.z;
+    const int tx = threadIdx.x, ty = threadIdx.y;
+    src0 += i2*s02; src1 += i2*s12; dst += i2*s2;
+#pragma unroll
+    for (int j = 0; j < 32; j += 8) {
+        const int i0 = i0b + ty + j, i1 = i1b + tx; // consecutive threads walk i1, contiguous in both sources
+        if (i0 < ne0 && i1 < ne1) {
+            tile[tx][ty + j] = i0 < ne00 ? src0[(int64_t) i0*s00 + i1] : src1[(int64_t) (i0 - ne00)*s10 + i1];
+        }
+    }
+    __syncthreads();
+#pragma unroll
+    for (int j = 0; j < 32; j += 8) {
+        const int i0 = i0b + tx, i1 = i1b + ty + j;
+        if (i0 < ne0 && i1 < ne1) {
+            dst[(int64_t) i1*s1 + i0] = tile[ty + j][tx];
+        }
+    }
+}
+
 // local patch 0025: packed-row path for narrow strided CONCAT; original strided address calculation.
 static bool lp0025_enabled() {
     static const bool on = PASCAL_ON("0025", kd_env_on("GGML_CUDA_LP0025"));

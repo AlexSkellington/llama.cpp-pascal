@@ -3064,6 +3064,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0243",
+   "name": "concat-both-transposed",
+   "category": "fusion",
+   "description": "Alex_C_T: tiled dim-0 concat for two transposed sources. Recurrent layers build their conv input this way as soon as drafting asks for token rollback, for every prompt token, also while the draft is idle. The stock kernel reads both sources across the rows. Pure copy, bit-identical.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }
