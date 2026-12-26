@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal aba1aecdc",
+  "tree": "pascal 4b791b133",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2047,7 +2047,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "src/models/qwen4exp.cpp:1311"
+    "src/models/qwen4exp.cpp:1337"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2534,7 +2534,7 @@
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
     "src/llama-context.cpp:2191",
-    "src/models/qwen4exp.cpp:1162"
+    "src/models/qwen4exp.cpp:1188"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2547,7 +2547,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/models/qwen4exp.cpp:1167"
+    "src/models/qwen4exp.cpp:1193"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2561,7 +2561,7 @@
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
     "src/llama-context.cpp:2191",
-    "src/models/qwen4exp.cpp:1164"
+    "src/models/qwen4exp.cpp:1190"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2657,7 +2657,7 @@
    "read_at": [
     "src/models/qwen35.cpp:717",
     "src/models/qwen35moe.cpp:745",
-    "src/models/qwen4exp.cpp:741"
+    "src/models/qwen4exp.cpp:753"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2828,7 +2828,7 @@
    "patch": "0176, 0176d",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1637"
+    "src/models/qwen4exp.cpp:1663"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2841,7 +2841,7 @@
    "patch": "0176, 0176c",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1641"
+    "src/models/qwen4exp.cpp:1667"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2854,7 +2854,7 @@
    "patch": "QSA-PREFIX-BYPASS",
    "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
    "read_at": [
-    "src/models/qwen4exp.cpp:797"
+    "src/models/qwen4exp.cpp:809"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3482,7 +3482,7 @@
    "patch": "0235",
    "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
    "read_at": [
-    "src/models/qwen4exp.cpp:2173"
+    "src/models/qwen4exp.cpp:2206"
    ],
    "origin": "pascal",
    "source": "code"
