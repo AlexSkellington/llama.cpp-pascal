@@ -3046,6 +3046,15 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0241",
+   "name": "mtp-read-behind",
+   "category": "spec",
+   "description": "Alex_C_T: while the target reads a prompt, the MTP draft reads the rows of one ubatch as soon as the next ubatch is queued, inside the target decode. Before, the server waited after every prompt batch until the target was done, let the draft read, and only then prepared the next batch, with idle devices. Same tokens and hidden rows for the draft. Only for prompt ubatches of at least 64 text tokens without outputs, whose draft graphs hold no all-reduce (see 0200).",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
   }
  ]
 }

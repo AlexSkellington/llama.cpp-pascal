@@ -145,6 +145,7 @@
     }
 
     void flush(llama_seq_id seq_id) override {
+        reader_flush(); // 0241
         if (fold_on && seq_id >= 0 && seq_id < (llama_seq_id) n_seq && fold[seq_id].valid) {
             // rows the target memory no longer holds (rejected, truncated) are not written
             const llama_pos lim = llama_memory_seq_pos_max(llama_get_memory(this->params.ctx_tgt), seq_id) + 1;
