@@ -72,6 +72,7 @@ static bool supports_iq4_nl_cache(ggml_backend_dev_t dev) {
     ggml_context_ptr ctx(ggml_init({ 4*ggml_tensor_overhead(), nullptr, true }));
     auto * cache = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_IQ4_NL, 256, 64);
     auto * rows  = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32,    256,  4);
+    ggml_set_name(rows, "probe"); // test-hexagon-stub.py does not count this question as a rejected op of a graph
     auto * ids   = ggml_new_tensor_1d(ctx.get(), GGML_TYPE_I64,           4);
     return ggml_backend_dev_supports_op(dev, ggml_set_rows(ctx.get(), cache, rows, ids));
 }
