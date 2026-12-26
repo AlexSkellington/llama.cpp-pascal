@@ -1271,10 +1271,11 @@
    "id": "0170",
    "name": "parallel-gpu-launch",
    "category": "meta",
-   "description": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
+   "description": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0. Prompt graphs without outputs go to one launch thread in order, so the caller prepares the next graph while the device queues are full.",
    "switch": [
     "GGML_META_LP170",
-    "GGML_META_LP170_SPIN_US"
+    "GGML_META_LP170_SPIN_US",
+    "GGML_META_LP170_QUEUE"
    ],
    "state": "default-on",
    "review": "KEEP"

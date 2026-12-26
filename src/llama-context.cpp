@@ -2316,7 +2316,24 @@ bool llama_context::set_adapter_cvec(
 }
 
 
+ggml_backend_t llama_context::lane_meta_backend() const {
+    if (lane_active == 1) {
+        return backend_lane1.get();
+    }
+    for (const auto & b : backends) {
+        if (ggml_backend_is_meta(b.get())) {
+            return b.get();
+        }
+    }
+    return nullptr;
+}
+
 llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, llm_graph_type gtype, llama_memory_context_i * mctx, ggml_status & ret) {
+    // 0170 (Alex_C_T): the launch thread takes prompt ubatches without outputs. The last graph of this lane is built over below
+    ggml_backend_t meta = lane_meta_backend();
+    if (meta) {
+        ggml_backend_meta_launch_join(meta);
+    }
     llama_kv_paged_log(); // LLAMA_KV_PAGED: which path the graphs took, once (no-op when the switch is off)
     if (mctx && !mctx->apply()) {
         LLAMA_LOG_ERROR("%s: failed to apply memory context\n", __func__);
@@ -2584,7 +2601,13 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 
     mtp_tm_mark(MTP_TM_INPUTS, false); // host-side input fill (positions, masks, k-pool tables)
 
+    if (meta) {
+        ggml_backend_meta_launch_defer(meta, n_outputs == 0 && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT);
+    }
     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
+    if (meta) {
+        ggml_backend_meta_launch_defer(meta, false);
+    }
 
     // host time of the compute call (input uploads + its implicit sync + per-device launches + NCCL enqueue), then the
     // device time left after it returns

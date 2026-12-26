@@ -17,6 +17,26 @@ bool ggml_backend_meta_set_exact_allreduce(ggml_backend_t meta_backend, bool exa
     return true;
 }
 
+static std::vector<ggml_backend_t> ggml_backend_meta_simple_backends_nowait(ggml_backend_t backend) {
+    std::vector<ggml_backend_t> res;
+    for (const auto & bc : ((ggml_backend_meta_context *) backend->context)->backend_configs) {
+        res.push_back(bc.backend);
+    }
+    return res;
+}
+
+// 0170 (Alex_C_T): the launch thread may launch the next graphs of this backend (long prompts), compute then returns before that
+void ggml_backend_meta_launch_defer(ggml_backend_t meta_backend, bool defer) {
+    GGML_ASSERT(ggml_backend_is_meta(meta_backend));
+    ((ggml_backend_meta_context *) meta_backend->context)->lp170_defer = defer && lp170_queue::on();
+}
+
+// wait until the graphs of this backend are launched, e.g. before their tensors are built again
+void ggml_backend_meta_launch_join(ggml_backend_t meta_backend) {
+    GGML_ASSERT(ggml_backend_is_meta(meta_backend));
+    lp170_queue::get().join(meta_backend->context);
+}
+
 // 0169 (Alex_C_T): true if a write of the whole tensor is staged (0169) and uploaded on the streams of meta_backend, after
 // everything it runs now. Then the caller need not wait for the graph that still reads the old values
 bool ggml_backend_meta_staged_in_order(ggml_backend_t meta_backend, const struct ggml_tensor * tensor); // also declared in ggml-backend.cpp
