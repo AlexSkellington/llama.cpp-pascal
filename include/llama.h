@@ -958,6 +958,18 @@ extern "C" {
                     llama_seq_id   seq_id,
            llama_state_seq_flags   flags);
 
+    // As llama_state_seq_get_data_ext(), but the devices need not stop: if *pending is set, dst is complete only after
+    // llama_state_seq_data_wait(dst). Until then dst must stay allocated and must not be read. The result is the final size.
+    LLAMA_API size_t llama_state_seq_get_data_async(
+            struct llama_context * ctx,
+                         uint8_t * dst,
+                          size_t   size,
+                    llama_seq_id   seq_id,
+           llama_state_seq_flags   flags,
+                            bool * pending);
+
+    LLAMA_API void llama_state_seq_data_wait(const uint8_t * dst);
+
     LLAMA_API size_t llama_state_seq_set_data_ext(
             struct llama_context * ctx,
                    const uint8_t * src,
