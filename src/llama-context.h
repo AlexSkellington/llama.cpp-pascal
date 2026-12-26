@@ -191,6 +191,10 @@ struct llama_context {
     size_t state_seq_get_data(llama_seq_id seq_id,       uint8_t * dst, size_t size, llama_state_seq_flags flags);
     size_t state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags);
 
+    // 0245: see llama_state_seq_get_data_async(). check_n: number of this save for LLAMA_CKPT_CHECK, -1 = off
+    size_t state_seq_get_data_async(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags, int check_n, bool & pending);
+    void   state_async_backends(std::vector<ggml_backend_t> & res) const;
+
     bool state_load_file(
             const char * filepath,
            llama_token * tokens_out,

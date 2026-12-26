@@ -22,6 +22,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | NO-CHAT-INPUT-SPECIAL | special-tokens-in-chat-input | --chat-input-special / --no-chat-input-special | `LLAMA_PASCAL_OFF=NO-CHAT-INPUT-SPECIAL` | yes | default-on |
 | STATE-CKPT-FLAGS | checkpoint-switch-family | LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124) | - | - | part of 0124 |
 | UP-33777 | clear-failed-slots | clear the prompt of slots aborted by a failed decode | - | - | in upstream |
+| 0245 | background-restore-points | Alex_C_T: saving a restore point no longer stops the devices. The copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the usual save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device. | `LLAMA_CKPT_CHECK`, `GGML_CUDA_STATE_READ_NOWAIT`, `LLAMA_PASCAL_OFF=0245` | yes | default-on |
 
 ## Switches
 
