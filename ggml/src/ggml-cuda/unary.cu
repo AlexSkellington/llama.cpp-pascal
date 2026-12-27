@@ -365,18 +365,20 @@ void ggml_cuda_op_softplus(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
 
 /* gated ops */
 
-template <float (*op)(float), typename T>
-static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst, const int64_t k, const int64_t n, const int64_t o0, const int64_t o1) {
+// I: int32_t when all elements fit, the 64-bit divisions are long code
+template <float (*op)(float), typename T, typename I>
+static __global__ void unary_gated_op_kernel(const T * x, const T * g, T * dst, const I k, const I n, const int64_t o0, const int64_t o1) {
     ggml_cuda_pdl_lc();
-    const int64_t i = int64_t(blockDim.x)*blockIdx.x + threadIdx.x;
+    const I i = I(blockDim.x)*I(blockIdx.x) + I(threadIdx.x);
 
     if (i >= k) {
         return;
     }
 
     // perform base op and multiply with gate (either offset in same tensor or a separate one)
-    const int64_t j0 = (i / n) * o0 + (i % n);
-    const int64_t j1 = o0 == o1 ? j0 : (i / n) * o1 + (i % n);
+    const I r = i / n;
+    const int64_t j0 = r * o0 + (i - r * n);
+    const int64_t j1 = o0 == o1 ? j0 : r * o1 + (i - r * n);
 
     ggml_cuda_pdl_sync();
     dst[i] = ggml_cuda_cast<T>(op(ggml_cuda_cast<float>(x[j0])) * ggml_cuda_cast<float>(g[j1]));
@@ -386,7 +388,11 @@ template <float (*op)(float), typename T>
 static void unary_gated_cuda(const T * x, const T * g, T * dst, const int64_t k, const int64_t n, const int64_t o0, const int64_t o1, cudaStream_t stream) {
     const int64_t num_blocks = (k + CUDA_GLU_BLOCK_SIZE - 1) / CUDA_GLU_BLOCK_SIZE;
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params((dim3)num_blocks, CUDA_GLU_BLOCK_SIZE, 0, stream);
-    ggml_cuda_kernel_launch(unary_gated_op_kernel<op, T>, launch_params, x, g, dst, k, n, o0, o1);
+    if (k < (1 << 30)) {
+        ggml_cuda_kernel_launch(unary_gated_op_kernel<op, T, int32_t>, launch_params, x, g, dst, (int32_t) k, (int32_t) n, o0, o1);
+    } else {
+        ggml_cuda_kernel_launch(unary_gated_op_kernel<op, T, int64_t>, launch_params, x, g, dst, k, n, o0, o1);
+    }
 }
 
 template <float (*op)(float)>

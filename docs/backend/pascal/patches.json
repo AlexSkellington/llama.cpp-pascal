@@ -209,7 +209,7 @@
    "id": "0025",
    "name": "narrow-row-concat",
    "category": "fusion",
-   "description": "CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback",
+   "description": "CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback; the general kernel uses 32-bit indices when they fit: a 64-bit division is long code, and each launch fetches it again",
    "switch": [
     "GGML_CUDA_LP0025",
     "GGML_CUDA_LP0025_TRACE"
@@ -233,7 +233,7 @@
    "id": "0029",
    "name": "direct-small-all-reduce",
    "category": "allreduce",
-   "description": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
+   "description": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce); 32-bit indices, no 64-bit division",
    "switch": [
     "GGML_CUDA_LP0029",
     "GGML_CUDA_LP0029_BLOCKS",
@@ -2389,7 +2389,7 @@
    "id": "PR#30",
    "name": "short-query-tiles",
    "category": "fattn",
-   "description": "8/16-column DP4A tiles for 1-2 query q8_0 decode at KV>=8192 (GQA 6/8)",
+   "description": "8/16-column DP4A tiles for 1-2 query decode (GQA 6/8): for K caches other than q8_0 at every length, for q8_0 from 8192 cells",
    "switch": [
     "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
    ],

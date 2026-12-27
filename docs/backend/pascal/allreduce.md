@@ -8,7 +8,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0029 | direct-small-all-reduce | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce) | `GGML_CUDA_LP0029`, `GGML_CUDA_LP0029_BLOCKS`, `GGML_CUDA_LP0029_MAX`, `LLAMA_PASCAL_OFF=0029` | yes | default-on |
+| 0029 | direct-small-all-reduce | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce); 32-bit indices, no 64-bit division | `GGML_CUDA_LP0029`, `GGML_CUDA_LP0029_BLOCKS`, `GGML_CUDA_LP0029_MAX`, `LLAMA_PASCAL_OFF=0029` | yes | default-on |
 | 0077 | int8-all-reduce | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `GGML_CUDA_LP0077`, `GGML_CUDA_LP0077_BLOCKS`, `GGML_CUDA_LP0077_MAX`, `GGML_CUDA_LP0077_MODE`, `LLAMA_PASCAL_OFF=0077` | yes | default-on |
 | 0077b |  | 0077 enabled for dense models too, quantisation mode per architecture | `GGML_CUDA_LP0077_MODE` | - | part of 0077 |
 | 0081 |  | 16-byte (float4) P2P payload in the 0029 kernel | `GGML_CUDA_LP0081` | - | part of 0029 |

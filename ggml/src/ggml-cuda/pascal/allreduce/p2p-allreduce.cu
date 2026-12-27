@@ -112,18 +112,19 @@ static __global__ void lp0029_allreduce_f32(
     }
     __syncthreads();
     const int64_t slot = (int64_t) (token & 1u) * slot_stride;
-    const int64_t nv   = vec4 ? ne / 4 : ne;                 // local patch 0081: work in float4 units
-    const int64_t per  = (nv + gridDim.x - 1) / gridDim.x;
-    const int64_t i0   = (int64_t) b * per;
-    const int64_t i1   = i0 + per < nv ? i0 + per : nv;
+    // int: ne <= lp0029_max < 2^30, and a 64-bit division is several hundred instructions that every launch fetches again
+    const int nv   = vec4 ? (int) ne / 4 : (int) ne;         // local patch 0081: work in float4 units
+    const int per  = (nv + (int) gridDim.x - 1) / (int) gridDim.x;
+    const int i0   = b * per;
+    const int i1   = i0 + per < nv ? i0 + per : nv;
     if (vec4) {
         float4 * pr = (float4 *) (peer_recv + slot);
         const float4 * dv = (const float4 *) data;
-        for (int64_t i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
+        for (int i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
             pr[i] = dv[i];                                   // 16-byte P2P store
         }
     } else {
-    for (int64_t i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
+    for (int i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
         peer_recv[slot + i] = data[i];                       // P2P store into the peer's receive slot
     }
     }
@@ -138,14 +139,14 @@ static __global__ void lp0029_allreduce_f32(
     if (vec4) {   // local patch 0081
         float4 * dv = (float4 *) data;
         const float4 * mr = (const float4 *) (my_recv + slot);
-        for (int64_t i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
+        for (int i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
             const float4 a = dv[i];
             const float4 o = __ldcg(mr + i);
             dv[i] = make_float4(a.x + o.x, a.y + o.y, a.z + o.z, a.w + o.w);
         }
         return;
     }
-    for (int64_t i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
+    for (int i = i0 + threadIdx.x; i < i1; i += blockDim.x) {
         data[i] = data[i] + __ldcg(my_recv + slot + i);      // a+b / b+a: commutative, identical on both ranks
     }
 }
@@ -167,7 +168,7 @@ void lp0029_init(alexct_p2p_ar * c) {
     const char * nb = getenv("GGML_CUDA_LP0029_BLOCKS");
     c->lp0029_max    = mx ? atoll(mx) : 32768;
     c->lp0029_blocks = nb ? atoi(nb) : 8;
-    if (c->lp0029_max <= 0 || c->lp0029_blocks < 1 || c->lp0029_blocks > LP0029_MAX_BLOCKS) {
+    if (c->lp0029_max <= 0 || c->lp0029_max >= (1 << 30) || c->lp0029_blocks < 1 || c->lp0029_blocks > LP0029_MAX_BLOCKS) {
         GGML_LOG_WARN("LP0029: invalid GGML_CUDA_LP0029_MAX/_BLOCKS; disabled\n");
         return;
     }
