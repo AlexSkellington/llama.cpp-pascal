@@ -65,7 +65,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | IQ4NL-PACK-PAIR | iq4_nl-paired-loads | opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by SM count | `LLAMA_PASCAL_OFF=IQ4NL-PACK-PAIR` | yes | new |
 | PASCAL-POLICY | attention-shape-policy | one shape policy header (pascal-attention-policy.h) for the DP4A decode and staged prefill gates, launcher and allocator | - | - | part of 0031 |
 | PR#28 |  | avoid unused F16 workspace in Pascal Q8 prefill (lp27_prefill_eligible shared with allocator; opt-in) | - | - | part of 0108 |
-| PR#30 | short-query-tiles | 8/16-column DP4A tiles for 1-2 query decode (GQA 6/8): for K caches other than q8_0 at every length, for q8_0 from 8192 cells | `GGML_CUDA_PASCAL_Q8_SHORT_TILES`, `LLAMA_PASCAL_OFF=PR#30` | yes | default-on |
+| PR#30 | short-query-tiles | 8/16-column DP4A tiles for 1-2 query decode from 8192 cells on (GQA 6/8); below, the 4-query tile stays, because the last digits of the two differ | `GGML_CUDA_PASCAL_Q8_SHORT_TILES`, `LLAMA_PASCAL_OFF=PR#30` | yes | default-on |
 | PR#31 | three-query-verify-tile | 24-column 8-warp DP4A tile for exactly 3 queries (MTP verify) | `GGML_CUDA_PASCAL_Q8_VERIFY_TILES`, `LLAMA_PASCAL_OFF=PR#31` | yes | default-on |
 | PR#32 | staged-q8-prefill | staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries | `GGML_CUDA_PASCAL_DUAL_KV_STAGING`, `LLAMA_PASCAL_OFF=PR#32` | yes | default-on |
 | PR#33 |  | integration merge of #32 staged prefill with #30/#31 short-query decode | - | - | part of PR |
