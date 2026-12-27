@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal edb21aaf5",
+  "tree": "pascal 9717cae86",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -297,7 +297,7 @@
    "patch": "",
    "meaning": "kt-prefill: sm_61 CONCAT along dim 0 with strided src1",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:292"
+    "ggml/src/ggml-cuda/concat.cu:306"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -546,7 +546,7 @@
    "patch": "0023b",
    "meaning": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:194"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:196"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -559,7 +559,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:233"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:235"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -626,7 +626,7 @@
    "patch": "0025",
    "meaning": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:275"
+    "ggml/src/ggml-cuda/concat.cu:289"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -665,7 +665,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:155"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:156"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -678,7 +678,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:167"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:168"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -691,7 +691,7 @@
    "patch": "0029",
    "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:166"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:167"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -757,7 +757,7 @@
    "meaning": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2403",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3062"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3063"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -796,7 +796,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:444"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:445"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -809,7 +809,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:451"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:452"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -822,7 +822,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:450"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:451"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -835,7 +835,7 @@
    "patch": "0077, 0077b",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:454"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:455"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -874,7 +874,7 @@
    "patch": "0081",
    "meaning": "16-byte (float4) P2P payload in the 0029 kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:198"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:199"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -887,7 +887,7 @@
    "patch": "0091",
    "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:388"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:389"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1069,7 +1069,7 @@
    "patch": "0201",
    "meaning": "hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2579"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2580"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1225,7 +1225,7 @@
    "patch": "GGML_CUDA_PASCAL_DUAL_KV_STAGING, PR#32",
    "meaning": "opt-out for #32/#34/#35 staged Q8 prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2834"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2835"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1238,7 +1238,7 @@
    "patch": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL, PR#37",
    "meaning": "opt-out for #37 staged IQ4_NL-V prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2897"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2898"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1264,7 +1264,7 @@
    "patch": "0111",
    "meaning": "opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2714"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2715"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -1305,7 +1305,7 @@
    "patch": "PR#32",
    "meaning": "opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2775"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2776"
    ],
    "origin": "#70",
    "source": "code (read by eye)"

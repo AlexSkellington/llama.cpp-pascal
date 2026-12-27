@@ -900,7 +900,7 @@ static __global__ void fuse_view_sum_scale_k(const fuse_view_sum_args a, const i
     if (i >= k) {
         return;
     }
-    const int64_t r = i / n0;
+    const int64_t r = (int) i / (int) n0; // fuse_view_sum takes fewer than 2^30 elements
     const int64_t c = i - r*n0;
     float v = a.src[0][r*a.stride[0] + c];
     for (int t = 1; t < n_src; ++t) {
@@ -920,7 +920,7 @@ static int fuse_view_sum(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i
         return 0;
     }
     const ggml_tensor * ct = g->nodes[i];
-    if (ct->type != GGML_TYPE_F32 || !ggml_is_contiguous(ct) || ct->ne[0] <= 0) {
+    if (ct->type != GGML_TYPE_F32 || !ggml_is_contiguous(ct) || ct->ne[0] <= 0 || ggml_nelements(ct) >= (1 << 30)) {
         return 0;
     }
     fuse_view_sum_args a = {};

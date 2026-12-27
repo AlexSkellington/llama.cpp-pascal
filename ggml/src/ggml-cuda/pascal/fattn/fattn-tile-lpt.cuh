@@ -2438,7 +2438,8 @@ void lp111_launch_decode(ggml_backend_cuda_context & ctx, ggml_tensor * dst, con
         const char * value = getenv("GGML_CUDA_PASCAL_Q8_VERIFY_TILES");
         return PASCAL_ON("PR#31", !value || value[0] != '0');
     }();
-    if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) && K->ne[1] >= 8192 && K->ne[1] % 32 == 0) {
+    // from the first cell on: the 4-query tile takes 38 us for one query, this one 27 (Qwen4)
+    if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) && K->ne[1] % 32 == 0) {
         if (Q->ne[1] == 1) {
             PASCAL_FIRED("PR#30");
             if (fold) { lp111_short<kt, vt, 1, true>(ctx, dst); } else { lp111_short<kt, vt, 1, false>(ctx, dst); }
