@@ -1140,10 +1140,11 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells, 
         std::fill(npos, npos + 4*n_new_g, 0);
     }
 
-    // the reps of all pools, the padded new entries must not write them
+    // the reps of all pools, the padded new entries must not write them. They take the first free cells, and with n_pool_real reps
+    // those lie below n_pool_real + the number of entries: no need to clear a flag for every cell of the memory at every step
     const int64_t n_cells = (int64_t) kv_size*n_stream_kv;
     const int64_t n_prows = compact ? (int64_t) mem->get_pooled_rows() : n_cells; // rows the pooled keys live in
-    std::vector<uint8_t> is_rep(n_new_g > n_new ? n_prows : 0, 0);
+    std::vector<uint8_t> is_rep(n_new_g > n_new ? std::min<int64_t>(n_prows, (int64_t) st.n_pool_real + n_new_g - n_new) : 0, 0);
 
     uint32_t i_new  = 0;
     uint32_t ip_all = 0;
@@ -1157,7 +1158,7 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells, 
             // The pooled key lives in the last member's row, or with LLAMA_IDX_POOLED_COMPACT in the pool's store row.
             const uint32_t rep  = sq.cells[j + kpool - 1].second;
             const int64_t  prow = compact ? (int64_t) mem->get_pooled_row(s, pi) : gcell(sq, rep);
-            if (!is_rep.empty()) {
+            if (prow < (int64_t) is_rep.size()) {
                 is_rep[prow] = 1;
             }
 
@@ -1205,10 +1206,10 @@ void llama_memory_hybrid_idx_context::set_input_kpool(ggml_tensor * pool_cells, 
     if (n_new_g > n_new) {
         int64_t pad_cell = 0;
         for (uint32_t i = n_new; i < n_new_g; ++i, ++pad_cell) {
-            while (pad_cell < n_prows && is_rep[pad_cell]) {
+            while (pad_cell < (int64_t) is_rep.size() && is_rep[pad_cell]) {
                 ++pad_cell;
             }
-            GGML_ASSERT(pad_cell < n_prows);
+            GGML_ASSERT(pad_cell < (int64_t) is_rep.size());
             // LLAMA_IDX_POOLED_COMPACT: the members are raw cells, a store row is not one; pool the dummy cell
             for (uint32_t k = 0; k < kpool; ++k) {
                 nidx[(size_t) i*kpool + k] = (int32_t) (compact ? dummy_cell : pad_cell);
