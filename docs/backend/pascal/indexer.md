@@ -8,7 +8,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0171 | key-pool-marks-in-memory | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `LLAMA_LP171`, `LLAMA_PASCAL_OFF=0171` | yes | default-on |
+| 0171 | key-pool-marks-in-memory | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch; the padded entries look for free rows only in the part of the memory that must hold one, not in a flag table of every cell | `LLAMA_LP171`, `LLAMA_PASCAL_OFF=0171` | yes | default-on |
 | 0171b |  | diagnostic LLAMA_LP171=0: old per-context marks for an A/B in one binary | `LLAMA_LP171` | - | diagnostic-only |
 | 0172 | skip-dead-attention-tiles | sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact) | `GGML_CUDA_LP172`, `LLAMA_PASCAL_OFF=0172` | yes | default-on |
 | 0172-live-tiles |  | named work: 0172 sparse-mask live tiles in the DP4A kernels | `GGML_CUDA_LP172` | - | part of 0172 |
