@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal c422e0e42",
+  "tree": "pascal fe08b7d2a",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1913,10 +1913,9 @@
    "default": "off",
    "category": "load",
    "patch": "0215",
-   "meaning": "GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
+   "meaning": "GPU tensors (model and projector) read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:29",
-    "tools/server/server-models.cpp:1189"
+    "src/pascal/load/llama-direct-load.cpp:30"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1929,7 +1928,7 @@
    "patch": "0215",
    "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:209"
+    "src/pascal/load/llama-direct-load.cpp:210"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1942,7 +1941,7 @@
    "patch": "0215",
    "meaning": "direct loader: size of one read and one ring slot, MiB",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:210"
+    "src/pascal/load/llama-direct-load.cpp:211"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1955,7 +1954,7 @@
    "patch": "0215",
    "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:211"
+    "src/pascal/load/llama-direct-load.cpp:212"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2180,7 +2179,7 @@
    "patch": "0215",
    "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:479"
+    "src/pascal/load/llama-direct-load.cpp:509"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2639,7 +2638,7 @@
    "patch": "0163",
    "meaning": "tensor-split projector with -sm tensor",
    "read_at": [
-    "tools/mtmd/mtmd-model.cpp:49"
+    "tools/mtmd/mtmd-model.cpp:50"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2870,19 +2869,6 @@
    ],
    "origin": "pascal",
    "source": "ledger"
-  },
-  {
-   "name": "LLAMA_ROUTER_PREFETCH",
-   "kind": "env",
-   "default": "on",
-   "category": "server",
-   "patch": "0204",
-   "meaning": "local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off",
-   "read_at": [
-    "tools/server/server-models.cpp:1185"
-   ],
-   "origin": "pascal",
-   "source": "code"
   },
   {
    "name": "LLAMA_SPEC_N_ADAPT",
