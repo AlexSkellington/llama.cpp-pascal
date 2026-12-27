@@ -501,21 +501,6 @@ public:
         std::vector<struct ggml_tensor *>  rv, ri, orow, oids, op;
         std::vector<struct ggml_context *> pending; // per-step graph contexts, freed after the round's sync
         bool failed = false;
-        // LLAMA_MTP_OPT_SAMPLE_CACHE=1: the per-device top-K graphs are built once per logits buffer and kept
-        struct tk_entry {
-            size_t                j    = 0;
-            const void *          data = nullptr;
-            int64_t               nv   = 0;
-            struct ggml_context * gc   = nullptr;
-            struct ggml_cgraph  * gf   = nullptr;
-            struct ggml_tensor  * a    = nullptr;
-            struct ggml_tensor  * tv   = nullptr;
-            struct ggml_tensor  * ti   = nullptr;
-            ggml_gallocr_t        ga   = nullptr;
-        };
-        std::vector<tk_entry> tk;
-        ggml_backend_t b0 = nullptr; // simple backend of device 0 (LLAMA_MTP_OPT_RESULTS_ASYNC)
-        std::vector<struct ggml_tensor *> pk, rpk; // LLAMA_MTP_OPT_PICK_FUSED: own / received packed [K values | K ids]
     } lp137b;
 
     // LLAMA_MTP_STEP_TIMING=1: per-phase wall time of the decodes of an MTP context, with a device sync at each phase
