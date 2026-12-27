@@ -17,7 +17,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0058 |  | remember logits rows already holding the -inf draft pattern (no refill per step) | - | - | part of 0045 |
 | 0126 | one-sync-per-draft-batch | one synchronize for the MTP nextn rows of a prompt batch (nosync getter) | `LLAMA_PASCAL_OFF=0126` | yes | default-on |
 | 0137 | gpu-draft-chain | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | `LLAMA_LP137`, `LLAMA_MTP_STEP_TIMING`, `LLAMA_PASCAL_OFF=0137` | yes | default-on |
-| 0137b | gpu-draft-state | stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations | `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE` | - | part of 0137 |
+| 0137b | gpu-draft-state | stage B on-device pick/feed/results state (lp137b) | - | - | part of 0137 |
 | 0137c |  | model side: a chained draft step reads its token row + hidden state from device tensors | - | - | part of 0137 |
 | 0138 | shorter-drafts-at-long-context | context-dependent MTP draft length cap | `LLAMA_DRAFT_NMAX_LONG`, `LLAMA_DRAFT_NMAX_LONG_CTX`, `LLAMA_PASCAL_ON=0138` | yes | opt-in |
 | 0155 | draft-features-from-buckets | DFlash/DSpark drafts gather target features from a row-bucketed view | `LLAMA_LP155`, `LLAMA_PASCAL_OFF=0155` | yes | default-on |
@@ -29,7 +29,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | DRAFT-PIN |  | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | `LLAMA_DRAFT_PIN` | - | part of 0160 |
 | MTP-CTX-FIT | draft-context-fits-window | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT`, `LLAMA_PASCAL_OFF=MTP-CTX-FIT` | yes | default-on |
 | MTP-KV-WINDOW | draft-context-window | MTP draft KV window (keep last N positions per sequence in the draft context). Prompt text older than the window costs nothing: the target does not extract hidden rows for such ubatches and the draft does not wait for them. | `LLAMA_MTP_DRAFT_KV_WINDOW`, `LLAMA_PASCAL_ON=MTP-KV-WINDOW` | yes | opt-in |
-| MTP-OPT | draft-chain-experiments | LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING | `LLAMA_MTP_FOLD_MAX`, `LLAMA_MTP_OPT_FOLD_CATCHUP`, `LLAMA_MTP_OPT_INPUT_SYNC`, `LLAMA_MTP_OPT_PICK_FUSED`, `LLAMA_MTP_OPT_RESULTS_ASYNC`, `LLAMA_MTP_OPT_SAMPLE_CACHE`, `LLAMA_MTP_STEP_TIMING` | - | part of 0137 |
+| MTP-OPT | draft-step-timing | LLAMA_MTP_STEP_TIMING=1 prints the time of each phase of the draft steps | `LLAMA_MTP_STEP_TIMING` | - | part of 0137 |
 | SPEC-N-ADAPT | adaptive-draft-length | Adaptive MTP draft length (--spec-draft-n-adapt): longer drafts while they are accepted, shorter ones when they are not. When several chats draft at once, all use the base length. | `--spec-draft-n-adapt`, `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE`, `LLAMA_PASCAL_OFF=SPEC-N-ADAPT` | yes | opt-in |
 | SPEC-SELECT | choose-ngram-or-model-draft | --spec-select: per-step choice between n-gram and model drafts | `--spec-select`, `LLAMA_PASCAL_OFF=SPEC-SELECT` | yes | opt-in |
 | UP-31750 | cache-only-draft-catch-up | KV-only MTP catch-up including Qwen4 sparse index updates (build_attn_kv_store) | `LLAMA_PASCAL_OFF=UP-31750` | yes | default-on |
@@ -54,12 +54,6 @@ Full rows in [switches.md](switches.md#spec).
 - `LLAMA_MTP_DRAFT_KV_WINDOW` (unset = off (alias when the CLI value is -1)): MTP draft KV window (keep last N positions per sequence in the draft context)
 - `LLAMA_MTP_DRAFT_NO_PP` (off): opt-in: no pipeline parallelism for the MTP draft context
 - `LLAMA_MTP_DRAFT_VOCAB` (on (=0 full head)): reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB op
-- `LLAMA_MTP_FOLD_MAX` (3): LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING
-- `LLAMA_MTP_OPT_FOLD_CATCHUP` (off): LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING
-- `LLAMA_MTP_OPT_INPUT_SYNC` (off): LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING
-- `LLAMA_MTP_OPT_PICK_FUSED` (off): stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations
-- `LLAMA_MTP_OPT_RESULTS_ASYNC` (off): stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations
-- `LLAMA_MTP_OPT_SAMPLE_CACHE` (off): stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations
 - `LLAMA_SPEC_N_ADAPT` (default weights 0.10,0.88,0.92,0.94,0.60,0.72): adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning
 - `LLAMA_SPEC_N_ADAPT_GP` (0.85,0.03,0.40,0.70,0.05): --spec-draft-n-adapt-goodput tuning: count decay, hysteresis, prior draft token cost, prior acceptance, round time weight
 - `LLAMA_SPEC_N_ADAPT_TRACE` (off): --spec-draft-n-adapt-goodput: one INFO line per verified draft (`goodput trace: seq S drafted L accepted A next N`)

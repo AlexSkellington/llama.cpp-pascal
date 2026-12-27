@@ -904,12 +904,8 @@
    "id": "0137b",
    "name": "gpu-draft-state",
    "category": "spec",
-   "description": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
-   "switch": [
-    "LLAMA_MTP_OPT_PICK_FUSED",
-    "LLAMA_MTP_OPT_RESULTS_ASYNC",
-    "LLAMA_MTP_OPT_SAMPLE_CACHE"
-   ],
+   "description": "stage B on-device pick/feed/results state (lp137b)",
+   "switch": [],
    "state": "default-on",
    "review": "KEEP",
    "part_of": "0137"
@@ -2307,16 +2303,10 @@
   },
   {
    "id": "MTP-OPT",
-   "name": "draft-chain-experiments",
+   "name": "draft-step-timing",
    "category": "spec",
-   "description": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
+   "description": "LLAMA_MTP_STEP_TIMING=1 prints the time of each phase of the draft steps",
    "switch": [
-    "LLAMA_MTP_FOLD_MAX",
-    "LLAMA_MTP_OPT_FOLD_CATCHUP",
-    "LLAMA_MTP_OPT_INPUT_SYNC",
-    "LLAMA_MTP_OPT_PICK_FUSED",
-    "LLAMA_MTP_OPT_RESULTS_ASYNC",
-    "LLAMA_MTP_OPT_SAMPLE_CACHE",
     "LLAMA_MTP_STEP_TIMING"
    ],
    "state": "opt-in",
