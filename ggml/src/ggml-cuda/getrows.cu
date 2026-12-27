@@ -129,6 +129,16 @@ static __global__ void k_get_rows_float_vec(
     }
 }
 
+// 0025: rows of one matrix, copied as they are. While drafting, every recurrent layer fetches its states through four small
+// row copies per step; the general kernel is 500 instructions long, and each launch fetches them again.
+template<typename T>
+static __global__ void Alex_C_T_copy_rows(const char * src, const int32_t * rows, char * dst, const uint32_t n, const size_t nb01, const size_t nb1) {
+    const uint32_t i = blockIdx.y*blockDim.x + threadIdx.x;
+    if (i < n) {
+        ((T *) (dst + blockIdx.x*nb1))[i] = ((const T *) (src + rows[blockIdx.x]*(int64_t) nb01))[i];
+    }
+}
+
 template<typename grad_t, typename dst_t>
 static __global__ void k_get_rows_back_float(
         const grad_t * __restrict__ grad, const int32_t * __restrict__ rows, dst_t * __restrict__ dst,
@@ -281,6 +291,19 @@ static void get_rows_cuda_float(
 
     const int block_num_y = (ne00 + CUDA_GET_ROWS_BLOCK_SIZE - 1) / CUDA_GET_ROWS_BLOCK_SIZE;
     const dim3 block_nums(ne10, MIN(block_num_y, UINT16_MAX), MIN(ne11*ne12, UINT16_MAX));
+
+    if constexpr (std::is_same<src0_t, dst_t>::value && sizeof(dst_t) == 4) {
+        if (ne11*ne12 == 1 && s10 == 1 && block_num_y <= UINT16_MAX && PASCAL_ON("0025", true)) {
+            PASCAL_FIRED("0025");
+            const bool by16 = ne00 % 4 == 0 && nb01 % 16 == 0 && nb1 % 16 == 0 && (uintptr_t) src0_d % 16 == 0 && (uintptr_t) dst_d % 16 == 0;
+            if (by16) {
+                Alex_C_T_copy_rows<int4><<<block_nums, CUDA_GET_ROWS_BLOCK_SIZE/4, 0, stream>>>((const char *) src0_d, src1_d, (char *) dst_d, ne00/4, nb01, nb1);
+            } else {
+                Alex_C_T_copy_rows<dst_t><<<block_nums, block_dims, 0, stream>>>((const char *) src0_d, src1_d, (char *) dst_d, ne00, nb01, nb1);
+            }
+            return;
+        }
+    }
 
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params{block_nums, block_dims, 0, stream};
     ggml_cuda_kernel_launch(k_get_rows_float<src0_t, dst_t>, launch_params,
