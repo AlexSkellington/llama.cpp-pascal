@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal fe08b7d2a",
+  "tree": "pascal e5ff7c058",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -297,7 +297,7 @@
    "patch": "",
    "meaning": "kt-prefill: sm_61 CONCAT along dim 0 with strided src1",
    "read_at": [
-    "ggml/src/ggml-cuda/concat.cu:306"
+    "ggml/src/ggml-cuda/concat.cu:303"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
