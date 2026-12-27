@@ -18,7 +18,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0023b |  | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | `GGML_CUDA_LP0023_SIG` | - | part of 0023 |
 | 0023c |  | 0023 accepts a row-strided gate view | - | - | part of 0023 |
 | 0023d |  | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `GGML_CUDA_LP0023_Q8` | - | part of 0023 |
-| 0025 | narrow-row-concat | packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats | `GGML_CUDA_LP0025`, `GGML_CUDA_LP0025_TRACE`, `LLAMA_PASCAL_OFF=0025` | yes | default-on |
+| 0025 | narrow-row-concat | CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback | `GGML_CUDA_LP0025`, `GGML_CUDA_LP0025_TRACE`, `LLAMA_PASCAL_OFF=0025` | yes | default-on |
 | 0144 | fuse-depth-mix | Inkling decode depth-mix split over the hidden dimension | `GGML_CUDA_LP144`, `LLAMA_PASCAL_OFF=0144` | yes | default-on |
 | 0146 | narrow-row-pad | PAD with narrow rows: one thread per dst element over the flattened dst | `GGML_CUDA_LP146`, `LLAMA_PASCAL_OFF=0146` | yes | default-on |
 | 0148 |  | 0018 groups also for single-column (decode) consumers | `GGML_CUDA_LP0148_N1` | - | part of 0018 |

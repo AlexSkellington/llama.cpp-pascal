@@ -271,6 +271,31 @@ static bool host_experts_test(const llm_arch arch) {
     }
 }
 
+// asks the device for the same ops as llama_moe_cache::build_lookup, with the shapes of the host_experts_test model
+// the layers read the cached experts through views of a shared tensor, a device can support the op for a whole tensor only
+static bool supports_moe_cache_lookup(ggml_backend_dev_t dev) {
+    const int64_t n_embd   = 128;
+    const int64_t n_ff     = 192;
+    const int64_t n_expert = 64;
+    const int64_t n_used   = 2;
+    const int64_t n_slots  = 4;
+
+    ggml_context_ptr ctx(ggml_init({ 16*ggml_tensor_overhead(), nullptr, true }));
+    ggml_tensor * ids = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, n_used, 1);
+
+    auto supports_experts = [&](int64_t n_in, int64_t n_out, int64_t n_rows) {
+        ggml_tensor * bank   = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, n_in, n_out, n_slots + 1);
+        ggml_tensor * cached = ggml_view_3d(ctx.get(), bank, n_in, n_out, n_slots, bank->nb[1], bank->nb[2], 0);
+        ggml_tensor * cur    = ggml_new_tensor_3d(ctx.get(), GGML_TYPE_F32, n_in, n_rows, 1);
+        return ggml_backend_dev_supports_op(dev, ggml_mul_mat_id(ctx.get(), cached, cur, ids));
+    };
+
+    ggml_tensor * slot_map = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_I32, 1, n_expert);
+    ggml_tensor * slots    = ggml_get_rows(ctx.get(), slot_map, ggml_reshape_1d(ctx.get(), ids, n_used));
+
+    return supports_experts(n_embd, 2*n_ff, 1) && supports_experts(n_ff, n_embd, n_used) && ggml_backend_dev_supports_op(dev, slots);
+}
+
 // writes arch-resolved GGUF keys into the fixture context, the test-side equivalent of llama_model_saver
 struct kv_writer {
     struct gguf_context * gguf_ctx;
@@ -1641,6 +1666,8 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                 char mixed_str[12] = {0};
 
                 bool skip = !arch_supported(arch) || (dc.split_mode == LLAMA_SPLIT_MODE_TENSOR && dc.devs.empty());
+                // the scheduler cannot read experts that are not in host memory, so there is no fallback for a device that cannot run the lookup
+                skip = skip || (dc.experts == non_host_experts_overrides && !supports_moe_cache_lookup(dc.devs[0]));
                 bool test_executed = false;
                 bool test_ok = true;
                 if (!skip) {
@@ -1751,7 +1778,7 @@ static int test_backends(const std::string & arch_filter, const size_t seed, con
                         status_mtp = "\033[1;32mOK\033[0m";
                         gguf_context_ptr gguf_ctx_mtp = get_gguf_ctx_mtp(arch, moe);
                         llama_model_ptr model_mtp = get_model(gguf_ctx_mtp.get(), nullptr, seed, stdev, dc.devs, dc.split_mode, overrides);
-                        if (!check_mtp_catchup(model_mtp.get(), tokens, seed, stdev)) {
+                        if (!check_mtp_catchup(model_mtp.get(), tokens, seed, stdev, dc.devs)) {
                             test_ok = false;
                             status_mtp = "\033[1;31mFAIL\033[0m";
                         }

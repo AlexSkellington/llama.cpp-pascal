@@ -145,6 +145,7 @@
     }
 
     void flush(llama_seq_id seq_id) override {
+        reader_flush(); // 0239
         if (fold_on && seq_id >= 0 && seq_id < (llama_seq_id) n_seq && fold[seq_id].valid) {
             // rows the target memory no longer holds (rejected, truncated) are not written
             const llama_pos lim = llama_memory_seq_pos_max(llama_get_memory(this->params.ctx_tgt), seq_id) + 1;
@@ -173,7 +174,7 @@
             }
         }
         // a folded step 1 does not read the fed row, but the feed also refuses a backend the chain cannot sample on
-        if (!llama_mtp_chain_feed(ctx_dft, row0, n_fold > 0 ? nullptr : pending_h[sq].data(), (int32_t) n_embd)) {
+        if (!llama_mtp_chain_feed(ctx_dft, row0, n_fold > 0 ? nullptr : pend(sq), (int32_t) n_embd)) {
             if (n_fold > 0) {
                 fold_flush(sq, dp.pos0);
             }
@@ -206,7 +207,7 @@
                     batch.set_embd_state(ii, { r.h.data() + (size_t) i * n_embd, 1, (size_t) n_embd });
                 }
                 const int32_t idx = batch.add(dp.id_last, dp.pos0, sq, true);
-                batch.set_embd_state(idx, { pending_h[sq].data(), 1, (size_t) n_embd });
+                batch.set_embd_state(idx, { pend(sq), 1, (size_t) n_embd });
                 ok = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0;
                 if (!ok) {
                     // the failed ubatch was removed from the draft memory: put the accepted rows in on their own
@@ -221,7 +222,7 @@
                 continue;
             }
             const int32_t idx = batch.add(row0, dp.pos0 + s, sq, true);
-            batch.set_embd_state(idx, { pending_h[sq].data(), 1, (size_t) n_embd });
+            batch.set_embd_state(idx, { pend(sq), 1, (size_t) n_embd });
             ok = llama_process(ctx_dft, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0;
         }
         if (tm_on) {

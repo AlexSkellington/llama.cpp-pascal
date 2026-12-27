@@ -116,6 +116,9 @@ extern "C" {
     GGML_API ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index);
     // local patch 0066: per-device part of a meta tensor and its split state
     GGML_API struct ggml_tensor * ggml_backend_meta_tensor_part(const struct ggml_tensor * tensor, size_t index);
+    // 0170 (Alex_C_T): let the launch thread take the next graphs of a meta backend; wait until its graphs are launched
+    GGML_API void ggml_backend_meta_launch_defer(ggml_backend_t meta_backend, bool defer);
+    GGML_API void ggml_backend_meta_launch_join (ggml_backend_t meta_backend);
     GGML_API struct ggml_backend_meta_split_state ggml_backend_meta_tensor_split_state(const struct ggml_tensor * tensor);
     // Alex_C.T direct loader: number of per-device parts of a meta buffer, 0 if it is not one
     GGML_API size_t ggml_backend_meta_buffer_n_parts(ggml_backend_buffer_t buf);

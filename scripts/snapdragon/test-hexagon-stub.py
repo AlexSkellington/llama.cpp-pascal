@@ -35,7 +35,8 @@ FATAL_PATTERNS = [
 ]
 
 RE_SUPPORTS_YES = re.compile(r"supports-op .*\|yes\s*$", re.MULTILINE)
-RE_SUPPORTS_NO  = re.compile(r"supports-op .*\|no\s*$", re.MULTILINE)
+# a src0 named "probe" is a test that asks what the device supports, not an op of a graph
+RE_SUPPORTS_NO  = re.compile(r"supports-op (?!\S+\|probe x ).*\|no\s*$", re.MULTILINE)
 RE_EXECUTE_OP   = re.compile(r"execute-op ([^|\s]+)\|")
 RE_OPQUEUE_PUSH = re.compile(r"opqueue-push batch #\d+ : .*?n-ops (\d+)")
 RE_LOWER        = re.compile(r"lower oplower=(\d+) roots=(\d+)/(\d+) mm_out=(\d+) saved=(\d+)B")

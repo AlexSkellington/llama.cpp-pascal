@@ -635,6 +635,13 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
     res->t_logits = cur;
 }
 
+// A single draft block with no requested rows only updates memory. Unmasked
+// NextN consumers still need every hidden row, even when logits are absent.
+static bool qwen4_mtp_store_only(const llama_cparams & cp, int64_t outputs) {
+    return cp.ctx_type == LLAMA_CONTEXT_TYPE_MTP && !cp.training && outputs == 0 &&
+           (!cp.embeddings_nextn || cp.embeddings_nextn_masked) && PASCAL_ON("UP-31750", true);
+}
+
 llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     graph(params, no_build{}) {
     GGML_ASSERT(hparams.n_layer_nextn == 1 && "qwen4exp MTP has a single block");
@@ -697,7 +704,8 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     }
 
     ggml_tensor * inp_pos     = build_inp_pos();
-    ggml_tensor * inp_out_ids = build_inp_out_ids();
+    const bool store_only = qwen4_mtp_store_only(cparams, n_outputs);
+    ggml_tensor * inp_out_ids = store_only ? nullptr : build_inp_out_ids();
 
     ggml_tensor * h_norm = build_norm(h, layer.nextn.hnorm, nullptr, LLM_NORM_RMS, il);
     h_norm = ggml_reshape_3d(ctx0, h_norm, n_embd, hc, n_tokens);
@@ -716,6 +724,10 @@ llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     hc_mix attn_mix = build_hc_mix(res_hc, layer.hc_attn_norm, layer.hc_attn_down, layer.hc_attn_up, layer.hc_attn_inject, layer.hc_attn_down_inject, il);
     ggml_tensor * cur    = attn_mix.cur;
     cur    = build_layer_attn(inp_hyb->get_attn(), mctx_hyb, inp_kpool, cur, inp_pos, il);
+    if (store_only) {
+        GGML_ASSERT(cur == nullptr);
+        return;
+    }
     res_hc = build_hc_combine(res_hc, cur, attn_mix.inject, il);
 
     hc_mix ffn_mix = build_hc_mix(res_hc, layer.hc_ffn_norm, layer.hc_ffn_down, layer.hc_ffn_up, layer.hc_ffn_inject, layer.hc_ffn_down_inject, il);
@@ -896,6 +908,12 @@ public:
             return false;
         }
 
+        if (store_only) {
+            return qwen4_mtp_store_only(params.cparams, params.n_outputs) &&
+                   k_idxs->ne[0] == params.ubatch.n_tokens && n_new == mctx->get_n_kpool_new() &&
+                   n_kv == idx->get_n_kv();
+        }
+
         const uint32_t n_pool = mctx->get_n_kpool();
         const bool want_prefix = qsa_want_prefix(by_order, n_pool, top_k, kpool, idx->get_n_kv());
 
@@ -939,6 +957,7 @@ public:
         return ubatch.n_tokens <= 8*ubatch.n_seqs_unq && ubatch.n_tokens <= 64 ? 1 : 8;
     }
 
+    bool store_only = false;
     ggml_tensor * k_idxs        = nullptr; // I64 [n_tokens]
     ggml_tensor * prefix_mask   = nullptr; // [n_kv, n_tokens] causal mask in QSA cell order
     ggml_tensor * pool_cells    = nullptr; // I32 [n_pool]         cell caching each block's pooled key
@@ -976,7 +995,11 @@ llama_model_qwen4exp::llm_graph_input_kpool * llama_model_qwen4exp::graph::build
     inp->n_new  = mctx_hyb->get_n_kpool_new();
     // When every live k-pool fits inside indexer_top_k, top-k selection retains all causal cells;
     // omit the unused pool_* selection leaves so no orphan leaves exist in the graph.
-    if (want_prefix) {
+    inp->store_only = qwen4_mtp_store_only(cparams, n_outputs);
+    if (inp->store_only) {
+        // set_input_kpool accepts null selection inputs. New-pool inputs below
+        // are still required, including blocks crossing a microbatch boundary.
+    } else if (want_prefix) {
         static bool logged = false;
         if (!logged) {
             logged = true;
@@ -1150,6 +1173,9 @@ ggml_tensor * llama_model_qwen4exp::graph::build_qsa_sel(
     // the older pools come from the rows earlier ubatches wrote
     ggml_tensor * scattered = kpool_cache.scatter_pooled(pooled_new, inp_kpool->new_pool_rep);
     ggml_build_forward_expand(gf, scattered);
+    if (inp_kpool->store_only) {
+        return nullptr; // raw and pooled index keys are now both in the graph
+    }
     // upstream PR #33873, on by default here (LLAMA_QSA_PREFIX_BYPASS=0 off, see build_inp_kpool): while every live pool fits in
     // indexer_top_k the selection keeps every causal cell, so the raw and pooled keys are still written (later
     // ubatches past indexer_top_k stay exact) but the indexer Q projection, scoring, top-k and mask scatter are skipped
@@ -1700,6 +1726,13 @@ ggml_tensor * llama_model_qwen4exp::graph::build_layer_attn(
     cb(Qcur, "Qcur", il);
     cb(Kcur, "Kcur", il);
     cb(Vcur, "Vcur", il);
+
+    if (qwen4_mtp_store_only(cparams, n_outputs)) {
+        GGML_ASSERT(inp && mctx_hyb);
+        PASCAL_FIRED("UP-31750");
+        build_attn_kv_store(inp, Kcur, Vcur, il);
+        return nullptr;
+    }
 
     const float kq_scale = hparams.f_attention_scale == 0.0f ? 1.0f / sqrtf(float(n_embd_head)) : hparams.f_attention_scale;
 
