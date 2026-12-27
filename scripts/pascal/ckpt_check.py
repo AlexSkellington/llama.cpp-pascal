@@ -53,7 +53,7 @@ class Server:
             self.proc.wait(120)
         except subprocess.TimeoutExpired:
             self.proc.kill()
-            print("the server did not stop within 120 s")
+            print("the server did not stop within 120 s")  # noqa: NP100
 
     def post(self, path, body):
         req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
@@ -116,12 +116,12 @@ def compare(args, race):
     off = requests(args, {**env, "LLAMA_CKPT_CHECK": "1", "LLAMA_PASCAL_OFF": ",".join(filter(None, [os.environ.get("LLAMA_PASCAL_OFF"), "0092"]))})
     n_on = fired(on[3])
     bad = [i for i, (x, y) in enumerate(zip(on[1], off[1])) if x != y]
-    print(f"0092: {n_on[1]} background saves, fallbacks {n_on[2]}")
-    print(f"saved states: {len(on[1])} on, {len(off[1])} off, {len(bad)} differ" + (f" (first: save {bad[0]})" if bad else ""))
-    print(f"answers: {'same' if on[0] == off[0] else 'DIFFERENT'}, slot file: {'same' if on[2] == off[2] else 'DIFFERENT'}")
-    print(f"logs: {on[4]} {off[4]}")
+    print(f"0092: {n_on[1]} background saves, fallbacks {n_on[2]}")  # noqa: NP100
+    print(f"saved states: {len(on[1])} on, {len(off[1])} off, {len(bad)} differ" + (f" (first: save {bad[0]})" if bad else ""))  # noqa: NP100
+    print(f"answers: {'same' if on[0] == off[0] else 'DIFFERENT'}, slot file: {'same' if on[2] == off[2] else 'DIFFERENT'}")  # noqa: NP100
+    print(f"logs: {on[4]} {off[4]}")  # noqa: NP100
     if n_on[1] == 0 or not on[1]:
-        print("0092 did not run, nothing was checked")
+        print("0092 did not run, nothing was checked")  # noqa: NP100
         return False
     same = len(on[1]) == len(off[1]) and not bad and on[0] == off[0] and on[2] == off[2]
     return not same if race else same
@@ -137,9 +137,9 @@ def speed(args):
                 s.complete(prompt[:2000][::-1], 0, 16)   # warm up
                 t = s.complete(prompt, 0, 16)["timings"]
             ms[name].append(t["prompt_ms"])
-            print(f"round {r + 1} {name:3}: {t['prompt_ms']:.0f} ms for {t['prompt_n']} tokens")
+            print(f"round {r + 1} {name:3}: {t['prompt_ms']:.0f} ms for {t['prompt_n']} tokens")  # noqa: NP100
     off, on = statistics.median(ms["off"]), statistics.median(ms["on"])
-    print(f"median off {off:.0f} ms, on {on:.0f} ms: {100 * (off - on) / off:+.1f} % (positive = 0092 is faster)")
+    print(f"median off {off:.0f} ms, on {on:.0f} ms: {100 * (off - on) / off:+.1f} % (positive = 0092 is faster)")  # noqa: NP100
     return on <= off * 1.005
 
 
@@ -157,7 +157,7 @@ def main():
     args.rest = argv[cut + 1:]
     args.tokens = args.tokens or (16400 if args.mode == "speed" else 12000)
     ok = speed(args) if args.mode == "speed" else compare(args, args.mode == "race")
-    print("PASS" if ok else "FAIL")
+    print("PASS" if ok else "FAIL")  # noqa: NP100
     return 0 if ok else 1
 
 
