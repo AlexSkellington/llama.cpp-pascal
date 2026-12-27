@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal cf8154b10",
+  "tree": "pascal d8136a994",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1344,7 +1344,7 @@
    "patch": "PLE-UVA",
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
-    "ggml/src/ggml-backend.cpp:1543",
+    "ggml/src/ggml-backend.cpp:1542",
     "src/llama-model.cpp:2286"
    ],
    "origin": "pascal",
@@ -1811,7 +1811,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2565"
+    "src/llama-context.cpp:2561"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1876,7 +1876,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4594"
+    "src/llama-context.cpp:4589"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1994,7 +1994,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:3795"
+    "common/speculative.cpp:3699"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2020,7 +2020,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2451"
+    "src/llama-context.cpp:2447"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2193,7 +2193,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:952"
+    "src/llama-context.cpp:948"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2206,7 +2206,7 @@
    "patch": "0085, 0185",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:946"
+    "src/llama-context.cpp:942"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2219,7 +2219,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:979"
+    "src/llama-context.cpp:975"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2232,7 +2232,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:956"
+    "src/llama-context.cpp:952"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2258,7 +2258,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4190"
+    "src/llama-context.cpp:4185"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2414,7 +2414,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2346"
+    "src/llama-context.cpp:2342"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2572,7 +2572,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2357",
+    "src/llama-context.cpp:2353",
     "src/models/qwen4exp.cpp:1188"
    ],
    "origin": "pascal",
@@ -2599,7 +2599,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2357",
+    "src/llama-context.cpp:2353",
     "src/models/qwen4exp.cpp:1190"
    ],
    "origin": "pascal",
@@ -2653,7 +2653,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:352",
-    "common/speculative.cpp:3917"
+    "common/speculative.cpp:3821"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2667,8 +2667,8 @@
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:350",
-    "common/speculative.cpp:2226",
-    "common/speculative.cpp:3916"
+    "common/speculative.cpp:2225",
+    "common/speculative.cpp:3820"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2697,85 +2697,6 @@
     "src/models/qwen35.cpp:717",
     "src/models/qwen35moe.cpp:745",
     "src/models/qwen4exp.cpp:753"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_MTP_FOLD_MAX",
-   "kind": "env",
-   "default": "3",
-   "category": "spec",
-   "patch": "MTP-OPT",
-   "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
-   "read_at": [
-    "common/pascal/spec/speculative-mtp-chain.h:70"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_MTP_OPT_FOLD_CATCHUP",
-   "kind": "env",
-   "default": "off",
-   "category": "spec",
-   "patch": "MTP-OPT",
-   "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
-   "read_at": [
-    "common/pascal/spec/speculative-mtp-chain.h:69"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_MTP_OPT_INPUT_SYNC",
-   "kind": "env",
-   "default": "off",
-   "category": "spec",
-   "patch": "MTP-OPT",
-   "meaning": "LLAMA_MTP_OPT_* experiments + LLAMA_MTP_FOLD_MAX + LLAMA_MTP_STEP_TIMING",
-   "read_at": [
-    "ggml/src/ggml-backend.cpp:2347"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_MTP_OPT_PICK_FUSED",
-   "kind": "env",
-   "default": "off",
-   "category": "spec",
-   "patch": "0137b, MTP-OPT",
-   "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
-   "read_at": [
-    "src/pascal/spec/llama-spec.cpp:235"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_MTP_OPT_RESULTS_ASYNC",
-   "kind": "env",
-   "default": "off",
-   "category": "spec",
-   "patch": "0137b, MTP-OPT",
-   "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
-   "read_at": [
-    "common/pascal/spec/speculative-mtp-chain.h:237",
-    "src/pascal/spec/llama-spec.cpp:383"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_MTP_OPT_SAMPLE_CACHE",
-   "kind": "env",
-   "default": "off",
-   "category": "spec",
-   "patch": "0137b, MTP-OPT",
-   "meaning": "stage B on-device pick/feed/results state (lp137b) + opt-in pick/sample/results optimisations",
-   "read_at": [
-    "src/pascal/spec/llama-spec.cpp:292"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2945,7 +2866,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4063"
+    "src/llama-context.cpp:4058"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2971,7 +2892,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:2996"
+    "common/speculative.cpp:2907"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2984,7 +2905,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "--spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time",
    "read_at": [
-    "common/speculative.cpp:2215"
+    "common/speculative.cpp:2214"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2997,7 +2918,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "--spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length)",
    "read_at": [
-    "common/speculative.cpp:2208"
+    "common/speculative.cpp:2207"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3010,7 +2931,6 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "common/pascal/spec/speculative-mtp-chain.h:122",
     "tools/server/server-context.cpp:5030"
    ],
    "origin": "pascal",
@@ -3103,7 +3023,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4571"
+    "src/llama-context.cpp:4566"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3116,7 +3036,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4602"
+    "src/llama-context.cpp:4597"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3129,7 +3049,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4490"
+    "src/llama-context.cpp:4485"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3467,7 +3387,7 @@
    "patch": "0231",
    "meaning": "enable self-calibrating draft cost, direct drift-scaled per-length timing, and concurrency-aware shared-batch timing in --spec-draft-n-adapt-goodput (0 = legacy)",
    "read_at": [
-    "common/speculative.cpp:2210"
+    "common/speculative.cpp:2209"
    ],
    "origin": "pascal",
    "source": "ledger"

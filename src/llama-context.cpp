@@ -791,10 +791,6 @@ llama_context::~llama_context() {
         if (lp140.xctx[j])   { ggml_free(lp140.xctx[j]); }
     }
     for (auto * gc : lp140.pending) { ggml_free(gc); }
-    for (auto & c : lp137b.tk) { // LLAMA_MTP_OPT_SAMPLE_CACHE
-        if (c.ga) { ggml_gallocr_free(c.ga); }
-        if (c.gc) { ggml_free(c.gc); }
-    }
     if (lp140.iobuf) { ggml_backend_buffer_free(lp140.iobuf); }
     if (lp140.ioctx) { ggml_free(lp140.ioctx); }
 
@@ -3327,7 +3323,6 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         auto * t_embd_span = cparams.embeddings && ubatch.span ? res->get_embd_span() : nullptr;
 
         // local patch 0137 stage B: a chained draft step samples on the devices and feeds the next step there
-        // a folded first step (LLAMA_MTP_OPT_FOLD_CATCHUP) has several rows and one output; chained steps have one row
         const bool lp137_now = cparams.lp137_step > 0 && t_logits && n_outputs == 1 && n_outputs_all == 1;
         if (lp137_now) {
             if (!lp137_sample(t_logits, t_h_nextn)) {
