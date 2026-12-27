@@ -163,7 +163,7 @@ class ring_reader {
 public:
     ring_reader(const std::vector<int> & fds, const std::vector<chunk> & chunks, uint8_t * ring, size_t slot_size,
             size_t n_slots, int n_threads)
-        : fds(fds), chunks(chunks), ring(ring), slot_size(slot_size), n_slots(n_slots), ready(n_slots, SIZE_MAX) {
+        : fds(fds), chunks(chunks), ring(ring), slot_size(slot_size), n_slots(n_slots), ready(n_slots, SIZE_MAX), got(n_slots, 0) {
         for (int t = 0; t < n_threads; ++t) {
             threads.emplace_back([this] { work(); });
         }
@@ -191,6 +191,9 @@ public:
         }
         return ring + (c % n_slots) * slot_size;
     }
+
+    // bytes of chunk c the file had; less than its length only at the end of the file. After wait(c)
+    size_t filled(size_t c) const { return got[c % n_slots]; }
 
     // the slot of chunk c (the oldest unreleased one) may be read again
     void release(size_t c) {
@@ -220,8 +223,8 @@ private:
             const chunk & ch = chunks[c];
             uint8_t * dst = ring + (c % n_slots) * slot_size;
             std::string err;
-#if defined(__linux__)
             size_t done = 0;
+#if defined(__linux__)
             while (done < ch.len) {
                 const ssize_t r = pread(fds[ch.file], dst + done, ch.len - done, (off_t) (ch.off + done));
                 if (r < 0) {
@@ -232,7 +235,7 @@ private:
                     break;
                 }
                 if (r == 0) {
-                    break;   // end of file: the rest of the slot is past the last tensor
+                    break;   // end of file: the rest of the slot is past the last tensor, unless the file got shorter (filled)
                 }
                 done += (size_t) r;
             }
@@ -245,6 +248,7 @@ private:
                     error = err;
                 } else {
                     ready[c % n_slots] = c;
+                    got[c % n_slots]   = done;
                 }
             }
             cv.notify_all();
@@ -260,6 +264,7 @@ private:
     std::mutex              mtx;
     std::condition_variable cv;
     std::vector<size_t>     ready;      // per slot: the chunk it holds, once read
+    std::vector<size_t>     got;        // per slot: the bytes read for it
     size_t                  released = 0;
     bool                    stopping = false;
     std::string             error;

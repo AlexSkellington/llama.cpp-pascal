@@ -1912,9 +1912,10 @@
    "id": "0215",
    "name": "direct-disk-loader",
    "category": "load",
-   "description": "Loads the GPU tensors of the model and the projector straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses.",
+   "description": "Loads the GPU tensors of the model and the projector straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses. A second switch sets up the contexts while a thread reads the weights.",
    "switch": [
-    "LLAMA_DIRECT_LOAD"
+    "LLAMA_DIRECT_LOAD",
+    "LLAMA_DIRECT_LOAD_CTX"
    ],
    "state": "opt-in",
    "review": "NEW"

@@ -1,5 +1,6 @@
 #include "llama-model-loader.h"
 #include "pascal/load/llama-direct-load.h"   // Alex_C.T direct loader (LLAMA_DIRECT_LOAD)
+#include "pascal/load/llama-load-async.h"
 
 #include "ggml-alloc.h"
 #include "ggml.h"
@@ -1782,6 +1783,31 @@ const void * llama_model_loader::load_data_range(const llama_tensor_weight & w, 
     return data;
 }
 
+// the tensors of a file can be spread across several buffers - find the one containing this tensor's data
+static ggml_backend_buffer_t find_mapped_buffer(const std::vector<ggml_backend_buffer_t> & bufs, const uint8_t * data, size_t n_size) {
+    for (const auto & buf : bufs) {
+        const uint8_t * base = (const uint8_t *) ggml_backend_buffer_get_base(buf);
+        if (base && base <= data && data + n_size <= base + ggml_backend_buffer_get_size(buf)) {
+            return buf;
+        }
+    }
+    return nullptr;
+}
+
+void llama_model_loader::place_mapped(ggml_context * ctx, const std::vector<ggml_backend_buffer_t> & bufs) {
+    for (ggml_tensor * cur = ggml_get_first_tensor(ctx); cur != nullptr; cur = ggml_get_next_tensor(ctx, cur)) {
+        const auto * weight = get_weight(ggml_get_name(cur));
+        if (weight == nullptr || cur->data != nullptr || !(use_mmap || lazy.has(cur))) {
+            continue;
+        }
+        uint8_t * data = (uint8_t *) mappings.at(weight->idx)->addr() + weight->offs;
+        if (ggml_backend_buffer_t buf = find_mapped_buffer(bufs, data, ggml_nbytes(cur))) {
+            ggml_backend_tensor_alloc(buf, cur, data);
+            placed.insert(cur);
+        }
+    }
+}
+
 bool llama_model_loader::load_all_data(
         struct ggml_context * ctx,
         std::vector<ggml_backend_buffer_t> & bufs,
@@ -1921,11 +1947,14 @@ bool llama_model_loader::load_all_data(
     // and uploaded to every GPU while the next chunks are read; what it leaves goes through the loop below as before
     std::unordered_set<const ggml_tensor *> dl_loaded;
     const bool dl_advise = llama_direct_load_enabled() && use_mmap;   // the whole-file prefetch was skipped
+    if (split_done && !llama_load_async_has_split(ctx)) {
+        split_done();
+    }
     if (llama_direct_load_enabled() && !check_tensors) {
         std::vector<llama_direct_load_item> dl_items;
         for (ggml_tensor * cur : tensors) {
             const auto * w = get_weight(ggml_get_name(cur));
-            if (w && !lazy.has(cur) && cur->data && cur->buffer && !ggml_backend_buffer_is_host(cur->buffer)) {
+            if (w && !lazy.has(cur) && !placed.count(cur) && cur->data && cur->buffer && !ggml_backend_buffer_is_host(cur->buffer)) {
                 dl_items.push_back({cur, (int) w->idx, w->offs});
             }
         }
@@ -1936,6 +1965,10 @@ bool llama_model_loader::load_all_data(
         size_t dl_bytes = 0;
         if (!llama_direct_load(dl_items, dl_fds, dl_loaded, dl_bytes, [&](size_t done) {
                     return !progress_callback || progress_callback((float) (size_done + done) / size_data, progress_callback_user_data);
+                }, [&](bool split_left) {
+                    if (split_done && !split_left) {
+                        split_done();
+                    }
                 })) {
             return false;
         }
@@ -1966,15 +1999,7 @@ bool llama_model_loader::load_all_data(
             const auto & mapping = mappings.at(weight->idx);
             uint8_t * data = (uint8_t *) mapping->addr() + weight->offs;
 
-            // the tensors of a file can be spread across several buffers - find the one containing this tensor's data
-            ggml_backend_buffer_t buf_mmap = nullptr;
-            for (const auto & buf : bufs) {
-                const uint8_t * base = (const uint8_t *) ggml_backend_buffer_get_base(buf);
-                if (base && base <= data && data + n_size <= base + ggml_backend_buffer_get_size(buf)) {
-                    buf_mmap = buf;
-                    break;
-                }
-            }
+            ggml_backend_buffer_t buf_mmap = find_mapped_buffer(bufs, data, n_size);
 
             if (check_tensors) {
                 validation_result.emplace_back(std::async(std::launch::async, [cur, data, n_size] {
@@ -1983,8 +2008,11 @@ bool llama_model_loader::load_all_data(
             }
 
             GGML_ASSERT(buf_mmap || cur->data); // either we have a buffer to allocate the tensor in, or it is already allocated
-            if (buf_mmap && cur->data == nullptr) {
-                ggml_backend_tensor_alloc(buf_mmap, cur, data);
+            const bool is_placed = placed.count(cur) != 0;   // 0215: by place_mapped()
+            if (is_placed || (buf_mmap && cur->data == nullptr)) {
+                if (!is_placed) {
+                    ggml_backend_tensor_alloc(buf_mmap, cur, data);
+                }
                 if (dl_advise && !lazy.has(cur)) {
                     llama_direct_load_warm_add(files.at(weight->idx)->file_id(), weight->offs, n_size);   // the rest of the file is not cached
                 }
