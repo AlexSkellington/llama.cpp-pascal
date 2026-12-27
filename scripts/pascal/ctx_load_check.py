@@ -101,7 +101,7 @@ def main():
         "same context size": all(r["n_ctx"] == off["n_ctx"] for r in every),
         "same answer": len(off["tokens"]) > 0 and all(r["tokens"] == off["tokens"] for r in every),
         "context before the weights": all(r["early"] > 0 for r in every if r["on"]),
-        "clean stop": too_large(args, 32*int(off["n_ctx"][1][0])),
+        "clean stop": too_large(args, 32 * int(off["n_ctx"][1][0])),
     }
     med = [statistics.median(r["ready"] for r in timed if r["on"] == x) for x in (False, True)] if timed else [0, 0]
     print(f"ready after (median of {args.runs}): off {med[0]:.1f} s, on {med[1]:.1f} s")  # noqa: NP100
