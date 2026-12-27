@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d633c726f",
+  "tree": "pascal c422e0e42",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1811,7 +1811,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2561"
+    "src/llama-context.cpp:2565"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1876,7 +1876,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4589"
+    "src/llama-context.cpp:4593"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2258,7 +2258,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4185"
+    "src/llama-context.cpp:4189"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2866,7 +2866,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4058"
+    "src/llama-context.cpp:4062"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3023,7 +3023,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4566"
+    "src/llama-context.cpp:4570"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3036,7 +3036,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4597"
+    "src/llama-context.cpp:4601"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3049,7 +3049,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4485"
+    "src/llama-context.cpp:4489"
    ],
    "origin": "pascal",
    "source": "ledger"
