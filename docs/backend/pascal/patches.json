@@ -209,7 +209,7 @@
    "id": "0025",
    "name": "narrow-row-concat",
    "category": "fusion",
-   "description": "packed-row CONCAT path for narrow (ne0<=32, ne1>=128) dim-0 concats",
+   "description": "CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback",
    "switch": [
     "GGML_CUDA_LP0025",
     "GGML_CUDA_LP0025_TRACE"
@@ -643,11 +643,13 @@
   },
   {
    "id": "0092",
-   "name": "pinned-state-copies",
+   "name": "pinned-background-state-copies",
    "category": "server",
-   "description": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
+   "description": "pinned staging buffer for host-side sequence state reads and writes, THP-aligned checkpoint vectors. Saving a restore point does not stop the devices: the copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the direct save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device.",
    "switch": [
-    "LLAMA_STATE_PINNED"
+    "LLAMA_STATE_PINNED",
+    "LLAMA_CKPT_CHECK",
+    "GGML_CUDA_STATE_READ_NOWAIT"
    ],
    "state": "default-on",
    "review": "KEEP"
@@ -805,7 +807,7 @@
    "id": "0122",
    "name": "gdn-replay-in-place",
    "category": "gdn",
-   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
+   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens).",
    "switch": [
     "GGML_CUDA_LP0122"
    ],
@@ -1247,35 +1249,13 @@
    "id": "0169",
    "name": "deferred-small-uploads",
    "category": "meta",
-   "description": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
+   "description": "deferred upload of small mirrored compute-buffer inputs: staged on the host, one DMA per GPU into a VRAM staging ring at the next meta graph_compute, one scatter kernel per GPU. Only inputs up to GGML_META_LP169_MAX; a direct write flushes staged ones only on range overlap. An upload takes only the bytes it needs from the ring, a flush waits only for the uploads in the bytes it reuses. The scheduler does not wait for the previous graph before such an input, because the upload runs on the streams of that graph",
    "switch": [
     "GGML_META_LP169",
     "GGML_META_LP169_MAX"
    ],
    "state": "default-on",
    "review": "KEEP"
-  },
-  {
-   "id": "0169b",
-   "name": "",
-   "category": "meta",
-   "description": "one scatter kernel per GPU uploads all staged inputs (mode 2)",
-   "switch": [
-    "GGML_META_LP169"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
-   "id": "0169c",
-   "name": "",
-   "category": "meta",
-   "description": "one H2D DMA of packed inputs + per-GPU segment table into a VRAM staging buffer, scatter reads VRAM",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
   },
   {
    "id": "0169d",
@@ -1288,35 +1268,14 @@
    "part_of": "0169"
   },
   {
-   "id": "0169e",
-   "name": "",
-   "category": "meta",
-   "description": "stage only inputs <= GGML_META_LP169_MAX; direct writes flush staged ones only on range overlap",
-   "switch": [
-    "GGML_META_LP169_MAX"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
-   "id": "0169f",
-   "name": "",
-   "category": "meta",
-   "description": "ring of 8 pinned/VRAM staging slots; a flush waits only for the slot it reuses",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0169",
-   "part_of": "0169"
-  },
-  {
    "id": "0170",
    "name": "parallel-gpu-launch",
    "category": "meta",
-   "description": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
+   "description": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0. Prompt graphs without outputs go to one launch thread in order, so the caller prepares the next graph while the device queues are full.",
    "switch": [
     "GGML_META_LP170",
-    "GGML_META_LP170_SPIN_US"
+    "GGML_META_LP170_SPIN_US",
+    "GGML_META_LP170_QUEUE"
    ],
    "state": "default-on",
    "review": "KEEP"
@@ -1868,7 +1827,7 @@
    "id": "0203",
    "name": "saved-context-plan",
    "category": "fit",
-   "description": "kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe",
+   "description": "kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe. A stored plan is made again when a GPU has less free memory than then, or clearly more: more than 256 MiB and more than 1/16 of what the plan could spend.",
    "switch": [
     "LLAMA_KV_PLAN_CACHE",
     "LLAMA_KV_PLAN_CACHE_DIR"
@@ -2339,7 +2298,7 @@
    "id": "MTP-KV-WINDOW",
    "name": "draft-context-window",
    "category": "spec",
-   "description": "MTP draft KV window (keep last N positions per sequence in the draft context)",
+   "description": "MTP draft KV window (keep last N positions per sequence in the draft context). Prompt text older than the window costs nothing: the target does not extract hidden rows for such ubatches and the draft does not wait for them.",
    "switch": [
     "LLAMA_MTP_DRAFT_KV_WINDOW"
    ],
@@ -2609,7 +2568,7 @@
    "id": "UP-31750",
    "name": "cache-only-draft-catch-up",
    "category": "spec",
-   "description": "KV-only graphs for MTP draft catch-up (build_attn_kv_store)",
+   "description": "KV-only MTP catch-up including Qwen4 sparse index updates (build_attn_kv_store)",
    "switch": [],
    "state": "default-on",
    "review": "KEEP"
@@ -3025,6 +2984,15 @@
    "name": "keep-quant-kv-paths",
    "category": "fattn",
    "description": "Alex_C.T: with a q4_0 or q8_0 KV cache, sm_61 keeps the attention paths it had (the lpt tiles, else a conversion to F16) instead of upstream's new tile kernels that read q4_0/q8_0 directly. Upstream's kernels are not timed on Pascal; LLAMA_PASCAL_OFF=0238 turns them on.",
+   "switch": [],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0239",
+   "name": "draft-reads-on-devices",
+   "category": "meta",
+   "description": "Alex_C_T: events for the meta backend, one per device, and an MTP draft that reads the target's hidden rows on the devices under tensor split. While a prompt is read, the draft gets the rows of one ubatch as soon as the next ubatch is queued, inside the target decode, and waits for them on the device. The last row stays there for the next ubatch. Before, every row went through host memory, and the devices ran dry after every prompt batch and at every restore point. Same tokens and rows for the draft. Prompt ubatches of at least 64 text tokens without outputs only, whose draft graphs hold no all-reduce (see 0200). The rows of batches below 64 tokens (draft verification) go to the host with the other outputs.",
    "switch": [],
    "state": "default-on",
    "review": "NEW"

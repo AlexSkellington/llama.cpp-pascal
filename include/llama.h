@@ -958,6 +958,18 @@ extern "C" {
                     llama_seq_id   seq_id,
            llama_state_seq_flags   flags);
 
+    // As llama_state_seq_get_data_ext(), but the devices need not stop: if *pending is set, dst is complete only after
+    // llama_state_seq_data_wait(dst). Until then dst must stay allocated and must not be read. The result is the final size.
+    LLAMA_API size_t llama_state_seq_get_data_async(
+            struct llama_context * ctx,
+                         uint8_t * dst,
+                          size_t   size,
+                    llama_seq_id   seq_id,
+           llama_state_seq_flags   flags,
+                            bool * pending);
+
+    LLAMA_API void llama_state_seq_data_wait(const uint8_t * dst);
+
     LLAMA_API size_t llama_state_seq_set_data_ext(
             struct llama_context * ctx,
                    const uint8_t * src,
@@ -1331,9 +1343,33 @@ extern "C" {
     // Returns false if the buffer cannot be used, the rows are then extracted to host memory.
     LLAMA_API bool llama_set_embeddings_nextn_dev(struct llama_context * ctx, bool value);
 
+    // Whether the rows of the last decode are only there. Batches of less than 64 tokens extract them to host memory too
+    LLAMA_API bool llama_nextn_rows_on_device(const struct llama_context * ctx);
+
     // Copy rows of the h_nextn device buffer to or from host memory, ordered after the last decode and its readers
     LLAMA_API bool llama_get_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, float * out);
     LLAMA_API bool llama_set_embeddings_nextn_rows(struct llama_context * ctx, int64_t row0, int64_t n_rows, const float * data);
+
+    // The unmasked h_nextn rows of seq_id below position pos_min are not needed. An ubatch with only such tokens and without
+    // outputs runs as if the extraction was off, its rows are undefined. pos_min <= 0: all rows are needed (default).
+    LLAMA_API void llama_set_embeddings_nextn_min_pos(struct llama_context * ctx, llama_seq_id seq_id, llama_pos pos_min);
+
+    // Reader of the h_nextn device rows of prompt ubatches. During decode it is called with ubatch j - 1 after ubatch j was
+    // queued: token i has its row at row0 + i. The last ubatch stays open until the next decode or the flush.
+    // The reader may decode with another context (see llama_set_ctx_state_src), not with ctx.
+    typedef void (*llama_nextn_reader)(void * user_data, int32_t n_tokens, const llama_token * tokens, const llama_pos * pos, const llama_seq_id * seq_id, int64_t row0);
+    LLAMA_API void llama_set_nextn_reader(struct llama_context * ctx, llama_nextn_reader reader, void * user_data);
+
+    // The rows [0, n) of the last decode that went or will go to the reader
+    LLAMA_API int64_t llama_nextn_reader_rows(const struct llama_context * ctx);
+    LLAMA_API void    llama_nextn_reader_flush(struct llama_context * ctx);
+
+    // 0239 (Alex_C_T), ctx is the context that reads the rows: copy a row to a free row (>= n_batch) behind the decodes of ctx,
+    // the host does not wait. Only while the reader runs. false: not possible, use the host functions above
+    LLAMA_API bool llama_nextn_keep_row(struct llama_context * ctx, int64_t row_src, int64_t row_dst);
+
+    // Copy such a free row to dst in the background: if *pending is set, dst is complete after llama_state_seq_data_wait(dst)
+    LLAMA_API bool llama_nextn_get_row_async(struct llama_context * ctx, int64_t row, float * dst, bool * pending);
 
     // Read the state rows of batches (see llama_batch_ext_set_embd_state_row()) from the h_nextn device buffer of ctx_src.
     // Returns whether decode accepts batches with state rows.

@@ -235,6 +235,17 @@ struct common_speculative_impl {
     virtual bool get_state(llama_seq_id /*seq_id*/, std::vector<uint8_t> & /*data*/) const { return false; }
     virtual void set_state(llama_seq_id /*seq_id*/, const std::vector<uint8_t> & /*data*/) {}
 
+    // 0239: as get_state(), the bytes may arrive in the background
+    virtual bool save_state(llama_seq_id seq_id, common_checkpoint_data & data) const {
+        std::vector<uint8_t> v;
+        if (!get_state(seq_id, v)) {
+            return false;
+        }
+        data.resize(v.size());
+        std::memcpy(data.data(), v.data(), v.size());
+        return true;
+    }
+
     // (optional) print and reset per-request timing counters, called with the request's stats
     virtual void print_step_timing() {}
 
@@ -2003,7 +2014,19 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     // Per-sequence cross-batch carryover: pair (h_p, x_{p+1}) at MTP pos p+1.
     // The last h-row of one process() call needs the first token of the NEXT
     // call to pair with, so it's stashed here until that next call fires.
-    std::vector<std::vector<float>> pending_h;   // [n_seq][n_embd]
+    mutable std::vector<std::vector<float>> pending_h; // [n_seq][n_embd]
+
+    // 0239 (Alex_C_T): the pending row is in device row n_batch_tgt + seq_id, pending_h is stale until someone needs it on the host
+    mutable std::vector<uint8_t> pend_dev; // [n_seq]
+    bool in_reader = false;
+
+    const float * pend(llama_seq_id seq_id) const {
+        if (pend_dev[seq_id]) {
+            pend_dev[seq_id] = 0;
+            llama_get_embeddings_nextn_rows(this->params.ctx_tgt, n_batch_tgt + seq_id, 1, pending_h[seq_id].data());
+        }
+        return pending_h[seq_id].data();
+    }
 
     std::vector<int32_t> i_batch_beg;
     std::vector<int32_t> i_batch_end;
@@ -2021,7 +2044,26 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     // pending_h stays on the host: process() and accept() fetch it before the next target decode overwrites the rows
     bool    dev_rows    = false;
     int32_t n_batch_tgt = 0;
+
+    // 0239 (Alex_C_T): prompt ubatches come from the target decode itself, one ubatch late, see llama_set_nextn_reader()
+    bool         reader_on = false;
+    int64_t      row_off   = 0;  // device row of the first token that process_rows() gets
+    common_batch reader_batch;
+
+    static void read_rows(void * user_data, int32_t n_tokens, const llama_token * tokens, const llama_pos * pos, const llama_seq_id * seq_id, int64_t row0) {
+        auto * self = (common_speculative_impl_draft_mtp *) user_data;
+        self->reader_batch.clear();
+        for (int32_t i = 0; i < n_tokens; ++i) {
+            self->reader_batch.add(tokens[i], pos[i], seq_id[i], false);
+        }
+        self->row_off   = row0;
+        self->in_reader = true;
+        self->process_rows(self->reader_batch);
+        self->in_reader = false;
+        self->row_off   = 0;
+    }
     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
+    std::vector<uint8_t> verify_dev;  // [n_seq] the verify rows are on the device
 
     // local patch 0138: context-dependent MTP draft length. A longer draft (spec-draft-n-max) pays at short context,
     // but the bigger verify batch costs more than the extra accepted tokens once attention dominates (Qwen3.8 on
@@ -2177,6 +2219,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
 
         pending_h.assign(n_seq, std::vector<float>(n_embd, 0.0f));
+        pend_dev.assign(n_seq, 0);
 
         kv_win_skip.assign(n_seq, std::numeric_limits<llama_pos>::min());
         kv_win_lo.assign(n_seq, 0);
@@ -2199,6 +2242,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         n_batch_tgt = (int32_t) llama_n_batch(ctx_tgt);
         verify_row0.assign(n_seq, -1);
+        verify_dev.assign(n_seq, 0);
 
         // shared memory and chained heads keep the host rows
         bool dev_alloc = false;
@@ -2213,6 +2257,11 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             }
         }
         SPC_TRC("- target h rows on the device: %s\n", dev_rows ? "yes" : "no");
+        if (dev_rows && PASCAL_ON("0239", true)) {
+            reader_batch = common_batch(ctx_dft);
+            reader_on    = true;
+            llama_set_nextn_reader(ctx_tgt, read_rows, this);
+        }
         LOG_INF("%s: draft-mtp target h rows %s (device buffer %s, draft context reads it %s), chained draft steps %s\n",
                 __func__, dev_rows ? "on the device" : "through the host", dev_alloc ? "yes" : "no", dev_src ? "yes" : "no",
                 (!chain_heads && !is_mem_shared) ? "possible" : "off");
@@ -2237,6 +2286,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         auto * ctx_dft = this->params.ctx_dft;
         if (dev_rows) {
             llama_set_ctx_state_src(ctx_dft, nullptr);
+            llama_set_nextn_reader(this->params.ctx_tgt, nullptr, nullptr);
             llama_set_embeddings_nextn_dev(this->params.ctx_tgt, false);
         }
         for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) backend_chains.size(); ++seq_id) {
@@ -2253,11 +2303,14 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
 #include "pascal/spec/speculative-draft-memory.h"   // D5 fragment: new prompt: rows kept from the last request continue the draft memory
     void begin(llama_seq_id seq_id, const llama_tokens & prompt) override {
+        reader_flush();
+
         // reset here rather than per round, or two identical requests differ
         common_sampler_reset(smpls[seq_id].get());
 
         // the prompt is done: from here on every target position is ingested
         kv_win_skip[seq_id] = std::numeric_limits<llama_pos>::min();
+        llama_set_embeddings_nextn_min_pos(this->params.ctx_tgt, seq_id, 0); // MTP-KV-WINDOW
 
         if (n_adapt_min > 0) {
             n_adapt[seq_id]      = n_adapt_min;
@@ -2292,7 +2345,41 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         }
     }
 
+    // 0239: the open prompt ubatch goes in before anything reads or continues the draft memory
+    void reader_flush() {
+        if (reader_on) {
+            llama_nextn_reader_flush(this->params.ctx_tgt);
+        }
+    }
+
     bool process(const common_batch & batch_in) override {
+        // 0239: the target decode has passed on its first rows, the last ubatch of them is still open. If the prompt goes on,
+        // it goes in during the next decode. The tokens after these rows, and a batch with outputs, are handled here
+        const int64_t n_read = reader_on ? std::min<int64_t>(llama_nextn_reader_rows(this->params.ctx_tgt), batch_in.size()) : 0;
+        if (n_read == 0) {
+            reader_flush();
+            return process_rows(batch_in);
+        }
+        if (n_read == batch_in.size()) {
+            return true;
+        }
+        reader_flush();
+        common_batch rest(this->params.ctx_dft);
+        for (int32_t k = (int32_t) n_read; k < batch_in.size(); ++k) {
+            const auto & t = batch_in.tokens[k];
+            if (t.id != LLAMA_TOKEN_NULL) {
+                rest.add(t.id, t.pos[0], t.seq_id, t.output);
+            } else {
+                rest.add_embd(t.embd, t.pos.data(), t.seq_id, t.output);
+            }
+        }
+        row_off = n_read;
+        const bool ok = process_rows(rest);
+        row_off = 0;
+        return ok;
+    }
+
+    bool process_rows(const common_batch & batch_in) {
         if (batch_in.size() <= 0) {
             return true;
         }
@@ -2322,6 +2409,21 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         auto * ctx_dft = this->params.ctx_dft;
 
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
+
+        const bool dev_rows = this->dev_rows && (in_reader || llama_nextn_rows_on_device(ctx_tgt));
+
+        // MTP-KV-WINDOW: a prompt batch that lies before the draft window: no row of it is read, not even the last one, which would
+        // pair with the first token of the next batch. Do not wait for the target here, it goes on with the next batch
+        if (kv_win > 0 && PASCAL_ON("MTP-KV-WINDOW", true)) {
+            bool unused = true;
+            for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq && unused; ++seq_id) {
+                unused = i_batch_end[seq_id] < 0 || batch_in.tokens[i_batch_end[seq_id]].pos[0] < (int64_t) kv_win_skip[seq_id] - 1;
+            }
+            if (unused) {
+                std::fill(verify_h_rows.begin(), verify_h_rows.end(), 0);
+                return true;
+            }
+        }
 
         // LLAMA_MTP_OPT_FOLD_CATCHUP: rows deferred by the previous batch go in first, up to this batch's first position
         // (the next target decode has run, so draft() did not take them)
@@ -2355,7 +2457,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 }
                 // row 0 pairs with the pending h, row k with target row k - 1 (filled below with the target rows)
                 r.h.resize((size_t) n_tokens * n_embd);
-                std::memcpy(r.h.data(), pending_h[fold_seq].data(), row_bytes);
+                std::memcpy(r.h.data(), pend(fold_seq), row_bytes);
                 r.n_keep = -1;
             } else {
                 fold_seq = -1;
@@ -2375,7 +2477,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (dev_rows) {
                 GGML_ASSERT(n_tokens <= n_batch_tgt && "the target batch exceeds the h_nextn device buffer");
                 for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq; ++seq_id) {
-                    if (i_batch_beg[seq_id] >= 0) {
+                    if (i_batch_beg[seq_id] >= 0 && !pend_dev[seq_id]) {
                         llama_set_embeddings_nextn_rows(ctx_tgt, n_batch_tgt + seq_id, 1, pending_h[seq_id].data());
                     }
                 }
@@ -2400,12 +2502,12 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     : batch.add_embd(t.embd, t.pos.data(), seq_id, false);
 
                 if (dev_rows) {
-                    batch.set_embd_state_row(idx, k == i_batch_beg[seq_id] ? n_batch_tgt + seq_id : k - 1);
+                    batch.set_embd_state_row(idx, k == i_batch_beg[seq_id] ? n_batch_tgt + seq_id : (int32_t) row_off + k - 1);
                     continue;
                 }
 
                 const float * h_row = k == i_batch_beg[seq_id]
-                    ? pending_h[seq_id].data()
+                    ? pend(seq_id)
                     : h_tgt + (size_t) (k - 1) * n_embd;
 
                 batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
@@ -2491,26 +2593,32 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             const int32_t h_offset = is_mem_shared && !all_rows_output ? i_batch_end[seq_id] : i_batch_beg[seq_id];
 
             verify_h_rows[seq_id] = h_rows;
+            verify_dev[seq_id]    = dev_rows;
 
             if (dev_rows && seq_id == fold_seq) {
                 // deferred catch-up: all target rows of the batch come to the host in the same read, the folded first
                 // draft step (or a later flush) pairs token k with row k - 1, accept() picks its row without a device read
                 auto & r = fold[seq_id];
-                verify_row0[seq_id] = h_offset;
+                verify_row0[seq_id] = (int32_t) row_off + h_offset;
                 r.tgt.resize((size_t) h_rows * n_embd);
-                llama_get_embeddings_nextn_rows(ctx_tgt, h_offset, h_rows, r.tgt.data());
+                llama_get_embeddings_nextn_rows(ctx_tgt, row_off + h_offset, h_rows, r.tgt.data());
                 if (h_rows > 1) {
                     std::memcpy(r.h.data() + n_embd, r.tgt.data(), (size_t) (h_rows - 1) * row_bytes);
                 }
                 std::memcpy(pending_h[seq_id].data(), r.tgt.data() + (size_t) (h_rows - 1) * n_embd, row_bytes);
+                pend_dev[seq_id] = 0;
                 r.valid = true;
                 continue;
             }
 
             if (dev_rows) {
                 // the rows stay on the device until the next target decode, only the pending row comes to the host
-                verify_row0[seq_id] = h_offset;
-                llama_get_embeddings_nextn_rows(ctx_tgt, h_offset + h_rows - 1, 1, pending_h[seq_id].data());
+                verify_row0[seq_id] = (int32_t) row_off + h_offset;
+                // 0239: in a prompt it stays on the device too (behind the draft decode, which still reads the old pending row)
+                pend_dev[seq_id] = in_reader && batch.size() > 0 && llama_nextn_keep_row(ctx_dft, row_off + h_offset + h_rows - 1, n_batch_tgt + seq_id);
+                if (!pend_dev[seq_id]) {
+                    llama_get_embeddings_nextn_rows(ctx_tgt, row_off + h_offset + h_rows - 1, 1, pending_h[seq_id].data());
+                }
                 continue;
             }
 
@@ -2526,6 +2634,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 std::memcpy(verify_h[seq_id].data() + (size_t) i * n_embd, h, row_bytes);
             }
 
+            pend_dev[seq_id] = 0;
             std::memcpy(pending_h[seq_id].data(),
                     verify_h[seq_id].data() + (size_t) (h_rows - 1) * n_embd, row_bytes);
 
@@ -2548,6 +2657,13 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
     }
 
     void draft(common_speculative_draft_params_vec & dparams) override {
+        // 0239: the draft steps hold all-reduce kernels in which the devices wait for each other. They must not run beside a prompt
+        // ubatch of another sequence, which holds such kernels too (see 0200)
+        if (reader_on && llama_nextn_reader_rows(this->params.ctx_tgt) > 0) {
+            reader_flush();
+            llama_synchronize(this->params.ctx_tgt);
+        }
+
         auto & ctx_dft = params.ctx_dft;
         const int64_t tm_t0 = tm_on ? ggml_time_us() : 0;
 
@@ -2601,7 +2717,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
             // local patch 0137: a chained context feeds table rows instead of token ids
             const int32_t idx = batch.add(lp137_on() ? llama_mtp_chain_token(ctx_dft, dp.id_last) : dp.id_last, dp.pos0, seq_id, true);
-            batch.set_embd_state(idx, { pending_h[seq_id].data(), 1, (size_t) n_embd });
+            batch.set_embd_state(idx, { pend(seq_id), 1, (size_t) n_embd });
 
             i_last[seq_id] = idx;
 
@@ -2919,18 +3035,21 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         if (fold_on && fold[seq_id].valid && fold[seq_id].tgt.size() == (size_t) n_rows * n_embd) {
             // deferred catch-up: the rows are on the host already; rows past the accepted ones are never ingested
             std::memcpy(pending_h[seq_id].data(), fold[seq_id].tgt.data() + (size_t) i_h * n_embd, (size_t) n_embd * sizeof(float));
+            pend_dev[seq_id] = 0;
             fold[seq_id].n_keep = i_h + 1;
             return;
         }
-        if (dev_rows) {
+        if (verify_dev[seq_id]) {
             // process() already fetched the last row
             if (i_h != n_rows - 1) {
                 llama_get_embeddings_nextn_rows(params.ctx_tgt, verify_row0[seq_id] + i_h, 1, pending_h[seq_id].data());
+                pend_dev[seq_id] = 0;
             }
             return;
         }
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
         std::memcpy(pending_h[seq_id].data(), verify_h[seq_id].data() + (size_t) i_h * n_embd, row_bytes);
+        pend_dev[seq_id] = 0;
     }
 
     bool get_state(llama_seq_id seq_id, std::vector<uint8_t> & data) const override {
@@ -2940,8 +3059,15 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
         data.resize(row_bytes);
-        std::memcpy(data.data(), pending_h[seq_id].data(), row_bytes);
+        std::memcpy(data.data(), pend(seq_id), row_bytes);
         return true;
+    }
+
+    bool save_state(llama_seq_id seq_id, common_checkpoint_data & data) const override {
+        if (seq_id >= 0 && seq_id < (llama_seq_id) n_seq && pend_dev[seq_id] && data.save_row(this->params.ctx_dft, n_batch_tgt + seq_id, n_embd)) {
+            return true;
+        }
+        return common_speculative_impl::save_state(seq_id, data);
     }
 
     void set_state(llama_seq_id seq_id, const std::vector<uint8_t> & data) override {
@@ -2954,6 +3080,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             return;
         }
         std::memcpy(pending_h[seq_id].data(), data.data(), row_bytes);
+        pend_dev[seq_id] = 0;
     }
 };
 
@@ -4455,6 +4582,20 @@ bool common_speculative_get_state(common_speculative * spec, llama_seq_id seq_id
 
     for (auto & impl : spec->impls) {
         if (impl->get_state(seq_id, data)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool common_speculative_get_state(common_speculative * spec, llama_seq_id seq_id, common_checkpoint_data & data) {
+    if (spec == nullptr) {
+        return false;
+    }
+
+    for (auto & impl : spec->impls) {
+        if (impl->save_state(seq_id, data)) {
             return true;
         }
     }

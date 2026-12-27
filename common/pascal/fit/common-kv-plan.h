@@ -24,6 +24,7 @@ llama_model * common_lp167_take_draft(const std::string & path, llama_split_mode
 // 0213: stored next to the model (LLAMA_KV_PLAN_CACHE_DIR, or <llama.cpp cache dir>/kv-plan when that folder is
 // read-only) and used without a probe. If the last such start never became ready, or with LLAMA_KV_PLAN_CACHE_VERIFY=1,
 // one probe at the stored size runs first; if the context cannot be created, the entry is dropped and planned again.
+// 0203: with clearly more free memory than when it was measured, the entry is planned again too.
 #include "build-info.h"
 #include <set>
 #if !defined(_WIN32)
@@ -436,6 +437,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     std::vector<int64_t> free0, total, freeA, freeB;
     read_free(free0, &total);
 
+    // what the plan may spend on contexts with fr bytes free on GPU j
+    auto budget_of = [&](int64_t fr, size_t j) {
+        int64_t b = fr - int64_t(params.fit_params_target[dev_idx[j]]);
+        if (params.fit_params_util > 0.0f) {
+            b = std::min<int64_t>(b, int64_t(double(total[j])*params.fit_params_util) - (total[j] - fr));
+        }
+        return b;
+    };
+
     // local patch 0203: a stored plan for exactly this setup, verified with one probe
     std::string kvp_key, kvp_hash;
     std::vector<std::filesystem::path> kvp_paths;
@@ -459,18 +469,22 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             }
         }
         if (!file.empty()) {
-            bool enough = ce.free0.size() == nd;
-            size_t j_short = 0;
-            for (size_t j = 0; enough && j < nd; ++j) {
-                if (free0[j] < ce.free0[j] - 64*MiB) {
-                    enough  = false;
-                    j_short = j;
-                }
+            // Alex_C_T 0203: a plan at the trained maximum cannot grow, unless its capacity still decides the slots (0113)
+            const bool sizes_slots = capacity && params.fit_params_slots != 0 && !cparams.kv_unified && !cparams.embeddings;
+            const bool can_grow    = ce.n_ctx < n_cap - n_cap % align || sizes_slots;
+            std::vector<int64_t> budget(nd, 0);
+            for (size_t j = 0; j < nd && j < ce.free0.size(); ++j) {
+                budget[j] = budget_of(ce.free0[j], j);
             }
-            if (!enough) {
-                LOG_INF("kv-plan cache: STALE %s: %s has %" PRId64 " MiB free, %" PRId64 " MiB when the plan was measured; planning again%s",
-                    kvp_hash.c_str(), ggml_backend_dev_name(devs[j_short]), free0[j_short]/MiB,
-                    j_short < ce.free0.size() ? ce.free0[j_short]/MiB : int64_t(0), "\n");
+            size_t j_dev = 0;
+            const kvp_reuse reuse = kvp_entry_reuse(ce, free0, budget, can_grow && PASCAL_ON("0203", true), j_dev);
+            if (reuse == KVP_MORE_FREE) {
+                PASCAL_FIRED("0203");
+            }
+            if (reuse != KVP_REUSE) {
+                LOG_INF("kv-plan cache: STALE %s: %s has %" PRId64 " MiB free, %" PRId64 " MiB when the plan (n_ctx %" PRIu64 ") was measured; planning again%s",
+                    kvp_hash.c_str(), ggml_backend_dev_name(devs[j_dev]), free0[j_dev]/MiB,
+                    j_dev < ce.free0.size() ? ce.free0[j_dev]/MiB : int64_t(0), ce.n_ctx, "\n");
             } else {
                 const char * ev = getenv("LLAMA_KV_PLAN_CACHE_VERIFY");
                 g_kvp_file    = file;
@@ -537,11 +551,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
     uint64_t n_best = UINT64_MAX;
     size_t   j_lim  = 0;
     for (size_t j = 0; j < nd; ++j) {
-        const int64_t margin = int64_t(params.fit_params_target[dev_idx[j]]);
-        avail[j] = free0[j] - margin;
-        if (params.fit_params_util > 0.0f) {
-            avail[j] = std::min<int64_t>(avail[j], int64_t(double(total[j])*params.fit_params_util) - (total[j] - free0[j]));
-        }
+        avail[j]  = budget_of(free0[j], j);
         fixedA[j] = free0[j] - freeA[j];
         slope[j]  = std::max(1.0, double(freeA[j] - freeB[j]) / double(nB - nA));
         const double n_j = double(nA) + double(avail[j] - fixedA[j]) / slope[j];

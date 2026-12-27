@@ -17,6 +17,10 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <condition_variable> // 0170
+#include <functional>
+#include <list>
+#include <thread>
 #include <mutex>   // local patch 0169
 #include <chrono>               // local patch 0170
 #include <condition_variable>   // local patch 0170
@@ -195,6 +199,8 @@ static bool ggml_backend_meta_device_supports_buft(ggml_backend_dev_t dev, ggml_
     return true;
 }
 
+#include "pascal/meta/meta-launch-queue.h"   // D5 fragment: 0170: the launch thread for prompt graphs
+#include "pascal/meta/meta-events.h"   // D5 fragment: 0239: one event per device
 static const ggml_backend_device_i ggml_backend_meta_device_iface = {
     /* .get_name             = */ ggml_backend_meta_device_get_name,
     /* .get_description      = */ ggml_backend_meta_device_get_description,
@@ -208,9 +214,9 @@ static const ggml_backend_device_i ggml_backend_meta_device_iface = {
     /* .supports_op          = */ ggml_backend_meta_device_supports_op,
     /* .supports_buft        = */ ggml_backend_meta_device_supports_buft,
     /* .offload_op           = */ nullptr,
-    /* .event_new            = */ nullptr,
-    /* .event_free           = */ nullptr,
-    /* .event_synchronize    = */ nullptr,
+    /* .event_new            = */ ggml_backend_meta_device_event_new,
+    /* .event_free           = */ ggml_backend_meta_device_event_free,
+    /* .event_synchronize    = */ ggml_backend_meta_device_event_synchronize,
 };
 
 static bool ggml_backend_dev_is_meta(ggml_backend_dev_t dev) {
@@ -2617,6 +2623,7 @@ struct ggml_backend_meta_context {
     std::unordered_map<const ggml_tensor *, size_t> lane_last_touch; // state tensor -> last subgraph index that touched it
 
     std::unique_ptr<lp170_pool> lp170; // local patch 0170: launch threads for devices 1.., created on first use
+    bool lp170_defer = false;          // 0170: the launch thread may take the next graph, see ggml_backend_meta_launch_defer()
 
     ggml_backend_meta_context(ggml_backend_dev_t meta_dev, const char * params) {
         const size_t n_devs = ggml_backend_meta_dev_n_devs(meta_dev);
@@ -2652,6 +2659,7 @@ struct ggml_backend_meta_context {
     }
 
     ~ggml_backend_meta_context() {
+        lp170_queue::get().join(nullptr);
         lp170.reset(); // local patch 0170: join the launch threads before anything they use goes away
         for (auto & events : lane_events) {   // local patch 0090
             for (ggml_backend_event_t event : events) {
@@ -2828,6 +2836,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     GGML_ASSERT(cgraph->grads == nullptr);
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     ggml_backend_meta_context * backend_ctx = (ggml_backend_meta_context *) backend->context;
+    lp170_queue::get().join(backend_ctx); // 0170: the working arrays below belong to its last launch
     if (backend_ctx->lp170) {
         backend_ctx->lp170->wake();   // 0170f
     }
@@ -3261,6 +3270,8 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     }
 
 #include "pascal/meta/meta-lanes.h"   // D5 fragment: 0090: lanes wait for the other lane's last reader or writer
+    // 0170: everything below only uses the plan, so the launch thread can run it
+    auto launch = [=]() mutable -> ggml_status {
     size_t iga = 0; // i graph aux
     size_t ina = 0; // i node aux
 
@@ -3587,6 +3598,21 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         }
     }
     return GGML_STATUS_SUCCESS;
+    };
+
+    auto & queue = lp170_queue::get();
+    if (backend_ctx->lp170_defer && n_backends > 1 && n_subgraphs_exec > 1) {
+        const ggml_cgraph * cg0 = backend_ctx->backend_configs[0].cgraphs[0].cgraph_main;
+        if (ggml_nelements(cg0->nodes[cg0->n_nodes - 1]) > lp170::max_ne()) {
+            PASCAL_FIRED("0170");
+            queue.push(backend_ctx, std::move(launch));
+            return queue.take_error();
+        }
+    }
+    if (n_subgraphs_exec > 1 || backend_ctx->lanes) {
+        queue.join(nullptr); // the order of the AllReduces and of the lane events
+    }
+    return launch();
 }
 
 #include "pascal/diag/meta-launch-count.h"   // D5 fragment: 0190: GGML_CUDA_LAUNCH_COUNT kernel counts per meta graph compute
@@ -3604,8 +3630,8 @@ static const ggml_backend_i ggml_backend_meta_i = {
     /* .graph_plan_update       = */ nullptr,
     /* .graph_plan_compute      = */ nullptr,
     /* .graph_compute           = */ ggml_backend_meta_graph_compute,
-    /* .event_record            = */ nullptr,
-    /* .event_wait              = */ nullptr,
+    /* .event_record            = */ ggml_backend_meta_event_record,
+    /* .event_wait              = */ ggml_backend_meta_event_wait,
     /* .graph_optimize          = */ ggml_backend_meta_graph_optimize,
 };
 
@@ -3633,6 +3659,7 @@ size_t ggml_backend_meta_n_backends(ggml_backend_t meta_backend) {
 #include "pascal/meta/meta-api.h"   // D5 fragment: 0165 / 0066 / 0090: exact all-reduce switch and tensor part accessors
 ggml_backend_t ggml_backend_meta_simple_backend(ggml_backend_t meta_backend, size_t index) {
     GGML_ASSERT(ggml_backend_is_meta(meta_backend));
+    lp170_queue::get().join(meta_backend->context); // 0170: whoever asks for it uses its streams
     const ggml_backend_meta_context * backend_ctx = (const ggml_backend_meta_context *) meta_backend->context;
     return backend_ctx->backend_configs[index].backend;
 }

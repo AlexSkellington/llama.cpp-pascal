@@ -136,6 +136,18 @@ struct llama_context {
     bool set_embeddings_nextn_dev(bool value);
     bool get_h_nextn_rows(int64_t row0, int64_t n_rows, float * out);
     bool set_h_nextn_rows(int64_t row0, int64_t n_rows, const float * data);
+    void set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos pos_min); // MTP-KV-WINDOW
+    bool nextn_rows_unused(const llama_ubatch & ubatch) const;                 // MTP-KV-WINDOW
+
+    // 0239: see llama_set_nextn_reader()
+    void    set_nextn_reader(llama_nextn_reader reader, void * user_data);
+    int64_t get_nextn_reader_rows() const { return nextn_reader_rows; }
+    bool    get_nextn_rows_dev()    const { return nextn_rows_dev; }
+    void    nextn_reader_flush();
+
+    // 0239: see llama_nextn_keep_row(), llama_nextn_get_row_async()
+    bool nextn_keep_row(int64_t row_src, int64_t row_dst);
+    bool nextn_get_row_async(int64_t row, float * dst, bool & pending);
 
     // state rows read from the h_nextn device buffer of ctx_src, see llama_set_ctx_state_src()
     bool set_ctx_state_src(llama_context * ctx_src);
@@ -183,6 +195,10 @@ struct llama_context {
 
     size_t state_seq_get_data(llama_seq_id seq_id,       uint8_t * dst, size_t size, llama_state_seq_flags flags);
     size_t state_seq_set_data(llama_seq_id seq_id, const uint8_t * src, size_t size, llama_state_seq_flags flags);
+
+    // 0092: see llama_state_seq_get_data_async(). check_n: number of this save for LLAMA_CKPT_CHECK, -1 = off
+    size_t state_seq_get_data_async(llama_seq_id seq_id, uint8_t * dst, size_t size, llama_state_seq_flags flags, int check_n, bool & pending);
+    void   state_async_backends(std::vector<ggml_backend_t> & res) const;
 
     bool state_load_file(
             const char * filepath,
@@ -295,6 +311,8 @@ public:
 
     // returns the result of ggml_backend_sched_graph_compute_async execution
     ggml_status graph_compute(ggml_cgraph * gf, bool batched);
+
+    ggml_backend_t lane_meta_backend() const; // 0170: the meta backend of the active lane, nullptr without tensor split
 
     // reserve a graph with a dummy ubatch of the specified size
     ggml_cgraph * graph_reserve(
@@ -720,6 +738,30 @@ private:
     // device buffer with the h_nextn rows, F32 [n_embd_out, n_batch + n_seq_max]:
     // row r < n_batch is the token at batch index r of the last decode, row n_batch + s is set by the host for seq s
     // ordered with the reader context like the layer input buffer
+    std::vector<llama_pos> nextn_min_pos; // MTP-KV-WINDOW: [seq] h_nextn rows below this position are not needed
+
+    // 0239: the ubatch whose rows the reader has not got yet
+    struct nextn_open_ubatch {
+        std::vector<llama_token>  tokens;
+        std::vector<llama_pos>    pos;
+        std::vector<llama_seq_id> seq_id;
+        int64_t row0  = 0;
+        int     ev    = 0;
+        bool    valid = false;
+    };
+
+    bool nextn_reader_takes(const llama_ubatch & ubatch) const;
+    void nextn_reads_synchronize(); // the host waits for all reads of the rows
+    void nextn_reader_run(const nextn_open_ubatch & ub);
+
+    llama_nextn_reader     nextn_reader      = nullptr;
+    void *                 nextn_reader_ud   = nullptr;
+    int64_t                nextn_reader_rows = 0;
+    bool                   nextn_rows_dev    = false; // the rows of the last decode are on the device only
+    nextn_open_ubatch      nextn_open;
+    ggml_backend_event_ptr ev_nextn_ub[2];          // recorded after an ubatch, on the queue of its lane
+    ggml_backend_event_t   ev_nextn_src = nullptr;  // set while the reader runs: its rows are complete after this event
+
     ggml_context_ptr        ctx_h_nextn_dev;
     ggml_backend_buffer_ptr buf_h_nextn_dev;
     ggml_tensor *           h_nextn_dev = nullptr;
@@ -729,6 +771,14 @@ private:
     ggml_backend_event_ptr  ev_h_nextn_read;
     bool ev_h_nextn_written_recorded = false;
     bool ev_h_nextn_read_recorded    = false;
+
+    // 0239: ev_h_nextn_read covers the rows [nextn_read_r0, nextn_read_r1), the event before it everything older
+    ggml_backend_event_ptr  ev_h_nextn_read_prev;
+    bool    ev_h_nextn_read_prev_recorded = false;
+    int64_t nextn_read_r0 = 0;
+    int64_t nextn_read_r1 = INT64_MAX;
+
+    ggml_backend_t nextn_reader_backend() const; // on the reader: the queue that reads the source rows, nullptr = wait on the host
 
     // keep copies of the per-sequence memory on the device
     std::map<llama_seq_id, llama_memory_buffers> mem_storage;
