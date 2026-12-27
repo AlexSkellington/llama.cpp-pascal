@@ -476,14 +476,17 @@ struct ggml_backend_meta_shadow_fp {
     }
 };
 
+using ggml_backend_meta_src_states = std::array<ggml_backend_meta_split_state, GGML_MAX_SRC>;
+using ggml_backend_meta_parts = std::array<ggml_tensor *, GGML_BACKEND_META_MAX_DEVICES>; // [device]
+
 struct ggml_backend_meta_shadow_entry {
-    std::vector<ggml_tensor *> tensors;
+    ggml_backend_meta_parts tensors;
     ggml_backend_meta_shadow_fp fp;
 };
 
 struct ggml_backend_meta_simple_tensor_container {
     std::vector<ggml_context_ptr> ctxs;
-    std::map<const ggml_tensor *, ggml_backend_meta_shadow_entry> simple_tensors;
+    std::unordered_map<const ggml_tensor *, ggml_backend_meta_shadow_entry> simple_tensors;
 
     ggml_backend_meta_simple_tensor_container(const ggml_init_params & params, const int n_simple) {
         ctxs.reserve(n_simple);
@@ -555,7 +558,12 @@ struct ggml_backend_meta_buffer_context {
             return std::hash<const void *>()(k.first) ^ (size_t) k.second; // tensors are aligned: bit 0 is free
         }
     };
-    std::unordered_map<std::pair<const ggml_tensor *, bool>, std::pair<ggml_backend_meta_split_state, char[nbtc]>, split_state_key_hash>
+    struct split_state_entry {
+        ggml_backend_meta_split_state first;
+        char second[nbtc];    // the tensor it was computed for
+        bool raw_partial;     // without assume_sync the axis is PARTIAL
+    };
+    std::unordered_map<std::pair<const ggml_tensor *, bool>, split_state_entry, split_state_key_hash>
         split_state_cache;
 
     int debug;
@@ -623,7 +631,8 @@ static ggml_backend_buffer_t ggml_backend_meta_buffer_simple_buffer(ggml_backend
 
 static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_meta_simple_tensor_container & stc, const ggml_tensor * tensor);
 
-static struct ggml_tensor * ggml_backend_meta_buffer_simple_tensor(const struct ggml_tensor * tensor, size_t index) {
+// the parts of a tensor on all devices, nullptr entries if its shadows cannot be created
+static ggml_backend_meta_parts ggml_backend_meta_buffer_simple_tensors(const struct ggml_tensor * tensor) {
     if (!ggml_backend_buffer_is_meta(tensor->buffer)) {
         GGML_LOG_ERROR("%s: tensor '%s' op=%s buffer=%s view_src='%s'\n", __func__,
                 tensor->name, ggml_op_name(tensor->op),
@@ -632,13 +641,12 @@ static struct ggml_tensor * ggml_backend_meta_buffer_simple_tensor(const struct 
     }
     GGML_ASSERT(ggml_backend_buffer_is_meta(tensor->buffer));
     ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) tensor->buffer->context;
-    GGML_ASSERT(index < buf_ctx->bufs.size());
 
     // static tensors are created once and never recycled
     {
         auto it = buf_ctx->stc_static.simple_tensors.find(tensor);
         if (it != buf_ctx->stc_static.simple_tensors.end()) {
-            return it->second.tensors[index];
+            return it->second.tensors;
         }
     }
 
@@ -663,14 +671,20 @@ static struct ggml_tensor * ggml_backend_meta_buffer_simple_tensor(const struct 
     }
     if (it == stc->simple_tensors.end()) {
         if (ggml_backend_meta_buffer_init_tensor_impl(*stc, tensor) != GGML_STATUS_SUCCESS) {
-            return nullptr;
+            return {};
         }
         it = stc->simple_tensors.find(tensor);
         if (it == stc->simple_tensors.end()) {
-            return nullptr;
+            return {};
         }
     }
-    return it->second.tensors[index];
+    return it->second.tensors;
+}
+
+static struct ggml_tensor * ggml_backend_meta_buffer_simple_tensor(const struct ggml_tensor * tensor, size_t index) {
+    const ggml_backend_meta_parts parts = ggml_backend_meta_buffer_simple_tensors(tensor);
+    GGML_ASSERT(index < ggml_backend_meta_buffer_n_bufs(tensor->buffer));
+    return parts[index];
 }
 
 // bytes spanned by all dims except skip_dim
@@ -710,6 +724,7 @@ static thread_local ggml_backend_meta_bcast_pass * g_meta_bcast_pass = nullptr;
 
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(const struct ggml_tensor * tensor, bool assume_sync);
 
+static ggml_backend_meta_split_axis ggml_backend_meta_unsynced_axis(ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor);
 #include "pascal/meta/meta-split-state-cache.h"   // D5 fragment: 0188b: split state resolved from cached source states
 static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor, bool assume_sync) {
@@ -730,6 +745,14 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         // it was allocated with (its callback is not asked again)
         buf_ctx->check_probe_epoch();
     }
+
+    // The state with and without assume_sync differs only here: a sum that the devices still have to add up counts as MIRRORED
+    // after the AllReduce. The cache keeps it as a flag of the synced state, so nothing is computed twice (Alex_C_T).
+    bool raw_partial = false;
+    auto partial_state = [&]() -> ggml_backend_meta_split_state {
+        raw_partial = true;
+        return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+    };
 
     auto split_states_equal = [&](const ggml_backend_meta_split_state & a, const ggml_backend_meta_split_state & b) -> bool {
         if (a.axis != b.axis) {
@@ -759,7 +782,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return true;
     };
 
-    auto handle_generic = [&](const std::vector<ggml_backend_meta_split_state> & src_ss, bool scalar_only) -> ggml_backend_meta_split_state {
+    auto handle_generic = [&](const ggml_backend_meta_src_states & src_ss, bool scalar_only) -> ggml_backend_meta_split_state {
         ggml_backend_meta_split_state ret = {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
         bool any_src = false;
         for (size_t i = 0; i < GGML_MAX_SRC; i++) {
@@ -808,13 +831,13 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     // Some ops process data on a per-row bases:
-    auto handle_per_row = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_per_row = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         ALEXCT_META_REQ(src_ss[0].axis != GGML_BACKEND_SPLIT_AXIS_0);
         return src_ss[0];
     };
 
     // Some ops broadcast the src1 data across src0:
-    auto handle_bin_bcast = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_bin_bcast = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS &&
                 tensor->src[1]->ne[src_ss[0].axis] == 1 && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             return src_ss[0];
@@ -837,7 +860,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return handle_generic(src_ss, /*scalar_only =*/ false);
     };
 
-    auto handle_concat = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_concat = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         const ggml_backend_meta_split_axis concat_axis = ggml_backend_meta_split_axis(ggml_get_op_params_i32(tensor, 0));
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis >= 0 && src_ss[1].axis < GGML_MAX_DIMS) {
             ALEXCT_META_REQ(concat_axis != src_ss[1].axis);
@@ -853,7 +876,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return handle_generic(src_ss, /*scalar_only =*/ true);
     };
 
-    auto handle_mul_mat = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_mul_mat = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
         }
@@ -869,7 +892,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_0) {
             ALEXCT_META_REQ(split_states_equal(src_ss[0], src_ss[1]));
-            return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+            return partial_state();
         }
         if (src_ss[0].axis == src_ss[1].axis && src_ss[0].axis >= GGML_BACKEND_SPLIT_AXIS_2 &&
                 src_ss[0].axis < GGML_MAX_DIMS) {
@@ -888,7 +911,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
     };
 
-    auto handle_reshape = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_reshape = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         switch (src_ss[0].axis) {
             case GGML_BACKEND_SPLIT_AXIS_0:
             case GGML_BACKEND_SPLIT_AXIS_1:
@@ -944,14 +967,14 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
     };
 
-    auto handle_cpy = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_cpy = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS) {
             return handle_reshape(src_ss);
         }
         return handle_generic(src_ss, /*scalar_only =*/ false);
     };
 
-    auto handle_view = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_view = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         const int axis = src_ss[0].axis;
         {
             // Keep the split axis when strides match; reshape is ambiguous across singleton dimensions.
@@ -1022,7 +1045,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         //return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
     };
 
-    auto handle_permute = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_permute = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         switch (src_ss[0].axis) {
             case GGML_BACKEND_SPLIT_AXIS_0:
             case GGML_BACKEND_SPLIT_AXIS_1:
@@ -1043,7 +1066,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
     };
 
-    auto handle_transpose = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_transpose = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         switch (src_ss[0].axis) {
             case GGML_BACKEND_SPLIT_AXIS_0:
             case GGML_BACKEND_SPLIT_AXIS_1: {
@@ -1064,14 +1087,14 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         }
     };
 
-    auto handle_get_rows = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_get_rows = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
             return src_ss[0];
         }
         return handle_generic(src_ss, /*scalar_only =*/ true);
     };
 
-    auto handle_set_rows = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_set_rows = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         // Alex_C.T: mirrored rows written into a cache split along axis 0 (heads): each device writes its slice
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
                 src_ss[2].axis == GGML_BACKEND_SPLIT_AXIS_0 && src_ss[2].n_segments == 1 && src_ss[2].nr[0] == 1) {
@@ -1083,12 +1106,12 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return src_ss[0];
     };
 
-    auto handle_rope = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_rope = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         ALEXCT_META_REQ(src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         return src_ss[0];
     };
 
-    auto handle_pad = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_pad = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis >= 0 && src_ss[0].axis < GGML_MAX_DIMS) {
             ALEXCT_META_REQ(tensor->op_params[2*src_ss[0].axis + 0] == 0);
             ALEXCT_META_REQ(tensor->op_params[2*src_ss[0].axis + 1] == 0);
@@ -1096,7 +1119,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return src_ss[0];
     };
 
-    auto handle_flash_attn_ext = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_flash_attn_ext = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         ALEXCT_META_REQ(tensor->src[3] == nullptr || src_ss[3].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         // every device reads its K/V heads through the full row lists
         ALEXCT_META_REQ(tensor->src[5] == nullptr || src_ss[5].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
@@ -1123,14 +1146,14 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     };
 
     auto handle_lightning_indexer = [&](
-            const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+            const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         for (size_t i = 0; i < 4; i++) {
             ALEXCT_META_REQ(src_ss[i].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED);
         }
         return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
     };
 
-    auto handle_ssm_conv = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_ssm_conv = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         if (src_ss[0].axis == src_ss[1].axis) {
             if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_0) {
                 return {GGML_BACKEND_SPLIT_AXIS_1, {0}, {1}, 1};
@@ -1142,7 +1165,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         return handle_generic(src_ss, /*scalar_only =*/ false);
     };
 
-    auto handle_gated_delta_net = [&](const std::vector<ggml_backend_meta_split_state> & src_ss) -> ggml_backend_meta_split_state {
+    auto handle_gated_delta_net = [&](const ggml_backend_meta_src_states & src_ss) -> ggml_backend_meta_split_state {
         // replay (src 6..9): the pending k, v and gates/betas are split by heads like k, v and g, n_rep is per seq
         const bool replay = tensor->src[6] != nullptr;
         if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED &&
@@ -1174,6 +1197,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     bool lp153_exact = false;
     auto calculate_split_state = [&]() -> ggml_backend_meta_split_state {
         lp153_exact = false;
+        raw_partial = false;
         if (ggml_nelements(tensor) == 0) {
             return {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1};
         }
@@ -1219,7 +1243,13 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             return ret;
         }
 
-        std::vector<ggml_backend_meta_split_state> src_ss(GGML_MAX_SRC, {GGML_BACKEND_SPLIT_AXIS_UNKNOWN, {0}, {1}, 1});
+        ggml_backend_meta_src_states src_ss; // no allocation, this runs for every node of a new graph
+        memset(src_ss.data(), 0, sizeof(src_ss));
+        for (auto & ss : src_ss) {
+            ss.axis       = GGML_BACKEND_SPLIT_AXIS_UNKNOWN;
+            ss.nr[0]      = 1;
+            ss.n_segments = 1;
+        }
         for (size_t i = 0; i < GGML_MAX_SRC; i++) {
             if (tensor->src[i] == nullptr || tensor->src[i] == tensor) {
                 continue;
@@ -1290,13 +1320,13 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             // if at least one NONE, then all other sources must be NONE with same dev or MIRRORED:
             ALEXCT_META_REQ(all_axes_none_or_mirrored);
             if (tensor->flags & GGML_TENSOR_FLAG_BCAST) {
-                return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+                return partial_state();
             }
             if (tensor->op == GGML_OP_MUL_MAT || tensor->op == GGML_OP_MUL_MAT_ID) {
                 // the synchronization pattern is to sync and restore MIRRORED after 2 matrix multiplications,
                 //   therefore if src1 is already NONE, then we should transition back to PARTIAL/MIRRORED
                 if (src_ss[0].axis == GGML_BACKEND_SPLIT_AXIS_NONE && src_ss[1].axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
-                    return {assume_sync ? GGML_BACKEND_SPLIT_AXIS_MIRRORED : GGML_BACKEND_SPLIT_AXIS_PARTIAL, {0}, {1}, 1};
+                    return partial_state();
                 }
             } else if (tensor->op == GGML_OP_CPY) {
                 // a cast is a copy into itself
@@ -1315,6 +1345,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
                 if (tensor->view_src != nullptr) {
                     // full-tensor view created with ggml_view_tensor, transparent for the split state
                     split_state = ggml_backend_meta_get_split_state(stc, tensor->view_src, assume_sync);
+                    raw_partial = ggml_backend_meta_unsynced_axis(stc, tensor->view_src) == GGML_BACKEND_SPLIT_AXIS_PARTIAL;
                 } else {
                     split_state = {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
                 }
@@ -1602,10 +1633,14 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         pass->states[key] = ss_pass;
         return ss_pass;
     }
-    {   // local patch 0188b: resolve the sources first, iteratively, when this entry has to be computed
+    {
         const auto it0 = buf_ctx->split_state_cache.find(key);
-        if (PASCAL_ON("0188b", true) && (it0 == buf_ctx->split_state_cache.end() || memcmp(it0->second.second, (const char *) tensor, sizeof(it0->second.second)) != 0)) {
-            lp188_ss_prewarm(stc, tensor);
+        if (it0 != buf_ctx->split_state_cache.end() && memcmp(it0->second.second, (const char *) tensor, sizeof(it0->second.second)) == 0) {
+            if (buf_ctx->debug == 0) {
+                return it0->second.first;
+            }
+        } else if (PASCAL_ON("0188b", true)) {
+            lp188_ss_prewarm(stc, tensor); // resolve the sources first, iteratively, when this entry has to be computed
         }
     }
     auto it = buf_ctx->split_state_cache.find(key);
@@ -1627,6 +1662,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         if (same) {
             PASCAL_FIRED("0007");
             memcpy(it->second.second, (const char *) tensor, sizeof(it->second.second));
+            it->second.raw_partial = raw_partial;
         } else {
             buf_ctx->split_state_cache.clear();
             g_meta_ss_clears.fetch_add(1, std::memory_order_relaxed);   // local patch 0188b
@@ -1639,6 +1675,7 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
         const ggml_backend_meta_split_state ss_calc = calculate_split_state();
         it = buf_ctx->split_state_cache.try_emplace(key).first;
         it->second.first = ss_calc;
+        it->second.raw_partial = raw_partial;
         memcpy(it->second.second, tensor, sizeof(it->second.second));
         if (buf_ctx->debug > 0) {
             std::string srcs_info;
@@ -1693,6 +1730,25 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
     return ret;
 }
 
+// the split axis without assume_sync, from the cached synced state if there is one
+static ggml_backend_meta_split_axis ggml_backend_meta_unsynced_axis(ggml_backend_meta_simple_tensor_container & stc, const struct ggml_tensor * tensor) {
+    if (g_meta_bcast_pass == nullptr && ggml_backend_buffer_is_meta(tensor->buffer)) {
+        const auto * buf_ctx = (const ggml_backend_meta_buffer_context *) tensor->buffer->context;
+        const auto it = buf_ctx->split_state_cache.find(std::make_pair(tensor, true));
+        if (it != buf_ctx->split_state_cache.end() && memcmp(it->second.second, (const char *) tensor, sizeof(it->second.second)) == 0) {
+            return it->second.raw_partial ? GGML_BACKEND_SPLIT_AXIS_PARTIAL : it->second.first.axis;
+        }
+    }
+    return ggml_backend_meta_get_split_state(stc, tensor, /*assume_sync =*/ false).axis;
+}
+
+static ggml_backend_meta_split_axis ggml_backend_meta_unsynced_axis(const struct ggml_tensor * tensor) {
+    if (!ggml_backend_buffer_is_meta(tensor->buffer)) {
+        return ggml_backend_meta_get_split_state(tensor, /*assume_sync =*/ false).axis; // host view
+    }
+    return ggml_backend_meta_unsynced_axis(((ggml_backend_meta_buffer_context *) tensor->buffer->context)->get_simple_tensor_container(tensor), tensor);
+}
+
 #include "pascal/meta/meta-bcast-pass.h"   // Alex_C.T: pre-allocation broadcast pass (graph_optimize)
 
 static bool ggml_backend_meta_is_host_view(const struct ggml_tensor * tensor) {
@@ -1731,8 +1787,16 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
 
     int split_dim = split_state.axis;
 
-    std::vector<ggml_tensor *> simple_tensors;
-    simple_tensors.reserve(n_simple_bufs);
+    GGML_ASSERT(n_simple_bufs <= GGML_BACKEND_META_MAX_DEVICES);
+    ggml_backend_meta_parts simple_tensors = {};
+
+    // the parts of the sources, looked up once for all devices
+    ggml_backend_meta_parts src_parts[GGML_MAX_SRC];
+    for (int i = 0; i < GGML_MAX_SRC; i++) {
+        if (tensor->src[i] != nullptr && tensor->src[i] != tensor && ggml_backend_buffer_is_meta(tensor->src[i]->buffer)) {
+            src_parts[i] = ggml_backend_meta_buffer_simple_tensors(tensor->src[i]);
+        }
+    }
     for (size_t j = 0; j < n_simple_bufs; j++) {
         ggml_context          * simple_ctx = stc.ctxs[j].get();
         ggml_backend_buffer_t   simple_buf = buf_ctx->bufs[j].get();
@@ -1849,7 +1913,7 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
             if (tensor->src[i] == tensor) {
                 t_ij->src[i] = t_ij;
             } else if (t_ij->src[i] != nullptr && ggml_backend_buffer_is_meta(t_ij->src[i]->buffer)) {
-                t_ij->src[i] = ggml_backend_meta_buffer_simple_tensor(tensor->src[i], j);
+                t_ij->src[i] = src_parts[i][j];
                 // split x mirrored (see ggml_backend_meta_sliced_operand_axis): this device's slice of the mirrored operand
                 const int a = split_dim >= 0 && split_dim < GGML_MAX_DIMS && ggml_backend_meta_is_elementwise_bin(tensor) ?
                     ggml_backend_meta_sliced_operand_axis(tensor, i, split_state,
@@ -1881,7 +1945,7 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
             }
         }
 
-        simple_tensors.push_back(t_ij);
+        simple_tensors[j] = t_ij;
     }
 
     if (split_state.axis == GGML_BACKEND_SPLIT_AXIS_NONE) {
@@ -1921,7 +1985,7 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
         }
     }
 
-    stc.simple_tensors[tensor] = { std::move(simple_tensors), ggml_backend_meta_shadow_fp::of(tensor) };
+    stc.simple_tensors[tensor] = { simple_tensors, ggml_backend_meta_shadow_fp::of(tensor) };
 
     return GGML_STATUS_SUCCESS;
 }
@@ -2970,22 +3034,23 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         size_t n_subgraphs  = 0;
         size_t max_tmp_size = 0;
 
-        for (size_t j = 0; j < n_backends; j++) {
-            auto & bcj = backend_ctx->backend_configs[j];
-
-            for (int i = 0; i < cgraph->n_nodes; i++) {
-                ggml_tensor * node = cgraph->nodes[i];
-                if (!ggml_backend_buffer_is_meta(node->buffer)) {
-                    // [TAG_META_HOST_VIEWS]
-                    GGML_ASSERT(ggml_backend_meta_is_host_view(node));
-
-                    // keep the node as is, mapping it to a simple tensor is not possible
-                    bcj.nodes[i] = node;
-                    continue;
-                }
-                bcj.nodes[i] = ggml_backend_meta_buffer_simple_tensor(node, j);
-                GGML_ASSERT(bcj.nodes[i]);
+        for (int i = 0; i < cgraph->n_nodes; i++) {
+            ggml_tensor * node = cgraph->nodes[i];
+            const bool in_meta = ggml_backend_buffer_is_meta(node->buffer);
+            // [TAG_META_HOST_VIEWS]
+            GGML_ASSERT(in_meta || ggml_backend_meta_is_host_view(node));
+            const ggml_backend_meta_parts parts = in_meta ? ggml_backend_meta_buffer_simple_tensors(node) : ggml_backend_meta_parts{};
+            for (size_t j = 0; j < n_backends; j++) {
+                // a host view stays as it is, mapping it to a simple tensor is not possible
+                backend_ctx->backend_configs[j].nodes[i] = in_meta ? parts[j] : node;
+                GGML_ASSERT(backend_ctx->backend_configs[j].nodes[i]);
             }
+        }
+
+        // the split axis of each node, the search for the AllReduces below asks for it many times
+        std::vector<ggml_backend_meta_split_axis> node_axis(cgraph->n_nodes);
+        for (int i = 0; i < cgraph->n_nodes; i++) {
+            node_axis[i] = ggml_backend_meta_unsynced_axis(cgraph->nodes[i]);
         }
 
         {
@@ -3001,7 +3066,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                 auto skip_unrelated = [&]() {
                     while (id + 1 < cgraph->n_nodes) {
                         ggml_tensor * next = cgraph->nodes[id+1];
-                        if (ggml_backend_meta_get_split_state(next, false).axis != GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
+                        if (node_axis[id+1] != GGML_BACKEND_SPLIT_AXIS_MIRRORED) {
                             break;
                         }
                         bool safe = true;
@@ -3119,7 +3184,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                     if (next->view_src != nullptr && next->view_src->op == GGML_OP_NONE && ggml_backend_buffer_is_host(next->view_src->buffer)) {
                         continue;
                     }
-                    if (ggml_backend_meta_get_split_state(next, false).axis != GGML_BACKEND_SPLIT_AXIS_PARTIAL) {
+                    if (node_axis[id] != GGML_BACKEND_SPLIT_AXIS_PARTIAL) {
                         continue;
                     }
 
@@ -3162,8 +3227,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                     continue;
                 }
                 // A trailing host view still ends the subgraph.
-                const bool partial = !host_view &&
-                    ggml_backend_meta_get_split_state(node, /*assume_sync =*/ false).axis == GGML_BACKEND_SPLIT_AXIS_PARTIAL;
+                const bool partial = !host_view && node_axis[i] == GGML_BACKEND_SPLIT_AXIS_PARTIAL;
                 if (partial) {
                     max_tmp_size = std::max(max_tmp_size, ggml_nbytes(node));
                 }
