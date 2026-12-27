@@ -2524,6 +2524,10 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
         if ((!ub_table.empty() || !ub_table1.empty()) && ubatch.n_tokens > cparams.n_ubatch_res && !slot && ub_ref_size.size() == backend_ptrs.size()) {
             for (size_t i = 0; i < backend_ptrs.size(); ++i) {
                 const size_t cur = ggml_backend_sched_get_buffer_size(sched_cur(), backend_ptrs[i]);
+                if (cur > ub_ref_size[i] && ggml_backend_dev_type(ggml_backend_get_device(backend_ptrs[i])) == GGML_BACKEND_DEVICE_TYPE_CPU) {
+                    ub_ref_size[i] = cur;   // a few hundred KiB of main memory: no reason to read slower from here on
+                    continue;
+                }
                 if (cur > ub_ref_size[i]) {
                     LLAMA_LOG_WARN("%s: 0175: ubatch %u grew the %s compute buffer %.2f -> %.2f MiB, adaptive ubatch off\n", __func__,
                             ubatch.n_tokens, ggml_backend_name(backend_ptrs[i]), ub_ref_size[i]/1048576.0, cur/1048576.0);
