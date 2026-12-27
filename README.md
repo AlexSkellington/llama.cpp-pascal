@@ -11,7 +11,7 @@ model onto them: matrix multiplication, attention and the vision projector. It a
 context that fits itself to the memory you have, and speculative decoding tuned for these cards.
 
 **[Download the source (zip)](https://github.com/AlexSkellington/llama.cpp-pascal/archive/refs/heads/pascal.zip)** ·
-[Install](#install) · [Run](#run-a-model) · [What is different](#what-is-different) · [All patches](docs/backend/pascal/README.md)
+[Models](#models) · [Install](#install) · [Run](#run-a-model) · [What is different](#what-is-different) · [All patches](docs/backend/pascal/README.md)
 
 ## Speed
 
@@ -24,6 +24,24 @@ Two Quadro P5000 (16 GB each), one chat, IQ4_XS models split over both cards wit
 | Qwen3.8-27B | 453 tokens/s | 46 to 57 tokens/s |
 
 Prompts had about 2,600 words. Writing speed depends on the text, because the draft head guesses some texts better than others.
+
+## Models
+
+Ready to run, quantized by Alex_C.T for this fork: weights in formats that run on DP4A, the draft head inside the model file, and a
+vision projector for images.
+
+| Model | Download | Fits |
+|---|---|---|
+| Qwen4-35B-A3B | [Alex-CT/Qwen4-35B-A3B-Pascal-IQ4_XS-dv64k-GGUF](https://huggingface.co/Alex-CT/Qwen4-35B-A3B-Pascal-IQ4_XS-dv64k-GGUF) | two 16 GB cards, plus about 22 GB of main memory |
+| Qwen3.6-35B-A3B | [Alex-CT/Qwen3.6-35B-A3B-pas8r8-dv64k-GGUF](https://huggingface.co/Alex-CT/Qwen3.6-35B-A3B-pas8r8-dv64k-GGUF) | two 16 GB cards |
+| Qwen3.8-27B | [Alex-CT/Qwen3.8-27B-t56gu-dv64k-GGUF](https://huggingface.co/Alex-CT/Qwen3.8-27B-t56gu-dv64k-GGUF) | two 16 GB cards |
+| Gemma 4 E4B | [Alex-CT/gemma-4-E4B-QAT-Q4_0-GGUF](https://huggingface.co/Alex-CT/gemma-4-E4B-QAT-Q4_0-GGUF) | one card with 8 GB or more |
+
+All of them: [huggingface.co/Alex-CT](https://huggingface.co/Alex-CT). Example:
+
+```bash
+hf download Alex-CT/Qwen3.8-27B-t56gu-dv64k-GGUF --local-dir ./Qwen3.8
+```
 
 ## Install
 
