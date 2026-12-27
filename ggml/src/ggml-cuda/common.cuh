@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <memory>
 
 #if defined(GGML_USE_HIP)
@@ -1395,7 +1396,13 @@ struct ggml_backend_cuda_context {
 
     ~ggml_backend_cuda_context();
 
+    // 0169d (Alex_C_T): waited == queued: nothing was queued since the last wait. Whoever asks for a stream counts; a launch thread
+    // counts again after its work is queued, because another thread can wait between the two.
+    std::atomic<uint64_t> queued{1};
+    std::atomic<uint64_t> waited{0};
+
     cudaStream_t stream(int device, int stream) {
+        queued++;
         if (streams[device][stream] == nullptr) {
             ggml_cuda_set_device(device);
             CUDA_CHECK(cudaStreamCreateWithFlags(&streams[device][stream], cudaStreamNonBlocking));
