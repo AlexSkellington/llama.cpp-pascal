@@ -142,6 +142,7 @@ struct llama_context {
     // 0239: see llama_set_nextn_reader()
     void    set_nextn_reader(llama_nextn_reader reader, void * user_data);
     int64_t get_nextn_reader_rows() const { return nextn_reader_rows; }
+    bool    get_nextn_rows_dev()    const { return nextn_rows_dev; }
     void    nextn_reader_flush();
 
     // 0239: see llama_nextn_keep_row(), llama_nextn_get_row_async()
@@ -756,6 +757,7 @@ private:
     llama_nextn_reader     nextn_reader      = nullptr;
     void *                 nextn_reader_ud   = nullptr;
     int64_t                nextn_reader_rows = 0;
+    bool                   nextn_rows_dev    = false; // the rows of the last decode are on the device only
     nextn_open_ubatch      nextn_open;
     ggml_backend_event_ptr ev_nextn_ub[2];          // recorded after an ubatch, on the queue of its lane
     ggml_backend_event_t   ev_nextn_src = nullptr;  // set while the reader runs: its rows are complete after this event
