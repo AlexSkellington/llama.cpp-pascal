@@ -2,7 +2,7 @@
 
 // Alex_C.T direct loader (Alex_C.T Pascal fork), opt-in: LLAMA_DIRECT_LOAD=1. docs/backend/pascal/load.md.
 
-#include "ggml.h"
+#include "llama.h"
 
 #include <cstddef>
 #include <functional>
@@ -16,7 +16,7 @@ struct llama_direct_load_item {
 };
 
 // LLAMA_DIRECT_LOAD=1
-bool llama_direct_load_enabled();
+LLAMA_API bool llama_direct_load_enabled();
 
 // reads the items with O_DIRECT into a small pinned ring, several reads in flight, and uploads each chunk to every GPU
 // that holds part of it while the next ones are read. fds are the open model files (reopened here with O_DIRECT).
@@ -26,6 +26,11 @@ bool llama_direct_load_enabled();
 bool llama_direct_load(const std::vector<llama_direct_load_item> & items, const std::vector<int> & fds,
         std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress);
 
+// the same for the tensors of one file given by name (the projector); the file index of the items is 0.
+// Throws if a tensor ends past the end of the file.
+LLAMA_API bool llama_direct_load_file(const char * fname, const std::vector<llama_direct_load_item> & items,
+        std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress);
+
 // with the direct loader and mmap: note a host tensor that stays mapped (the whole-file prefetch is skipped) ...
 void llama_direct_load_warm_add(int fd, size_t offs, size_t size);
 // ... and read all noted tensors into the page cache on a background thread; call it when the GPU tensors are loaded
@@ -33,4 +38,4 @@ void llama_direct_load_warm_start();
 
 // LLAMA_LOAD_HASH=1: one log line with a hash over every loaded tensor (name and bytes, read back from the device);
 // LLAMA_LOAD_HASH=2 also logs one line per tensor. Compare it between load modes: the bytes must be the same.
-void llama_direct_load_hash_log(const std::vector<ggml_context *> & ctxs);
+LLAMA_API void llama_direct_load_hash_log(const std::vector<ggml_context *> & ctxs);

@@ -21,6 +21,7 @@
 #if defined(__linux__)
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -209,11 +210,15 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     const size_t align      = dl_env_size(getenv("LLAMA_DIRECT_LOAD_ALIGN"), 4096, 512, 1 << 20);
     const size_t chunk_size = dl_env_size(getenv("LLAMA_DIRECT_LOAD_CHUNK_MB"), 8, 1, 256) << 20;
     const size_t qd         = dl_env_size(getenv("LLAMA_DIRECT_LOAD_QD"), 8, 1, 64);
-    const size_t n_slots    = 2*qd;   // qd reads in flight, and up to qd chunks still uploading
     if (chunk_size % align != 0) {
         LLAMA_LOG_WARN("%s: direct load: chunk size is not a multiple of the alignment, using the usual loader\n", __func__);
         return true;
     }
+    // read each byte once: a run only spans the padding between tensors (less than one alignment block), so bytes of host
+    // tensors or of tensors left to the usual path between two runs are not read here too; at most one block is read on
+    // each side of a run
+    const std::vector<llama_dl::chunk> chunks = llama_dl::plan_chunks(items, align, align, chunk_size, align);
+    const size_t n_slots = std::min(2*qd, chunks.size());   // qd reads in flight, and up to qd chunks still uploading
     std::vector<int> fds(fds_in.size(), -1);
     auto close_fds = [&] {
         for (int & fd : fds) {
@@ -248,10 +253,6 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     }
     uint8_t * ring = (uint8_t *) GGML_PAD((uintptr_t) ggml_backend_buffer_get_base(ring_buf), align);
 
-    // read each byte once: a run only spans the padding between tensors (less than one alignment block), so bytes of host
-    // tensors or of tensors left to the usual path between two runs are not read here too; at most one block is read on
-    // each side of a run
-    const std::vector<llama_dl::chunk> chunks = llama_dl::plan_chunks(items, align, align, chunk_size, align);
     size_t tensor_bytes = 0;
     for (const auto & it : items) {
         tensor_bytes += it.size;
@@ -315,7 +316,7 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     bool   cancelled  = false;
     std::exception_ptr failure;
     {
-        llama_dl::ring_reader reader(fds, chunks, ring, chunk_size, n_slots, (int) qd);
+        llama_dl::ring_reader reader(fds, chunks, ring, chunk_size, n_slots, (int) std::min(qd, chunks.size()));
         auto release = [&](size_t c) {
             const size_t s = c % n_slots;
             const auto t = std::chrono::steady_clock::now();
@@ -405,6 +406,35 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
             read_bytes / 1e9, tensor_bytes / 1e9, secs, secs > 0 ? read_bytes / 1e9 / secs : 0.0, wait_disk, wait_up,
             tens.size(), nb, n_skipped, qd, chunk_size >> 20);
     return true;
+#endif
+}
+
+bool llama_direct_load_file(const char * fname, const std::vector<llama_direct_load_item> & items,
+        std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress) {
+    loaded_bytes = 0;
+    if (items.empty()) {
+        return true;
+    }
+#if defined(__linux__)
+    struct file_guard {
+        int fd;
+        ~file_guard() { if (fd >= 0) { close(fd); } }
+    } file { open(fname, O_RDONLY | O_CLOEXEC) };
+    struct stat st;
+    if (file.fd < 0 || fstat(file.fd, &st) != 0) {
+        PASCAL_SKIPPED("0215", "cannot open the file");
+        LLAMA_LOG_WARN("%s: direct load: cannot open %s (%s), using the usual loader\n", __func__, fname, strerror(errno));
+        return true;
+    }
+    for (const auto & it : items) {
+        if (it.offs + ggml_nbytes(it.tensor) > (size_t) st.st_size) {
+            throw std::runtime_error(format("direct load: tensor '%s' ends past the end of %s, the file is incomplete", it.tensor->name, fname));
+        }
+    }
+    return llama_direct_load(items, { file.fd }, loaded, loaded_bytes, progress);
+#else
+    GGML_UNUSED(fname);
+    return llama_direct_load(items, {}, loaded, loaded_bytes, progress);
 #endif
 }
 

@@ -317,7 +317,6 @@ Server: batching, prompt cache, checkpoints, disk cache. Page: [server.md](serve
 | `LLAMA_CKPT_SKIP_RESTORED` | env | on | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:2957` | pascal | ledger |
 | `LLAMA_CKPT_USER_MIN_GAP` | env | 64 | 0093 | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `tools/server/server-context.cpp:4824` | pascal | ledger |
 | `LLAMA_GEN_PROMPT_BUDGET` | env | 0 = off | 0136 | prompt-token budget while another slot generates | `tools/server/server-context.cpp:4289` | pascal | ledger |
-| `LLAMA_ROUTER_PREFETCH` | env | on | 0204 | local patch 0204: the router reads the next model's files into the page cache while the previous model unloads (fast model switching); 0 = off | `tools/server/server-models.cpp:1185` | pascal | code |
 | `LLAMA_STATE_DEFER` | env | on | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4570` | pascal | ledger |
 | `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | 0124 | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4601` | pascal | ledger |
 | `LLAMA_STATE_PINNED` | env | on | 0092 | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4489` | pascal | ledger |
@@ -329,7 +328,7 @@ Multimodal projector split and reservation. Page: [mtmd.md](mtmd.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `LLAMA_MMPROJ_SPLIT` | env | 1 (0 off, 2 any type) | 0163 | tensor-split projector with -sm tensor | `tools/mtmd/mtmd-model.cpp:49` | pascal | ledger |
+| `LLAMA_MMPROJ_SPLIT` | env | 1 (0 off, 2 any type) | 0163 | tensor-split projector with -sm tensor | `tools/mtmd/mtmd-model.cpp:50` | pascal | ledger |
 | `MTMD_LP165` | env | on | 0165 | mtmd side: split projector all-reduces in exact FP32 | `tools/mtmd/mtmd-subcontext.cpp:100` | pascal | ledger |
 
 ## diag
@@ -376,8 +375,8 @@ Reading model files straight from disk to the GPUs. Page: [load.md](load.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `LLAMA_DIRECT_LOAD` | env | off | 0215 | GPU tensors read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache | `src/pascal/load/llama-direct-load.cpp:29`<br>`tools/server/server-models.cpp:1189` | pascal | code (read by eye) |
-| `LLAMA_DIRECT_LOAD_ALIGN` | env | 4096 | 0215 | direct loader: O_DIRECT alignment of offsets and sizes, bytes | `src/pascal/load/llama-direct-load.cpp:209` | pascal | code (read by eye) |
-| `LLAMA_DIRECT_LOAD_CHUNK_MB` | env | 8 | 0215 | direct loader: size of one read and one ring slot, MiB | `src/pascal/load/llama-direct-load.cpp:210` | pascal | code (read by eye) |
-| `LLAMA_DIRECT_LOAD_QD` | env | 8 | 0215 | direct loader: reads in flight (the ring has twice as many slots) | `src/pascal/load/llama-direct-load.cpp:211` | pascal | code (read by eye) |
-| `LLAMA_LOAD_HASH` | env | off | 0215 | log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes | `src/pascal/load/llama-direct-load.cpp:479` | pascal | code (read by eye) |
+| `LLAMA_DIRECT_LOAD` | env | off | 0215 | GPU tensors (model and projector) read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache | `src/pascal/load/llama-direct-load.cpp:30` | pascal | code (read by eye) |
+| `LLAMA_DIRECT_LOAD_ALIGN` | env | 4096 | 0215 | direct loader: O_DIRECT alignment of offsets and sizes, bytes | `src/pascal/load/llama-direct-load.cpp:210` | pascal | code (read by eye) |
+| `LLAMA_DIRECT_LOAD_CHUNK_MB` | env | 8 | 0215 | direct loader: size of one read and one ring slot, MiB | `src/pascal/load/llama-direct-load.cpp:211` | pascal | code (read by eye) |
+| `LLAMA_DIRECT_LOAD_QD` | env | 8 | 0215 | direct loader: reads in flight (the ring has twice as many slots) | `src/pascal/load/llama-direct-load.cpp:212` | pascal | code (read by eye) |
+| `LLAMA_LOAD_HASH` | env | off | 0215 | log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes | `src/pascal/load/llama-direct-load.cpp:509` | pascal | code (read by eye) |

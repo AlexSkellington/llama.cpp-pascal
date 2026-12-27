@@ -2,6 +2,7 @@
 #include "ggml-pascal.h"
 #include "mtmd-model.h"
 #include "models/models.h"
+#include "../../src/pascal/load/llama-direct-load.h"
 
 #include "ggml.h"
 #include "ggml-cpp.h"
@@ -4918,9 +4919,31 @@ struct mtmd_model_loader {
             // read the weight from file
             if (!no_alloc) {
                 size_t data_loaded = 0;
+                // Alex_C.T direct loader (0215, LLAMA_DIRECT_LOAD=1): tensors in GPU buffers do not go through the page cache
+                std::unordered_set<const ggml_tensor *> dl_loaded;
+                if (llama_direct_load_enabled()) {
+                    std::vector<llama_direct_load_item> dl_items;
+                    for (auto & t : tensors_to_load) {
+                        ggml_tensor * cur = ggml_get_tensor(model.ctx_data.get(), t->name);
+                        if (cur && cur->buffer && !ggml_backend_buffer_is_host(cur->buffer)) {
+                            dl_items.push_back({cur, 0, tensor_offset.at(t->name)});
+                        }
+                    }
+                    if (!llama_direct_load_file(fname.c_str(), dl_items, dl_loaded, data_loaded, [&](size_t done) {
+                                return !progress_callback || progress_callback((float) done / (float) total_data_size, progress_callback_user_data);
+                            })) {
+                        throw std::runtime_error(mtmd_format("%s: model loading cancelled by progress_callback\n", __func__));
+                    }
+                    if (!dl_items.empty()) {
+                        LOG_INF("%s: direct load: %zu of %zu projector tensors read straight from disk\n", __func__, dl_loaded.size(), tensors_to_load.size());
+                    }
+                }
                 for (auto & t : tensors_to_load) {
                     ggml_tensor * cur = ggml_get_tensor(model.ctx_data.get(), t->name);
                     GGML_ASSERT(cur && "tensor not found in ctx_data");
+                    if (dl_loaded.count(cur)) {
+                        continue;
+                    }
                     auto it_off = tensor_offset.find(t->name);
                     GGML_ASSERT(it_off != tensor_offset.end() && "no offset for tensor");
                     const size_t offset = it_off->second;
@@ -4947,6 +4970,7 @@ struct mtmd_model_loader {
                     }
                 }
                 LOG_DBG("%s: loaded %zu tensors from %s\n", __func__, tensors_to_load.size(), fname.c_str());
+                llama_direct_load_hash_log({ model.ctx_data.get() }); // LLAMA_LOAD_HASH
             } else {
                 LOG_DBG("%s: no_alloc is set, skipping tensor data loading (%zu tensors)\n", __func__, tensors_to_load.size());
             }

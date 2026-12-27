@@ -173,7 +173,7 @@ static std::string kvp_cache_key(const common_params & params, const llama_model
     char ** env_list = environ;
 #endif
     // switches that change no buffer: a new value must not cost a new plan (11 to 45 s)
-    static const char * const no_buffer[] = { "LLAMA_DIRECT_LOAD", "LLAMA_LOAD_HASH", "LLAMA_ROUTER_PREFETCH", "LLAMA_PASCAL_REPORT", "LLAMA_SPEC_N_ADAPT", "GGML_META_LP170_SPIN_US" };
+    static const char * const no_buffer[] = { "LLAMA_DIRECT_LOAD", "LLAMA_LOAD_HASH", "LLAMA_PASCAL_REPORT", "LLAMA_SPEC_N_ADAPT", "GGML_META_LP170_SPIN_US" };
     for (char ** e = env_list; e && *e; ++e) {
         if (std::any_of(std::begin(no_buffer), std::end(no_buffer), [&](const char * n) { return strncmp(*e, n, strlen(n)) == 0; })) {
             continue;

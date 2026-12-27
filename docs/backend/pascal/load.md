@@ -1,7 +1,7 @@
 # load: Reading model files straight from disk to the GPUs (opt-in: `LLAMA_DIRECT_LOAD=1`)
 
-Alex_C.T Pascal fork. Code: `src/pascal/load/llama-direct-load.{h,cpp}` and `llama-direct-load-core.h`; CPU test
-`tests/pascal/load/test-direct-load.cpp`. Off by default; with the switch off nothing changes.
+Alex_C.T Pascal fork. Code: `src/pascal/load/llama-direct-load.{h,cpp}` and `llama-direct-load-core.h`; CPU tests
+`tests/pascal/load/test-direct-load.cpp` and `test-direct-load-projector.cpp`. Off by default; with the switch off nothing changes.
 
 ## Today's path, and why it is slow
 
@@ -30,6 +30,10 @@ cache first.
 - With mmap, the whole-file prefetch is skipped; host tensors that stay mapped (for example a PLE table read during chat)
   are read into the page cache by a background thread once the GPU tensors are loaded. The model can be used meanwhile; its
   first prompts are a little slower until that is done.
+- The projector (`--mmproj`) goes the same way, on one GPU or split over several (0163); `load_tensors` in
+  `tools/mtmd/mtmd-model.cpp` calls the loader. Nothing is read ahead: its tensors are read when the projector is loaded.
+  Only the file header still goes through the page cache. A projector on the CPU and the text models inside some audio
+  projectors keep the usual path.
 - If `O_DIRECT` is refused (open or first read fails), it logs one line and the usual path loads everything.
 - Linux only. ZFS before 2.3 accepts `O_DIRECT` but reads through the ARC.
 
@@ -39,13 +43,15 @@ One log line at the end (numbers here are placeholders):
 llama_direct_load: direct load: <G> GB read for <T> GB of tensors in <S> s (<R> GB/s), waited <D> s on disk and <U> s on uploads; <N> tensors to 2 GPU(s), 0 left to the usual loader; 8 reads of 8 MiB in flight
 ```
 
+The projector gives a second line of this kind and `load_tensors: direct load: <N> of <N> projector tensors read straight from disk`.
+
 A large disk wait means the disk limits; a large upload wait means PCIe limits (raise QD or chunk size only in the
 first case).
 
 ## Same bytes as today
 
 `LLAMA_LOAD_HASH=1` logs one hash over the name and bytes of every loaded tensor, read back from the device after the
-load (`=2` adds one line per tensor). Run once with and once without `LLAMA_DIRECT_LOAD=1`; the two hashes must match.
+load (`=2` adds one line per tensor). The projector gets a line of its own. Run once with and once without `LLAMA_DIRECT_LOAD=1`; the two hashes must match.
 
 ## Run-only check (GPU)
 
@@ -59,10 +65,22 @@ Pass: the two `load hash` values are equal, B prints `direct load: ... 0 left to
 model, and the generated text is the same. For cold timings drop the page cache first (`echo 3 > /proc/sys/vm/drop_caches`,
 on the test box only).
 
+## Run-only check of the projector (GPU)
+
+```sh
+python3 scripts/pascal/proj_check.py --server ./build/bin/llama-server --model <model.gguf> --mmproj <mmproj.gguf> \
+    -- -sm tensor -ngl 999 -c 4096   # plus the usual production arguments
+```
+
+Pass: the last line is `PASS`. It starts the server four times: the projector split over the GPUs and whole on one (`--mmproj-device CUDA1`,
+change it with `--device`), each with the usual and with the direct loader. The hashes of the model and the projector and the answer to
+a question about an image have to match, every projector tensor has to come from the direct loader, and at most 4 MiB of the projector
+file may be in the page cache afterwards (on ZFS before 2.3 this says nothing about the ARC).
+
 ## Patches
 
 From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0215 | direct-disk-loader | Loads the GPU tensors straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses. | `LLAMA_DIRECT_LOAD`, `LLAMA_PASCAL_ON=0215` | yes | opt-in |
+| 0215 | direct-disk-loader | Loads the GPU tensors of the model and the projector straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses. | `LLAMA_DIRECT_LOAD`, `LLAMA_PASCAL_ON=0215` | yes | opt-in |
