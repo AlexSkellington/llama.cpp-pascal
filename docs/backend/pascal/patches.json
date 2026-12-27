@@ -1324,7 +1324,7 @@
    "id": "0171",
    "name": "key-pool-marks-in-memory",
    "category": "indexer",
-   "description": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
+   "description": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch; the padded entries look for free rows only in the part of the memory that must hold one, not in a flag table of every cell",
    "switch": [
     "LLAMA_LP171"
    ],
