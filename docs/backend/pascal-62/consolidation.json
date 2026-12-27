@@ -1,33 +1,33 @@
 {
  "authors": {
-  "0841325b4": "lab",
-  "c8b5aea5c": "lab",
-  "8affee597": "lab",
-  "0f8af7789": "lab",
-  "d0802a79d": "lab",
-  "abca4e011": "lab",
-  "3b16efe94": "lab",
-  "fa6b90349": "lab",
-  "a8796731c": "lab",
-  "7ba729c7a": "lab",
-  "6b41bbb52": "lab",
-  "b423d0a84": "lab",
-  "7f986f9bd": "lab",
-  "84ac8f22f": "lab",
-  "1fd816f98": "lab",
-  "d8bd7805f": "lab",
-  "d01ab4b2a": "lab",
-  "560c2da5d": "lab",
-  "f96062930": "lab",
-  "002367861": "lab",
-  "fbea50c53": "lab",
-  "7ad9043a4": "lab",
-  "3cd839df6": "lab",
-  "f4ad30574": "lab",
-  "a49604330": "lab",
-  "2039e2dc2": "lab",
-  "921f97079": "lab",
-  "e2522d468": "lab"
+  "0841325b4": "Alex_C.T",
+  "c8b5aea5c": "Alex_C.T",
+  "8affee597": "Alex_C.T",
+  "0f8af7789": "Alex_C.T",
+  "d0802a79d": "Alex_C.T",
+  "abca4e011": "Alex_C.T",
+  "3b16efe94": "Alex_C.T",
+  "fa6b90349": "Alex_C.T",
+  "a8796731c": "Alex_C.T",
+  "7ba729c7a": "Alex_C.T",
+  "6b41bbb52": "Alex_C.T",
+  "b423d0a84": "Alex_C.T",
+  "7f986f9bd": "Alex_C.T",
+  "84ac8f22f": "Alex_C.T",
+  "1fd816f98": "Alex_C.T",
+  "d8bd7805f": "Alex_C.T",
+  "d01ab4b2a": "Alex_C.T",
+  "560c2da5d": "Alex_C.T",
+  "f96062930": "Alex_C.T",
+  "002367861": "Alex_C.T",
+  "fbea50c53": "Alex_C.T",
+  "7ad9043a4": "Alex_C.T",
+  "3cd839df6": "Alex_C.T",
+  "f4ad30574": "Alex_C.T",
+  "a49604330": "Alex_C.T",
+  "2039e2dc2": "Alex_C.T",
+  "921f97079": "Alex_C.T",
+  "e2522d468": "Alex_C.T"
  },
  "base": "80516adfd (origin/pascal)",
  "upstream_merge_base": "115deee8e",
@@ -3728,7 +3728,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "Alex_C.T",
+   "by": "both",
    "branch_commits": [
     "b423d0a84"
    ]
@@ -5663,7 +5663,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "Alex_C.T",
+   "by": "both",
    "branch_commits": [
     "1fd816f98",
     "b423d0a84"
@@ -6319,13 +6319,13 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Alex_C.T: isolated 8.31 vs 12.96 ms at 1M rows, exact, memcheck/racecheck pass; no end-to-end gain shown; no P6000 run. a49604330: cheaper IQ4_NL V lookup (PTX 2013 -> 1184 instr), same output, not timed",
+   "evidence": "isolated 8.31 vs 12.96 ms at 1M rows, exact, memcheck/racecheck pass; no end-to-end gain shown; no P6000 run. a49604330: cheaper IQ4_NL V lookup (PTX 2013 -> 1184 instr), same output, not timed",
    "depends_on": [
     "0111"
    ],
    "upstream": "",
    "area": "attention",
-   "by": "Alex_C.T",
+   "by": "both",
    "branch_commits": [
     "7ba729c7a",
     "8affee597",
@@ -6345,11 +6345,11 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Alex_C.T: isolated 1324 vs 2946 us FP32, byte-exact; fused MMQ/MMVQ do not use it, so no application gain expected until a caller does. a49604330: register table lookup (12 -> 4 global loads per lane), same output, not timed",
+   "evidence": "isolated 1324 vs 2946 us FP32, byte-exact; fused MMQ/MMVQ do not use it, so no application gain expected until a caller does. a49604330: register table lookup (12 -> 4 global loads per lane), same output, not timed",
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "Alex_C.T",
+   "by": "both",
    "branch_commits": [
     "3b16efe94",
     "7ba729c7a",
@@ -6509,7 +6509,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "Alex_C.T",
+   "by": "both",
    "branch_commits": [
     "c8b5aea5c",
     "fa6b90349"
@@ -6700,7 +6700,7 @@
    ],
    "live": "new",
    "disposition": "REWORK",
-   "evidence": "row gathers match exactly but logits diverge downstream (first at ffn_out-8); keep unset, root cause open. Alex_C.T: likely cause is a different allocator layout changing overlap-dependent fusion/in-place choices; GGML_CUDA_DISABLE_FUSION A/B and GGML_CUDA_DISPATCH_TRACE + dispatch_diff.py in qualification.md section 9",
+   "evidence": "row gathers match exactly but logits diverge downstream (first at ffn_out-8); keep unset, root cause open. likely cause is a different allocator layout changing overlap-dependent fusion/in-place choices; GGML_CUDA_DISABLE_FUSION A/B and GGML_CUDA_DISPATCH_TRACE + dispatch_diff.py in qualification.md section 9",
    "depends_on": [
     "PLE-UVA"
    ],
@@ -7437,7 +7437,7 @@
    ],
    "live": "default-on",
    "disposition": "KEEP",
-   "evidence": "From 54731901c. It overlaps the concept (not the shape) of the BF16 narrow matvec: kd-mmvf is K=2048 only and the kernel K=256 only, so a type gets two separate sm_61 BF16 specializations with separate env switches.",
+   "evidence": "From 54731901c. It overlaps the concept (not the shape) of the BF16 narrow matvec: kd-mmvf is K=2048 only and the Alex_C.T kernel K=256 only, so a type gets two separate sm_61 BF16 specializations with separate env switches.",
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
@@ -7634,7 +7634,7 @@
   {
    "id": "pascal-bf16-mmvf",
    "family": "mmvf",
-   "title": "Alex_C.T BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
+   "title": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "files": [
     "ggml/src/ggml-cuda/mmvf.cu:996-1030",
     "ggml/src/ggml-cuda/mmvf.cu:1136-1163"

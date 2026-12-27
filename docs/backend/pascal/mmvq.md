@@ -42,7 +42,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | kd-mmvf | unrolled-float-matvec | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `GGML_CUDA_KD_MMVF`, `GGML_CUDA_KD_MMVF_R`, `LLAMA_PASCAL_OFF=kd-mmvf` | yes | default-on |
 | kd-moe | moe-matvec-launch-shape | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `GGML_CUDA_KD_MOE`, `GGML_CUDA_KD_MOE_CFG`, `LLAMA_PASCAL_OFF=kd-moe` | yes | default-on |
 | kt | matvec-shape-table | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `GGML_CUDA_KT_MMVQ`, `LLAMA_PASCAL_OFF=kt` | yes | default-on |
-| pascal-bf16-mmvf | bf16-narrow-matvec | Alex_C.T BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `GGML_CUDA_PASCAL_BF16_MMVF`, `LLAMA_PASCAL_OFF=pascal-bf16-mmvf` | yes | default-on |
+| pascal-bf16-mmvf | bf16-narrow-matvec | BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `GGML_CUDA_PASCAL_BF16_MMVF`, `LLAMA_PASCAL_OFF=pascal-bf16-mmvf` | yes | default-on |
 | pascal-iq4-moe-mmvq |  | PR #40: IQ4_XS MoE gate_up 6/7 tokens forced to MMVQ (GGML_CUDA_PASCAL_IQ4_MOE_MMVQ) | - | - | archived |
 | pf-magic |  | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | - | - | build-time |
 | pf-moe-rpb8 | moe-matvec-8-rows-per-block | pf-moe-rpb8: kd-moe rpb 8 via GGML_CUDA_KD_MOE_CFG; extended to 4 tokens with {4, 0, 1, 1} (expert-major grid). | `GGML_CUDA_KD_MOE_CFG` | - | part of kd-moe |
@@ -69,7 +69,7 @@ Full rows in [switches.md](switches.md#mmvq).
 - `GGML_CUDA_LP145` (1): Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0
 - `GGML_CUDA_LP166_RPB` (-1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2)): Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166
 - `GGML_CUDA_MMQ_MAGIC_I2F` (undefined (build-time)): pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots
-- `GGML_CUDA_PASCAL_BF16_MMVF` (1): Alex_C.T BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)
+- `GGML_CUDA_PASCAL_BF16_MMVF` (1): BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)
 - `GGML_CUDA_PF_DENSE_RPB` (0,0,0): pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols
 - `KD_KT_IQ4_ENTRIES` (build-time macro): IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8
 - `KD_MMVF_TABLE` (build-time macro): kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block

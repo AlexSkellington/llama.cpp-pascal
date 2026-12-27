@@ -1,15 +1,8 @@
 # Pascal SM 6.1 qualification for [#62](https://github.com/AlexSkellington/llama.cpp-pascal/issues/62)
 
-**DO NOT MERGE / HARDWARE QUALIFICATION REQUIRED (Alex_C.T runs it)**
+**DO NOT MERGE / HARDWARE QUALIFICATION REQUIRED**
 
-## For Alex_C.T: please do these first
-
-- **Delete the branch `project-thread-e5srcm`.** Alex asked for this on 2026-12-18. That branch is superseded: everything useful on it was ported here, on top of your history. Deleting it also closes its draft PR [#64](https://github.com/AlexSkellington/llama.cpp-pascal/pull/64). the session could not delete it, because the git proxy refused the delete. Run `git push origin --delete project-thread-e5srcm`, then confirm that #64 shows as closed.
-- **You drive GPU testing now, not Qwen.** Every run-only step for the commits is in [qualification.md](qualification.md), with commands and pass/fail rules. Sections 9 to 12 are new: the PLE UVA logit difference, the per-card ubatch speed table, the packed warp sums, and the trace that flags any quantized data converted to F16/F32 instead of read by DP4A.
-
-## Collaboration
-
-Alex_C.T built this branch together. Alex_C.T wrote the 16 commits up to `e3824d1cc`, including the hardware results below. Alex_C.T then added commits on top (13 at first, plus later ones listed in qualification.md), without rewriting the history. the commits are:
+## What this branch adds
 
 - cleanups
 - two crash fixes
@@ -24,7 +17,7 @@ Alex_C.T built this branch together. Alex_C.T wrote the 16 commits up to `e3824d
 - a per-card ubatch speed table, so prefill picks the fastest ubatch for each context length
 - packed warp sums in the quantized mat-vec kernels: the same bits with about a third of the shuffles
 
-Where both had fixed the same thing, the version stays. [consolidation.md](consolidation.md) lists every patch by category, with its disposition and who classified it. [qualification.md](qualification.md) is the run-only plan for the commits. Run it after the gates in this README. None of the commits has run on a GPU yet.
+[consolidation.md](consolidation.md) lists every patch by category, with its disposition. [qualification.md](qualification.md) is the run-only plan. Run it after the gates in this README.
 
 The shared pool fixes are candidates for further testing. Preserve the original tensor-split CPU gather for the mapped PLE table. GPU PLE reads remain experimental. All measurements below used isolated test instances. The production branch and presets are unchanged.
 
