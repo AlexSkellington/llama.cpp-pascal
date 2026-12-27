@@ -3,7 +3,7 @@
 // docs/backend/pascal/dp2a-prefill.md.
 #pragma once
 
-#include "../../common.cuh"
+#include "../common-all.cuh"
 
 #define QK16_ALEX_C_T 32
 typedef struct {

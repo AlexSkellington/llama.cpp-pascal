@@ -50,7 +50,7 @@ static std::vector<uint8_t> get_mtp_catchup_state(
     }
     llama_set_embeddings_nextn(lctx.get(), true, /*masked*/ true);
 
-    const size_t n_embd = llama_model_n_embd_out(model);
+    const size_t n_embd = llama_model_n_embd_nextn(model);
     common_batch batch(lctx.get());
     for (uint32_t pos = 0; pos < tokens.size(); pos++) {
         const int32_t idx = batch.add(tokens[pos], pos, 0, output);
@@ -81,7 +81,7 @@ static bool supports_iq4_nl_cache(ggml_backend_dev_t dev) {
 static bool check_mtp_catchup(
         llama_model * model, const std::vector<llama_token> & tokens, const size_t seed, const float stdev,
         const std::vector<ggml_backend_dev_t> & devs) {
-    std::vector<float> h(llama_model_n_embd_out(model)*tokens.size());
+    std::vector<float> h(llama_model_n_embd_nextn(model)*tokens.size());
     std::mt19937 gen(seed);
     std::normal_distribution<float> dis(0.0f, stdev);
     for (float & v : h) {

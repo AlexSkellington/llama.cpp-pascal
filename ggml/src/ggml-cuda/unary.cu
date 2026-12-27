@@ -1,3 +1,5 @@
+#include "common-context.cuh"
+#include "common-launch.cuh"
 #include "unary.cuh"
 #include "pascal/fusion/kd-fuse.cuh"
 #include "convert.cuh"

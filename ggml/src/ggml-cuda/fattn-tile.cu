@@ -1,4 +1,4 @@
-#include "common.cuh"
+#include "common-context.cuh"
 #include "fattn-tile.cuh"
 
 template <ggml_type type_K, ggml_type type_V>
@@ -98,8 +98,8 @@ bool ggml_cuda_flash_attn_ext_tile_can_use_quant(const int cc, const ggml_tensor
         return false;
     }
 #endif // !defined(GGML_USE_MUSA)
-    GGML_UNUSED(cc);
-    return true;
+    // with Turing tensor cores the kernel is compiled for quantized K/V only with an indexed bias, see flash_attn_tile
+    return !turing_mma_available(cc) || ggml_flash_attn_ext_bias_is_indexed(dst);
 #endif // GGML_USE_HIP
 }
 

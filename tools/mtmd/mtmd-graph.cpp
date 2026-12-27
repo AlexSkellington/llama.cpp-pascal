@@ -611,21 +611,17 @@ ggml_tensor * mtmd_graph::build_attn(
     ggml_tensor * q = ggml_permute(ctx0, q_cur, 0, 2, 1, 3);
     //cb(q, "q", il);
 
-    ggml_tensor * k = ggml_permute(ctx0, k_cur, 0, 2, 1, 3);
-    //cb(k, "k", il);
-
     ggml_tensor * cur;
 
     if (flash_attn_type == MTMD_FLASH_ATTN_TYPE_ENABLED) {
-        ggml_tensor * v = ggml_permute(ctx0, v_cur, 0, 2, 1, 3);
-
         // Alex_C.T (Pascal): these head sizes keep F32 K/V, which CUDA runs on the DP4A ViT attention
-        // (ggml-cuda/pascal/fattn/alexct-vit-fattn.cuh) and the CPU reads as is; others keep the upstream F16 copies
-        const int64_t dh = k->ne[0];
-        if (!(dh == 64 || dh == 72 || dh == 80)) {
-            k = ggml_cast(ctx0, k, GGML_TYPE_F16);
-            v = ggml_cast(ctx0, v, GGML_TYPE_F16);
-        }
+        // (ggml-cuda/pascal/fattn/alexct-vit-fattn.cuh) and the CPU reads as is; others get upstream's F16 copies
+        const int64_t dh = k_cur->ne[0];
+        const bool keep_f32 = dh == 64 || dh == 72 || dh == 80;
+        ggml_tensor * k = keep_f32 || k_cur->type == GGML_TYPE_F16 ? k_cur : ggml_cast(ctx0, k_cur, GGML_TYPE_F16);
+        ggml_tensor * v = keep_f32 || v_cur->type == GGML_TYPE_F16 ? v_cur : ggml_cast(ctx0, v_cur, GGML_TYPE_F16);
+        k = ggml_permute(ctx0, k, 0, 2, 1, 3);
+        v = ggml_permute(ctx0, v, 0, 2, 1, 3);
         // mask must be f16 here, use build_inp_attn_mask()
         GGML_ASSERT(!kq_mask || kq_mask->type == GGML_TYPE_F16);
 
@@ -638,6 +634,9 @@ ggml_tensor * mtmd_graph::build_attn(
         cur = ggml_reshape_2d(ctx0, cur, cur->ne[0]*cur->ne[1], cur->ne[2]*cur->ne[3]);
 
     } else {
+        ggml_tensor * k = ggml_permute(ctx0, k_cur, 0, 2, 1, 3);
+        //cb(k, "k", il);
+
         ggml_tensor * v = ggml_permute(ctx0, v_cur, 1, 2, 0, 3);
         v = ggml_cont(ctx0, v);
 
@@ -1001,6 +1000,10 @@ std::unique_ptr<mtmd_graph> mtmd_get_graph_builder(mtmd_subcontext * ctx, const 
         case PROJECTOR_TYPE_QWEN3A:
             {
                 builder = std::make_unique<mtmd_graph_qwen3a>(ctx, img);
+            } break;
+        case PROJECTOR_TYPE_FISH_RT_A:
+            {
+                builder = std::make_unique<mtmd_graph_fish_rt_a>(ctx, img);
             } break;
         case PROJECTOR_TYPE_MIMO_AUDIO:
             {

@@ -1,5 +1,10 @@
 // local patch 0071: K q8_0 + V q4_0 on the lab q8 routes
-#include "common.cuh"
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-launch.cuh"
+#include "common-reduce.cuh"
+#include "common-fastdiv.cuh"
+#include "common-math.cuh"
 #include "fattn-common.cuh"
 #include "vecdotq.cuh"   // get_int_from_table_16 for pascal/fattn/fattn-tile-lpt.cuh
 

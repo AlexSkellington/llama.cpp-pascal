@@ -1,5 +1,5 @@
 // GLU feeding a batched matmul / MUL_MAT_ID test cases.
-// Alex_C.T Pascal fork, D5 category "fusion". Fragment of tests/test-backend-ops.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
+// Alex_C.T Pascal fork, D5 category "fusion". Fragment of tests/test-backend-ops/fusion.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
 // GLU feeding a batched matmul, including packed, strided and interleaved inputs.
 struct test_glu_mul_mat : public test_case {
     enum layout_t {

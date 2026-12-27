@@ -59,7 +59,7 @@ bool ggml_gallocr_arena_alloc(ggml_gallocr_t arena) {
             continue;
         }
         GGML_ASSERT(arena->buffers[i] == NULL && "the arena is already allocated");
-        arena->buffers[i] = ggml_vbuffer_alloc(arena->bufts[i], arena->buf_tallocs[i], GGML_BACKEND_BUFFER_USAGE_COMPUTE);
+        arena->buffers[i] = ggml_vbuffer_alloc(arena->bufts[i], arena->buf_tallocs[i], NULL, GGML_BACKEND_BUFFER_USAGE_COMPUTE);
         if (arena->buffers[i] == NULL) {
             GGML_LOG_ERROR("%s: failed to allocate the %s arena buffer\n", __func__, ggml_backend_buft_name(arena->bufts[i]));
             return false;
@@ -81,6 +81,7 @@ void ggml_gallocr_set_arena(ggml_gallocr_t galloc, ggml_gallocr_t arena) {
         if (galloc->buf_borrowed[i] && (arena == NULL || galloc->buffers[i] != arena->buffers[i])) {
             galloc->buffers[i]      = NULL;
             galloc->buf_borrowed[i] = false;
+            galloc->pool->gen++;
         }
     }
     galloc->arena = arena;
