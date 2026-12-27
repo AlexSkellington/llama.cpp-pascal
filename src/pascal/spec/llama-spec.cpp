@@ -171,9 +171,6 @@ bool llama_context::lp137_feed(llama_token row, const float * h, int32_t n_embd)
     if (model.lp137_buf == nullptr || !ggml_backend_buffer_is_meta(model.lp137_buf)) {
         return false;
     }
-    if (h == nullptr) {
-        return true; // check only: a folded first step reads its row and h from the batch (LLAMA_MTP_OPT_FOLD_CATCHUP)
-    }
     ggml_backend_tensor_set(model.lp137_tok, &row, 0, sizeof(row));
     ggml_backend_tensor_set(model.lp137_h, h, 0, (size_t) n_embd*sizeof(float));
     return true;
@@ -207,13 +204,10 @@ bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
         lp137b.galloc.assign(n_dev, nullptr); lp137b.ctx.assign(n_dev, nullptr); lp137b.buf.assign(n_dev, nullptr);
         lp137b.rv.assign(n_dev, nullptr); lp137b.ri.assign(n_dev, nullptr); lp137b.orow.assign(n_dev, nullptr);
         lp137b.oids.assign(n_dev, nullptr); lp137b.op.assign(n_dev, nullptr);
-        lp137b.pk.assign(n_dev, nullptr); lp137b.rpk.assign(n_dev, nullptr);
         for (size_t j = 0; j < n_dev; j++) {
             ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
             ggml_init_params ip = { 8*ggml_tensor_overhead(), nullptr, true };
             lp137b.ctx[j]  = ggml_init(ip);
-            lp137b.pk[j]   = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, 2*K);
-            lp137b.rpk[j]  = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, 2*K);
             lp137b.rv[j]   = ggml_new_tensor_3d(lp137b.ctx[j], GGML_TYPE_F32, 1, K, 1);
             lp137b.ri[j]   = ggml_new_tensor_2d(lp137b.ctx[j], GGML_TYPE_I32, K, 1);
             lp137b.orow[j] = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_I32, LP137_MAXSTEP);
@@ -221,62 +215,11 @@ bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
             lp137b.op[j]   = ggml_new_tensor_1d(lp137b.ctx[j], GGML_TYPE_F32, LP137_MAXSTEP*K);
             lp137b.buf[j]  = ggml_backend_alloc_ctx_tensors(lp137b.ctx[j], b);
             lp137b.galloc[j] = ggml_gallocr_new(ggml_backend_get_default_buffer_type(b));
-            if (j == 0) {
-                lp137b.b0 = b;
-            }
             if (lp137b.buf[j] == nullptr) {
                 return false;
             }
         }
     }
-    // LLAMA_MTP_OPT_PICK_FUSED=1: one top-K kernel per device writes [K values | K ids] packed, one peer copy per
-    // direction, then the same merge-and-draw kernel. Same candidate set (value desc, ties by smaller index)
-    {
-        static const bool opt_fused = [] { const char * e = getenv("LLAMA_MTP_OPT_PICK_FUSED"); return e && atoi(e) != 0; }();
-        using tk_t = bool (*)(ggml_backend_t, const float *, int, int, float *);
-        static const tk_t ftk = [] {
-            ggml_backend_reg_t reg = ggml_backend_reg_by_name("CUDA");
-            return reg ? (tk_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp137_topk") : (tk_t) nullptr;
-        }();
-        if (opt_fused && ftk != nullptr && lp137b.pk.size() == n_dev && lp137b.pk[0] != nullptr) {
-            const float * part_d[2] = {};
-            int64_t foff[2] = {}; int64_t fo = 0; int64_t fnv[2] = {};
-            for (size_t j = 0; j < n_dev; j++) {
-                ggml_tensor * part = ggml_backend_meta_tensor_part(t_logits, j);
-                fnv[j] = ss.ne[j];
-                foff[j] = fo; fo += fnv[j];
-                if (part == nullptr || part->ne[0] != fnv[j] || part->data == nullptr || part->nb[1] != (size_t) fnv[j]*sizeof(float) ||
-                        fnv[j] < K || fnv[j] > INT32_MAX) {
-                    return false;
-                }
-                part_d[j] = (const float *) part->data;
-            }
-            for (size_t j = 0; j < n_dev; j++) {
-                if (!ftk(ggml_backend_meta_simple_backend(be, j), part_d[j], (int) fnv[j], K, (float *) lp137b.pk[j]->data)) {
-                    return false;
-                }
-            }
-            for (size_t j = 0; j < n_dev; j++) {
-                const size_t q = 1 - j;
-                ggml_backend_tensor_copy_async(ggml_backend_meta_simple_backend(be, q), ggml_backend_meta_simple_backend(be, j), lp137b.pk[q], lp137b.rpk[j]);
-            }
-            for (size_t j = 0; j < n_dev; j++) {
-                const size_t q = 1 - j;
-                ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
-                const float * own = (const float *) lp137b.pk[j]->data;
-                const float * oth = (const float *) lp137b.rpk[j]->data;
-                int32_t * tok = (int32_t *) ggml_backend_meta_tensor_part(model.lp137_tok, j)->data;
-                if (!fs(b, own, (const int32_t *) (own + K), K, (int) foff[j], oth, (const int32_t *) (oth + K), K, (int) foff[q],
-                        K, cparams.lp137_u, tok, (int32_t *) lp137b.orow[j]->data + (step - 1),
-                        (int32_t *) lp137b.oids[j]->data + (step - 1)*K, (float *) lp137b.op[j]->data + (step - 1)*K)) {
-                    return false;
-                }
-                ggml_backend_tensor_copy_async(b, b, ggml_backend_meta_tensor_part(t_h, j), ggml_backend_meta_tensor_part(model.lp137_h, j));
-            }
-            return true;
-        }
-    }
-
     // 1) local top-K of each device's vocabulary part (no host copy)
     ggml_tensor * tv[2] = {}; ggml_tensor * ti[2] = {}; int64_t off[2] = {}; int64_t o = 0;
     for (size_t j = 0; j < n_dev; j++) {
@@ -287,53 +230,6 @@ bool llama_context::lp137_sample(ggml_tensor * t_logits, ggml_tensor * t_h) {
             return false;
         }
         ggml_backend_t b = ggml_backend_meta_simple_backend(be, j);
-        // LLAMA_MTP_OPT_SAMPLE_CACHE=1: same ops, built and allocated once per (device, logits buffer), each with its own
-        // allocator so that no cached graph moves; the step only launches it
-        static const bool opt_tk_cache = [] { const char * e = getenv("LLAMA_MTP_OPT_SAMPLE_CACHE"); return e && atoi(e) != 0; }();
-        if (opt_tk_cache) {
-            constexpr size_t TK_MAX = 8;
-            if (lp137b.tk.capacity() < TK_MAX) {
-                lp137b.tk.reserve(TK_MAX);
-            }
-            decltype(lp137b.tk)::value_type * hit = nullptr;
-            for (auto & c : lp137b.tk) {
-                if (c.j == j && c.data == part->data && c.nv == nv) {
-                    hit = &c;
-                    break;
-                }
-            }
-            if (hit == nullptr && lp137b.tk.size() < TK_MAX) {
-                ggml_init_params cip = { 8*ggml_tensor_overhead() + ggml_graph_overhead_custom(16, false), nullptr, true };
-                decltype(lp137b.tk)::value_type e;
-                e.j    = j;
-                e.data = part->data;
-                e.nv   = nv;
-                e.gc   = ggml_init(cip);
-                e.a    = ggml_new_tensor_2d(e.gc, GGML_TYPE_F32, nv, 1);
-                e.a->data = part->data; e.a->buffer = part->buffer;
-                e.ti   = ggml_top_k(e.gc, e.a, K);
-                e.tv   = ggml_get_rows(e.gc, ggml_reshape_3d(e.gc, e.a, 1, nv, 1), e.ti);
-                e.gf   = ggml_new_graph_custom(e.gc, 16, false);
-                ggml_build_forward_expand(e.gf, e.tv);
-                e.ga   = ggml_gallocr_new(ggml_backend_get_default_buffer_type(b));
-                if (e.ga == nullptr || !ggml_gallocr_alloc_graph(e.ga, e.gf)) {
-                    if (e.ga) { ggml_gallocr_free(e.ga); }
-                    ggml_free(e.gc);
-                    return false;
-                }
-                lp137b.tk.push_back(e);
-                hit = &lp137b.tk.back();
-            }
-            if (hit != nullptr) {
-                hit->a->buffer = part->buffer;
-                ti[j] = hit->ti;
-                tv[j] = hit->tv;
-                if (ggml_backend_graph_compute_async(b, hit->gf) != GGML_STATUS_SUCCESS) {
-                    return false;
-                }
-                continue;
-            }
-        }
         ggml_init_params ip = { 8*ggml_tensor_overhead() + ggml_graph_overhead_custom(16, false), nullptr, true };
         ggml_context * gc = ggml_init(ip);
         lp137b.pending.push_back(gc);
@@ -376,21 +272,6 @@ bool llama_context::lp137_results(int32_t n, int32_t * rows, int32_t * ids, floa
     }
     lp137b.pending.clear();
     if (lp137b.failed || lp137b.orow.empty() || n < 1 || n > LP137_MAXSTEP || k != LP137_K) {
-        return false;
-    }
-    // LLAMA_MTP_OPT_RESULTS_ASYNC=1: the reads are queued on device 0 and waited for once (3 stream syncs -> 1), and a
-    // greedy round (ids == nullptr) reads the rows only. Same bytes
-    static const bool opt_async = [] { const char * e = getenv("LLAMA_MTP_OPT_RESULTS_ASYNC"); return e && atoi(e) != 0; }();
-    if (opt_async && lp137b.b0 != nullptr) {
-        ggml_backend_tensor_get_async(lp137b.b0, lp137b.orow[0], rows, 0, (size_t) n*sizeof(int32_t));
-        if (ids != nullptr && p != nullptr) {
-            ggml_backend_tensor_get_async(lp137b.b0, lp137b.oids[0], ids, 0, (size_t) n*k*sizeof(int32_t));
-            ggml_backend_tensor_get_async(lp137b.b0, lp137b.op[0],   p,   0, (size_t) n*k*sizeof(float));
-        }
-        ggml_backend_synchronize(lp137b.b0);
-        return true;
-    }
-    if (ids == nullptr || p == nullptr) {
         return false;
     }
     ggml_backend_tensor_get(lp137b.orow[0], rows, 0, (size_t) n*sizeof(int32_t));

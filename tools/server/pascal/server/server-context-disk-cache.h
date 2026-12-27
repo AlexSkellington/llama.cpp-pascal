@@ -314,7 +314,7 @@
         if (llama_state_seq_get_data_ext(ctx_tgt, main.data(), main.size(), slot.id, LLAMA_STATE_SEQ_FLAGS_NONE) != main.size()) {
             return false;
         }
-        common_speculative_flush(spec.get(), slot.id); // LLAMA_MTP_OPT_FOLD_CATCHUP
+        common_speculative_flush(spec.get(), slot.id); // 0239
         if (ctx_dft != nullptr) {
             drft.resize(llama_state_seq_get_size_ext(ctx_dft, slot.id, LLAMA_STATE_SEQ_FLAGS_NONE));
             if (llama_state_seq_get_data_ext(ctx_dft, drft.data(), drft.size(), slot.id, LLAMA_STATE_SEQ_FLAGS_NONE) != drft.size()) {
