@@ -42,7 +42,7 @@ static bool lp188_ss_cold(const ggml_tensor * t) {
     }
     const ggml_backend_meta_buffer_context * buf_ctx = (const ggml_backend_meta_buffer_context *) t->buffer->context;
     const auto it = buf_ctx->split_state_cache.find(std::make_pair(t, true));
-    return it == buf_ctx->split_state_cache.end() || memcmp(it->second.second, (const char *) t, sizeof(it->second.second)) != 0;
+    return it == buf_ctx->split_state_cache.end() || !it->second.matches(t);
 }
 
 static const ggml_tensor * lp188_ss_edge(const ggml_tensor * t, int e) {   // the edges that calculate_split_state follows
