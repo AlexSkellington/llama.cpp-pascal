@@ -13,6 +13,8 @@ A patch inside a GPU kernel cannot be switched while the server runs: its switch
 
 "todo" in a row names the parts an older patch still lacks. The number of open parts may only go down (max_todo), so a
 new patch has to be complete.
+
+The check also refuses agent names in the files of this fork: they are signed by their owner only.
 """
 import json
 import re
@@ -24,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/backend/pascal"
 TABLE = DOCS / "patches.json"
 CODE = ["*.c", "*.cpp", "*.cu", "*.cuh", "*.h"]
+# this fork is signed by its owner only: no agent names in its own files (split, so that this line is not a hit itself)
+AGENTS = "cla" "ude|cod" "ex|gem" "ini|du" "et"
+OWN = ["docs/backend/pascal*", "docs/backend/CUDA-pascal*", "scripts/pascal", ":(glob)**/pascal/**"]
 HEAD = "| id | name | what it does | switch | probe | state |\n|---|---|---|---|---|---|\n"
 
 
@@ -75,6 +80,8 @@ def main():
             macro = re.match(r"build: -D(\w+)", s)
             if macro and subprocess.run(["git", "-C", str(ROOT), "grep", "-qw", macro[1], "--", *CODE]).returncode:
                 bad.append(f"{p['id']}: build switch {macro[1]} is not in the code")
+    names = subprocess.run(["git", "-C", str(ROOT), "grep", "-nIwiE", AGENTS, "--", *OWN], capture_output=True, text=True, encoding="utf-8").stdout
+    bad += [f"agent name: {line[:160]}" for line in names.splitlines()]
     count = 0
     for p in patches:
         want = lacks(p, on, fired) if needs_all(p) else []

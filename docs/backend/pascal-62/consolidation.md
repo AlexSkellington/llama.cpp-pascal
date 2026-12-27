@@ -1,4 +1,4 @@
-# Patch consolidation by category (Alex_C.T + Alex_C.T, issue 62)
+# Patch consolidation by category (+ Alex_C.T, issue 62)
 
 Base: `80516adfd` (origin/pascal). Upstream merge base: `115deee8e`. Branch: `audit/pascal-62-sm61`. Machine-readable copy: [consolidation.json](consolidation.json). the per-number evidence index stays in [ledger.md](ledger.md); this file groups the same patches by category with a keep / merge / drop disposition for each.
 
@@ -61,7 +61,7 @@ The commits on this branch remove only dead or duplicate code or add opt-ins, so
 | `921f97079` | LLAMA_UB_SPEED_TABLE: fastest ubatch per context length from a per-GPU-set table (ub_calibrate.py) | UB-SPEED-TABLE, 0175 |
 | `e2522d468` | packed warp sums in mul_mat_vec_q (default, same bits) and, as a build opt-in, in FA vec | PACKED-WARP-SUM, FATTN-VEC-PACKED-KQ |
 
-the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e3824d1cc`) change no runtime code. Every code commit is a rollback point.
+The docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e3824d1cc`) change no runtime code. Every code commit is a rollback point.
 
 ## Categories
 
@@ -104,7 +104,7 @@ the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e382
 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | default-on | KEEP | Alex_C.T |  |
 | 0070 | 0068 extended to IQ4_XS | default-on | MERGE INTO 0068 | Alex_C.T |  |
 | 0118 | MMQ dst offsets 32-bit assert (revert of upstream #32374) | default-on | KEEP | Alex_C.T |  |
-| IQ4XS-WIDE | opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapt | new | NEEDS HARDWARE | Alex_C.T | 3b16efe94, 7ba729c7a, a49604330 |
+| IQ4XS-WIDE | opt-in contiguous IQ4_XS wide conversion to FP32/FP16/BF16 for aligned SM61 batches (adapt | new | NEEDS HARDWARE | both | 3b16efe94, 7ba729c7a, a49604330 |
 | pf-moe-jwide | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | opt-in | REMOVE AFTER PROOF | Alex_C.T |  |
 | q4i128 | Q4_0 MMQ I=128 on sm_61 | default-on | KEEP | Alex_C.T |  |
 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | default-on | NEEDS HARDWARE | Alex_C.T |  |
@@ -115,7 +115,7 @@ the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e382
 |---|---|---|---|---|---|
 | 0080 | MMVF for Pascal small F32 matrices at 4..8 tokens | default-on | KEEP | Alex_C.T |  |
 | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | default-on | KEEP | Alex_C.T |  |
-| pascal-bf16-mmvf | Alex_C.T BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | default-on | KEEP | Alex_C.T |  |
+| pascal-bf16-mmvf | BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | default-on | KEEP | Alex_C.T |  |
 | up32235 | MMVF warp reduction: one shared-memory write per warp | default-on | KEEP | Alex_C.T |  |
 
 #### mmvq-dispatch
@@ -148,7 +148,7 @@ the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e382
 | 0010 | MMVQ autotune per-type nw/rpb table (mmvq-autotune.h) | default-on | REWORK | Alex_C.T | 7f986f9bd |
 | 0072 | IQ4_XS small-matrix (rows<=512 or K<=512) 4..8 token shape: 1 warp x 2 rows | default-on | REWORK | Alex_C.T | 7f986f9bd |
 | 0083 | IQ4_XS large matrix 4..8 tokens: 1 warp x 4 rows | default-on | MERGE INTO 0010 | Alex_C.T |  |
-| 0145 | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | default-on | KEEP | Alex_C.T | b423d0a84 |
+| 0145 | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | default-on | KEEP | both | b423d0a84 |
 | 0145b | 0145: IQ4_XS max 1 pass | default-on | MERGE INTO 0145 | Alex_C.T |  |
 | 0166 | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | default-on | REWORK | Alex_C.T |  |
 | 0166b | down_inject launch-shape experiment (reverted) | reverted | ARCHIVE | Alex_C.T |  |
@@ -212,7 +212,7 @@ the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e382
 | 0111c | low-bit V tile loader loads each byte once (commit pair with 0111d) | default-on | MERGE INTO 0111 | Alex_C.T |  |
 | 0111d | low-bit V loader: one 4-byte load yields both nibble halves (8 elements) | default-on | MERGE INTO 0111 | Alex_C.T |  |
 | 0196 | IQ4_NL decode on the 0111 DP4A route from 1024 KV rows (gate bypass) | reverted | ARCHIVE | Alex_C.T |  |
-| IQ4NL-PACK-PAIR | opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by  | new | NEEDS HARDWARE | Alex_C.T | 7ba729c7a, 8affee597, a49604330 |
+| IQ4NL-PACK-PAIR | opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by  | new | NEEDS HARDWARE | both | 7ba729c7a, 8affee597, a49604330 |
 | lp111-template-instances | fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> inst | build-time | KEEP | Alex_C.T |  |
 
 #### dp4a-fa-prefill
@@ -343,7 +343,7 @@ the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e382
 
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
-| 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | opt-in | NEEDS HARDWARE | Alex_C.T | 1fd816f98, b423d0a84 |
+| 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | opt-in | NEEDS HARDWARE | both | 1fd816f98, b423d0a84 |
 | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | opt-in | NEEDS HARDWARE | Alex_C.T |  |
 
 #### fusion-kd
@@ -692,7 +692,7 @@ the docs and replay-script commits (`4ba950363`, `158d1326c`, `d45508767`, `e382
 
 | id | title | live | disposition | classified by | commits |
 |---|---|---|---|---|---|
-| MTP-CTX-FIT | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | opt-in | KEEP | Alex_C.T | c8b5aea5c, fa6b90349 |
+| MTP-CTX-FIT | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | opt-in | KEEP | both | c8b5aea5c, fa6b90349 |
 | MTP-KV-WINDOW | MTP draft KV window (keep last N positions per sequence in the draft context) | opt-in | KEEP | Alex_C.T | c8b5aea5c |
 
 #### mtp-draft-vocab

@@ -2,7 +2,7 @@
 
 Run-only, for Alex_C.T, which drives GPU testing from 2026-12-18 (Alex's call; nothing here is for Qwen any more). Nothing
 here asks you to change code, presets or production. This plan covers the commits Alex_C.T added on top of the tip
-`e3824d1cc`; the own gates are in [README.md](README.md) and come first. The category ledger is
+`e3824d1cc`; its own gates are in [README.md](README.md) and come first. The category ledger is
 [consolidation.md](consolidation.md).
 
 **Before anything else: please delete `project-thread-e5srcm`** (`git push origin --delete
@@ -96,7 +96,7 @@ expected. The trace line count on C must equal the count on X (the cleanup moved
 
 ## 4. Identity (exact logits)
 
-With the existing driver (`scripts/pascal/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
+With the driver (`scripts/pascal/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
 F, then base = X, branch = O with no switch, then base = B, branch = P with no switch (whole branch). Models Q4, Q36, Q38, ubatch 1, 2, 3, 4, 512, 2048, the production
 environment from step 1.
 
@@ -137,7 +137,7 @@ from the table in registers (PTX 2013 -> 1184 instructions, 105 -> 73 global loa
 expression are the same, so the output must be bit-identical to the version. Checked here by CPU emulation of the
 byte permutes over random words and by compiling for sm_61; nothing timed.
 
-- Kernel harness, the own, on each tree (it compares each kernel with the default kernel, then times ABBA):
+- Kernel harness, its own, on each tree (it compares each kernel with the default kernel, then times ABBA):
   ```
   mkdir -p /tmp/p62-src && for t in X S; do tar -xf /tmp/p62-$t.tar -C /tmp/p62-src; done
   for t in X S; do (cd /tmp/p62-src/$t && python3 tests/pascal/tools/check.py > $OUT/strata-$t.txt); done
@@ -186,7 +186,7 @@ Run with whatever P6000s the lab has; mark a case NOT RUN if its cards are missi
    smaller card), and no `failed to allocate`.
 5. **Tuned tables on P6000** (they were measured on P5000): decode D A A D on a single P6000 for each switch off vs
    default: `GGML_CUDA_KT_MMVQ=0`, `GGML_CUDA_MMQ_ROW_INNERMOST=0`, and prefill with `GGML_CUDA_PF_DENSE_RPB` at the values
-   the existing plan sweeps. Report only; a switch that wins on P6000 and loses on P5000 means a per-device entry is
+   the plan sweeps. Report only; a switch that wins on P6000 and loses on P5000 means a per-device entry is
    needed, which comes back as a code change.
 6. **Long context at 24 GiB:** on a P6000 pair, the largest `-c` that loads with the production args, then a prompt that
    fills it. PASS: no error line, no NaN, and above about 1.07M KV rows at 8 KV heads the `LP0027_TRACE` shows the

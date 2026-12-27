@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 01abbfc85",
+  "tree": "pascal edb21aaf5",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1210,7 +1210,7 @@
    "default": "1",
    "category": "mmvq",
    "patch": "pascal-bf16-mmvf",
-   "meaning": "Alex_C.T BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
+   "meaning": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "read_at": [
     "ggml/src/ggml-cuda/mmvf.cu:899"
    ],
