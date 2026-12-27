@@ -150,7 +150,9 @@ static __global__ void lp0023_rms_norm_silu_mul_f32(
     ggml_cuda_pdl_lc();
     const int64_t row=blockIdx.x;
     // 0023c: gate row offset in float4 units (strides g_s* are float4 counts)
-    const int64_t g_i1=row%g_ne1, g_i2=(row/g_ne1)%g_ne2, g_i3=row/(g_ne1*g_ne2);
+    // the gate has at most as many rows as the grid has blocks: 32 bits are enough, a 64-bit division is long code
+    const int r32=blockIdx.x, n1=(int)g_ne1, n2=(int)g_ne2, r1=r32/n1;
+    const int64_t g_i1=r32-r1*n1, g_i3=r1/n2, g_i2=r1-(int)g_i3*n2;
     const int64_t g_row=g_i1*g_s1+g_i2*g_s2+g_i3*g_s3;
     const int tid=threadIdx.x;
     extern __shared__ float s_sum[];

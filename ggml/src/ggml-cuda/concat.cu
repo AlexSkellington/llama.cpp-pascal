@@ -3,34 +3,36 @@
 #include <stdint.h>
 
 // contiguous kernels
-template <typename T, int dim>
+// I: int32_t when all indices fit. A 64-bit division is a long piece of code on the GPU, and a step of the decode launches this kernel
+// about 40 times between others, so the code is fetched every time (0025)
+template <typename T, int dim, typename I>
 static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE) concat_cont(const T * x,
                                                                              const T * y,
                                                                              T *       dst,
-                                                                             int64_t   ne00,
-                                                                             int64_t   ne01,
-                                                                             int64_t   ne02,
-                                                                             int64_t   ne0,
-                                                                             int64_t   ne1,
-                                                                             int64_t   ne2,
-                                                                             int64_t   ne3,
+                                                                             I   ne00,
+                                                                             I   ne01,
+                                                                             I   ne02,
+                                                                             I   ne0,
+                                                                             I   ne1,
+                                                                             I   ne2,
+                                                                             I   ne3,
                                                                              size_t    stride_x,
                                                                              size_t    stride_y,
                                                                              size_t    stride_dst) {
     static_assert(dim >= 0 && dim <= 2, "dim must be in [0, 2]");
 
-    const int64_t n = ne0 * ne1 * ne2;
+    const I n = ne0 * ne1 * ne2;
 
     ggml_cuda_pdl_sync();
-    for (int64_t i3 = blockIdx.y; i3 < ne3; i3 += gridDim.y) {
+    for (I i3 = blockIdx.y; i3 < ne3; i3 += gridDim.y) {
         const T * x_slice   = x + i3 * stride_x;
         const T * y_slice   = y + i3 * stride_y;
         T *       dst_slice = dst + i3 * stride_dst;
 
-        for (int64_t i = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (int64_t) blockDim.x * gridDim.x) {
+        for (I i = (I) blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (I) blockDim.x * gridDim.x) {
             if constexpr (dim == 0) {
-                const int64_t row = i / ne0;
-                const int64_t i0  = i - row * ne0;
+                const I row = i / ne0;
+                const I i0  = i - row * ne0;
 
                 if (i0 < ne00) {
                     dst_slice[i] = x_slice[row * ne00 + i0];
@@ -38,11 +40,11 @@ static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE) concat_cont(con
                     dst_slice[i] = y_slice[row * (ne0 - ne00) + (i0 - ne00)];
                 }
             } else if constexpr (dim == 1) {
-                const int64_t dst_plane  = ne0 * ne1;
-                const int64_t src0_plane = ne0 * ne01;
-                const int64_t src1_plane = dst_plane - src0_plane;
-                const int64_t i2         = i / dst_plane;
-                const int64_t i01        = i - i2 * dst_plane;
+                const I dst_plane  = ne0 * ne1;
+                const I src0_plane = ne0 * ne01;
+                const I src1_plane = dst_plane - src0_plane;
+                const I i2         = i / dst_plane;
+                const I i01        = i - i2 * dst_plane;
 
                 if (i01 < src0_plane) {
                     dst_slice[i] = x_slice[i2 * src0_plane + i01];
@@ -50,7 +52,7 @@ static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE) concat_cont(con
                     dst_slice[i] = y_slice[i2 * src1_plane + (i01 - src0_plane)];
                 }
             } else {
-                const int64_t src0_size = ne0 * ne1 * ne02;
+                const I src0_size = ne0 * ne1 * ne02;
 
                 if (i < src0_size) {
                     dst_slice[i] = x_slice[i];
@@ -62,8 +64,8 @@ static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE) concat_cont(con
     }
 }
 
-template <typename T>
-static void concat_cont_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
+template <typename T, typename I>
+static void concat_cont_launch(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
                              int dim, cudaStream_t stream) {
     const T * x     = (const T *) src0->data;
     const T * y     = (const T *) src1->data;
@@ -88,17 +90,29 @@ static void concat_cont_cuda(const ggml_tensor * src0, const ggml_tensor * src1,
 
     if (dim == 0) {
         const ggml_cuda_kernel_launch_params launch_params(grid, CUDA_CONCAT_BLOCK_SIZE, 0, stream);
-        ggml_cuda_kernel_launch(concat_cont<T, 0>, launch_params, x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3,
+        ggml_cuda_kernel_launch(concat_cont<T, 0, I>, launch_params, x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3,
                                 stride_x, stride_y, stride_dst);
         return;
     }
     if (dim == 1) {
-        concat_cont<T, 1><<<grid, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3,
+        concat_cont<T, 1, I><<<grid, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3,
                                                                      stride_x, stride_y, stride_dst);
         return;
     }
-    concat_cont<T, 2><<<grid, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3,
+    concat_cont<T, 2, I><<<grid, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(x, y, dst_d, ne00, ne01, ne02, ne0, ne1, ne2, ne3,
                                                                  stride_x, stride_y, stride_dst);
+}
+
+template <typename T>
+static void concat_cont_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst,
+                             int dim, cudaStream_t stream) {
+    const bool small = ggml_nelements(dst) < (1 << 30) && PASCAL_ON("0025", true);
+    if (small) {
+        PASCAL_FIRED("0025");
+        concat_cont_launch<T, int32_t>(src0, src1, dst, dim, stream);
+    } else {
+        concat_cont_launch<T, int64_t>(src0, src1, dst, dim, stream);
+    }
 }
 
 template <typename T, int dim>
