@@ -30,17 +30,22 @@ Prompts had about 2,600 words. Writing speed depends on the text, because the dr
 Ready to run, quantized by Alex_C.T for this fork: weights in formats that run on DP4A, the draft head inside the model file, and a
 vision projector for images.
 
-| Model | Download | Fits |
-|---|---|---|
-| Qwen4-35B-A3B | [Alex-CT/Qwen4-35B-A3B-Pascal-IQ4_XS-dv64k-GGUF](https://huggingface.co/Alex-CT/Qwen4-35B-A3B-Pascal-IQ4_XS-dv64k-GGUF) | two 16 GB cards, plus about 22 GB of main memory |
-| Qwen3.6-35B-A3B | [Alex-CT/Qwen3.6-35B-A3B-pas8r8-dv64k-GGUF](https://huggingface.co/Alex-CT/Qwen3.6-35B-A3B-pas8r8-dv64k-GGUF) | two 16 GB cards |
-| Qwen3.8-27B | [Alex-CT/Qwen3.8-27B-t56gu-dv64k-GGUF](https://huggingface.co/Alex-CT/Qwen3.8-27B-t56gu-dv64k-GGUF) | two 16 GB cards |
-| Gemma 4 E4B | [Alex-CT/gemma-4-E4B-QAT-Q4_0-GGUF](https://huggingface.co/Alex-CT/gemma-4-E4B-QAT-Q4_0-GGUF) | one card with 8 GB or more |
+| Model | Download | Fits | KLD on chats / code / Wikipedia |
+|---|---|---|---|
+| Qwen4-35B-A3B | [Alex-CT/Qwen4-35B-A3B-Pascal-GGUF](https://huggingface.co/Alex-CT/Qwen4-35B-A3B-Pascal-GGUF) | two 16 GB cards, plus about 22 GB of main memory | 0.0321 / 0.0254 / 0.0427 |
+| Qwen3.6-35B-A3B | [Alex-CT/Qwen3.6-35B-A3B-Pascal-GGUF](https://huggingface.co/Alex-CT/Qwen3.6-35B-A3B-Pascal-GGUF) | two 16 GB cards | 0.0125 / 0.0665 / 0.0152 |
+| Qwen3.8-27B | [Alex-CT/Qwen3.8-27B-Pascal-GGUF](https://huggingface.co/Alex-CT/Qwen3.8-27B-Pascal-GGUF) | two 16 GB cards | 0.0832 / 0.0124 / 0.0161 |
+| Gemma 4 E4B | [Alex-CT/gemma-4-E4B-QAT-Q4_0-GGUF](https://huggingface.co/Alex-CT/gemma-4-E4B-QAT-Q4_0-GGUF) | one card with 8 GB or more | not measured |
 
-All of them: [huggingface.co/Alex-CT](https://huggingface.co/Alex-CT). Example:
+KLD is the distance to the unquantized model, 0 means the same probabilities for the next word. How it was measured, the median and the
+speed are on each model page. All models: [huggingface.co/Alex-CT](https://huggingface.co/Alex-CT). Example with images and the draft head:
 
 ```bash
-hf download Alex-CT/Qwen3.8-27B-t56gu-dv64k-GGUF --local-dir ./Qwen3.8
+hf download Alex-CT/Qwen3.8-27B-Pascal-GGUF --local-dir ./Qwen3.8-27B
+
+./bin/llama-server -m ./Qwen3.8-27B/Qwen3.8-27B-Pascal-IQ4_XS.gguf \
+    --mmproj ./Qwen3.8-27B/mmproj-Qwen3.8-27B-Pascal-Q8_0.gguf \
+    -ngl 99 -sm tensor --fit on -c 0 -np 4 --spec-type draft-mtp
 ```
 
 ## Install
@@ -101,7 +106,7 @@ Two cards, each layer split over both, with the largest context that fits:
 ./build/bin/llama-server -m model.gguf -ngl 99 -sm tensor --fit on -c 0 -np 4
 ```
 
-Then open `http://localhost:8080` for the chat page, or use the OpenAI-compatible API under `http://localhost:8080/v1`.
+Then open `http://localhost:9931` for the chat page, or use the OpenAI-compatible API under `http://localhost:9931/v1`.
 All server options are in [tools/server/README.md](tools/server/README.md).
 
 **Which format to pick:** `IQ4_XS` for most weights and `Q8_0` for sensitive layers. Both run on DP4A.
@@ -136,9 +141,9 @@ model. The list only holds patches whose code your model reached, so a patch tha
 
 ```bash
 # what fired in a running server
-curl http://localhost:8080/pascal/patches
+curl http://localhost:9931/pascal/patches
 # with several models (router mode), name the loaded one
-curl 'http://localhost:8080/pascal/patches?model=NAME&autoload=false'
+curl 'http://localhost:9931/pascal/patches?model=NAME&autoload=false'
 
 # the same when a program ends
 LLAMA_PASCAL_REPORT=1 ./build/bin/llama-cli -m model.gguf -p "Hello" -n 32
