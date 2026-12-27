@@ -2063,6 +2063,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         self->row_off   = 0;
     }
     std::vector<int32_t> verify_row0; // [n_seq] device row of the first verify row, see verify_h_rows
+    std::vector<uint8_t> verify_dev;  // [n_seq] the verify rows are on the device
 
     // local patch 0138: context-dependent MTP draft length. A longer draft (spec-draft-n-max) pays at short context,
     // but the bigger verify batch costs more than the extra accepted tokens once attention dominates (Qwen3.8 on
@@ -2241,6 +2242,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         n_batch_tgt = (int32_t) llama_n_batch(ctx_tgt);
         verify_row0.assign(n_seq, -1);
+        verify_dev.assign(n_seq, 0);
 
         // shared memory and chained heads keep the host rows
         bool dev_alloc = false;
@@ -2408,6 +2410,8 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         const size_t row_bytes = (size_t) n_embd * sizeof(float);
 
+        const bool dev_rows = this->dev_rows && (in_reader || llama_nextn_rows_on_device(ctx_tgt));
+
         // MTP-KV-WINDOW: a prompt batch that lies before the draft window: no row of it is read, not even the last one, which would
         // pair with the first token of the next batch. Do not wait for the target here, it goes on with the next batch
         if (kv_win > 0 && PASCAL_ON("MTP-KV-WINDOW", true)) {
@@ -2503,7 +2507,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                 }
 
                 const float * h_row = k == i_batch_beg[seq_id]
-                    ? pending_h[seq_id].data()
+                    ? pend(seq_id)
                     : h_tgt + (size_t) (k - 1) * n_embd;
 
                 batch.set_embd_state(idx, { h_row, 1, (size_t) n_embd });
@@ -2589,6 +2593,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             const int32_t h_offset = is_mem_shared && !all_rows_output ? i_batch_end[seq_id] : i_batch_beg[seq_id];
 
             verify_h_rows[seq_id] = h_rows;
+            verify_dev[seq_id]    = dev_rows;
 
             if (dev_rows && seq_id == fold_seq) {
                 // deferred catch-up: all target rows of the batch come to the host in the same read, the folded first
@@ -3034,7 +3039,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             fold[seq_id].n_keep = i_h + 1;
             return;
         }
-        if (dev_rows) {
+        if (verify_dev[seq_id]) {
             // process() already fetched the last row
             if (i_h != n_rows - 1) {
                 llama_get_embeddings_nextn_rows(params.ctx_tgt, verify_row0[seq_id] + i_h, 1, pending_h[seq_id].data());

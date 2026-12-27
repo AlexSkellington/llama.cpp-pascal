@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 900d47d44",
+  "tree": "pascal c3f8c5023",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1876,7 +1876,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4592"
+    "src/llama-context.cpp:4594"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1968,7 +1968,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2132"
+    "common/speculative.cpp:2133"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1981,7 +1981,7 @@
    "patch": "0138",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2135"
+    "common/speculative.cpp:2136"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1994,7 +1994,7 @@
    "patch": "0160, DRAFT-PIN",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:3790"
+    "common/speculative.cpp:3795"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2258,7 +2258,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4188"
+    "src/llama-context.cpp:4190"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2653,7 +2653,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:352",
-    "common/speculative.cpp:3912"
+    "common/speculative.cpp:3917"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2667,8 +2667,8 @@
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:350",
-    "common/speculative.cpp:2225",
-    "common/speculative.cpp:3911"
+    "common/speculative.cpp:2226",
+    "common/speculative.cpp:3916"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2945,7 +2945,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4061"
+    "src/llama-context.cpp:4063"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2971,7 +2971,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:2991"
+    "common/speculative.cpp:2996"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2984,7 +2984,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "--spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time",
    "read_at": [
-    "common/speculative.cpp:2214"
+    "common/speculative.cpp:2215"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2997,7 +2997,7 @@
    "patch": "SPEC-N-ADAPT",
    "meaning": "--spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length)",
    "read_at": [
-    "common/speculative.cpp:2207"
+    "common/speculative.cpp:2208"
    ],
    "origin": "pascal",
    "source": "code"
@@ -3103,7 +3103,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4569"
+    "src/llama-context.cpp:4571"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3116,7 +3116,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4600"
+    "src/llama-context.cpp:4602"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3129,7 +3129,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4488"
+    "src/llama-context.cpp:4490"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3467,7 +3467,7 @@
    "patch": "0231",
    "meaning": "enable self-calibrating draft cost, direct drift-scaled per-length timing, and concurrency-aware shared-batch timing in --spec-draft-n-adapt-goodput (0 = legacy)",
    "read_at": [
-    "common/speculative.cpp:2209"
+    "common/speculative.cpp:2210"
    ],
    "origin": "pascal",
    "source": "ledger"

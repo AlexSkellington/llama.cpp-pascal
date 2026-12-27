@@ -807,7 +807,7 @@
    "id": "0122",
    "name": "gdn-replay-in-place",
    "category": "gdn",
-   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens). A prompt ubatch that is too long to be rolled back takes the plain path and stores no replay rows.",
+   "description": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens).",
    "switch": [
     "GGML_CUDA_LP0122"
    ],
@@ -2992,7 +2992,7 @@
    "id": "0239",
    "name": "draft-reads-on-devices",
    "category": "meta",
-   "description": "Alex_C_T: events for the meta backend, one per device, and an MTP draft that reads the target's hidden rows on the devices under tensor split. While a prompt is read, the draft gets the rows of one ubatch as soon as the next ubatch is queued, inside the target decode, and waits for them on the device. The last row stays there for the next ubatch. Before, every row went through host memory, and the devices ran dry after every prompt batch and at every restore point. Same tokens and rows for the draft. Prompt ubatches of at least 64 text tokens without outputs only, whose draft graphs hold no all-reduce (see 0200).",
+   "description": "Alex_C_T: events for the meta backend, one per device, and an MTP draft that reads the target's hidden rows on the devices under tensor split. While a prompt is read, the draft gets the rows of one ubatch as soon as the next ubatch is queued, inside the target decode, and waits for them on the device. The last row stays there for the next ubatch. Before, every row went through host memory, and the devices ran dry after every prompt batch and at every restore point. Same tokens and rows for the draft. Prompt ubatches of at least 64 text tokens without outputs only, whose draft graphs hold no all-reduce (see 0200). The rows of batches below 64 tokens (draft verification) go to the host with the other outputs.",
    "switch": [],
    "state": "default-on",
    "review": "NEW"

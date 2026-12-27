@@ -3202,6 +3202,8 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
         }
     }
     const bool write_h_nextn = cparams.embeddings_nextn_dev && h_nextn_dev != nullptr;
+    // 0239: the few rows of a verify batch go to the host too, with the other outputs. A read from the device costs one more wait per step
+    nextn_rows_dev = write_h_nextn && balloc->get_n_tokens() >= 64;
     if (write_h_nextn && ev_h_nextn_read_recorded && !nextn_reader) { // with a reader: per ubatch, below
         ggml_backend_event_wait(h_nextn_backend, ev_h_nextn_read.get());
         if (lanes) { // 0239: both lanes write the rows
@@ -3449,7 +3451,7 @@ int llama_context::decode(const llama_batch_ext & batch_inp) {
             const int64_t offset = masked ? n_outputs_prev  : n_tokens_prev;
 
             // the device buffer replaces the host extraction, see build_h_nextn_dev()
-            if (!lp137_now && !nextn_unused && embd_nextn.data && t_h_nextn && n_rows > 0 && cparams.pooling_type == LLAMA_POOLING_TYPE_NONE && !write_h_nextn) {
+            if (!lp137_now && !nextn_unused && embd_nextn.data && t_h_nextn && n_rows > 0 && cparams.pooling_type == LLAMA_POOLING_TYPE_NONE && !nextn_rows_dev) {
                 ggml_backend_t backend_h = ggml_backend_sched_get_tensor_backend(sched_cur(), t_h_nextn);
                 GGML_ASSERT(backend_h != nullptr);
 
@@ -6173,6 +6175,10 @@ bool llama_get_embeddings_nextn_rows(llama_context * ctx, int64_t row0, int64_t 
 
 bool llama_set_embeddings_nextn_rows(llama_context * ctx, int64_t row0, int64_t n_rows, const float * data) {
     return ctx->set_h_nextn_rows(row0, n_rows, data);
+}
+
+bool llama_nextn_rows_on_device(const llama_context * ctx) {
+    return ctx->get_nextn_rows_dev();
 }
 
 bool llama_nextn_keep_row(llama_context * ctx, int64_t row_src, int64_t row_dst) {
