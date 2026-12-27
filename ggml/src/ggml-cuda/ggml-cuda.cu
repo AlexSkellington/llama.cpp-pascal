@@ -1951,6 +1951,7 @@ static bool ggml_backend_cuda_comm_allreduce_tensor(void * comm_ctx_v, struct gg
     }
     for (auto * b : comm_ctx->backends) {
         Alex_C_T_optime_ar((ggml_backend_cuda_context *) b->context, false);
+        ((ggml_backend_cuda_context *) b->context)->queued++; // 0169d
     }
     return ok;
 }
@@ -2547,7 +2548,14 @@ static bool ggml_backend_cuda_cpy_tensor_async(ggml_backend_t backend_src, ggml_
 static void ggml_backend_cuda_synchronize(ggml_backend_t backend) {
     ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *)backend->context;
 
-    CUDA_CHECK(cudaStreamSynchronize(cuda_ctx->stream()));
+    // 0169d (Alex_C_T): nothing queued since the last wait, so nothing to wait for (a step with a draft asked about 150 times)
+    const uint64_t queued = cuda_ctx->queued;
+    if (cuda_ctx->waited != queued || !PASCAL_ON("0169d", true)) {
+        CUDA_CHECK(cudaStreamSynchronize(cuda_ctx->streams[cuda_ctx->device][cuda_ctx->curr_stream_no]));
+        cuda_ctx->waited = queued; // after the wait: a second thread that waits now has to wait too
+    } else {
+        PASCAL_FIRED("0169d");
+    }
     lp0199_check();   // local patch 0199
 
     GGML_UNUSED(backend);
@@ -3159,6 +3167,7 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend, 
 
     // [TAG_CONVERT_SCRATCH]
     cuda_ctx->convert_scratch_clear();
+    cuda_ctx->queued++; // 0169d
 
     return GGML_STATUS_SUCCESS;
 }
