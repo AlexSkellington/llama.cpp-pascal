@@ -79,6 +79,38 @@ static __global__ void cpy_scalar_fastdiv(const char * cx, char * cdst, const in
 }
 
 
+// 0025: the same tiles with 32-bit indices and loops instead of unrolled code (1,900 instructions, fetched again at each launch)
+template <typename T>
+static __global__ void Alex_C_T_transpose(const T * src, T * dst, const uint32_t ne00, const uint32_t ne01, const uint32_t nmat) {
+    const uint32_t x  = blockIdx.x * CUDA_CPY_TILE_DIM_2D + threadIdx.x;
+    const uint32_t y  = blockIdx.y * CUDA_CPY_TILE_DIM_2D + threadIdx.y;
+    const uint32_t tx = blockIdx.y * CUDA_CPY_TILE_DIM_2D + threadIdx.x;
+    const uint32_t ty = blockIdx.x * CUDA_CPY_TILE_DIM_2D + threadIdx.y;
+
+    __shared__ T tile[CUDA_CPY_TILE_DIM_2D][CUDA_CPY_TILE_DIM_2D + 1];
+
+    const uint32_t last = min((blockIdx.z + 1) * CUDA_CPY_BLOCK_NM, nmat);
+    #pragma unroll 1
+    for (uint32_t m = blockIdx.z * CUDA_CPY_BLOCK_NM; m < last; ++m) {
+        const T * s = src + m*ne00*ne01;
+        T *       d = dst + m*ne00*ne01;
+        #pragma unroll 1
+        for (uint32_t j = 0; j < CUDA_CPY_TILE_DIM_2D; j += CUDA_CPY_BLOCK_ROWS) {
+            if (x < ne01 && y + j < ne00) {
+                tile[threadIdx.y + j][threadIdx.x] = s[(y + j)*ne01 + x];
+            }
+        }
+        __syncthreads();
+        #pragma unroll 1
+        for (uint32_t j = 0; j < CUDA_CPY_TILE_DIM_2D; j += CUDA_CPY_BLOCK_ROWS) {
+            if (ty + j < ne01 && tx < ne00) {
+                d[(ty + j)*ne00 + tx] = tile[threadIdx.x][threadIdx.y + j];
+            }
+        }
+        __syncthreads();
+    }
+}
+
 template <typename T>
 static __global__ void cpy_scalar_transpose(const char * cx, char * cdst, const int64_t ne,
                                const int64_t ne00, const int64_t ne01, const int64_t ne02, const int64_t nb00, const int64_t nb01, const int64_t nb02,
@@ -287,6 +319,11 @@ static void ggml_cpy_scalar_cuda(
         } else {
             dim3 dimGrid(grid_x, grid_y, grid_z);
             dim3 dimBlock(CUDA_CPY_TILE_DIM_2D, CUDA_CPY_BLOCK_ROWS, 1);
+            if (ne < INT_MAX && PASCAL_ON("0025", true)) {
+                PASCAL_FIRED("0025");
+                Alex_C_T_transpose<dst_t><<<dimGrid, dimBlock, 0, stream>>>((const dst_t *) cx, (dst_t *) cdst, ne00n, ne01n, ne/(ne00n*ne01n));
+                return;
+            }
             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(dimGrid, dimBlock, 0, stream);
             ggml_cuda_kernel_launch(cpy_scalar_transpose<dst_t>, launch_params,
                 cx, cdst, ne, ne00n, ne01n, ne02n, nb00, nb01, nb02, nb03, ne10, ne11, ne12, nb10, nb11, nb12, nb13);
