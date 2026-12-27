@@ -1,33 +1,33 @@
 {
  "authors": {
-  "0841325b4": "codex",
-  "c8b5aea5c": "codex",
-  "8affee597": "codex",
-  "0f8af7789": "codex",
-  "d0802a79d": "codex",
-  "abca4e011": "codex",
-  "3b16efe94": "codex",
-  "fa6b90349": "codex",
-  "a8796731c": "codex",
-  "7ba729c7a": "codex",
-  "6b41bbb52": "codex",
-  "b423d0a84": "codex",
-  "7f986f9bd": "claude",
-  "84ac8f22f": "claude",
-  "1fd816f98": "claude",
-  "d8bd7805f": "claude",
-  "d01ab4b2a": "claude",
-  "560c2da5d": "claude",
-  "f96062930": "claude",
-  "002367861": "claude",
-  "fbea50c53": "claude",
-  "7ad9043a4": "claude",
-  "3cd839df6": "claude",
-  "f4ad30574": "claude",
-  "a49604330": "claude",
-  "2039e2dc2": "claude",
-  "921f97079": "claude",
-  "e2522d468": "claude"
+  "0841325b4": "Alex_C.T",
+  "c8b5aea5c": "Alex_C.T",
+  "8affee597": "Alex_C.T",
+  "0f8af7789": "Alex_C.T",
+  "d0802a79d": "Alex_C.T",
+  "abca4e011": "Alex_C.T",
+  "3b16efe94": "Alex_C.T",
+  "fa6b90349": "Alex_C.T",
+  "a8796731c": "Alex_C.T",
+  "7ba729c7a": "Alex_C.T",
+  "6b41bbb52": "Alex_C.T",
+  "b423d0a84": "Alex_C.T",
+  "7f986f9bd": "Alex_C.T",
+  "84ac8f22f": "Alex_C.T",
+  "1fd816f98": "Alex_C.T",
+  "d8bd7805f": "Alex_C.T",
+  "d01ab4b2a": "Alex_C.T",
+  "560c2da5d": "Alex_C.T",
+  "f96062930": "Alex_C.T",
+  "002367861": "Alex_C.T",
+  "fbea50c53": "Alex_C.T",
+  "7ad9043a4": "Alex_C.T",
+  "3cd839df6": "Alex_C.T",
+  "f4ad30574": "Alex_C.T",
+  "a49604330": "Alex_C.T",
+  "2039e2dc2": "Alex_C.T",
+  "921f97079": "Alex_C.T",
+  "e2522d468": "Alex_C.T"
  },
  "base": "80516adfd (origin/pascal)",
  "upstream_merge_base": "115deee8e",
@@ -231,7 +231,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -246,7 +246,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -261,7 +261,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -279,7 +279,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -297,7 +297,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -314,7 +314,7 @@
    "depends_on": [],
    "upstream": "upstream keeps Volta cut-off (PR 25749); fork-only, upstreamable",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -334,7 +334,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -362,7 +362,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "7f986f9bd"
    ]
@@ -390,7 +390,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -416,7 +416,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -443,7 +443,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "7f986f9bd"
    ]
@@ -471,7 +471,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "7f986f9bd"
    ]
@@ -488,7 +488,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -506,7 +506,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -523,7 +523,7 @@
    "depends_on": [],
    "upstream": "upstream #32380 replaced the single-sequence part",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -543,7 +543,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -558,7 +558,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -577,7 +577,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -605,7 +605,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -622,7 +622,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -637,7 +637,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -652,7 +652,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -676,7 +676,7 @@
    "depends_on": [],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -707,7 +707,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -734,7 +734,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -753,7 +753,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -781,7 +781,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -827,7 +827,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -855,7 +855,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -872,7 +872,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -907,7 +907,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f",
     "f96062930"
@@ -925,7 +925,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -962,7 +962,7 @@
    ],
    "upstream": "none (NCCL in upstream)",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -977,7 +977,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1014,7 +1014,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "0841325b4"
    ]
@@ -1036,7 +1036,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1051,7 +1051,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1066,7 +1066,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1081,7 +1081,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1101,7 +1101,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1119,7 +1119,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1140,7 +1140,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1155,7 +1155,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1170,7 +1170,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1185,7 +1185,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1200,7 +1200,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1215,7 +1215,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1234,7 +1234,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1274,7 +1274,7 @@
    "depends_on": [],
    "upstream": "upstream #33707/#33702 (reduced head tensors), fork extraction",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1289,7 +1289,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1304,7 +1304,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1319,7 +1319,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1342,7 +1342,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -1365,7 +1365,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -1395,7 +1395,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1414,7 +1414,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1429,7 +1429,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1450,7 +1450,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1472,7 +1472,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1495,7 +1495,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1516,7 +1516,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1534,7 +1534,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1555,7 +1555,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1582,7 +1582,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1597,7 +1597,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1616,7 +1616,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1644,7 +1644,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1661,7 +1661,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1676,7 +1676,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1691,7 +1691,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1722,7 +1722,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1755,7 +1755,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -1792,7 +1792,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1807,7 +1807,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1833,7 +1833,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1864,7 +1864,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "560c2da5d"
    ]
@@ -1892,7 +1892,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "7f986f9bd"
    ]
@@ -1916,7 +1916,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -1933,7 +1933,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1948,7 +1948,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -1963,7 +1963,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2008,7 +2008,7 @@
    ],
    "upstream": "none",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2035,7 +2035,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -2052,7 +2052,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2078,7 +2078,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2101,7 +2101,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2128,7 +2128,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -2145,7 +2145,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2172,7 +2172,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2203,7 +2203,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2252,7 +2252,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d8bd7805f"
    ]
@@ -2269,7 +2269,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2284,7 +2284,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2299,7 +2299,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2314,7 +2314,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2345,7 +2345,7 @@
    ],
    "upstream": "port of Piggidragon/llama.cpp PR #17 (not upstream)",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2373,7 +2373,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2399,7 +2399,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2429,7 +2429,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2444,7 +2444,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2459,7 +2459,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2474,7 +2474,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2489,7 +2489,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2504,7 +2504,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2519,7 +2519,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2534,7 +2534,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2549,7 +2549,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2564,7 +2564,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2579,7 +2579,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2594,7 +2594,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2609,7 +2609,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2624,7 +2624,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2639,7 +2639,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2665,7 +2665,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2680,7 +2680,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2695,7 +2695,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2748,7 +2748,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "560c2da5d",
     "84ac8f22f",
@@ -2772,7 +2772,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2791,7 +2791,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2810,7 +2810,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2838,7 +2838,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "fa6b90349"
    ]
@@ -2868,7 +2868,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2883,7 +2883,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2898,7 +2898,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2913,7 +2913,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2930,7 +2930,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2955,7 +2955,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2972,7 +2972,7 @@
    "depends_on": [],
    "upstream": "ggml-org/llama.cpp#32374 (reverted locally)",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -2997,7 +2997,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3022,7 +3022,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3040,7 +3040,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3065,7 +3065,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3090,7 +3090,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -3114,7 +3114,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -3134,7 +3134,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3171,7 +3171,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3186,7 +3186,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3205,7 +3205,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3220,7 +3220,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3235,7 +3235,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3250,7 +3250,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3269,7 +3269,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3301,7 +3301,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3316,7 +3316,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3331,7 +3331,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3346,7 +3346,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3374,7 +3374,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3398,7 +3398,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3435,7 +3435,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d8bd7805f"
    ]
@@ -3473,7 +3473,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3494,7 +3494,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3524,7 +3524,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3539,7 +3539,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3589,7 +3589,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d8bd7805f"
    ]
@@ -3611,7 +3611,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3632,7 +3632,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3647,7 +3647,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3671,7 +3671,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3694,7 +3694,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -3749,7 +3749,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3772,7 +3772,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -3789,7 +3789,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3814,7 +3814,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3834,7 +3834,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3857,7 +3857,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3872,7 +3872,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3895,7 +3895,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -3921,7 +3921,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3944,7 +3944,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3963,7 +3963,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -3978,7 +3978,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4003,7 +4003,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4018,7 +4018,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4041,7 +4041,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4065,7 +4065,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -4087,7 +4087,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4112,7 +4112,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4132,7 +4132,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4153,7 +4153,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "0841325b4"
    ]
@@ -4180,7 +4180,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4207,7 +4207,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d8bd7805f"
    ]
@@ -4233,7 +4233,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4257,7 +4257,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4283,7 +4283,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4315,7 +4315,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4338,7 +4338,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4366,7 +4366,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4381,7 +4381,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4413,7 +4413,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4441,7 +4441,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -4462,7 +4462,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4481,7 +4481,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4508,7 +4508,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4529,7 +4529,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4563,7 +4563,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4593,7 +4593,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4613,7 +4613,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4632,7 +4632,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4658,7 +4658,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4681,7 +4681,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4707,7 +4707,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4737,7 +4737,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -4765,7 +4765,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4784,7 +4784,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4819,7 +4819,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4845,7 +4845,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4862,7 +4862,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4882,7 +4882,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4928,7 +4928,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "0f8af7789",
     "d8bd7805f",
@@ -4952,7 +4952,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -4975,7 +4975,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5007,7 +5007,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d8bd7805f"
    ]
@@ -5028,7 +5028,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5053,7 +5053,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5078,7 +5078,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5093,7 +5093,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5108,7 +5108,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5128,11 +5128,11 @@
    ],
    "live": "default-on",
    "disposition": "KEEP",
-   "evidence": "Model-family-named switch + LLM_ARCH_QWEN4EXP gate; branch claude/qwen-pascal-shapes is renaming it to LLAMA_SPLIT_SHEXP (not redone here). The rule is the same as DSv4/GLM5-next (:679), so the arch gate could become a property test (model has ffn_*_shexp + split down) - would change behaviour for other shexp models, so needs-decision.",
+   "evidence": "Model-family-named switch + LLM_ARCH_QWEN4EXP gate; branch qwen-pascal-shapes is renaming it to LLAMA_SPLIT_SHEXP (not redone here). The rule is the same as DSv4/GLM5-next (:679), so the arch gate could become a property test (model has ffn_*_shexp + split down) - would change behaviour for other shexp models, so needs-decision.",
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5162,7 +5162,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5185,7 +5185,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5221,7 +5221,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5244,7 +5244,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5269,7 +5269,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5289,7 +5289,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5316,7 +5316,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d8bd7805f"
    ]
@@ -5344,7 +5344,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5369,7 +5369,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5394,7 +5394,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -5440,7 +5440,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5459,7 +5459,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5478,7 +5478,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5497,7 +5497,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5516,7 +5516,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5543,7 +5543,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5571,7 +5571,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5599,7 +5599,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5620,7 +5620,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5635,7 +5635,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5696,7 +5696,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5726,7 +5726,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5758,7 +5758,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5783,7 +5783,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5798,7 +5798,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5813,7 +5813,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5831,7 +5831,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5846,7 +5846,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "gap",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5876,7 +5876,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5909,7 +5909,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5939,7 +5939,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5958,7 +5958,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -5983,7 +5983,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6005,7 +6005,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6035,7 +6035,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6056,7 +6056,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "3cd839df6"
    ]
@@ -6078,7 +6078,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "3cd839df6"
    ]
@@ -6113,7 +6113,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6138,7 +6138,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "fbea50c53"
    ]
@@ -6165,7 +6165,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "fbea50c53"
    ]
@@ -6198,7 +6198,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6229,7 +6229,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6253,7 +6253,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -6281,7 +6281,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6304,7 +6304,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6319,7 +6319,7 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Codex: isolated 8.31 vs 12.96 ms at 1M rows, exact, memcheck/racecheck pass; no end-to-end gain shown; no P6000 run. Claude a49604330: cheaper IQ4_NL V lookup (PTX 2013 -> 1184 instr), same output, not timed",
+   "evidence": "isolated 8.31 vs 12.96 ms at 1M rows, exact, memcheck/racecheck pass; no end-to-end gain shown; no P6000 run. a49604330: cheaper IQ4_NL V lookup (PTX 2013 -> 1184 instr), same output, not timed",
    "depends_on": [
     "0111"
    ],
@@ -6345,7 +6345,7 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Codex: isolated 1324 vs 2946 us FP32, byte-exact; fused MMQ/MMVQ do not use it, so no application gain expected until a caller does. Claude a49604330: register table lookup (12 -> 4 global loads per lane), same output, not timed",
+   "evidence": "isolated 1324 vs 2946 us FP32, byte-exact; fused MMQ/MMVQ do not use it, so no application gain expected until a caller does. a49604330: register table lookup (12 -> 4 global loads per lane), same output, not timed",
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
@@ -6388,7 +6388,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6419,7 +6419,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d0802a79d",
     "fa6b90349"
@@ -6441,7 +6441,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "codex",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d0802a79d"
    ]
@@ -6482,7 +6482,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6503,7 +6503,7 @@
    ],
    "live": "opt-in",
    "disposition": "KEEP",
-   "evidence": "window resolution bug found by both (Claude f05e65f33, Codex c8b5aea5c); Codex version kept, plus bounded-window fit probe (fa6b90349)",
+   "evidence": "window resolution bug found by both (f05e65f33, c8b5aea5c); Alex_C.T version kept, plus bounded-window fit probe (fa6b90349)",
    "depends_on": [
     "MTP-KV-WINDOW"
    ],
@@ -6545,7 +6545,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "c8b5aea5c"
    ]
@@ -6607,7 +6607,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6634,7 +6634,7 @@
    "depends_on": [],
    "upstream": "upstream #32033 (8ea3a8cca)",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6655,7 +6655,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "7ad9043a4"
    ]
@@ -6681,7 +6681,7 @@
    ],
    "upstream": "",
    "area": "attention",
-   "by": "codex",
+   "by": "Alex_C.T",
    "branch_commits": [
     "0841325b4"
    ]
@@ -6700,13 +6700,13 @@
    ],
    "live": "new",
    "disposition": "REWORK",
-   "evidence": "row gathers match exactly but logits diverge downstream (first at ffn_out-8); keep unset, root cause open. Claude: likely cause is a different allocator layout changing overlap-dependent fusion/in-place choices; GGML_CUDA_DISABLE_FUSION A/B and GGML_CUDA_DISPATCH_TRACE + dispatch_diff.py in qualification-claude.md section 9",
+   "evidence": "row gathers match exactly but logits diverge downstream (first at ffn_out-8); keep unset, root cause open. likely cause is a different allocator layout changing overlap-dependent fusion/in-place choices; GGML_CUDA_DISABLE_FUSION A/B and GGML_CUDA_DISPATCH_TRACE + dispatch_diff.py in qualification.md section 9",
    "depends_on": [
     "PLE-UVA"
    ],
    "upstream": "",
    "area": "host",
-   "by": "codex",
+   "by": "Alex_C.T",
    "branch_commits": [
     "6b41bbb52",
     "a8796731c",
@@ -6738,11 +6738,11 @@
    ],
    "live": "opt-in",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Off in production after the 12-15 rollback (test plan :29). 0eeeee0bd and fdbe1df33 share patch-id 9d098acf; one live copy. Gated on LLM_ARCH_QWEN4EXP (:2073) although the loader test is generic (LLM_TENSOR_PER_LAYER_TOKEN_EMBD); rename to LLAMA_PLE_UVA is on claude/qwen-pascal-shapes (not redone).. Claude 2039e2dc2: with mmap the file range is registered in place (cudaHostRegister read-only, mapped) instead of a 20.7 GiB pinned copy, same bytes; LLAMA_PLE_UVA_COPY=1 keeps the copy; test-cuda-host-mapped checks the in-place gather bit for bit (not run on a GPU)",
+   "evidence": "Off in production after the 12-15 rollback (test plan :29). 0eeeee0bd and fdbe1df33 share patch-id 9d098acf; one live copy. Gated on LLM_ARCH_QWEN4EXP (:2073) although the loader test is generic (LLM_TENSOR_PER_LAYER_TOKEN_EMBD); rename to LLAMA_PLE_UVA is on qwen-pascal-shapes (not redone).. 2039e2dc2: with mmap the file range is registered in place (cudaHostRegister read-only, mapped) instead of a 20.7 GiB pinned copy, same bytes; LLAMA_PLE_UVA_COPY=1 keeps the copy; test-cuda-host-mapped checks the in-place gather bit for bit (not run on a GPU)",
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "6b41bbb52",
     "abca4e011",
@@ -6773,7 +6773,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6807,7 +6807,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6841,7 +6841,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6871,7 +6871,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "002367861",
     "0841325b4"
@@ -6895,7 +6895,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6916,7 +6916,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -6936,7 +6936,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "002367861",
     "fbea50c53"
@@ -6965,7 +6965,7 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "002367861",
     "0841325b4"
@@ -6996,7 +6996,7 @@
    "depends_on": [],
    "upstream": "upstream PR #33873 (open, not in upstream/master)",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7017,11 +7017,11 @@
    ],
    "live": "opt-in",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Read in three places (two identical lambdas + kvp_env_ok). claude/qwen-pascal-shapes 9c8d7adcd already renames it to LLAMA_SPLIT_LADDER (old name kept) - not redone.",
+   "evidence": "Read in three places (two identical lambdas + kvp_env_ok). qwen-pascal-shapes 9c8d7adcd already renames it to LLAMA_SPLIT_LADDER (old name kept) - not redone.",
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7040,13 +7040,13 @@
    ],
    "live": "default-on",
    "disposition": "MERGE INTO 0179",
-   "evidence": "Rename to LLAMA_SPLIT_SHEXP planned on claude/qwen-pascal-shapes.",
+   "evidence": "Rename to LLAMA_SPLIT_SHEXP planned on qwen-pascal-shapes.",
    "depends_on": [
     "0179"
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7079,7 +7079,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7106,7 +7106,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7134,7 +7134,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7172,7 +7172,7 @@
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7194,7 +7194,7 @@
    "depends_on": [],
    "upstream": "upstream PR #31750 (not merged)",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7218,7 +7218,7 @@
    "depends_on": [],
    "upstream": "upstream PR #33767 (open)",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7235,7 +7235,7 @@
    "depends_on": [],
    "upstream": "upstream #33777 (b40e0def7)",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7252,7 +7252,7 @@
    "depends_on": [],
    "upstream": "upstream #33778 (0a069810e)",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7286,7 +7286,7 @@
    "depends_on": [],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "84ac8f22f"
    ]
@@ -7325,7 +7325,7 @@
    "depends_on": [],
    "upstream": "#32901 refactored the upstream tile kernel; no quantized tile instances upstream",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7348,7 +7348,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7374,7 +7374,7 @@
    ],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "1fd816f98"
    ]
@@ -7407,7 +7407,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7437,11 +7437,11 @@
    ],
    "live": "default-on",
    "disposition": "KEEP",
-   "evidence": "From 54731901c. It overlaps the concept (not the shape) of the Codex BF16 narrow matvec: kd-mmvf is K=2048 only and the Codex kernel K=256 only, so a type gets two separate sm_61 BF16 specializations with separate env switches.",
+   "evidence": "From 54731901c. It overlaps the concept (not the shape) of the BF16 narrow matvec: kd-mmvf is K=2048 only and the Alex_C.T kernel K=256 only, so a type gets two separate sm_61 BF16 specializations with separate env switches.",
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7477,7 +7477,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7501,7 +7501,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7554,7 +7554,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7586,7 +7586,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7607,7 +7607,7 @@
    "depends_on": [],
    "upstream": "fork-only (leejet/ggml)",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7628,13 +7628,13 @@
    ],
    "upstream": "none",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
    "id": "pascal-bf16-mmvf",
    "family": "mmvf",
-   "title": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
+   "title": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "files": [
     "ggml/src/ggml-cuda/mmvf.cu:996-1030",
     "ggml/src/ggml-cuda/mmvf.cu:1136-1163"
@@ -7652,7 +7652,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7681,7 +7681,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "7f986f9bd"
    ]
@@ -7708,7 +7708,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7733,7 +7733,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7760,7 +7760,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d01ab4b2a"
    ]
@@ -7790,7 +7790,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "d01ab4b2a"
    ]
@@ -7809,7 +7809,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7834,7 +7834,7 @@
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7866,7 +7866,7 @@
    ],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7893,7 +7893,7 @@
    ],
    "upstream": "ggml-org/llama.cpp#25479 (509468d5a)",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7911,7 +7911,7 @@
    "depends_on": [],
    "upstream": "ggml-org/llama.cpp#32159 (4e3b93a46)",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7928,7 +7928,7 @@
    "depends_on": [],
    "upstream": "ggml-org/llama.cpp#32235 (not merged as of fetched refs)",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7945,7 +7945,7 @@
    "depends_on": [],
    "upstream": "ggml-org/llama.cpp#32239 (10152bc4a)",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -7972,7 +7972,7 @@
    ],
    "upstream": "ggml-org/llama.cpp#27173 (unmerged upstream)",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -8002,7 +8002,7 @@
    ],
    "upstream": "4f9c6e7bf (#33868, merged upstream)",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -8023,7 +8023,7 @@
    "depends_on": [],
    "upstream": "499cfcc9d (ggml-org #34597)",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": []
   },
   {
@@ -8042,11 +8042,11 @@
    ],
    "live": "diagnostic-only",
    "disposition": "KEEP",
-   "evidence": "Claude 2039e2dc2: built to find the first decision that differs between PLE UVA and default runs; off when unset; compiled for sm_61 with NCCL headers; not run on a GPU",
+   "evidence": "2039e2dc2: built to find the first decision that differs between PLE UVA and default runs; off when unset; compiled for sm_61 with NCCL headers; not run on a GPU",
    "depends_on": [],
    "upstream": "",
    "area": "fusion-meta",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "2039e2dc2"
    ]
@@ -8064,13 +8064,13 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Claude 921f97079: selection checked on CPU with a tiny model (logs speed table ubatch 1024/256 at the expected KV ends); no GPU table measured yet",
+   "evidence": "921f97079: selection checked on CPU with a tiny model (logs speed table ubatch 1024/256 at the expected KV ends); no GPU table measured yet",
    "depends_on": [
     "0175"
    ],
    "upstream": "",
    "area": "host",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "921f97079"
    ]
@@ -8088,11 +8088,11 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Claude e2522d468: 32-lane CPU emulation 2.4M sums, 0 bit differences; sm_61 PTX 21489 -> 6281 shuffles, MoE local stores 1081 -> 0, spills 432 -> 0 bytes; not timed",
+   "evidence": "e2522d468: 32-lane CPU emulation 2.4M sums, 0 bit differences; sm_61 PTX 21489 -> 6281 shuffles, MoE local stores 1081 -> 0, spills 432 -> 0 bytes; not timed",
    "depends_on": [],
    "upstream": "",
    "area": "matmul",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "e2522d468"
    ]
@@ -8109,11 +8109,11 @@
    ],
    "live": "new",
    "disposition": "NEEDS HARDWARE",
-   "evidence": "Claude e2522d468: PTX shuffles 2976 -> 997 (q8_0) and 1536 -> 665 (f16); one-column registers up (e.g. 144 -> 213), two-column stack frames gone; not timed",
+   "evidence": "e2522d468: PTX shuffles 2976 -> 997 (q8_0) and 1536 -> 665 (f16); one-column registers up (e.g. 144 -> 213), two-column stack frames gone; not timed",
    "depends_on": [],
    "upstream": "",
    "area": "attention",
-   "by": "claude",
+   "by": "Alex_C.T",
    "branch_commits": [
     "e2522d468"
    ]

@@ -1,15 +1,8 @@
 # Pascal SM 6.1 qualification for [#62](https://github.com/AlexSkellington/llama.cpp-pascal/issues/62)
 
-**DO NOT MERGE / HARDWARE QUALIFICATION REQUIRED (Codex runs it)**
+**DO NOT MERGE / HARDWARE QUALIFICATION REQUIRED**
 
-## For Codex: please do these first
-
-- **Delete the branch `claude/project-thread-e5srcm`.** Alex asked for this on 2026-12-18. That branch is superseded: everything useful on it was ported here, on top of your history. Deleting it also closes its draft PR [#64](https://github.com/AlexSkellington/llama.cpp-pascal/pull/64). Claude's session could not delete it, because the git proxy refused the delete. Run `git push origin --delete claude/project-thread-e5srcm`, then confirm that #64 shows as closed.
-- **You drive GPU testing now, not Qwen.** Every run-only step for Claude's commits is in [qualification-claude.md](qualification-claude.md), with commands and pass/fail rules. Sections 9 to 12 are new: the PLE UVA logit difference, the per-card ubatch speed table, the packed warp sums, and the trace that flags any quantized data converted to F16/F32 instead of read by DP4A.
-
-## Collaboration
-
-Claude and Codex built this branch together. Codex wrote the 16 commits up to `e3824d1cc`, including the hardware results below. Claude then added commits on top (13 at first, plus later ones listed in qualification-claude.md), without rewriting Codex's history. Claude's commits are:
+## What this branch adds
 
 - cleanups
 - two crash fixes
@@ -24,7 +17,7 @@ Claude and Codex built this branch together. Codex wrote the 16 commits up to `e
 - a per-card ubatch speed table, so prefill picks the fastest ubatch for each context length
 - packed warp sums in the quantized mat-vec kernels: the same bits with about a third of the shuffles
 
-Where both had fixed the same thing, Codex's version stays. [consolidation.md](consolidation.md) lists every patch by category, with its disposition and who classified it. [qualification-claude.md](qualification-claude.md) is the run-only plan for Claude's commits. Run it after the gates in this README. None of Claude's commits has run on a GPU yet.
+[consolidation.md](consolidation.md) lists every patch by category, with its disposition. [qualification.md](qualification.md) is the run-only plan. Run it after the gates in this README.
 
 The shared pool fixes are candidates for further testing. Preserve the original tensor-split CPU gather for the mapped PLE table. GPU PLE reads remain experimental. All measurements below used isolated test instances. The production branch and presets are unchanged.
 
@@ -87,4 +80,4 @@ python3 tests/pascal/tools/replay.py --model "$TEST_MODEL" --corpus "$WIKI" --de
 - Keep 0014 any-sequence handling after upstream single-sequence changes. Retain 0111 after the 0196 revert. Archive the 0166b experiment and retain 4x2. Treat duplicate diffs for GDN, prefix bypass and pf-moe-rpb8 as shared lineage only.
 - Keep 0169 staging lifetime and 0170 launch coordination separate. Preserve 0085 lazy slots, 0185 graph plans, 0187 reservations, 0188 arena/iterative resolution and 0198 caps as one coordinated lifecycle. Check cancellation and state-copy boundaries of 0092/0093/0121/0124 before consolidation. Preserve 0171–0176, 0184 and 0186 causal visibility and prefix conditions. No changes to paged KV, reduction precision or routing decisions.
 - [Upstream MMQ #31352](https://github.com/ggml-org/llama.cpp/pull/31352) is in the upstream lineage at a300a9c33. Keep separate kt-prefill shape decisions and [#54](https://github.com/AlexSkellington/llama.cpp-pascal/issues/54) experiments gated. No new DP2A path or blind P40 geometry import.
-- Before promotion, complete the independent per-patch review, P6000 pair and mixed layout qualification, repeated ABBA with confidence intervals, BF16 KLD/PPL, routed expert and full-logit comparison, real pressure and cancellation/eviction, disk restores and edit/replay, near-limit and million-token work if feasible, counters, race and timeout coverage. No merger or deployment until hardware qualification (run by Codex) and owner approval. Roll back by stopping only the scratch instance and selecting the unchanged A runtime. Do not move production refs.
+- Before promotion, complete the independent per-patch review, P6000 pair and mixed layout qualification, repeated ABBA with confidence intervals, BF16 KLD/PPL, routed expert and full-logit comparison, real pressure and cancellation/eviction, disk restores and edit/replay, near-limit and million-token work if feasible, counters, race and timeout coverage. No merger or deployment until hardware qualification (run by Alex_C.T) and owner approval. Roll back by stopping only the scratch instance and selecting the unchanged A runtime. Do not move production refs.

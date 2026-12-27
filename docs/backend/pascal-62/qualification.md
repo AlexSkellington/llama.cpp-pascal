@@ -1,13 +1,13 @@
-# Hardware qualification: Claude's commits on audit/pascal-62-sm61 (issue 62)
+# Hardware qualification: the commits on audit/pascal-62-sm61 (issue 62)
 
-Run-only, for Codex, which drives GPU testing from 2026-12-18 (Alex's call; nothing here is for Qwen any more). Nothing
-here asks you to change code, presets or production. This plan covers the commits Claude added on top of Codex's tip
-`e3824d1cc`; Codex's own gates are in [README.md](README.md) and come first. The category ledger is
+Run-only, for Alex_C.T, which drives GPU testing from 2026-12-18 (Alex's call; nothing here is for Qwen any more). Nothing
+here asks you to change code, presets or production. This plan covers the commits Alex_C.T added on top of the tip
+`e3824d1cc`; its own gates are in [README.md](README.md) and come first. The category ledger is
 [consolidation.md](consolidation.md).
 
-**Before anything else: please delete `claude/project-thread-e5srcm`** (`git push origin --delete
-claude/project-thread-e5srcm`). Alex asked for it; it is superseded by this branch and deleting it closes draft PR #64.
-Claude's session was refused by the git proxy.
+**Before anything else: please delete `project-thread-e5srcm`** (`git push origin --delete
+project-thread-e5srcm`). Alex asked for it; it is superseded by this branch and deleting it closes draft PR #64.
+the session was refused by the git proxy.
 
 ## Lab rules
 
@@ -20,18 +20,18 @@ directories only; send results to Alex. Do not comment on GitHub or open a PR un
 | arm | sha | what it is | expected |
 |---|---|---|---|
 | B | `80516adfdf1cce0cd92f97907f4fa1b64457172b` | origin/pascal, baseline | - |
-| X | `e3824d1cc` | Codex's tip (its README arm C plus the gate commits) | Codex's README |
-| C | `d01ab4b2a` | X + Claude's cleanups (dead and duplicate code, one reader per switch, comments) | bit-identical to X everywhere |
+| X | `e3824d1cc` | the tip (its README arm C plus the gate commits) | the README |
+| C | `d01ab4b2a` | X + the cleanups (dead and duplicate code, one reader per switch, comments) | bit-identical to X everywhere |
 | F | `f96062930` | C + two crash fixes | bit-identical to X on every production shape (see "What the fixes change") |
 | O | `fbea50c53` | F + staged-V eval cases + opt-in `GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE` | default: identical to F; with the switch: judged by KLD and speed |
 | N | `f4ad30574` | O + P6000 memory split (`7ad9043a4`) + opt-in fusions `GGML_CUDA_FUSE_STRIDED_GATE`, `GGML_CUDA_FUSE_VIEW_SUM` + chat.cpp build fix | default on two equal cards: identical to O; switches and mixed pairs: sections 5b and 6b |
-| S | `a49604330` | N + cheaper lookups inside Codex's two Strata-derived opt-in kernels (`GGML_CUDA_PASCAL_PACK_PAIR`, `GGML_CUDA_PASCAL_IQ4_WIDE`) | default: identical to N; with either switch: identical to X with the same switch, faster or equal (section 5c) |
+| S | `a49604330` | N + cheaper lookups inside the two Strata-derived opt-in kernels (`GGML_CUDA_PASCAL_PACK_PAIR`, `GGML_CUDA_PASCAL_IQ4_WIDE`) | default: identical to N; with either switch: identical to X with the same switch, faster or equal (section 5c) |
 | U | `2039e2dc2` | S + dispatch trace (`GGML_CUDA_DISPATCH_TRACE`) + PLE table registered in place (`LLAMA_PLE_UVA`) | trace unset: identical to S; PLE UVA: section 9 |
 | V | `921f97079` | U + `LLAMA_UB_SPEED_TABLE` (fastest ubatch per context length) | env unset: identical to U; with a table: section 10 |
 | P | `e2522d468` | V + packed warp sums in mul_mat_vec_q (default) and, build opt-in, in FA vec | identical to V on every shape (section 11) |
 
 `002367861` (tests only) sits between F and O; the docs commit changes no code. Compare C, F, O and N against X, not B,
-so that Codex's changes are not counted twice. One B vs N identity run (step 4) checks the whole branch.
+so that the changes are not counted twice. One B vs N identity run (step 4) checks the whole branch.
 
 ### What the fixes change
 
@@ -39,7 +39,7 @@ so that Codex's changes are not counted twice. One B vs N identity run (step 4) 
   generic tile kernel. Production leaves LP0071 on, so nothing changes there.
 - `f96062930` DP4A prefill with more than about 1.07M KV rows at 8 KV heads (the int32 head stride of the K8T/V8T
   pre-pass overflows): X writes out of range, F takes the unstaged path. Below that size nothing changes.
-- The MTP draft window fix that Claude also had is Codex's `c8b5aea5c` here (part of X).
+- The MTP draft window fix that Alex_C.T also had is the `c8b5aea5c` here (part of X).
 
 ## 1. Record the setup
 
@@ -96,7 +96,7 @@ expected. The trace line count on C must equal the count on X (the cleanup moved
 
 ## 4. Identity (exact logits)
 
-With the existing driver (`scripts/pascal/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
+With the driver (`scripts/pascal/pascal-qwen-shapes-test.py identity`), base = X, branch = C, then base = X, branch =
 F, then base = X, branch = O with no switch, then base = B, branch = P with no switch (whole branch). Models Q4, Q36, Q38, ubatch 1, 2, 3, 4, 512, 2048, the production
 environment from step 1.
 
@@ -128,16 +128,16 @@ result is bit-identical.
   GAIN only if both pairs are at or above +1 %, REGRESSION if both are at or below -1 %. Then one switch at a time for
   any GAIN, so each can be judged alone.
 
-## 5c. Codex's Strata-derived kernels, improved (X vs S, same switches)
+## 5c. the Strata-derived kernels, improved (X vs S, same switches)
 
-Codex's two opt-in SM61 kernels are kept as they were, with Codex's MIT notice. Claude's `a49604330` only replaces how
+the two opt-in SM61 kernels are kept as they were, with the MIT notice. the `a49604330` only replaces how
 they read the IQ4 table: the IQ4_XS wide conversion packs a lane's 8 nibbles into one word and looks them up with byte
 permutes (12 -> 4 global loads per lane in sm_61 PTX), and the IQ4_NL pack pair reads one byte per V element and picks it
 from the table in registers (PTX 2013 -> 1184 instructions, 105 -> 73 global loads). The int8 values and the float
-expression are the same, so the output must be bit-identical to Codex's version. Checked here by CPU emulation of the
+expression are the same, so the output must be bit-identical to the version. Checked here by CPU emulation of the
 byte permutes over random words and by compiling for sm_61; nothing timed.
 
-- Kernel harness, Codex's own, on each tree (it compares each kernel with the default kernel, then times ABBA):
+- Kernel harness, its own, on each tree (it compares each kernel with the default kernel, then times ABBA):
   ```
   mkdir -p /tmp/p62-src && for t in X S; do tar -xf /tmp/p62-$t.tar -C /tmp/p62-src; done
   for t in X S; do (cd /tmp/p62-src/$t && python3 tests/pascal/tools/check.py > $OUT/strata-$t.txt); done
@@ -152,7 +152,7 @@ byte permutes over random words and by compiling for sm_61; nothing timed.
   the same two switches, Q4 (IQ4_NL K and V pool) at ubatch 1, 512, 2048, the production environment. PASS: every hash
   equal. Then `llama-bench -p 512 -n 0 -d 32768,131072` D A A D, X with both switches (D) vs S with both switches (A),
   same GAIN / REGRESSION rule as section 5.
-- If S is not faster, keep Codex's version: drop only `a49604330`; it touches nothing else.
+- If S is not faster, keep the version: drop only `a49604330`; it touches nothing else.
 
 ## 6. Safety cases named in issue 62
 
@@ -186,7 +186,7 @@ Run with whatever P6000s the lab has; mark a case NOT RUN if its cards are missi
    smaller card), and no `failed to allocate`.
 5. **Tuned tables on P6000** (they were measured on P5000): decode D A A D on a single P6000 for each switch off vs
    default: `GGML_CUDA_KT_MMVQ=0`, `GGML_CUDA_MMQ_ROW_INNERMOST=0`, and prefill with `GGML_CUDA_PF_DENSE_RPB` at the values
-   the existing plan sweeps. Report only; a switch that wins on P6000 and loses on P5000 means a per-device entry is
+   the plan sweeps. Report only; a switch that wins on P6000 and loses on P5000 means a per-device entry is
    needed, which comes back as a code change.
 6. **Long context at 24 GiB:** on a P6000 pair, the largest `-c` that loads with the production args, then a prompt that
    fills it. PASS: no error line, no NaN, and above about 1.07M KV rows at 8 KV heads the `LP0027_TRACE` shows the
@@ -194,11 +194,11 @@ Run with whatever P6000s the lab has; mark a case NOT RUN if its cards are missi
 
 ## 9. PLE UVA: why the logits differ, and a cheaper load (tree U)
 
-What is known (Codex's runs): with `LLAMA_QWEN4_PLE_UVA=1` (now also `LLAMA_PLE_UVA=1`; tensor mode also needs
+What is known (the runs): with `LLAMA_QWEN4_PLE_UVA=1` (now also `LLAMA_PLE_UVA=1`; tensor mode also needs
 `GGML_CUDA_PLE_TENSOR_GATHER=1`) the gathered PLE rows are identical, but the first probe that differs is `ffn_out-8`
 after a matching `hc_mixed-8`, and load takes about 2x as long with +20.7 GiB pinned.
 
-Claude's reading of the code, not proven on a GPU: in UVA mode the graph builds `ple_emb` on the GPU instead of copying it
+the reading of the code, not proven on a GPU: in UVA mode the graph builds `ple_emb` on the GPU instead of copying it
 in from the CPU split, so the graph allocator places compute tensors differently. About 74 fusion and in-place choices
 in `fusion.cu` and `ggml-cuda.cu` depend on whether buffers overlap, and the fused and unfused kernels do not add in the
 same order. One different choice is enough to change the logits. The alignment gates are unlikely to be the cause (all

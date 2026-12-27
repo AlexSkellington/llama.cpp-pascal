@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run-only test driver for branch claude/qwen-pascal-shapes on the P5000 lab box.
+"""Run-only test driver for branch qwen-pascal-shapes on the P5000 lab box.
 
 Every check, its arms and its pass/fail rule live in this file; the tester sets the paths below and runs it.
 See docs/backend/CUDA-pascal-qwen-test-plan.md for the lab rules and the order of the steps.

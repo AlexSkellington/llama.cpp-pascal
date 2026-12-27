@@ -2731,7 +2731,7 @@
    "id": "pascal-bf16-mmvf",
    "name": "bf16-narrow-matvec",
    "category": "mmvq",
-   "description": "Codex BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
+   "description": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "switch": [
     "GGML_CUDA_PASCAL_BF16_MMVF"
    ],

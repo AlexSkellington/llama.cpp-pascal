@@ -1,7 +1,7 @@
 # Split ladder (PR #91): run-only GPU checks
 
 Run-only steps for the reviewer's GPU gate on #91. Same conventions as
-[qualification-claude.md](../pascal-62/qualification-claude.md): `$OUT` for results, `$OUT/prod-env.txt` for the
+[qualification.md](../pascal-62/qualification.md): `$OUT` for results, `$OUT/prod-env.txt` for the
 production environment, models `$Q4`, `$Q36`, `$Q38`, the driver `scripts/pascal/pascal-qwen-shapes-test.py identity`
 (`scripts/pascal-qwen-shapes-test.py` on trees from before batch 3). Tree P = pascal at the merge base of #91, tree L =
 the #91 head. Build both with the production CMake args, in their own build dirs, on a test port.

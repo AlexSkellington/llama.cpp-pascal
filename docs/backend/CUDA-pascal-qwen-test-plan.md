@@ -1,4 +1,4 @@
-# Test plan: branch claude/qwen-pascal-shapes (P5000, sm_61)
+# Test plan: branch qwen-pascal-shapes (P5000, sm_61)
 
 For the tester on the lab box. Everything is already written: build three trees, set the paths, run the commands below in order, send Alex the result files. Nothing to edit, nothing to decide. If a step says STOP, stop and report.
 
@@ -38,9 +38,9 @@ Left out on purpose: llamascal Q6_K VDR 4 (rejected Nov 2, 36 % slower), llamasc
 
 ```
 cd <your fork clone on git machine>
-git fetch origin pascal claude/qwen-pascal-shapes
-git rev-parse origin/claude/qwen-pascal-shapes      # record this sha in your report
-git archive --format=tar --prefix=br/   origin/claude/qwen-pascal-shapes > /tmp/qps-br.tar
+git fetch origin pascal qwen-pascal-shapes
+git rev-parse origin/qwen-pascal-shapes      # record this sha in your report
+git archive --format=tar --prefix=br/   origin/qwen-pascal-shapes > /tmp/qps-br.tar
 git archive --format=tar --prefix=base/ a319373bc                          > /tmp/qps-base.tar
 ```
 

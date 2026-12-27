@@ -1,6 +1,6 @@
 # Test plan: adaptive MTP draft length, goodput rule (P5000, sm_61)
 
-Branch: `claude/mtp-draft-n-goodput` (off `pascal` 7241a41c6). Run-only: build, set the paths, run the commands, send the result files to Alex. Nothing to edit or decide. If a step prints STOP, stop and report.
+Branch: `mtp-draft-n-goodput` (off `pascal` 7241a41c6). Run-only: build, set the paths, run the commands, send the result files to Alex. Nothing to edit or decide. If a step prints STOP, stop and report.
 
 ## Lab rules
 
@@ -23,7 +23,7 @@ The existing rules stay as they are: `--spec-draft-n-adapt` alone is the accept-
 
 ```
 cd ~/qps && rm -rf spec && mkdir spec && cd spec
-# source: git archive of origin/claude/mtp-draft-n-goodput, unpacked here as ./br (record the sha)
+# source: git archive of origin/mtp-draft-n-goodput, unpacked here as ./br (record the sha)
 cd br && cmake -B build-61 $CF && nice -n 19 cmake --build build-61 -j 8 --target llama-server test-draft-n-goodput
 ```
 
