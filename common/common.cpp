@@ -1751,7 +1751,10 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
 
     common_fit_apply(params, mparams, cparams);
 
-    llama_model * model = common_model_load(params.model.get_paths(), mparams);
+    // 0215 (Alex_C.T, LLAMA_DIRECT_LOAD_CTX=1): the context is set up while a thread reads the weights. Not with a second
+    // model file or something that is made from the weights: those are loaded after them, as always
+    const bool load_async = !model_only && params.lora_adapters.empty() && !params.speculative.has_dft() && cparams.moe_cache_size == 0;
+    llama_model * model = load_async ? llama_model_load_async(params.model.get_paths(), mparams) : common_model_load(params.model.get_paths(), mparams);
     if (model == NULL) {
         return;
     }
@@ -1852,6 +1855,9 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
         common_kv_plan(params, model, cparams, &capacity);          // local patch 0112
         common_kv_plan_slots(params, model, cparams, capacity);     // local patch 0113 (may add slots)
     }
+    if (!llama_model_load_pending(model) && !llama_model_load_wait(model)) {   // 0215: the load failed while the plan waited for it
+        return;
+    }
 
     // init the backend samplers as part of the context creation
     pimpl->samplers.resize(cparams.n_seq_max);
@@ -1868,6 +1874,12 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
     }
 
     llama_context * lctx = llama_init_from_model(model, cparams);
+    if (lctx == NULL && llama_model_load_pending(model)) {   // 0215: once more with nothing else going on
+        if (!llama_model_load_wait(model)) {
+            return;
+        }
+        lctx = llama_init_from_model(model, cparams);
+    }
     if (lctx == NULL && g_kvp_trusted) {   // Alex_C.T 0213: the stored plan did not hold: drop it and measure again, once
         COM_WRN("%s", "kv-plan cache: the stored context size could not be created, planning again\n");
         std::error_code ec;
@@ -1920,6 +1932,24 @@ std::vector<llama_adapter_lora_ptr> & common_init_result::lora() {
     return pimpl->lora;
 }
 
+bool common_init_result::wait_loaded() {
+    if (llama_model_load_wait(pimpl->model.get())) {
+        return true;
+    }
+    if (g_kvp_trusted) {
+        common_kv_plan_started();   // the load failed, not the stored plan (0213): do not doubt it next time
+    }
+    return false;
+}
+
+void common_init_result::clear() {
+    pimpl->samplers_seq_config.clear();
+    pimpl->context.reset();
+    pimpl->samplers.clear();
+    pimpl->lora.clear();
+    pimpl->model.reset();
+}
+
 // only for warmup and probe decodes, fill zeros as dummy input
 static void common_batch_set_zero_state(common_batch & batch, const llama_model * model, std::vector<float> & zeros) {
     zeros.assign(llama_model_n_embd_nextn(model), 0.0f);
@@ -1938,6 +1968,14 @@ common_init_result_ptr common_init_from_params(common_params & params, bool mode
     }
 
     if (model_only) {
+        return res;
+    }
+
+    // 0215: the weights first, unless the caller waits for them itself and nothing here computes
+    const bool wait_later = params.load_wait_later && res->context() != NULL && !params.warmup && params.control_vectors.empty();
+    if (!wait_later && !res->wait_loaded()) {
+        COM_ERR("failed to load model '%s'\n", params.model.path.c_str());
+        res->clear();
         return res;
     }
 

@@ -1,6 +1,7 @@
 #include "llama-model.h"
 #include "ggml-pascal.h"
 #include "pascal/load/llama-direct-load.h"   // Alex_C.T direct loader (LLAMA_DIRECT_LOAD)
+#include "pascal/load/llama-load-async.h"
 
 #include "llama-arch.h"
 #include "llama-ext.h"
@@ -1947,6 +1948,7 @@ llama_model::llama_model(const llama_model_params & params) : params(params), pi
 }
 
 llama_model::~llama_model() {
+    load_async.reset();   // 0215: the reading thread writes into the buffers freed below
     for (auto * lora : loras) {
         delete lora;
     }
@@ -2634,27 +2636,53 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         });
     }
 
+    std::vector<ggml_context *> data_ctxs;
+    for (auto & [ctx, bufs] : ctx_bufs) {
+        data_ctxs.push_back(ctx);
+    }
+    const auto data_loaded = [this, &ml, data_ctxs] {
+        llama_direct_load_warm_start();
+        llama_direct_load_hash_log(data_ctxs);   // LLAMA_LOAD_HASH: hash of every loaded tensor, to compare load modes (Alex_C.T direct loader)
+
+        if (use_mmap_buffer) {
+            for (size_t idx = 0; idx < ml.mappings.size(); idx++) {
+                pimpl->mapping_paths.emplace_back(ml.files.at(idx)->path());
+                pimpl->mappings.emplace_back(std::move(ml.mappings[idx]));
+            }
+        }
+    };
+
+    // 0215 (Alex_C.T, LLAMA_DIRECT_LOAD_CTX=1): a thread reads the data, and the caller can build contexts meanwhile
+    if (load_async && !load_async_covers(ml)) {
+        load_async.reset();
+    }
+    if (load_async) {
+        for (auto & [ctx, bufs] : ctx_bufs) {
+            ml.place_mapped(ctx, bufs);
+        }
+        llama_load_async * job = load_async.get();
+        job->done = data_loaded;
+        job->start([job, &ml, ctx_bufs]() mutable {
+            for (auto it = ctx_bufs.begin(); it != ctx_bufs.end(); ++it) {
+                if (std::none_of(it + 1, ctx_bufs.end(), [](const auto & x) { return llama_load_async_has_split(x.first); })) {
+                    ml.split_done = [job] { job->ready(); };
+                }
+                if (!ml.load_all_data(it->first, it->second, nullptr, llama_load_async::progress, job)) {
+                    return false;
+                }
+            }
+            return true;
+        }, params.progress_callback, params.progress_callback_user_data);
+        return true;
+    }
+
     // load tensor data
     for (auto & [ctx, bufs] : ctx_bufs) {
         if (!ml.load_all_data(ctx, bufs, use_mlock ? &pimpl->mlock_mmaps : NULL, params.progress_callback, params.progress_callback_user_data)) {
             return false;
         }
     }
-    llama_direct_load_warm_start();
-    {   // LLAMA_LOAD_HASH: hash of every loaded tensor, to compare load modes (Alex_C.T direct loader)
-        std::vector<ggml_context *> ctxs;
-        for (auto & [ctx, bufs] : ctx_bufs) {
-            ctxs.push_back(ctx);
-        }
-        llama_direct_load_hash_log(ctxs);
-    }
-
-    if (use_mmap_buffer) {
-        for (size_t idx = 0; idx < ml.mappings.size(); idx++) {
-            pimpl->mapping_paths.emplace_back(ml.files.at(idx)->path());
-            pimpl->mappings.emplace_back(std::move(ml.mappings[idx]));
-        }
-    }
+    data_loaded();
 
     if (per_layer_tok_embd_s) {
         ggml_backend_tensor_get(per_layer_tok_embd_s, &per_layer_tok_embd_scale, 0, sizeof(per_layer_tok_embd_scale));
@@ -2663,6 +2691,26 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     load_tensors_hadamard();
 
     return true;
+}
+
+// 0215 (Alex_C.T): can contexts of this model be built before its weights are in? Not when the graph, or the check of the
+// cache settings, needs the value of a weight, and not with settings that look at the bytes while loading.
+bool llama_model_base::load_async_covers(const llama_model_loader & ml) const {
+    const char * why = nullptr;
+    if (devices.empty()) {
+        why = "no GPU";
+    } else if (ml.check_tensors) {
+        why = "--check-tensors";
+    } else if (params.load_mode == LLAMA_LOAD_MODE_MLOCK || params.load_mode == LLAMA_LOAD_MODE_MMAP_MLOCK) {
+        why = "--mlock";
+    } else if (!hdmd.weight_blocks.empty() || !hdmd.inverse_blocks.empty() || per_layer_tok_embd_s ||
+            std::any_of(layers.begin(), layers.end(), [](const llama_layer & l) { return l.k_cache_s || l.v_cache_s; })) {
+        why = "the graph needs values from the file";
+    }
+    if (why) {
+        LLAMA_LOG_INFO("%s: direct load: the context waits for the weights (%s)\n", __func__, why);
+    }
+    return why == nullptr;
 }
 
 // read and check the prism.hadamard metadata, and record the folded weights (load_tensors_hadamard makes the tensors)

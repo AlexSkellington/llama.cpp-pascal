@@ -848,6 +848,7 @@ struct common_params {
     // return false from callback to abort model loading or true to continue
     llama_progress_callback load_progress_callback = NULL;
     void *                  load_progress_callback_user_data = NULL;
+    bool load_wait_later = false; // 0215: common_init_from_params may return before the weights are in (common_init_result::wait_loaded)
     bool no_alloc = false; // Don't allocate model buffers
 
     // TTS params
@@ -1090,6 +1091,11 @@ struct common_init_result {
     void reset_samplers();
 
     std::vector<llama_adapter_lora_ptr> & lora();
+
+    // 0215 (Alex_C.T): with LLAMA_DIRECT_LOAD_CTX=1 the weights may still be on their way. Waits for them; on false the load
+    // failed: free every other context on this model, then call clear()
+    bool wait_loaded();
+    void clear();
 
 private:
     struct impl;

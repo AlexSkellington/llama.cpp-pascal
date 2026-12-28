@@ -11,10 +11,12 @@
 
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 // lists of buffer types used for each layer
 using buft_list_t = std::vector<std::pair<ggml_backend_dev_t, ggml_backend_buffer_type_t>>;
@@ -278,6 +280,14 @@ struct llama_model_loader {
     std::vector<mapping_range> get_mapping_ranges(uint32_t idx, ggml_context * ctx) const;
 
     // release a weight's mmap pages
+    // 0215 (Alex_C.T): give the tensors that stay in the file mapping their buffer and address now, not when load_all_data
+    // reaches them: a context built meanwhile looks at both
+    void place_mapped(ggml_context * ctx, const std::vector<ggml_backend_buffer_t> & bufs);
+    std::unordered_set<const ggml_tensor *> placed;
+
+    // 0215: load_all_data calls it once it looks up nothing in a tensor-split buffer any more
+    std::function<void()> split_done;
+
     void unmap_weight(const llama_tensor_weight & w) const;
 
     // read a byte range of a weight's data

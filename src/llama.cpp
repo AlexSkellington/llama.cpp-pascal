@@ -10,6 +10,7 @@
 #include "llama-model-loader.h"
 #include "llama-model-saver.h"
 #include "llama-model.h"
+#include "pascal/load/llama-load-async.h"
 
 #include "ggml.h"
 #include "ggml-cpp.h"
@@ -318,10 +319,12 @@ static bool llama_prepare_model_devices(const llama_model_params & params, llama
 
 // Returns 0 on success, -1 on error, and -2 on cancellation via llama_progress_callback
 static std::pair<int, llama_model *> llama_model_load(struct gguf_context * metadata, llama_model_set_tensor_data_t set_tensor_data, void * set_tensor_data_ud,
-        const std::string & fname, std::vector<std::string> & splits, FILE * file, llama_model_params & params) {
+        const std::string & fname, std::vector<std::string> & splits, FILE * file, llama_model_params & params, bool async) {
     try {
-        llama_model_loader ml(metadata, set_tensor_data, set_tensor_data_ud, fname, splits, file, params.load_mode,
+        // on the heap: with async (0215) the thread that reads the weights keeps it
+        auto ml_ptr = std::make_unique<llama_model_loader>(metadata, set_tensor_data, set_tensor_data_ud, fname, splits, file, params.load_mode,
             params.check_tensors, params.no_alloc, params.load_mtp, params.kv_overrides, params.tensor_buft_overrides);
+        llama_model_loader & ml = *ml_ptr;
 
         ml.lazy.mode = params.lazy_mode;
 
@@ -370,8 +373,14 @@ static std::pair<int, llama_model *> llama_model_load(struct gguf_context * meta
             return {0, model_ptr.release()};
         }
 
+        if (async) {
+            model->load_async = std::make_unique<llama_load_async>();
+        }
         if (!model->load_tensors(ml)) {
             return {-2, nullptr};
+        }
+        if (model->load_async) {
+            model->load_async->ml = std::move(ml_ptr);
         }
         llama_meta_split_report(*model); // local patch 0180
 
@@ -389,7 +398,8 @@ static struct llama_model * llama_model_load_from_file_impl(
         const std::string & path_model,
         std::vector<std::string> & splits,
         FILE * file,
-        struct llama_model_params params) {
+        struct llama_model_params params,
+        bool async = false) {
     {
         int n_sources_defined = 0;
         if (metadata != nullptr) {
@@ -415,7 +425,7 @@ static struct llama_model * llama_model_load_from_file_impl(
     }
 
     unsigned cur_percentage = 0;
-    if (params.progress_callback == NULL) {
+    if (params.progress_callback == NULL && !async) {   // async (0215): the counter below is gone before the load ends
         params.progress_callback_user_data = &cur_percentage;
         params.progress_callback = [](float progress, void * ctx) {
             unsigned * cur_percentage_p = (unsigned *) ctx;
@@ -431,7 +441,7 @@ static struct llama_model * llama_model_load_from_file_impl(
         };
     }
 
-    const auto [status, model] = llama_model_load(metadata, set_tensor_data, set_tensor_data_ud, path_model, splits, file, params);
+    const auto [status, model] = llama_model_load(metadata, set_tensor_data, set_tensor_data_ud, path_model, splits, file, params, async);
     GGML_ASSERT(status <= 0);
     if (status < 0) {
         if (status == -1) {
@@ -483,6 +493,16 @@ struct llama_model * llama_model_load_from_splits(
         splits.push_back(paths[i]);
     }
     return llama_model_load_from_file_impl(nullptr, nullptr, nullptr, splits.front(), splits, /*file*/ nullptr, params);
+}
+
+struct llama_model * llama_model_load_async(const std::vector<std::string> & paths, struct llama_model_params params) {
+    // the same as llama_model_load_from_file for one path, llama_model_load_from_splits for more or none
+    if (paths.empty()) {
+        return llama_model_load_from_splits(nullptr, 0, params);
+    }
+    std::vector<std::string> splits = paths.size() > 1 ? paths : std::vector<std::string>();
+    const bool async = llama_load_async_enabled() && !params.no_alloc && !params.vocab_only;
+    return llama_model_load_from_file_impl(nullptr, nullptr, nullptr, paths[0], splits, /*file*/ nullptr, params, async);
 }
 
 struct llama_model * llama_model_load_from_file_ptr(FILE * file, struct llama_model_params params) {
