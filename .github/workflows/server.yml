@@ -59,7 +59,7 @@ concurrency:
 
 jobs:
   ubuntu:
-    runs-on: hf-jobs-cpu-performance
+    runs-on: ubuntu-26.04 # this fork has no hf-jobs runners
 
     steps:
       - name: Dependencies
@@ -162,6 +162,7 @@ jobs:
           SLOW_TESTS=1 ./tests.sh
 
   windows:
+    if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_NON_PASCAL_CI == 'true' }}
     runs-on: [self-hosted, Windows, ARM64]
 
     cache-mode: write
