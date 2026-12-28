@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal bf3e6a6b5",
+  "tree": "pascal 96bff5d0f",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -2126,7 +2126,7 @@
    "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:42",
-    "common/pascal/fit/common-kv-plan.h:477"
+    "common/pascal/fit/common-kv-plan.h:493"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2139,7 +2139,7 @@
    "patch": "0213",
    "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:516"
+    "common/pascal/fit/common-kv-plan.h:532"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2167,7 +2167,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:695"
+    "common/pascal/fit/common-kv-plan.h:711"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2665,7 +2665,7 @@
    "patch": "MTP-CTX-FIT",
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:352",
+    "common/pascal/fit/common-kv-plan.h:368",
     "common/speculative.cpp:3849"
    ],
    "origin": "pascal",
@@ -2679,7 +2679,7 @@
    "patch": "MTP-KV-WINDOW",
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:350",
+    "common/pascal/fit/common-kv-plan.h:366",
     "common/speculative.cpp:2252",
     "common/speculative.cpp:3848"
    ],
