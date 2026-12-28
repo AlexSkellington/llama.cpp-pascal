@@ -3,9 +3,12 @@
 // uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
 // local patch 0017: fused residual add + rms_norm + mul
 #include <climits>
-template <int block_size, int vpt>
+// q8: also the Q8_1 activation of dst, as quantize_q8_1 computes it, for the matmuls that read dst (held by 0191)
+// shexp: a is the routed experts' output, the shared expert's output sh times the sigmoid of its gate is added first
+template <int block_size, int vpt, bool q8 = false, bool shexp = false>
 static __global__ void lp0017_add_rms_norm_mul_f32(const float * a, const float * b, float * sum, const float * w,
-                                                   float * dst, const int ncols, const float eps) {
+                                                   float * dst, const int ncols, const float eps,
+                                                   block_q8_1 * __restrict__ q8_dst, const float * sh, const float * gate) {
     ggml_cuda_pdl_lc();
     const int row = blockIdx.x;
     const int tid = threadIdx.x;
@@ -21,6 +24,8 @@ static __global__ void lp0017_add_rms_norm_mul_f32(const float * a, const float 
     float4 *       sum4   = (float4 *) sum + off4;
     const float4 * w4     = (const float4 *) w;
     float4 *       dst4   = (float4 *) dst + off4;
+    const float4 * sh4    = (const float4 *) sh + off4;
+    const float    sig    = shexp ? 1.0f / (1.0f + expf(-gate[row])) : 0.0f;
 
     float4 xs[vpt];
     float  tmp = 0.0f;
@@ -29,7 +34,11 @@ static __global__ void lp0017_add_rms_norm_mul_f32(const float * a, const float 
     for (int k = 0; k < vpt; k++) {
         const int i = tid + k*block_size;
         if (i < ncols4) {
-            const float4 p = a4[i];
+            float4 p = a4[i];
+            if constexpr (shexp) {
+                const float4 s = sh4[i];   // __fmul_rn: rounded before the sum as in the separate kernels, a plain product becomes an fma
+                p = make_float4(p.x + __fmul_rn(s.x, sig), p.y + __fmul_rn(s.y, sig), p.z + __fmul_rn(s.z, sig), p.w + __fmul_rn(s.w, sig));
+            }
             const float4 q = b4[i];
             xs[k] = make_float4(p.x + q.x, p.y + q.y, p.z + q.z, p.w + q.w);
             sum4[i] = xs[k];
@@ -50,11 +59,68 @@ static __global__ void lp0017_add_rms_norm_mul_f32(const float * a, const float 
             r.z *= m.z;
             r.w *= m.w;
             dst4[i] = r;
+            if constexpr (q8) {   // a block of 32 values = 8 lanes, all of them in or all of them out: ncols % 32 == 0
+                r = make_float4(kd_opaque(r.x), kd_opaque(r.y), kd_opaque(r.z), kd_opaque(r.w));
+                kd_q8_1_quad(r, q8_dst, (int64_t) row*ncols + 4*i);
+            }
         }
     }
 }
 
-bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add, ggml_tensor * rms, ggml_tensor * mul) {
+// the elementwise inputs may be the same memory as an output (read before the row's reduction) or disjoint from it; the gate
+// and the weight are read by every thread of a block, no output may touch them
+bool lp0017_shexp_add_rms_norm_mul(ggml_backend_cuda_context & ctx, const ggml_tensor * sh, const ggml_tensor * gate, const ggml_tensor * moe,
+                                   const ggml_tensor * res, ggml_tensor * add, ggml_tensor * rms, ggml_tensor * mul, void * q) {
+    const ggml_tensor * w = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+    const int64_t ncols = add->ne[0], nrows = ggml_nrows(add);
+    for (const ggml_tensor * t : { sh, gate, moe, res, (const ggml_tensor *) add, (const ggml_tensor *) rms, w, (const ggml_tensor *) mul }) {
+        if (t->type != GGML_TYPE_F32 || !ggml_is_contiguous(t)) {
+            return false;
+        }
+    }
+    if (rms->src[0] != add || !ggml_are_same_shape(sh, add) || !ggml_are_same_shape(moe, add) || !ggml_are_same_shape(res, add) ||
+            !ggml_are_same_shape(mul, add) || w->ne[0] != ncols || ggml_nrows(w) != 1 || ggml_nelements(gate) != nrows || nrows > INT_MAX) {
+        return false;
+    }
+    for (const ggml_tensor * t : { sh, moe, res, (const ggml_tensor *) add, w, (const ggml_tensor *) mul }) {
+        if (((uintptr_t) t->data & 15) != 0) {
+            return false;
+        }
+    }
+    const auto disjoint = [](const ggml_tensor * x, const ggml_tensor * y) {
+        const uintptr_t x0 = (uintptr_t) x->data, y0 = (uintptr_t) y->data;
+        return x0 + ggml_nbytes(x) <= y0 || y0 + ggml_nbytes(y) <= x0;
+    };
+    for (const ggml_tensor * o : { (const ggml_tensor *) add, (const ggml_tensor *) mul }) {
+        if (!disjoint(o, w) || !disjoint(o, gate)) {
+            return false;
+        }
+        for (const ggml_tensor * t : { sh, moe, res }) {
+            if (o->data != t->data && !disjoint(o, t)) {
+                return false;
+            }
+        }
+    }
+    if (!disjoint(add, mul)) {
+        return false;
+    }
+    float eps;
+    memcpy(&eps, rms->op_params, sizeof(float));
+    const auto launch = [&](auto kernel, int block_size) {
+        const ggml_cuda_kernel_launch_params p{ dim3((unsigned) nrows), dim3(block_size), 32*sizeof(float), ctx.stream() };
+        ggml_cuda_kernel_launch(kernel, p, (const float *) moe->data, (const float *) res->data, (float *) add->data, (const float *) w->data,
+            (float *) mul->data, (int) ncols, eps, (block_q8_1 *) q, (const float *) sh->data, (const float *) gate->data);
+        return true;
+    };
+    switch (ncols) {
+        case 1024: return launch(q ? lp0017_add_rms_norm_mul_f32<256,  1, true, true> : lp0017_add_rms_norm_mul_f32<256,  1, false, true>, 256);
+        case 2048: return launch(q ? lp0017_add_rms_norm_mul_f32<512,  1, true, true> : lp0017_add_rms_norm_mul_f32<512,  1, false, true>, 512);
+        case 4096: return launch(q ? lp0017_add_rms_norm_mul_f32<1024, 1, true, true> : lp0017_add_rms_norm_mul_f32<1024, 1, false, true>, 1024);
+    }
+    return false;
+}
+
+bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add, ggml_tensor * rms, ggml_tensor * mul, void * q) {
     if (rms->src[0] != add) {
         return false;
     }
@@ -110,12 +176,16 @@ bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add,
     cudaStream_t stream = ctx.stream();
     const dim3 blocks_num((unsigned) nrows, 1, 1);
     const int  n4 = (int) (ncols / 4);
+    if (q && ncols % 32 != 0) {
+        return false;
+    }
 
 #define LP0017_LAUNCH(BS, VPT) \
     do { \
         const dim3 block_dims(BS, 1, 1); \
         const ggml_cuda_kernel_launch_params launch_params{ blocks_num, block_dims, block_dims.x > WARP_SIZE ? 32 * sizeof(float) : 0, stream }; \
-        ggml_cuda_kernel_launch(lp0017_add_rms_norm_mul_f32<BS, VPT>, launch_params, ad, bd, sd, wd, dd, (int) ncols, eps); \
+        ggml_cuda_kernel_launch(q ? lp0017_add_rms_norm_mul_f32<BS, VPT, true> : lp0017_add_rms_norm_mul_f32<BS, VPT>, launch_params, \
+            ad, bd, sd, wd, dd, (int) ncols, eps, (block_q8_1 *) q, (const float *) nullptr, (const float *) nullptr); \
     } while (0)
     // same block size / vpt choice as rms_norm_f32_dispatch's vectorised branch
     if (n4 <= 32) {

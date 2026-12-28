@@ -1594,6 +1594,13 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         }
     }
 
+    if (PASCAL_ON("0017", true) && node->op == GGML_OP_UNARY) {
+        if (const int n = lp0017_fuse_shexp(cuda_ctx, cgraph, i)) {
+            PASCAL_FIRED("0017");
+            return n;
+        }
+    }
+
     // local patch 0017: residual ADD -> RMS_NORM -> MUL(weight) in one kernel; the ADD result stays materialised
     if (PASCAL_ON("0017", true) && node->op == GGML_OP_ADD && i + 2 < cgraph->n_nodes &&
             cgraph->nodes[i + 1]->op == GGML_OP_RMS_NORM && cgraph->nodes[i + 2]->op == GGML_OP_MUL) {
@@ -1602,10 +1609,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         const int     outs[] = { i, i + 2 };
         // NOT ggml_cuda_check_fusion_memory_ranges: the allocator builds the residual add in place (output == an input),
         // which that generic check rejects. lp0017_add_rms_norm_mul checks aliasing precisely itself.
-        if (ggml_can_fuse_subgraph_ext(cgraph, idx, 3, ops, outs, 2) &&
-                lp0017_add_rms_norm_mul(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2])) {
-            PASCAL_FIRED("0017");
-            return 2;
+        if (ggml_can_fuse_subgraph_ext(cgraph, idx, 3, ops, outs, 2)) {
+            if (lp0017_add_rms_norm_mul(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], lp0191_hold(cuda_ctx, cgraph, i + 2))) {
+                PASCAL_FIRED("0017");
+                return 2;
+            }
+            lp0191_reset();
         }
     }
 
