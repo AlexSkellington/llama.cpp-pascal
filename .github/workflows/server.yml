@@ -125,6 +125,11 @@ jobs:
           python-version: '3.11'
           pip-install: -r tools/server/tests/requirements.txt
 
+      # upstream's AMX kernels give wrong results for two decision models (775593b4b fails the same tests)
+      - name: No AMX buffers
+        run: |
+          if grep -q amx_int8 /proc/cpuinfo; then echo "LLAMA_ARG_REPACK=0" >> "$GITHUB_ENV"; fi
+
       - name: Tests
         id: server_integration_tests
         env:
