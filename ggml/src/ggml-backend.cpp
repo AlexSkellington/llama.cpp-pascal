@@ -2777,9 +2777,10 @@ void ggml_backend_sched_reset(ggml_backend_sched_t sched) {
 void ggml_backend_sched_reserve_size(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph, size_t * sizes) {
     GGML_ASSERT(sched);
     GGML_ASSERT(sizes);
+    // local patch 0188: no reset here, the callers reset before they build the graph. A reset would drop the backends that
+    // the graph builder has set, and the measured plan would be smaller than the one that is reserved or computed later
+    GGML_ASSERT(!sched->is_alloc);
     ggml_backend_sched_fit_graph(sched, measure_graph);
-
-    ggml_backend_sched_reset(sched);
 
     ggml_backend_sched_synchronize(sched);
 
