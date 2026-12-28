@@ -4,7 +4,8 @@
 // A fused kernel may not write over an input that it still reads. The allocator frees an input after its last node, so
 // whether 0190 could run depended on where the output happened to land, and on qwen4exp it ran in few places.
 // ggml_cuda_fusion_add_alloc_deps asks for longer lifetimes, but only for one device: with tensor split the scheduler
-// optimizes the graph of the meta backend, which calls ggml_backend_cuda_lp_alloc_deps below. The node order stays.
+// optimizes the graph of the meta backend, which calls ggml_backend_cuda_lp_alloc_deps below. Only the inputs of a gated
+// delta net and of its convolution are moved, next to the node that computes them all (upstream-33868).
 // Not for the fused expert sum (ggml_cuda_op_moe_weighted_reduction): on qwen35moe its longer lifetimes break up 30 of the
 // shared activation groups of 0018, and writing got 5.6 % slower on two P5000.
 
@@ -45,10 +46,18 @@ static void lp0190_hc_norm_alloc_deps(ggml_cgraph * g, int i, ggml_backend_graph
 }
 
 void ggml_backend_cuda_lp_alloc_deps(ggml_cgraph * g, ggml_backend_graph_optimize_params * params) {
-    if (!lp0190_lifetimes_on() || params == nullptr || params->add_alloc_dep == nullptr) {
+    if (params == nullptr || params->add_alloc_dep == nullptr) {
         return;
     }
+    const bool norm = lp0190_lifetimes_on();
+    const bool gdn  = ggml_cuda_gdn_fuse_enabled();   // upstream-33868: the fused kernels need their nodes side by side
     for (int i = 0; i < g->n_nodes; ++i) {
-        lp0190_hc_norm_alloc_deps(g, i, params);
+        if (norm) {
+            lp0190_hc_norm_alloc_deps(g, i, params);
+        }
+        if (gdn) {
+            ggml_cuda_gather_ssm_conv_state(g, i, params);
+            ggml_cuda_gather_gdn_prologue(g, i, params);
+        }
     }
 }

@@ -23,7 +23,10 @@ void ggml_cuda_op_rms_norm_back(ggml_backend_cuda_context & ctx, ggml_tensor * d
 void ggml_cuda_op_l2_norm(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 
 // local patch 0017
-bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add, ggml_tensor * rms, ggml_tensor * mul);
+// q: also write the Q8_1 activation of mul there (or null). gate: add = (add->src + sh*sigmoid(gate)) + res, see lp0017_fuse_shexp
+bool lp0017_add_rms_norm_mul(ggml_backend_cuda_context & ctx, ggml_tensor * add, ggml_tensor * rms, ggml_tensor * mul, void * q = nullptr);
+bool lp0017_shexp_add_rms_norm_mul(ggml_backend_cuda_context & ctx, const ggml_tensor * sh, const ggml_tensor * gate, const ggml_tensor * moe,
+                                   const ggml_tensor * res, ggml_tensor * add, ggml_tensor * rms, ggml_tensor * mul, void * q);
 
 // local patch 0023 v3: shape-based gated normalization.
 bool lp0023_gdn_gated_norm(ggml_backend_cuda_context & ctx,

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 96bff5d0f",
+  "tree": "pascal e8df1e827",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -63,7 +63,7 @@
    "patch": "",
    "meaning": "CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:854"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:947"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -76,7 +76,7 @@
    "patch": "",
    "meaning": "CONT -> ADD chain over row-strided slices (-> SCALE) in one launch",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:918"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:1011"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -128,7 +128,7 @@
    "patch": "",
    "meaning": "kd graph fusion: GLU step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:416"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:441"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -141,7 +141,7 @@
    "patch": "",
    "meaning": "kd graph fusion: norm step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:414"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:439"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -154,7 +154,7 @@
    "patch": "",
    "meaning": "kd graph fusion: shared-expert step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:415"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:440"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -167,7 +167,7 @@
    "patch": "",
    "meaning": "kd graph fusion: SILU step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:413"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:438"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -310,7 +310,7 @@
    "patch": "",
    "meaning": "kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:767"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:860"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -323,7 +323,7 @@
    "patch": "",
    "meaning": "kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:726"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:819"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -520,7 +520,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2063"
+    "ggml/src/ggml-cuda/fusion.cu:2072"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -533,7 +533,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2077"
+    "ggml/src/ggml-cuda/fusion.cu:2086"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -546,7 +546,7 @@
    "patch": "0023b",
    "meaning": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:196"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:266"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -559,7 +559,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:235"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:305"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -978,8 +978,8 @@
    "patch": "0190",
    "meaning": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/alloc-deps.cuh:12",
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:459"
+    "ggml/src/ggml-cuda/pascal/fusion/alloc-deps.cuh:13",
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:484"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -992,7 +992,8 @@
    "patch": "0191",
    "meaning": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:580"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:607",
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:673"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1031,7 +1032,7 @@
    "patch": "0193",
    "meaning": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:657"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:750"
    ],
    "origin": "pascal",
    "source": "ledger"
