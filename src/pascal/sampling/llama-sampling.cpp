@@ -774,14 +774,17 @@ int32_t llama_context::lp140_run(llama_sampler * chain, const int32_t * idxs, in
         I[19] = (int) FB.size();
         FB.insert(FB.end(), lp140.v_u, lp140.v_u + lp140.v_n + 1);
     }
-    // floats and doubles go into the same blob: one upload, one download per launch
+    // the floats go into the same blob (a draw as two floats, high and low): one upload, one download per launch
     I[13] = (int) I.size();
     I.resize(I.size() + FB.size(), 0);
     if (!FB.empty()) { memcpy(I.data() + I[13], FB.data(), FB.size()*sizeof(float)); }
     if (I.size() & 1) { I.push_back(0); }
     I[14] = (int) I.size();
     I.resize(I.size() + 2*D.size(), 0);
-    memcpy(I.data() + I[14], D.data(), D.size()*sizeof(double));
+    for (size_t r = 0; r < D.size(); ++r) {
+        const float u[2] = { (float) D[r], (float) (D[r] - (double) (float) D[r]) };
+        memcpy(I.data() + I[14] + 2*r, u, sizeof(u));
+    }
 
     // device buffers (grow only)
     const int outc = big ? LP140_OUT_B : LP140_OUT_S;

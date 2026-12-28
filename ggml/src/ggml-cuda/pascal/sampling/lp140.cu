@@ -6,23 +6,24 @@
 // logit bias, negative penalties; or every adjusted token when top-p / min-p run without a top-k before them), plus a packed
 // description of the host sampler chain (local patch 0140 plan, src/llama-sampler.cpp).
 //
-// The kernel runs the chain like llama-sampler.cpp does on the host (same operations, order and float roundings: every float op
-// is a correctly rounded double op rounded once to float because this file is built with -use_fast_math) and proves per row
+// The kernel runs the chain like llama-sampler.cpp does on the host (same operations, order and float roundings, all of it in
+// FP32: alex-c-t-f32-exact.cuh) and proves per row
 // that the result equals the full-vocabulary result: F = the largest logit any token outside the candidates can have; a
 // truncation is exact only if the tokens it keeps are all strictly above F. Top-p without a top-k uses the full-vocabulary
 // normalization from the row statistics (the host sums 248k floats sequentially, so p differs from the host by its rounding).
 // Rows that cannot be proven get a non-zero status and the host samples them.
 //
-// Packed inputs, one int32 blob I (floats and doubles in their own sections of it):
+// Packed inputs, one int32 blob I (floats in their own sections of it):
 //   I[0] n_rows, I[1] n_ops, I[2] n_bias, I[3] bias ids offset, I[4] k0, I[5] k1, I[6] off0, I[7] off1, I[8] trunc0,
 //   I[9] trunc1, I[10] ops offset (3 ints per op: type, i0, i1), I[11] rows offset (8 ints per row: phys, pen_off, pen_n,
 //   dis_off, dis_n, ext_base, ext_n, -), I[12] bias values offset (F), I[13] F section offset, I[14] D section offset
 //   (8-byte aligned), I[15] extra ids offset, I[16] 1 = row statistics available
-//   F: ops floats at 3*op (f0, f1, f2), then the bias values; D: the draw u of every row
+//   F: ops floats at 3*op (f0, f1, f2), then the bias values; D: the draw u of every row as two floats (high, low)
 // Outputs (one blob): ints per row OI[row*(5+OUTC) ..] = status, n, selected, sorted, draws, ids[OUTC]; then floats per row
 // OF[row*2*OUTC ..] = logits[OUTC], p[OUTC]. Reduced draft heads (local patch 0135): map turns list ids into token ids.
 #include "../common-all.cuh"
 #include "sampling-device.cuh"
+#include "alex-c-t-f32-exact.cuh"
 #include "ggml-cuda.h"
 #include "ggml-backend-impl.h"
 
@@ -36,13 +37,6 @@ enum lp140_k_status {
     S_OK = 0, S_TOPK_FRONTIER = 10, S_OPEN_TOPP = 11, S_OPEN_DIST = 12, S_MINP_FRONTIER = 13, S_TEMP0_FRONTIER = 14,
     S_GREEDY_FRONTIER = 15, S_OPEN_END = 16, S_TOO_MANY = 17, S_NAN = 18, S_BAD_OP = 19,
 };
-
-// correctly rounded float arithmetic in a fast-math translation unit
-static __device__ __forceinline__ float r_add(float a, float b) { return __double2float_rn(__dadd_rn((double) a, (double) b)); }
-static __device__ __forceinline__ float r_sub(float a, float b) { return __double2float_rn(__dadd_rn((double) a, -(double) b)); }
-static __device__ __forceinline__ float r_mul(float a, float b) { return __double2float_rn(__dmul_rn((double) a, (double) b)); }
-static __device__ __forceinline__ float r_div(float a, float b) { return __double2float_rn(__ddiv_rn((double) a, (double) b)); }
-static __device__ __forceinline__ float r_exp(float x) { return __double2float_rn(exp((double) x)); }
 
 // a before b in a descending sort (larger value first, equal values: smaller id first)
 static __device__ __forceinline__ bool lp140_before(float va, int ia, float vb, int ib) {
@@ -87,7 +81,8 @@ static __global__ void lp140_kernel(
     __shared__ int   cid[MAXC]; __shared__ float cv[MAXC]; __shared__ float cp[MAXC]; __shared__ float cr[MAXC];
     __shared__ int   sid[MAXC]; __shared__ float sv[MAXC]; __shared__ float sp[MAXC]; __shared__ float sr[MAXC];
     __shared__ int   n, S, C, st, sel, draws, stats_ok;
-    __shared__ float F;
+    __shared__ float F, max_l;
+    __shared__ Alex_C_T_f2 total;
 
     const int row  = blockIdx.x;
     const int tid  = threadIdx.x;
@@ -96,7 +91,7 @@ static __global__ void lp140_kernel(
     const int trunc0 = I[8], trunc1 = I[9], ops_off = I[10], rows_off = I[11], biasf_off = I[12];
     const int ext_ids_off = I[15], have_stats = I[16];
     const float  * FB = (const float  *) (I + I[13]);
-    const double * D  = (const double *) (I + I[14]);
+    const Alex_C_T_f2 * D = (const Alex_C_T_f2 *) (I + I[14]);
     int32_t * OI = OUT;
     float   * OF = (float *) (OUT + (size_t) n_rows*(5 + OUTC));
     const int * R = I + rows_off + 8*row;
@@ -191,28 +186,37 @@ static __global__ void lp140_kernel(
             } break;
             case K_TOPP: {   // llama_sampler_top_p_apply: f0 p, oi0 min_keep
                 if (tid == 0 && n > 0) {
-                    float max_l = cv[0];
-                    if (!S) { for (int i = 1; i < n; ++i) { max_l = fmaxf(max_l, cv[i]); } }
+                    float m = cv[0];
+                    if (!S) { for (int i = 1; i < n; ++i) { m = fmaxf(m, cv[i]); } }
+                    max_l = m;
+                    if (!C && (!stats_ok || !(m > F))) { st = S_OPEN_TOPP; }
+                }
+                __syncthreads();
+                if (st != S_OK) { break; }
+                for (int t = tid; t < n; t += blockDim.x) { cp[t] = r_exp(r_sub(cv[t], max_l)); }
+                __syncthreads();
+                if (tid == 0 && n > 0) {
                     if (C) {
                         float cum = 0.0f;
-                        for (int i = 0; i < n; ++i) { const float e = r_exp(r_sub(cv[i], max_l)); cp[i] = e; cum = r_add(cum, e); }
-                        for (int i = 0; i < n; ++i) { cp[i] = r_div(cp[i], cum); }
-                    } else if (!stats_ok || !(max_l > F)) {
-                        st = S_OPEN_TOPP;
+                        for (int i = 0; i < n; ++i) { cum = r_add(cum, cp[i]); }
+                        total.h = cum;
                     } else {
                         // whole-vocabulary normalization: the row statistics, corrected for the adjusted candidates (every
                         // adjusted token is a candidate when the chain is open, see the plan)
                         const float m0 = rs0[2*phys], s0 = rs0[2*phys + 1], m1 = rs1[2*phys], s1 = rs1[2*phys + 1];
-                        double sum = (double) s0*exp((double) m0 - (double) max_l) + (double) s1*exp((double) m1 - (double) max_l);
+                        Alex_C_T_f2 sum = f2_add(f2_mul(f2_exp(m0, max_l), { s0, 0.0f }), f2_mul(f2_exp(m1, max_l), { s1, 0.0f }));
                         for (int i = 0; i < n; ++i) {
-                            if (cv[i] != cr[i]) { sum += exp((double) cv[i] - (double) max_l) - exp((double) cr[i] - (double) max_l); }
+                            if (cv[i] != cr[i]) {
+                                const Alex_C_T_f2 r = f2_exp(cr[i], max_l);
+                                sum = f2_add(sum, f2_add(f2_exp(cv[i], max_l), { -r.h, -r.l }));
+                            }
                         }
-                        const float sumf = __double2float_rn(sum);
-                        for (int i = 0; i < n; ++i) { cp[i] = r_div(r_exp(r_sub(cv[i], max_l)), sumf); }
+                        total.h = sum.h;
                     }
                 }
                 __syncthreads();
-                if (st != S_OK) { break; }
+                for (int t = tid; t < n; t += blockDim.x) { cp[t] = r_div(cp[t], total.h); }
+                __syncthreads();
                 if (n > 0 && !S) { lp140_sort_desc(n, cid, cv, cp, cr, sid, sv, sp, sr); }
                 if (tid == 0) {
                     float cum = 0.0f; int last = n; bool found = false;
@@ -282,24 +286,29 @@ static __global__ void lp140_kernel(
             case K_DIST: {   // llama_sampler_dist_apply with the host draw D[row]
                 if (!C) { if (tid == 0) { st = S_OPEN_DIST; } __syncthreads(); break; }
                 if (tid == 0) {
-                    if (n == 0) {
-                        sel = -1;
-                    } else if (n == 1) {
-                        draws = 1; cp[0] = 1.0f; sel = 0;
-                    } else {
-                        draws = 1;
-                        float max_l = cv[0];
-                        if (!S) { for (int i = 1; i < n; ++i) { max_l = fmaxf(max_l, cv[i]); } }
-                        double sum = 0.0;
-                        for (int i = 0; i < n; ++i) { const float e = r_exp(r_sub(cv[i], max_l)); cp[i] = e; sum = __dadd_rn(sum, (double) e); }
-                        const double tgt = __dmul_rn(sum, D[row]);
-                        double run = 0.0; int found = 0; sel = n - 1;
-                        for (int i = 0; i < n; ++i) {
-                            if (!found) { run = __dadd_rn(run, (double) cp[i]); if (run >= tgt) { sel = i; found = 1; } }
-                            cp[i] = __double2float_rn(__ddiv_rn((double) cp[i], sum));
-                        }
+                    sel = n - 1;                    // n == 0: none, n == 1: the only one
+                    draws = n > 0 ? 1 : 0;
+                    float m = cv[0];
+                    if (!S) { for (int i = 1; i < n; ++i) { m = fmaxf(m, cv[i]); } }
+                    max_l = m;
+                }
+                __syncthreads();
+                if (n == 1) { if (tid == 0) { cp[0] = 1.0f; } __syncthreads(); break; }
+                for (int t = tid; t < n; t += blockDim.x) { cp[t] = r_exp(r_sub(cv[t], max_l)); }
+                __syncthreads();
+                if (tid == 0 && n > 1) {
+                    Alex_C_T_f2 sum = { 0.0f, 0.0f };
+                    for (int i = 0; i < n; ++i) { sum = f2_add(sum, cp[i]); }
+                    total = sum;
+                    const Alex_C_T_f2 tgt = f2_mul(sum, D[row]);
+                    Alex_C_T_f2 run = { 0.0f, 0.0f };
+                    for (int i = 0; i < n; ++i) {
+                        run = f2_add(run, cp[i]);
+                        if (run.h > tgt.h || (run.h == tgt.h && run.l >= tgt.l)) { sel = i; break; }
                     }
                 }
+                __syncthreads();
+                for (int t = tid; t < n; t += blockDim.x) { cp[t] = f2_div(cp[t], total); }
                 __syncthreads();
             } break;
             case K_GREEDY: { // llama_sampler_greedy_apply
@@ -352,11 +361,11 @@ bool ggml_backend_cuda_lp140_sample(ggml_backend_t backend, int n_rows, int big,
     return true;
 }
 
-// per row of x [n_rows][nv]: out[2r] = max, out[2r+1] = sum exp(x - max) (double accumulation)
+// per row of x [n_rows][nv]: out[2r] = max, out[2r+1] = sum exp(x - max) (pairs of floats)
 static __global__ void lp140_rowstats_kernel(const float * __restrict__ x, int nv, float * __restrict__ out) {
     const float * r = x + (size_t) blockIdx.x*nv;
     __shared__ float smax[32];
-    __shared__ double ssum[32];
+    __shared__ Alex_C_T_f2 ssum[32];
     float m = -INFINITY;
     for (int i = threadIdx.x; i < nv; i += blockDim.x) { m = fmaxf(m, r[i]); }
     for (int o = 16; o > 0; o >>= 1) { m = fmaxf(m, __shfl_xor_sync(0xffffffff, m, o)); }
@@ -369,17 +378,17 @@ static __global__ void lp140_rowstats_kernel(const float * __restrict__ x, int n
     }
     __syncthreads();
     const float mx = smax[0];
-    double s = 0.0;
+    Alex_C_T_f2 s = { 0.0f, 0.0f };
     if (mx != -INFINITY) {
-        for (int i = threadIdx.x; i < nv; i += blockDim.x) { s += exp((double) r[i] - (double) mx); }
+        for (int i = threadIdx.x; i < nv; i += blockDim.x) { s = f2_add(s, f2_exp(r[i], mx)); }
     }
-    for (int o = 16; o > 0; o >>= 1) { s += __shfl_xor_sync(0xffffffff, s, o); }
+    for (int o = 16; o > 0; o >>= 1) { s = f2_add(s, { __shfl_xor_sync(0xffffffff, s.h, o), __shfl_xor_sync(0xffffffff, s.l, o) }); }
     if ((threadIdx.x & 31) == 0) { ssum[threadIdx.x >> 5] = s; }
     __syncthreads();
     if (threadIdx.x == 0) {
-        double t = 0.0;
-        for (int w = 0; w < (int) (blockDim.x >> 5); ++w) { t += ssum[w]; }
-        out[2*blockIdx.x] = mx; out[2*blockIdx.x + 1] = (float) t;
+        Alex_C_T_f2 t = { 0.0f, 0.0f };
+        for (int w = 0; w < (int) (blockDim.x >> 5); ++w) { t = f2_add(t, ssum[w]); }
+        out[2*blockIdx.x] = mx; out[2*blockIdx.x + 1] = t.h;
     }
 }
 
