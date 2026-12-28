@@ -49,7 +49,7 @@ concurrency:
 
 jobs:
   server:
-    runs-on: hf-jobs-cpu-performance
+    runs-on: ubuntu-26.04 # this fork has no hf-jobs runners
 
     strategy:
       matrix:
@@ -113,6 +113,11 @@ jobs:
         run: |
           python3 -m venv .venv
           .venv/bin/pip install -r tools/server/tests/requirements.txt
+
+      # upstream's AMX kernels give wrong results for two decision models (775593b4b fails the same tests)
+      - name: No AMX buffers
+        run: |
+          if grep -q amx_int8 /proc/cpuinfo; then echo "LLAMA_ARG_REPACK=0" >> "$GITHUB_ENV"; fi
 
       - name: Tests
         id: server_integration_tests

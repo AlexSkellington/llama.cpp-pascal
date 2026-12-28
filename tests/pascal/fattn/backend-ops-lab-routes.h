@@ -1,5 +1,5 @@
 // 0071: K q8_0 + V q4_0 on every lab attention route.
-// Alex_C.T Pascal fork, D5 category "fattn". Fragment of tests/test-backend-ops.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fattn.md.
+// Alex_C.T Pascal fork, D5 category "fattn". Fragment of tests/test-backend-ops/attention.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fattn.md.
     // local patch 0071: K q8_0 + V q4_0 on every lab route: GQA-6 (Qwen3.8: vec, lp0024 fold, 0067), GQA-8 (Qwen3.6: 0031),
     // prefill (0027 V8T), generic fused tile (short KV)
     for (int nr2 : { 6, 8, }) {

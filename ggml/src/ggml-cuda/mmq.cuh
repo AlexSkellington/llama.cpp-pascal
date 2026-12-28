@@ -1,8 +1,13 @@
 #pragma once
 
+#include "common-arch.cuh"
+#include "common-context.cuh"
+#include "common-fastdiv.cuh"
+
 #include <functional>
 
 #include "ggml-pascal.h"
+
 #include "convert.cuh"
 #include "mmq-config.cuh"
 #include "unary.cuh"
@@ -202,6 +207,16 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                     VDR_Q8_0_Q8_1_MMQ,
                     ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, false, lp0068_tile_prec(prec_src1)>,
                     ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback, lp0068_tile_prec(prec_src1)>);
+            case GGML_TYPE_TQ1_0:
+                return ggml_cuda_mmq_util_funcs(
+                    VDR_TQ1_0_Q8_1_MMQ,
+                    ggml_cuda_mmq_load_tiles_tq1_0<type, J, fallback>,
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback>);
+            case GGML_TYPE_TQ2_0:
+                return ggml_cuda_mmq_util_funcs(
+                    VDR_TQ2_0_Q8_1_MMQ,
+                    ggml_cuda_mmq_load_tiles_tq2_0<type, J, fallback>,
+                    ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a<type, J, fallback>);
 // ---------------------------------------------------------------------------------------------
             case GGML_TYPE_Q2_K:
                 return ggml_cuda_mmq_util_funcs(
@@ -373,6 +388,16 @@ static constexpr __device__ ggml_cuda_mmq_util_funcs ggml_cuda_mmq_get_util_func
                 -1,
                 ggml_cuda_mmq_load_tiles_q8_0<type, J, fallback, has_fusion, lp0068_tile_prec(prec_src1)>,
                 ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4, lp0068_tile_prec(prec_src1)>);
+        case GGML_TYPE_TQ1_0:
+            return ggml_cuda_mmq_util_funcs(
+                -1,
+                ggml_cuda_mmq_load_tiles_tq1_0<type, J, fallback>,
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4>);
+        case GGML_TYPE_TQ2_0:
+            return ggml_cuda_mmq_util_funcs(
+                -1,
+                ggml_cuda_mmq_load_tiles_tq2_0<type, J, fallback>,
+                ggml_cuda_mmq_vec_dot_q8_0_q8_1_mma<type, J, fallback, MMQ_Q8_1_DS_LAYOUT_D4>);
 // ---------------------------------------------------------------------------------------------
         case GGML_TYPE_Q2_K:
             return ggml_cuda_mmq_util_funcs(
@@ -1148,11 +1173,13 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
 
     // Stream-K adds scheduling and fixup overhead when regular tiling already provides enough parallel work.
     const int ntiles_dst = args.ntj * nti * ntzw;
-    const int tiles_nwaves = (ntiles_dst + nsm - 1) / nsm;
-    const int tiles_efficiency_percent = 100 * ntiles_dst / (nsm*tiles_nwaves);
+    const int64_t tiles_nwaves = (ntiles_dst + nsm - 1) / nsm;
+    const int64_t tiles_efficiency_percent = int64_t(100) * ntiles_dst / (nsm*tiles_nwaves);
     // GCN and CDNA configs run several blocks per CU, so stream-k uses one block per occupancy slot.
     const bool multi_block_cu = GGML_CUDA_CC_IS_GCN(cc) || GGML_CUDA_CC_IS_CDNA(cc);
     const int stream_k_blocks = multi_block_cu ? nsm * config.occupancy : nsm;
+    // Empty tiles in the per-column layout can cause poor load balancing with Stream-K.
+    const bool tiles_by_col = args.ids_dst && ggml_cuda_mm_ids_tiles_by_col(args.nchannels_x, args.ncols_dst, J);
 
     const int k_chunks = (args.ncols_x + config.K_vram - 1) / config.K_vram;
     const bool Alex_C_T_split = GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_VOLTA;
@@ -1165,16 +1192,17 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
     }
 
     // Use tiling when Stream-K is unlikely to improve performance:
-    // With at least 2 full waves of tiles, tiling already saturates the device and Stream-K only adds overhead.
+    // Prefer tiling after one full wave for per-column tiles and two waves for other layouts.
     // With few K chunks per tile, the extra parallelism of Stream-K is not needed.
     const bool force_tiling = Alex_C_T_split ? Alex_C_T_blocks == 0 : multi_block_cu &&
-        (tiles_efficiency_percent >= 90 || ntiles_dst >= 2*stream_k_blocks ||
+        ((tiles_by_col && ntiles_dst >= stream_k_blocks) ||
+         tiles_efficiency_percent >= 90 || ntiles_dst >= 2*stream_k_blocks ||
          k_chunks <= config.occupancy * tiles_nwaves);
 
     // NVIDIA: only Pascal (0210) launches these kernels
     if constexpr (mmq_has_force_tiling()) {
-        if (force_tiling) {
-            GGML_ASSERT(nti <= 65535);
+        if (force_tiling && (Alex_C_T_split || block_nums_xy_tiling.y <= 65535)) {
+            GGML_ASSERT(block_nums_xy_tiling.y <= 65535);
             CUDA_SET_SHARED_MEMORY_LIMIT((mul_mat_q<type, J, fallback, prec_src1, has_fusion, true>), nbytes_shared);
             mul_mat_q<type, J, fallback, prec_src1, has_fusion, true><<<block_nums_xy_tiling, block_dims, nbytes_shared, stream>>>
                 (args.x, (const char *) args.fusion.gate, args.y, args.ids_dst, args.tile_spec, args.dst, nullptr,
@@ -1192,7 +1220,7 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
     GGML_ASSERT(ntiles_dst * blocks_per_ne00_fd.z < (1 << 30)); // Assert that variable kbc will not overflow.
 
     const int nwork = ntiles_dst * k_chunks; // Maximum number of CUDA blocks that can do useful work.
-    int nblocks_stream_k = GGML_CUDA_CC_IS_NVIDIA(cc) && tiles_efficiency_percent >= 90 ? ntiles_dst : std::min(stream_k_blocks, nwork);
+    int nblocks_stream_k = GGML_CUDA_CC_IS_NVIDIA(cc) && (tiles_by_col || tiles_efficiency_percent >= 90) ? ntiles_dst : std::min(stream_k_blocks, nwork);
     if (multi_block_cu && ntiles_dst < nsm) {
         // Use a 512-thread budget per CU when the tiles do not fill the device.
         nblocks_stream_k = std::min(nwork, nsm * std::max(1, 512 / config.nthreads));

@@ -121,6 +121,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
             return new llama_model_sensenova_u1(params);
         case LLM_ARCH_QWEN3:
             return new llama_model_qwen3(params);
+        case LLM_ARCH_AION:
+            return new llama_model_aion(params);
         case LLM_ARCH_FLINT:
             return new llama_model_flint(params);
         case LLM_ARCH_QWEN3MOE:
@@ -237,6 +239,8 @@ static llama_model * llama_model_mapping(llm_arch arch, const llama_model_params
             return new llama_model_mistral4(params);
         case LLM_ARCH_MISTRAL_LARGE4:
             return new llama_model_mistral_large4(params);
+        case LLM_ARCH_NEMOCHONK:
+            return new llama_model_nemochonk(params);
         case LLM_ARCH_CHATGLM:
             return new llama_model_chatglm(params);
         case LLM_ARCH_GLM4:
@@ -1850,6 +1854,9 @@ struct llama_model::impl {
     // contexts where the model tensors metadata is stored as well as the corresponding buffers:
     std::vector<std::pair<ggml_context_ptr, std::vector<ggml_backend_buffer_ptr>>> ctxs_bufs;
 
+    // bytes of the tensors that are read on demand from the mapped file
+    size_t lazy_size = 0;
+
     buft_list_t cpu_buft_list;
     std::map<ggml_backend_dev_t, buft_list_t> gpu_buft_list;
 
@@ -2045,10 +2052,11 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
     // models may route a different number of experts per layer, so validate the maximum
     uint32_t n_expert_used_max = hparams.n_expert_used_max();
 
-    GGML_ASSERT(hparams.n_expert <= LLAMA_MAX_EXPERTS);
-    GGML_ASSERT(n_expert_used_max <= hparams.n_expert);
+    if (hparams.n_expert > LLAMA_MAX_EXPERTS || n_expert_used_max > hparams.n_expert ||
+            (hparams.n_expert > 0 && n_expert_used_max == 0)) {
+        throw std::runtime_error(format("invalid expert count: %u experts, %u used", hparams.n_expert, n_expert_used_max));
+    }
     if (hparams.n_expert > 0) {
-        GGML_ASSERT(n_expert_used_max > 0);
         GGML_ASSERT(hparams.n_expert_groups < hparams.n_expert);
         if (hparams.n_expert_groups > 1) {
             GGML_ASSERT(hparams.n_expert % hparams.n_expert_groups == 0);
@@ -2056,7 +2064,6 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
             GGML_ASSERT(hparams.n_group_used < hparams.n_expert_groups);
         }
     } else {
-        GGML_ASSERT(n_expert_used_max == 0);
         GGML_ASSERT(hparams.n_expert_groups == 0);
     }
 
@@ -2177,6 +2184,16 @@ void llama_model_base::load_hparams(llama_model_loader & ml) {
 
     // for decision models
     ml.get_arr(LLM_KV_DECISION_LABELS, decision_labels, false);
+    {
+        const gguf_context * ctx = ml.metadata;
+        const std::string prefix = std::string(llm_arch_name(arch)) + ".decision.calibration.";
+        for (int64_t i = 0; i < gguf_get_n_kv(ctx); i++) {
+            const std::string key = gguf_get_key(ctx, i);
+            if (key.rfind(prefix, 0) == 0) {
+                ml.get_arr(key, decision_calibration[key.substr(prefix.size())]);
+            }
+        }
+    }
 
     // per-arch hparams
     load_arch_hparams(ml);
@@ -2236,7 +2253,7 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
     const int n_layer_all = hparams.n_layer_all;
     const int n_gpu_layers = this->n_gpu_layers();
 
-    const bool use_mmap_buffer = true;
+    static constexpr bool use_mmap_buffer = true; // static: data_loaded reads it without a capture, which MSVC refuses for a plain const
 
     this->ml = &ml; // to be used by create_tensor() and load_arch_tensors()
 
@@ -2428,8 +2445,17 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
 
     load_prec_policy(ml);
 
+    // simple heuristic to disable prefetch when it is (probably) not helpful
+    // if the model (without the lazy tensors, which are never prefetched) is larger than host RAM, then the first shards may be evicted before they are uploaded,
+    // defeating the purpose of prefetching in the first place
     // the direct loader reads GPU tensors itself; prefetching the whole mapping would read every byte a second time
-    ml.init_mappings(!llama_direct_load_enabled(), use_mlock ? &pimpl->mlock_mmaps : nullptr);
+    bool prefetch = !llama_direct_load_enabled();
+    if (prefetch && ml.use_mmap && !use_mlock && act_gpu_layers > 0) {
+        size_t free, total;
+        ggml_backend_dev_memory(cpu_dev, &free, &total);
+        prefetch = total == 0 || ml.n_bytes - ml.lazy.n_bytes() <= total;
+    }
+    ml.init_mappings(prefetch, use_mlock ? &pimpl->mlock_mmaps : nullptr);
     pimpl->mappings.reserve(ml.mappings.size());
 
     // create the backend buffers
@@ -2448,6 +2474,10 @@ bool llama_model_base::load_tensors(llama_model_loader & ml) {
         // skip contexts without tensors
         if (ggml_get_first_tensor(ctx) == nullptr) {
             continue;
+        }
+
+        if (ctx_key.lazy) {
+            pimpl->lazy_size += ggml_backend_alloc_ctx_tensors_from_buft_size(ctx, buft);
         }
 
         // check if it is possible to use buffer_from_host_ptr with this buffer type
@@ -2775,6 +2805,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
             case LLM_ARCH_QWEN35:
             case LLM_ARCH_QWEN35MOE:
             case LLM_ARCH_QWEN3NEXT:
+            case LLM_ARCH_QWEN4EXP:
                 break;
             default:
                 throw std::runtime_error(format(
@@ -2786,7 +2817,7 @@ void llama_model_base::load_hparams_hadamard(llama_model_loader & ml) {
         // H*H = I and D*D = I, so W*x = W_f*(H*(D*x)): the graph applies D, then H, to the matmul input
         const auto is_foldable_weight = [](const std::string & name) {
             static const char * kinds[] = {
-                "attn_q", "attn_k", "attn_v", "attn_qkv", "attn_gate", "attn_output",
+                "attn_q", "attn_k", "attn_v", "attn_qkv", "attn_gate", "attn_qkv_gate", "attn_output",
                 "ffn_gate", "ffn_up", "ffn_down",
                 "ffn_gate_exps", "ffn_up_exps", "ffn_down_exps", "ffn_gate_up_exps",
                 "ffn_gate_shexp", "ffn_up_shexp", "ffn_down_shexp",
@@ -3158,6 +3189,10 @@ std::map<ggml_backend_buffer_type_t, size_t> llama_model::memory_breakdown() con
         }
     }
     return ret;
+}
+
+size_t llama_model::lazy_size() const {
+    return pimpl->lazy_size;
 }
 
 uint64_t llama_model::n_elements() const {
@@ -3953,7 +3988,7 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
                     // only the sparse-attention architectures use llama_memory_hybrid_idx
                     // a null filter_idx means the GGUF has no indexer tensors
                     llama_memory_hybrid::layer_filter_cb filter_idx  = nullptr;
-                    const bool needs_mem_idx = (arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_KIMI_K31);
+                    const bool needs_mem_idx = (arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_KIMI_K31 || arch == LLM_ARCH_NEMOCHONK);
                     if (arch == LLM_ARCH_KIMI_K31) {
                         // DSA layers keep a K-only MLA cache plus a per-token indexer key cache,
                         // the KDA layers stay recurrent
@@ -3977,7 +4012,7 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
                             return hparams.is_recr(il) && hparams.n_ff(il) == 0;
                         };
                     } else if (arch == LLM_ARCH_QWEN3NEXT || arch == LLM_ARCH_QWEN35 || arch == LLM_ARCH_QWEN35MOE || arch == LLM_ARCH_CLOVER_MOE || arch == LLM_ARCH_QWEN4EXP || arch == LLM_ARCH_MINIMAX_01 ||
-                               arch == LLM_ARCH_ZONOS3) {
+                               arch == LLM_ARCH_NEMOCHONK || arch == LLM_ARCH_ZONOS3) {
                         filter_attn = [&](uint32_t il) {
                             return il < hparams.n_layer() && !hparams.is_recr(il);
                         };
@@ -3985,15 +4020,12 @@ llama_memory_i * llama_model::create_memory(const llama_memory_params & params, 
                             return il < hparams.n_layer() && hparams.is_recr(il);
                         };
 
-                        if (arch == LLM_ARCH_QWEN4EXP && hparams.indexer_head_size > 0) {
-                            // QSA runs on the dense-attention layers only
-                            filter_idx = [&](uint32_t il) {
-                                return il < hparams.n_layer() && !hparams.is_recr(il);
-                            };
+                        if (needs_mem_idx && hparams.indexer_head_size > 0) {
+                            filter_idx = filter_attn;
                         }
 
                         // the MTP draft context holds the MTP block alone: its attention and indexer, no recurrent layer
-                        if (arch == LLM_ARCH_QWEN4EXP && params.ctx_type == LLAMA_CONTEXT_TYPE_MTP) {
+                        if (needs_mem_idx && params.ctx_type == LLAMA_CONTEXT_TYPE_MTP) {
                             filter_attn = [&](uint32_t il) { return il >= hparams.n_layer(); };
                             filter_recr = [&](uint32_t)    { return false; };
                             if (filter_idx) {
@@ -4248,6 +4280,10 @@ int32_t llama_model_n_embd_out(const llama_model * model) {
     return model->hparams.n_embd_out();
 }
 
+int32_t llama_model_n_embd_nextn(const llama_model * model) {
+    return model->hparams.n_embd_nextn();
+}
+
 int32_t llama_model_n_layer(const llama_model * model) {
     return model->hparams.n_layer();
 }
@@ -4321,6 +4357,11 @@ const char * llama_model_decision_label(const struct llama_model * model, uint32
     return nullptr;
 }
 
+std::vector<float> llama_model_decision_calibration(const struct llama_model * model, const char * name) {
+    const auto it = model->decision_calibration.find(name);
+    return it == model->decision_calibration.end() ? std::vector<float>() : it->second;
+}
+
 llama_rope_type llama_model_rope_type(const llama_model * model) {
     switch (model->arch) {
         // these models do not use RoPE
@@ -4342,6 +4383,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
         case LLM_ARCH_RWKV7:
         case LLM_ARCH_ARWKV7:
         case LLM_ARCH_WAVTOKENIZER_DEC:
+        case LLM_ARCH_NEMOCHONK:
         case LLM_ARCH_NEMOTRON_H:
         case LLM_ARCH_NEMOTRON_H_MOE:
         case LLM_ARCH_METIS16:
@@ -4437,6 +4479,7 @@ llama_rope_type llama_model_rope_type(const llama_model * model) {
         case LLM_ARCH_DREAM:
         case LLM_ARCH_QWEN2MOE:
         case LLM_ARCH_QWEN3:
+        case LLM_ARCH_AION:
         case LLM_ARCH_VLLM_DECISION2:
         case LLM_ARCH_FLINT:
         case LLM_ARCH_QWEN3MOE:
@@ -4703,6 +4746,10 @@ int32_t llama_model_n_expert(const struct llama_model * model) {
     return model->hparams.n_expert;
 }
 
+size_t llama_model_lazy_size(const struct llama_model * model) {
+    return model->lazy_size();
+}
+
 int32_t llama_model_n_devices(const struct llama_model * model) {
     return (int32_t)model->devices.size();
 }
@@ -4909,4 +4956,13 @@ uint32_t llama_model_get_tok_embd_rows(const struct llama_model * model, const l
     }
 
     return n_tokens * (uint32_t) tensor->ne[0];
+}
+
+std::vector<ggml_tensor *> llama_quant_get_tensors(const llama_model * model, const char * name) {
+    std::vector<ggml_tensor *> res;
+    for (const auto & [tname, tensor] : model->tensors_by_name) {
+        if (tname == name) { res.push_back(tensor); }
+    }
+
+    return res;
 }

@@ -49,7 +49,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | pf-rpb | wide-matvec-rows-per-block | rows per block of dense IQ4_XS decode at 1, 2 and 3 columns; 4 when turned on, or set r1,r2,r3 | `GGML_CUDA_PF_DENSE_RPB`, `LLAMA_PASCAL_ON=pf-rpb` | yes | opt-in |
 | sam-qwen4-shapes | qwen4-matvec-shapes | Sam Davila Qwen4 sm_61 launch shapes (4086d0034, 54731901c, 26ffe7ca2) | `GGML_CUDA_KT_MMVQ` | - | part of kt |
 | up25479-hazard |  | Upstream #25479 adds MMVQ_PARAMETERS_PASCAL_DP4A: every fork GENERIC-gated sm_61 tuning would silently stop applying | - | - | absent |
-| up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | `build: -DPASCAL_BUILD_OFF_up32159` | yes | default-on |
+| up32159 | moe-matvec-store-bound | Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows) | - | - | in upstream |
 | up32235 | float-matvec-one-write-per-warp | MMVF warp reduction: one shared-memory write per warp | `build: -DPASCAL_BUILD_OFF_up32235` | yes | default-on |
 | up32239 | no-quantized-matvec-fusion | Disable quantized matvec fusion on all Pascal (cc < Volta) | - | - | in upstream |
 | 0237 | keep-shared-q8-rows | Alex_C.T: sm_61 does not use upstream's Q8_1 convert scratch (#34122: a fused RMS_NORM -> MUL also writes its rows as Q8_1 for the matmuls that read it), because 0018, 0191 and the kd fusions already share those rows. Upstream's version is not timed on Pascal; LLAMA_PASCAL_OFF=0237 turns it on. | `LLAMA_PASCAL_OFF=0237` | yes | default-on |

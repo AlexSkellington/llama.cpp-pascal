@@ -16,7 +16,7 @@ permissions:
 
 jobs:
     pre-tokenizer-hashes:
-        runs-on: hf-jobs-cpu-upgrade:ubuntu26_04
+        runs-on: ubuntu-26.04 # this fork has no hf-jobs runners
 
         steps:
         - name: Checkout repository

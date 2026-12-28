@@ -3,7 +3,7 @@
 // routers (9..48) on Pascal sm_61. Controlled by GGML_CUDA_FFMA_PASCAL (default on; =0 off).
 #pragma once
 
-#include "../../common.cuh"
+#include "../common-all.cuh"
 
 bool ggml_cuda_alex_c_t_ffma_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1,
         ggml_tensor * dst);

@@ -1,7 +1,8 @@
 #include <functional>
 #include "fwht.cuh"    // local patch kt-prefill r3
 #include "mmq-few.cuh" // local patch kt-prefill r3
-#include "common.cuh"
+#include "common-arch.cuh"
+#include "common-context.cuh"
 #include "mmq-config.cuh"
 #include "quantize.cuh"
 #include "mmid.cuh"
@@ -56,6 +57,12 @@ static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, con
                 break;
             }
             mul_mat_q_case<GGML_TYPE_Q8_0, GGML_PREC_Q8>(ctx, args, stream);
+            break;
+        case GGML_TYPE_TQ1_0:
+            mul_mat_q_case<GGML_TYPE_TQ1_0, GGML_PREC_Q8>(ctx, args, stream);
+            break;
+        case GGML_TYPE_TQ2_0:
+            mul_mat_q_case<GGML_TYPE_TQ2_0, GGML_PREC_Q8>(ctx, args, stream);
             break;
 // -----------------------------------------------------------------------
         case GGML_TYPE_Q2_K:
@@ -580,6 +587,10 @@ static bool lab_mmq_mul_mat_q(
                 ncols_opt = std::min<int64_t>(ne12, (ncols_opt*3 + 1) / 2);
                 PASCAL_FIRED("pf-moe-jwide");
             }
+            if (cc == GGML_CUDA_CC_BLACKWELL && !fallback && ncols_opt <= 16 &&
+                    (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K)) {
+                ncols_opt = ncols_opt <= 8 ? 16 : 32;
+            }
         }
 
         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr, ktp_q6_jcap);
@@ -690,7 +701,7 @@ static bool lab_mmq_mul_mat_q(
         ids_dst.alloc(ne_get_rows + J_best-1); // Needs to be padded for unconditional memory access.
     }
 
-    const int ntj = (ne_get_rows + J_best - 1) / J_best + ne02;
+    const int ntj = ggml_cuda_mm_ids_n_tiles(ne02, ne_get_rows, J_best);
     if (!ktp_reuse) {
         tile_spec.alloc(ntj);
     }
@@ -932,6 +943,11 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
             break;
         case GGML_TYPE_IQ1_M: // Alex_C.T 0211: tiles are only configured for Pascal DP4A
             mmq_supported = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && PASCAL_ON("0211", true);
+            break;
+        case GGML_TYPE_TQ1_0:
+        case GGML_TYPE_TQ2_0:
+            // MMQ configs exist for NVIDIA only.
+            mmq_supported = !GGML_CUDA_CC_IS_AMD(cc);
             break;
         default:
             mmq_supported = false;

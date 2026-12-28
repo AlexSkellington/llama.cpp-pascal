@@ -478,6 +478,9 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
         res->reset();
     }
 
+    // with the MoE cache only the first reserve creates the scheduler (no pipeline parallelism), the later ones reuse it
+    const bool sched_created = !sched;
+
     sched_new({
         /*.max_nodes  =*/ max_nodes,
         /*.parallel   =*/ cparams.pipeline_parallel,
@@ -499,6 +502,14 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
     LLAMA_LOG_DEBUG("%s: worst-case: n_tokens = %d, n_seqs = %d, n_outputs = %d\n", __func__, n_tokens, n_seqs, n_outputs);
 
     resolve_fused_ops(mctx.get(), n_seqs);
+
+    // the MoE cache borrows the part of the compute buffer that only the large ubatches use
+    // only the main decoder uses the borrowed layers
+    // without allocations nothing is borrowed, the cache only tells what it would borrow (see llama_get_moe_cache_borrow_size)
+    std::vector<std::pair<ggml_backend_t, size_t>> borrow_need;
+    if (sched_created && !sched_child && moe_cache && memory && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT && !cparams.training) {
+        borrow_need = moe_cache_borrow_reserve(mctx.get());
+    }
 
     // reserve worst-case graph
     int n_splits_pp        = -1;
@@ -555,6 +566,16 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
         graph_has_logits = get_gf_res_reserve()->get_logits() != nullptr;
     }
 
+    // the margin covers the small graphs that need more than the measured one, and the alignment and padding of the banks
+    for (const auto & [backend, need] : borrow_need) {
+        const size_t ib     = std::find(backend_ptrs.begin(), backend_ptrs.end(), backend) - backend_ptrs.begin();
+        const size_t have   = model.no_alloc() ? backend_buf_exp_size[ib] : ggml_backend_sched_get_buffer_size(sched.get(), backend);
+        const size_t margin = need/4;
+        LLAMA_LOG_INFO("%s: %s compute buffer = %.2f MiB, the small ubatches need %.2f MiB + %.2f MiB margin\n", __func__,
+                ggml_backend_name(backend), have/1024.0/1024.0, need/1024.0/1024.0, margin/1024.0/1024.0);
+        moe_cache->borrow(backend, have > need + margin ? have - need - margin : 0, model.no_alloc());
+    }
+
     // reserve with tg (token generation) graph to get the number of splits and nodes
     if (cparams.training) {
         // no tg graph for training
@@ -579,6 +600,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
                 LLAMA_LOG_WARN("%s: the draft step of %u tokens was not reserved\n", __func__, n_tokens_draft);
             }
         }
+        cache_only_reserve(n_tokens, n_seqs, mctx.get());
     }
 
     // reserve again with pp graph to avoid ggml-alloc reallocations during inference
@@ -641,6 +663,18 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     LLAMA_LOG_INFO("%s: reserve took %.2f ms, sched copies = %d\n",
             __func__, (t_end_us - t_start_us)/1000.0, ggml_backend_sched_get_n_copies(sched.get()));
+}
+
+// 0236: a prompt ubatch without outputs ends at the last cache update (cache_only in the model), a graph of its own size.
+// Without a plan of its own it grows with the pools while the prompt is read. Call it before the reserve of the full graph.
+// shortcut: glm5-next only, qwen4exp builds the same graph: measure it there before adding it
+void llama_context::cache_only_reserve(uint32_t n_tokens, uint32_t n_seqs, const llama_memory_context_i * mctx) {
+    if (model.arch != LLM_ARCH_GLM5_NEXT || !PASCAL_ON("0236", true)) {
+        return;
+    }
+    if (!graph_reserve(n_tokens, n_seqs, 0, mctx, model.no_alloc())) {
+        LLAMA_LOG_WARN("%s: the prompt graph without outputs was not reserved\n", __func__);
+    }
 }
 
 // --kv-unified on an indexer model (n_kvu_floor > 0): reserve the per-sequence cache's reserve ubatch (n_ubatch_kvu) at

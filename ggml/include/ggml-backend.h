@@ -4,7 +4,7 @@
 #include "ggml-alloc.h"
 
 #ifdef GGML_BACKEND_SHARED
-#    if defined(_WIN32) && !defined(__MINGW32__)
+#    if defined(_WIN32) && !defined(__MINGW32__) && !defined(GGML_IS_DEVICE_COMPILE)
 #        ifdef GGML_BACKEND_BUILD
 #            define GGML_BACKEND_API __declspec(dllexport) extern
 #        else
@@ -377,6 +377,14 @@ extern "C" {
     GGML_API void                 ggml_backend_sched_arena_fit(ggml_backend_sched_t sched, ggml_gallocr_t arena);
     GGML_API bool                 ggml_backend_sched_reserve_arena(ggml_backend_sched_t sched, struct ggml_cgraph * measure_graph, ggml_gallocr_t arena);
     GGML_API bool                 ggml_backend_sched_buffer_borrowed(ggml_backend_sched_t sched, ggml_backend_t backend);
+
+    // Create a scheduler that allocates its graphs in the compute buffers of parent, the backends must use the same devices and buffer types
+    // The buffers grow to fit the graphs of the parent and of all its children, see ggml_gallocr_new_child
+    // Schedulers that share buffers must not compute at the same time: the caller synchronizes one before the other uses the buffers
+    GGML_API ggml_backend_sched_t ggml_backend_sched_new_child(ggml_backend_sched_t parent, ggml_backend_t * backends, ggml_backend_buffer_type_t * bufts, int n_backends, size_t graph_size, bool parallel, bool op_offload);
+
+    // Returns false if not allocated yet, or if a scheduler that uses the same buffers reallocated them since: build and allocate the graph again
+    GGML_API bool                 ggml_backend_sched_can_reuse(ggml_backend_sched_t sched);
 
     GGML_API int                  ggml_backend_sched_get_n_backends(ggml_backend_sched_t sched);
     GGML_API ggml_backend_t       ggml_backend_sched_get_backend(ggml_backend_sched_t sched, int i);

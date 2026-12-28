@@ -1,4 +1,4 @@
-#include "common.cuh"
+#include "pascal/common-all.cuh"
 #include "vecdotq.cuh"
 #include <cstdio>
 #include <cstdlib>

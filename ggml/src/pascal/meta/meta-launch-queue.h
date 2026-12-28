@@ -62,7 +62,7 @@ private:
         return std::any_of(jobs.begin(), jobs.end(), [&](const job & j) { return j.owner == owner; });
     }
 
-    void run() {
+    [[noreturn]] void run() { // the thread is detached and waits for work until the process ends
         std::unique_lock<std::mutex> lock(m);
         for (;;) {
             cv_job.wait(lock, [&] { return !jobs.empty(); });

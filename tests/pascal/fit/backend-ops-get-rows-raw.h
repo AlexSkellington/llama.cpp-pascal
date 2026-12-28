@@ -1,5 +1,5 @@
 // ggml_get_rows_raw test case.
-// Alex_C.T Pascal fork, D5 category "fit". Fragment of tests/test-backend-ops.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fit.md.
+// Alex_C.T Pascal fork, D5 category "fit". Fragment of tests/test-backend-ops/other.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fit.md.
 // ggml_get_rows_raw (LLAMA_KV_PAGED): gather whole rows of a quantized / F16 cache, the result keeps the cache type.
 // The source is a view of the first m rows of a wider cache, as the KV view of the pool is; rows are picked from a
 // [r, t] index list, one list per token, as the paged attention gathers them.

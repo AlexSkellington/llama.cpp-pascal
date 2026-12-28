@@ -1,5 +1,5 @@
 // GLU + matmul test list entries.
-// Alex_C.T Pascal fork, D5 category "fusion". Fragment of tests/test-backend-ops.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
+// Alex_C.T Pascal fork, D5 category "fusion". Fragment of tests/test-backend-ops/fusion.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
     // GLU feeding a batched matmul (the MMQ activation quantization fusion)
     for (ggml_glu_op glu_op : { GGML_GLU_OP_SWIGLU, GGML_GLU_OP_GEGLU }) {
         for (ggml_type type : { GGML_TYPE_Q4_0, GGML_TYPE_Q2_K, GGML_TYPE_Q4_K, GGML_TYPE_Q6_K, GGML_TYPE_IQ1_S, GGML_TYPE_IQ2_S, GGML_TYPE_IQ4_NL }) {

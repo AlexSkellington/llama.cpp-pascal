@@ -2839,10 +2839,8 @@
    "name": "moe-matvec-store-bound",
    "category": "mmvq",
    "description": "Hand port of upstream #32159 (bound 1-col MUL_MAT_ID store by expert rows)",
-   "switch": [
-    "build: -DPASCAL_BUILD_OFF_up32159"
-   ],
-   "state": "default-on",
+   "switch": [],
+   "state": "in upstream",
    "review": "UPSTREAM REPLACED"
   },
   {

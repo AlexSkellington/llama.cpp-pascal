@@ -1,5 +1,5 @@
 // strided gate and view sum test cases.
-// Alex_C.T Pascal fork, D5 category "fusion". Fragment of tests/test-backend-ops.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
+// Alex_C.T Pascal fork, D5 category "fusion". Fragment of tests/test-backend-ops/fusion.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fusion.md.
 // CONT(strided view) -> UNARY -> MUL: a gate interleaved per head with another projection (GGML_CUDA_FUSE_STRIDED_GATE)
 struct test_cont_unary_mul : public test_case {
     const ggml_unary_op op;

@@ -1,7 +1,7 @@
 #pragma once
 // Direct-P2P all-reduce for two GPUs (local patches 0029, 0077, 0077b, 0081, 0091, 0165, 0199), Alex_C.T Pascal fork,
 // D5 category "allreduce". ggml-cuda.cu's ggml_backend_cuda_comm_context holds one alexct_p2p_ar (member p2p).
-#include "../../common.cuh"
+#include "../common-all.cuh"
 
 #include <atomic>
 #include <vector>
