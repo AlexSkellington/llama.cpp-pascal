@@ -215,10 +215,18 @@ static void test_server_tokens_get_hash(testing & t) {
 //
 
 // the checkpoint data is a common_checkpoint_data (0092), not a plain vector
+// GCC 13 assumes in the inlined resize() that a list of 2 to 6 bytes is written 8 bytes at a time
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wstringop-overflow"
+#endif
 static void set_data(common_checkpoint_data & data, std::initializer_list<uint8_t> bytes) {
     data.resize(bytes.size());
     std::copy(bytes.begin(), bytes.end(), data.data());
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 static bool same_data(const common_checkpoint_data & a, const common_checkpoint_data & b) {
     return a.size() == b.size() && std::equal(a.data(), a.data() + a.size(), b.data());
