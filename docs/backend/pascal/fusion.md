@@ -12,7 +12,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0017 | fuse-add-norm-scale | residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept | `LLAMA_PASCAL_OFF=0017` | yes | default-on |
+| 0017 | fuse-add-norm-scale | residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept; also with the gated shared expert in front (sigmoid, product, sum), and with the Q8_1 activation for the matmuls that read the row | `LLAMA_PASCAL_OFF=0017` | yes | default-on |
 | 0018 | shared-quantized-activation | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | `GGML_CUDA_LP0018`, `LLAMA_PASCAL_OFF=0018` | yes | default-on |
 | 0023 | fuse-gdn-output-norm | RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order | `GGML_CUDA_LP0023`, `GGML_CUDA_LP0023_TRACE`, `LLAMA_PASCAL_OFF=0023` | yes | default-on |
 | 0023b |  | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | `GGML_CUDA_LP0023_SIG` | - | part of 0023 |

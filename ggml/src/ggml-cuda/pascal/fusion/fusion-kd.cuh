@@ -245,6 +245,8 @@ static int kd_fuse_scale_silu(ggml_backend_cuda_context * ctx, ggml_cgraph * g, 
     return k - i;
 }
 
+static void * lp0191_hold(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i_prod);
+
 // 2. RMS_NORM -> MUL (weight) -> (reshapes) -> MUL_MAT (MMVQ) reading the MUL output
 static int kd_fuse_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, int cc) {
     ggml_tensor * rms = g->nodes[i];
@@ -253,13 +255,27 @@ static int kd_fuse_norm_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int
         return 0;
     }
     ggml_tensor * mul = g->nodes[i + 1];
+    // the matmul that reads the product may come later: then the activation is held for it (0191)
+    const auto hold = [&]() {
+        const ggml_tensor * x = rms->src[0];
+        const ggml_tensor * m = mul->src[0] == rms ? mul->src[1] : mul->src[0];
+        void * q = kd_same_or_disjoint(mul, x) && !lp0018_overlap(mul, m) ? lp0191_hold(ctx, g, i + 1) : nullptr;
+        if (!q) {
+            return 0;
+        }
+        if (!kd_rms_norm_mul_q8_1(*ctx, rms, mul, q)) {
+            lp0191_reset();
+            return 0;
+        }
+        return 1;
+    };
     const int j = kd_next_compute(g, i + 2, i + 10);
     if (j < 0) {
         return 0;
     }
     ggml_tensor * mm = g->nodes[j];
     if (mm->op != GGML_OP_MUL_MAT) {
-        return 0;
+        return hold();
     }
     const ggml_tensor * x  = mm->src[1];
     const ggml_tensor * xs = rms->src[0];
@@ -329,24 +345,33 @@ static int kd_fuse_shexp_tail(ggml_backend_cuda_context * ctx, ggml_cgraph * g, 
         }
     }
     // the dot inputs are read by every block while others write: no output may touch them; the elementwise operands
-    // may only be shared element for element; the two tiny outputs touch nothing else
-    const ggml_tensor * outs[] = { mm, sig, mul, add };
-    for (const ggml_tensor * o : outs) {
+    // may only be shared element for element; the two tiny outputs touch nothing else. When only the ADD is read later
+    // (inner), the kernel writes nothing else and the memory of the others does not matter.
+    const int     idx[] = { i, i + 1, i + 2, i + 3 };
+    const ggml_op ops[] = { GGML_OP_MUL_MAT, GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_ADD };
+    const bool    inner = ggml_can_fuse_subgraph_ext(g, idx, 4, ops, &idx[3], 1);
+    for (const ggml_tensor * o : { (const ggml_tensor *) add, (const ggml_tensor *) mm, (const ggml_tensor *) sig, (const ggml_tensor *) mul }) {
+        if (inner && o != add) {
+            break;
+        }
         if (lp0018_overlap(o, w) || lp0018_overlap(o, y)) {
             return 0;
         }
     }
     for (const ggml_tensor * o : { (const ggml_tensor *) mm, (const ggml_tensor *) sig }) {
+        if (inner) {
+            break;
+        }
         if (lp0018_overlap(o, sh) || lp0018_overlap(o, moe) || lp0018_overlap(o, mul) || lp0018_overlap(o, add)) {
             return 0;
         }
     }
-    if (lp0018_overlap(mm, sig) || !kd_same_or_disjoint(mul, sh) || !kd_same_or_disjoint(mul, moe) ||
-            !kd_same_or_disjoint(add, sh) || !kd_same_or_disjoint(add, moe) || !kd_same_or_disjoint(add, mul) ||
+    if ((!inner && (lp0018_overlap(mm, sig) || !kd_same_or_disjoint(mul, sh) || !kd_same_or_disjoint(mul, moe) || !kd_same_or_disjoint(add, mul))) ||
+            !kd_same_or_disjoint(add, sh) || !kd_same_or_disjoint(add, moe) ||
             !ggml_is_contiguous(sh) || !ggml_is_contiguous(moe)) {
         return 0;
     }
-    if (!kd_shexp_tail(*ctx, mm, sig, mul, add)) {
+    if (!kd_shexp_tail(*ctx, mm, sig, mul, add, inner)) {
         return 0;
     }
     return 3;
@@ -574,6 +599,74 @@ void lp0191_check(const ggml_cgraph * g, int i) {
         }
     }
     c.checked = i;
+}
+
+// a buffer for the Q8_1 activation of prod = node i_prod, which the caller's kernel writes, when a matmul further down would
+// quantize it (MMVQ batches); null when none does or another activation is still held
+static void * lp0191_hold(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i_prod) {
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0191"); return PASCAL_ON("0191", e == nullptr || atoi(e) != 0); }();
+    const ggml_tensor * prod = g->nodes[i_prod];
+    const int cc = ggml_cuda_info().devices[ctx->device].cc;
+    lp0191_cache_t & c = lp0191_cache;
+    if (!on || cc != GGML_CUDA_CC_DP4A || c.data != nullptr || prod->view_src != nullptr || prod->ne[0] % MATRIX_ROW_PADDING != 0 ||
+            !ggml_is_contiguous(prod) || !ctx->stream_context().concurrent_events.empty()) {
+        return nullptr;
+    }
+    bool consumer = false;
+    for (int j = i_prod + 1; j < std::min(g->n_nodes, i_prod + 160) && !consumer; ++j) {
+        const ggml_tensor * y = g->nodes[j];
+        const ggml_tensor * x = y->src[1];
+        consumer = (y->op == GGML_OP_MUL_MAT || y->op == GGML_OP_MUL_MAT_ID) && x && (x == prod || x->view_src == prod) &&
+            x->data == prod->data && x->ne[0] == prod->ne[0] && ggml_nelements(x) == ggml_nelements(prod) && kd_prequant_ok(y, x, cc);
+        if (!consumer && !ggml_cuda_is_view_or_noop(y) && lp0018_overlap(y, prod)) {
+            return nullptr;
+        }
+    }
+    if (!consumer) {
+        return nullptr;
+    }
+    c.n       = ggml_nelements(prod);
+    c.buf     = std::make_unique<ggml_cuda_pool_alloc<char>>(ctx->pool(), (size_t) c.n * sizeof(block_q8_1) / QK8_1);
+    c.prod    = prod;
+    c.data    = prod->data;
+    c.ne0     = prod->ne[0];
+    c.device  = ctx->device;
+    c.i_prod  = i_prod;
+    c.checked = i_prod;
+    return c.buf->get();
+}
+
+// 0017 with the end of a mixture of experts with a shared expert in front: UNARY sigmoid (gate) -> MUL (shared expert) -> ADD (routed
+// experts) -> ADD (residual) -> RMS_NORM -> MUL (weight), six nodes and up to five launches in one. The block output and the
+// normed row stay materialised.
+static int lp0017_fuse_shexp(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i) {
+    static const ggml_op ops[] = { GGML_OP_UNARY, GGML_OP_MUL, GGML_OP_ADD, GGML_OP_ADD, GGML_OP_RMS_NORM, GGML_OP_MUL };
+    if (i + 6 > g->n_nodes || ggml_get_unary_op(g->nodes[i]) != GGML_UNARY_OP_SIGMOID) {
+        return 0;
+    }
+    int idx[6];
+    for (int k = 0; k < 6; ++k) {
+        idx[k] = i + k;
+        if (g->nodes[i + k]->op != ops[k]) {
+            return 0;
+        }
+    }
+    ggml_tensor ** n = g->nodes + i;
+    const auto other = [](const ggml_tensor * t, const ggml_tensor * s) { return t->src[0] == s ? t->src[1] : (t->src[1] == s ? t->src[0] : nullptr); };
+    const ggml_tensor * moe = other(n[2], n[1]);
+    const ggml_tensor * res = other(n[3], n[2]);
+    const int outs[] = { i + 3, i + 5 };
+    if (n[1]->src[1] != n[0] || !moe || !res || !other(n[5], n[4]) || !ggml_can_fuse_subgraph_ext(g, idx, 6, ops, outs, 2)) {
+        return 0;
+    }
+    void * q = lp0191_hold(ctx, g, i + 5);
+    if (!lp0017_shexp_add_rms_norm_mul(*ctx, n[1]->src[0], n[0]->src[0], moe, res, n[3], n[4], n[5], q)) {
+        if (q) {
+            lp0191_reset();
+        }
+        return 0;
+    }
+    return 5;
 }
 
 static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, std::vector<bool> & nodes_fused) {

@@ -87,4 +87,4 @@ bool lp0190_hc_post_rms_norm_mul_q8_1(ggml_backend_cuda_context & ctx, ggml_tens
 
 // mmvf.cu: MUL_MAT (F32 [2048,1] weight, 1..4 columns, as kd_mmvf_k2048 with one row) -> sigmoid -> MUL (broadcast)
 // -> ADD in one kernel; writes all four outputs.
-bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add);
+bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add, bool inner);

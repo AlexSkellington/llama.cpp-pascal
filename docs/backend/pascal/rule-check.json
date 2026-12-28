@@ -50,30 +50,6 @@
    ]
   },
   {
-   "kernel": "lp140_kernel",
-   "kind": "fp64",
-   "instances": 2,
-   "sources": [
-    "lp140.cu"
-   ]
-  },
-  {
-   "kernel": "lp140_rowstats_kernel",
-   "kind": "fp64",
-   "instances": 1,
-   "sources": [
-    "lp140.cu"
-   ]
-  },
-  {
-   "kernel": "lp143_verify_kernel",
-   "kind": "fp64",
-   "instances": 1,
-   "sources": [
-    "lp140.cu"
-   ]
-  },
-  {
    "kernel": "mul_mat_vec_f",
    "kind": "fp16",
    "instances": 88,
@@ -103,6 +79,14 @@
    "instances": 2,
    "sources": [
     "fp8.cu"
+   ]
+  },
+  {
+   "kernel": "quantize_mmq_mxfp4",
+   "kind": "fp64",
+   "instances": 4,
+   "sources": [
+    "quantize.cu"
    ]
   },
   {

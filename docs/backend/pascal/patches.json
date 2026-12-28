@@ -119,7 +119,7 @@
    "id": "0017",
    "name": "fuse-add-norm-scale",
    "category": "fusion",
-   "description": "residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept",
+   "description": "residual ADD -> RMS_NORM -> MUL(weight) in one kernel, ADD result kept; also with the gated shared expert in front (sigmoid, product, sum), and with the Q8_1 activation for the matmuls that read the row",
    "switch": [],
    "state": "default-on",
    "review": "KEEP"
@@ -1736,7 +1736,7 @@
    "id": "0191",
    "name": "hc-writes-quantized-activation",
    "category": "hc",
-   "description": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
+   "description": "DSV4_HC_PRE, or the norm in front of a matmul (0017, kd-fuse), also writes the Q8_1 activation for its MMVQ consumers",
    "switch": [
     "GGML_CUDA_LP0191"
    ],
@@ -2877,7 +2877,7 @@
    "id": "upstream-33868",
    "name": "fuse-gdn-conv-state",
    "category": "gdn",
-   "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
+   "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in), also with tensor split",
    "switch": [
     "GGML_CUDA_GDN_FUSE"
    ],
