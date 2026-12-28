@@ -27,7 +27,7 @@ jobs:
   deploy:
     name: Deploy to Hugging Face Spaces
     if: github.repository == 'ggml-org/llama.cpp'
-    runs-on: ubuntu-26.04 # this fork has no hf-jobs runners
+    runs-on: ubuntu-24.04 # this fork has no hf-jobs runners, and Playwright does not know 26.04
 
     env:
       HF_SPACE: ${{ vars.HF_SPACE_UI_STORYBOOK || 'ggml-org/llama-ui-storybook' }}
