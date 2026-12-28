@@ -1,0 +1,117 @@
+{
+ "about": "Kernels that break the Pascal arithmetic rule and are known. Written by scripts/pascal/rule_check.py --update.",
+ "known": [
+  {
+   "kernel": "cpy_scalar",
+   "kind": "fp64",
+   "instances": 3,
+   "sources": [
+    "cpy.cu"
+   ]
+  },
+  {
+   "kernel": "cpy_scalar_contiguous",
+   "kind": "fp64",
+   "instances": 3,
+   "sources": [
+    "cpy.cu"
+   ]
+  },
+  {
+   "kernel": "cpy_scalar_fastdiv",
+   "kind": "fp64",
+   "instances": 3,
+   "sources": [
+    "cpy.cu"
+   ]
+  },
+  {
+   "kernel": "dequantize_block_q8_0_f16",
+   "kind": "fp16",
+   "instances": 4,
+   "sources": [
+    "convert.cu"
+   ]
+  },
+  {
+   "kernel": "k_set_rows",
+   "kind": "fp64",
+   "instances": 4,
+   "sources": [
+    "set-rows.cu"
+   ]
+  },
+  {
+   "kernel": "lightning_indexer_kernel_mma",
+   "kind": "fp16",
+   "instances": 15,
+   "sources": [
+    "lightning-indexer.cu"
+   ]
+  },
+  {
+   "kernel": "lp140_kernel",
+   "kind": "fp64",
+   "instances": 2,
+   "sources": [
+    "lp140.cu"
+   ]
+  },
+  {
+   "kernel": "lp140_rowstats_kernel",
+   "kind": "fp64",
+   "instances": 1,
+   "sources": [
+    "lp140.cu"
+   ]
+  },
+  {
+   "kernel": "lp143_verify_kernel",
+   "kind": "fp64",
+   "instances": 1,
+   "sources": [
+    "lp140.cu"
+   ]
+  },
+  {
+   "kernel": "mul_mat_vec_f",
+   "kind": "fp16",
+   "instances": 88,
+   "sources": [
+    "mmvf.cu"
+   ]
+  },
+  {
+   "kernel": "pool2d_nchw_kernel",
+   "kind": "fp64",
+   "instances": 1,
+   "sources": [
+    "pool2d.cu"
+   ]
+  },
+  {
+   "kernel": "pool2d_nchw_kernel_warp",
+   "kind": "fp64",
+   "instances": 1,
+   "sources": [
+    "pool2d.cu"
+   ]
+  },
+  {
+   "kernel": "quantize_fp8_e4m3",
+   "kind": "fp64",
+   "instances": 2,
+   "sources": [
+    "fp8.cu"
+   ]
+  },
+  {
+   "kernel": "sage_quantize_value",
+   "kind": "fp64",
+   "instances": 2,
+   "sources": [
+    "sage-attn.cu"
+   ]
+  }
+ ]
+}
