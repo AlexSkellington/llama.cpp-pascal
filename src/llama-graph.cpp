@@ -3004,7 +3004,11 @@ ggml_tensor * llm_graph_context::build_inp_embd(ggml_tensor * tok_embd, float to
 
         // if the token path runs on CPU, keep the mixed path there too
         // otherwise the splits change with the selected path and the graph is reallocated
-        if (tok_no_mm && backend_cpu && backend_tok == backend_cpu) {
+        // 0236: not with tensor split, where every token would wait for the copy from the CPU: Qwen4 wrote 2.3 % slower on two
+        // P5000. The kept plans cover the graphs without images, and a batch with images is planned when it comes, as before
+        const bool split = PASCAL_ON("0236", true) &&
+            ggml_backend_meta_buft_min_free(ggml_backend_sched_get_buffer_type(sched, ggml_backend_sched_get_backend(sched, 0))) != SIZE_MAX;
+        if (tok_no_mm && backend_cpu && backend_tok == backend_cpu && !split) {
             ggml_backend_sched_set_tensor_backend(sched, embd_dup, backend_cpu);
             ggml_backend_sched_set_tensor_backend(sched, inps[2], backend_cpu);
         }
