@@ -22,9 +22,11 @@ LLAMA_API bool llama_direct_load_enabled();
 // that holds part of it while the next ones are read. fds are the open model files (reopened here with O_DIRECT).
 // Tensors it loaded go to `loaded` and their bytes to `loaded_bytes`; the others (layouts it does not handle, or all of
 // them when O_DIRECT is refused) are left for the caller's usual path. progress(bytes done) returns false to cancel,
-// which makes this return false.
+// which makes this return false. started(split_left) is called once every layout is known and only reads and uploads are
+// left; split_left: some tensors of a tensor-split buffer are left to the usual path.
 bool llama_direct_load(const std::vector<llama_direct_load_item> & items, const std::vector<int> & fds,
-        std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress);
+        std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress,
+        const std::function<void(bool)> & started = {});
 
 // the same for the tensors of one file given by name (the projector); the file index of the items is 0.
 // Throws if a tensor ends past the end of the file.

@@ -446,6 +446,21 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         return b;
     };
 
+    // 0215 (Alex_C.T, LLAMA_DIRECT_LOAD_CTX=1): the weights may still be on their way. Their buffers are allocated, so little
+    // is missing from free0, but the loader holds streams of its own. While it reads, the only thing decided here is to
+    // reuse a stored size. For everything else the weights come first, and the free memory is read again.
+    auto weights_first = [&]() -> bool {
+        if (!llama_model_load_pending(model)) {
+            return true;
+        }
+        LOG_INF("kv-plan: waiting for the weights, then measuring%s", "\n");
+        if (!llama_model_load_wait(model)) {
+            return false;
+        }
+        read_free(free0, nullptr);
+        return true;
+    };
+
     // local patch 0203: a stored plan for exactly this setup, verified with one probe
     std::string kvp_key, kvp_hash;
     std::vector<std::filesystem::path> kvp_paths;
@@ -477,7 +492,19 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 budget[j] = budget_of(ce.free0[j], j);
             }
             size_t j_dev = 0;
-            const kvp_reuse reuse = kvp_entry_reuse(ce, free0, budget, can_grow && PASCAL_ON("0203", true), j_dev);
+            kvp_reuse reuse = kvp_entry_reuse(ce, free0, budget, can_grow && PASCAL_ON("0203", true), j_dev);
+            if (llama_model_load_pending(model)) {
+                std::vector<int64_t> after = free0;   // at most this much is free once the loader is done
+                for (auto & f : after) {
+                    f += 64*MiB;
+                }
+                if (reuse != KVP_REUSE || kvp_entry_reuse(ce, after, budget, can_grow && PASCAL_ON("0203", true), j_dev) != KVP_REUSE) {
+                    if (!weights_first()) {
+                        return;
+                    }
+                    reuse = kvp_entry_reuse(ce, free0, budget, can_grow && PASCAL_ON("0203", true), j_dev);
+                }
+            }
             if (reuse == KVP_MORE_FREE) {
                 PASCAL_FIRED("0203");
             }
@@ -489,6 +516,9 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
                 const char * ev = getenv("LLAMA_KV_PLAN_CACHE_VERIFY");
                 g_kvp_file    = file;
                 g_kvp_trusted = !(ev && atoi(ev) != 0) && kvp_entry_trust(file);
+                if (!g_kvp_trusted && !weights_first()) {
+                    return;
+                }
                 // the first context a process builds carries one-time allocations that stay, and more of them the larger it
                 // is (Qwen3.6: +80 MiB after a small one, +1.3 GiB per GPU after a full one), so build a small one first
                 std::vector<int64_t> fv;
@@ -540,6 +570,9 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             LOG_INF("kv-plan cache: MISS %s: planning (stored for the next load of this setup in %s)%s", kvp_hash.c_str(),
                 kvp_paths[0].parent_path().string().c_str(), "\n");
         }
+    }
+    if (!weights_first()) {
+        return;
     }
     const uint32_t nA = 4096 * n_streams, nB = 16384 * n_streams;
     if (!probe(nA, freeA) || !probe(nB, freeB)) {

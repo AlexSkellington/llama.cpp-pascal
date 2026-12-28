@@ -2625,6 +2625,9 @@ llm_graph_result * llama_context::process_ubatch(const llama_ubatch & ubatch, ll
 }
 
 int llama_context::encode(const llama_batch_ext & batch_inp) {
+    if (!const_cast<llama_model &>(model).load_wait()) {   // 0215: no-op once the weights are in
+        return -1;
+    }
     if (batch_inp.tokens.empty()) {
         LLAMA_LOG_ERROR("%s: n_tokens == 0\n", __func__);
         return -1;
@@ -2888,6 +2891,9 @@ static bool needs_raw_logits(const llama_ubatch & ubatch, const std::map<llama_s
 }
 
 int llama_context::decode(const llama_batch_ext & batch_inp) {
+    if (!const_cast<llama_model &>(model).load_wait()) {   // 0215: no-op once the weights are in
+        return -1;
+    }
     lp66.pending = false; // local patch 0066: nobody asked for the previous full logits
     lp140.valid = false; lp140.materialized = false; lp140.parts_valid = false; lp140.bans.clear(); lp140.epoch++; // local patch 0140
     mtp_tm.b = -1;
@@ -4098,7 +4104,7 @@ size_t llama_context::fit_unallocated() const {
 
 // local patch 0205 (Alex_C.T, fit): one batch of the adaptive ubatch's operating shape at a KV view of n_kv_cap cells
 bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
-    if (!memory || n_tokens == 0) {
+    if (!memory || n_tokens == 0 || !const_cast<llama_model &>(model).load_wait()) {   // 0215: the weights first
         return false;
     }
     llama_memory_reserve_cap_set(n_kv_cap);   // the KV view at n_kv_cap cells (0175's mechanism), 0 = the full cache

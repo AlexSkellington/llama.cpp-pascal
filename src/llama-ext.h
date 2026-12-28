@@ -133,6 +133,15 @@ LLAMA_API uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_c
 // batches of 1..n_slots tokens; 0 when the context has none. n_slots (optional) receives the number of shapes counted.
 LLAMA_API size_t llama_lazy_slots_size(struct llama_context * ctx, ggml_backend_dev_t dev, int32_t * n_slots);
 
+// 0215 (Alex_C.T, load): with LLAMA_DIRECT_LOAD_CTX=1 this returns once the model is allocated, and a thread reads the weights.
+// Contexts can be created meanwhile. Before anything is computed, llama_model_load_wait has to return true; false means the
+// load failed or was cancelled, and then the contexts and the model have to be freed. The progress callback runs on that
+// thread. Models and settings this does not cover, and any call with the switch off, load completely before it returns.
+LLAMA_API struct llama_model * llama_model_load_async(const std::vector<std::string> & paths, struct llama_model_params params);
+LLAMA_API bool llama_model_load_pending(const struct llama_model * model);
+LLAMA_API bool llama_model_load_wait   (struct llama_model * model);
+LLAMA_API void llama_model_load_cancel (struct llama_model * model);   // stops the reading; no-op when nothing is pending
+
 // Qwen4 PLE table placement, read after load: the name of the buffer type that holds the table (for example
 // "CUDA_Host_Mapped" when LLAMA_PLE_UVA took effect, "CPU" or "CPU_Mapped" otherwise), *bytes its size and
 // *lazy whether its rows are read lazily from the file. nullptr when the model has no PLE table. Lets a test see
