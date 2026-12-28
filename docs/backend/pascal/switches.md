@@ -15,12 +15,12 @@ Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths. Page: [
 | `GGML_CUDA_KD_MOE_CFG` | env | unset (table: ncols 2..3 -> 4,1,1,1) | kd-moe, pf-moe-rpb8 | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:16` | pascal | ledger |
 | `GGML_CUDA_KSCALE_INT_VMMQ` | build macro | undefined (build-time off-switch) | 0117b | sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t) | `ggml/src/ggml-cuda/vecdotq.cuh:455` | pascal | ledger |
 | `GGML_CUDA_KT_MMVQ` | env | 1 | kt, sam-qwen4-shapes | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:61` | pascal | ledger |
-| `GGML_CUDA_LP0080` | env | 1 | 0080 | MMVF for Pascal small F32 matrices at 4..8 tokens | `ggml/src/ggml-cuda/mmvf.cu:1175` | pascal | ledger |
+| `GGML_CUDA_LP0080` | env | 1 | 0080 | MMVF for Pascal small F32 matrices at 4..8 tokens | `ggml/src/ggml-cuda/mmvf.cu:1182` | pascal | ledger |
 | `GGML_CUDA_LP145` | env | 1 | 0145 | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:53` | pascal | ledger |
 | `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | 0166 | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:84` | pascal | ledger |
 | `GGML_CUDA_MMQ_MAGIC_I2F` | build macro | undefined (build-time) | pf-magic | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | `ggml/src/ggml-cuda/vecdotq.cuh:472` | pascal | ledger |
 | `GGML_CUDA_MMVQ_LOWBIT` | env | off (=1 dot products, =2 also grid tables in shared memory) | 0220 | Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits | `ggml/src/ggml-cuda/mmvq.cu:58` | pascal | code |
-| `GGML_CUDA_PASCAL_BF16_MMVF` | env | 1 | pascal-bf16-mmvf | BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `ggml/src/ggml-cuda/mmvf.cu:1018` | pascal | ledger |
+| `GGML_CUDA_PASCAL_BF16_MMVF` | env | 1 | pascal-bf16-mmvf | BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `ggml/src/ggml-cuda/mmvf.cu:1025` | pascal | ledger |
 | `GGML_CUDA_PF_DENSE_RPB` | env | 0,0,0 | pf-rpb | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:70` | pascal | ledger |
 | `KD_KT_IQ4_ENTRIES` | build macro | build-time macro | kd-kt | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/mmvq.cu:1716` | pascal | ledger |
 | `KD_MMVF_TABLE` | build macro | build-time macro | kd-mmvf | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/mmvf.cu:774` | pascal | ledger |
@@ -48,7 +48,7 @@ Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion. Page: [mmq.md](mmq.md)
 | `GGML_CUDA_LAB_MMQ_PACK` | env | 0 | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/ggml-cuda.cu:2999` | pascal | ledger |
 | `GGML_CUDA_LP0068` | env | 1 | 0068 | MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE) | `ggml/src/ggml-cuda/mmq.cu:529` | pascal | ledger |
 | `GGML_CUDA_MMQ_ROW_INNERMOST` | env | 1 | row-innermost | Row-innermost MoE MMQ grid order (PascalForge P1) | `ggml/src/ggml-cuda/mmq.cu:22` | pascal | ledger |
-| `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:445` | #70 | code (read by eye) |
+| `GGML_CUDA_PASCAL_IQ4_WIDE` | env | off (=1 on) |  | opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept) | `ggml/src/ggml-cuda/convert.cu:449` | #70 | code (read by eye) |
 | `GGML_CUDA_PF_MOE_JWIDE` | env | 0 | pf-moe-jwide | pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61 | `ggml/src/ggml-cuda/mmq.cu:585` | pascal | ledger |
 | `KTP_QUANT_NT` | build macro | 4 (build-time) | kt-prefill | kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize | `ggml/src/ggml-cuda/quantize.cu:787` | pascal | ledger |
 | `LP70_IQ4_JMAX` | build macro | 32 (build-time) | 0070 | 0068 extended to IQ4_XS | `ggml/src/ggml-cuda/mmq.cuh:224` | pascal | ledger |
@@ -238,7 +238,7 @@ Memory fit: KV plan, shared KV pool, decode slots, padding. Page: [fit.md](fit.m
 | `LLAMA_ARG_KV_POOL_SCHED` | CLI env alias | as --kv-pool-sched |  | env form of --kv-pool-sched / --no-kv-pool-sched: with --kv-unified, schedule the shared KV pool like vLLM: any slot may use the whole pool (up to the trained... | `common/arg.cpp:1744` | pascal | code (arg help) |
 | `LLAMA_ARG_KV_POOL_WATERMARK` | CLI env alias | as --kv-pool-watermark |  | env form of --kv-pool-watermark: with --kv-pool-sched, fraction of the KV pool kept free when a request is admitted or a swapped-out slot is resumed, so running... | `common/arg.cpp:1755` | pascal | code (arg help) |
 | `LLAMA_KV_PAD_DECODE` | env | 0 = off | 0184 | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | `src/llama-kv-cache.cpp:1330` | pascal | ledger |
-| `LLAMA_KV_PAGED` | env | off | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `ggml/src/ggml-cuda/lightning-indexer.cu:735`<br>`src/llama-kv-cache.cpp:1342` | pascal | ledger |
+| `LLAMA_KV_PAGED` | env | off | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `ggml/src/ggml-cuda/lightning-indexer.cu:740`<br>`src/llama-kv-cache.cpp:1342` | pascal | ledger |
 | `LLAMA_KV_PAGED_MIN_RATIO` | env | 2 | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `src/models/qwen4exp.cpp:1358` | pascal | ledger |
 | `LLAMA_KV_PLAN_CACHE` | env | on | 0203 | local patch 0203: reuse a stored kv-plan result (fast model switching; one verification probe instead of the probe contexts); 0 = off | `common/pascal/fit/common-kv-plan.h:37` | pascal | code |
 | `LLAMA_KV_PLAN_CACHE_DIR` | env | <llama.cpp cache dir>/kv-plan | 0203 | local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only | `common/pascal/fit/common-kv-plan.h:42`<br>`common/pascal/fit/common-kv-plan.h:493` | pascal | code |
@@ -337,7 +337,7 @@ Diagnostics and traces (off by default). Page: [diag.md](diag.md).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3775`<br>`ggml/src/ggml-cuda/common.cuh:297`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:217`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:241` | pascal | code |
+| `GGML_CUDA_DISPATCH_TRACE` | env | 0 | PLE-UVA | N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs) | `ggml/src/ggml-backend-meta.cpp:3775`<br>`ggml/src/ggml-cuda/common.cuh:302`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:217`<br>`ggml/src/ggml-cuda/ggml-cuda.cu:241` | pascal | code |
 | `GGML_CUDA_LAB_MMQ_PACK_TRACE` | env | unset | lab-mmq-pack | GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack | `ggml/src/ggml-cuda/mmq.cu:836` | pascal | ledger |
 | `GGML_CUDA_KERNEL_REPORT` | env | unset | GGML_CUDA_LAUNCH_COUNT | file for the kernel behind every part of a model and the parts on the processor (FILE.<pid>), read with scripts/pascal/rule_check.py BUILD_DIR --ran | `ggml/src/pascal/diag/kernel-report.cpp:48` | pascal | ledger |
 | `GGML_CUDA_LAUNCH_COUNT` | env | off | GGML_CUDA_LAUNCH_COUNT | kernel-launch counter per graph compute (CUDA + per meta compute) | `ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:42`<br>`ggml/src/pascal/diag/meta-launch-count.h:8` | pascal | ledger |

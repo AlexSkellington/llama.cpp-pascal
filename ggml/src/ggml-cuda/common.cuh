@@ -279,6 +279,11 @@ static __device__ int no_device_code(
 #define NO_DEVICE_CODE //GGML_ABORT("NO_DEVICE_CODE not valid in host code.")
 #endif // __CUDA_ARCH__
 
+// Device code for sm_61 (Alex_C.T): FP32, INT32, DP2A and DP4A only, see docs/backend/pascal/README.md
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+#define GGML_CUDA_SM61
+#endif
+
 // The mat-mul kernels write a BF16 result only from compute capability 8.0 on (ggml_backend_cuda_device_supports_op), so older
 // targets compile the F32 store alone and keep the code they had before the result type became a runtime value.
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ < GGML_CUDA_CC_AMPERE && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
