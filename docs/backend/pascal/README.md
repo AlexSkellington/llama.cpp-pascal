@@ -33,7 +33,7 @@ another format, port it or keep ours on sm_61.
 
 `scripts/pascal/rule_check.py BUILD_DIR` checks this on the machine code of a build (`cuobjdump`, no card needed) and the CUDA job runs it on
 every pull request that touches the backend. It fails when a kernel computes in FP64 or F16, uses another SIMD integer instruction, or holds an
-opcode the script does not know. [rule-check.json](rule-check.json) lists the kernels that already broke the rule: the list may only get shorter
+opcode the script does not know. [rule-check.json](rule-check.json) lists the known breaks. It is empty and should stay empty
 (`--update` after a fix). `--list` prints every breaking kernel with its opcodes and length. Not breaks:
 
 - loading and storing F16 (`F2F` between F16 and F32), and 64-bit addresses, which are pairs of INT32 instructions;

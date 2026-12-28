@@ -26,7 +26,11 @@ static  __global__ void pool2d_nchw_kernel(
     const int start_w = cur_ow * sw - pw;
     const int bw = max(0, start_w);
     const int ew = min(iw, start_w + kw);
+#if defined(GGML_CUDA_SM61)
+    const To scale = __frcp_rn((float) (kh * kw)); // the same float as the FP64 quotient
+#else
     const To scale = 1. / (kh * kw);
+#endif // defined(GGML_CUDA_SM61)
     To res = 0;
 
     switch (op) {
@@ -80,7 +84,11 @@ static __global__ void pool2d_nchw_kernel_warp(
 
     const int win_w     = ew - bw;
     const int win_elems = (eh - bh) * win_w;
+#if defined(GGML_CUDA_SM61)
+    const To scale = __frcp_rn((float) (kh * kw)); // the same float as the FP64 quotient
+#else
     const To scale = 1. / (kh * kw);
+#endif // defined(GGML_CUDA_SM61)
 
     To res;
     switch (op) {
