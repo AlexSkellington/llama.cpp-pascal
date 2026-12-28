@@ -1012,6 +1012,9 @@ static __global__ void mul_mat_vec_q(
             const int lane_x = kt_g == 1 ? threadIdx.x : threadIdx.x % kt_w;
             if (threadIdx.y == 0 && lane_x < rows_per_cuda_block && (rows_per_cuda_block == 1 || uint32_t(row0 + lane_x) < nrows_dst)) {
                 const int64_t i_dst = sample_dst*stride_sample_dst + channel_dst*stride_channel_dst + row0 + lane_x;
+#ifdef GGML_CUDA_MM_DST_F32_ONLY
+                ((float *) dst)[i_dst] = 0.0f;
+#else
                 switch (type_dst) {
                     case GGML_TYPE_F32:
                         ((float *) dst)[i_dst] = 0.0f;
@@ -1022,6 +1025,7 @@ static __global__ void mul_mat_vec_q(
                     default:
                         __trap(); // the host code allows F32 and BF16 results only
                 }
+#endif // GGML_CUDA_MM_DST_F32_ONLY
             }
             return;
         }
@@ -1078,7 +1082,12 @@ static __global__ void mul_mat_vec_q(
             (rows_per_cuda_block == 1 || uint32_t(row0 + pk_lane_row) < nrows_dst)) {
             if (use_bias) {
                 // an F32 bias, or a BF16 one of a BF16 result
-                if (fusion.x_bias_type == GGML_TYPE_BF16) {
+#ifdef GGML_CUDA_MM_DST_F32_ONLY
+                constexpr bool bias_bf16 = false;   // no BF16 results on this architecture, see common.cuh
+#else
+                const bool bias_bf16 = fusion.x_bias_type == GGML_TYPE_BF16;
+#endif // GGML_CUDA_MM_DST_F32_ONLY
+                if (bias_bf16) {
                     const nv_bfloat16 * x_bias_bf16 = (const nv_bfloat16 *) fusion.x_bias + sample_dst * stride_sample_dst + channel_bias * stride_channel_dst + row0;
 #pragma unroll
                     for (int j = 0; j < ncols_dst; ++j) {
