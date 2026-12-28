@@ -31,6 +31,15 @@ Kernels for Pascal compute with these four only:
 No F16, BF16 or FP8 arithmetic: values stored in such a format are converted first. When a merge brings a kernel that computes in
 another format, port it or keep ours on sm_61.
 
+`scripts/pascal/rule_check.py BUILD_DIR` checks this on the machine code of a build (`cuobjdump`, no card needed) and the CUDA job runs it on
+every pull request that touches the backend. It fails when a kernel computes in FP64 or F16, uses another SIMD integer instruction, or holds an
+opcode the script does not know. [rule-check.json](rule-check.json) lists the kernels that already broke the rule: the list may only get shorter
+(`--update` after a fix). `--list` prints every breaking kernel with its opcodes and length. Not breaks:
+
+- loading and storing F16 (`F2F` between F16 and F32), and 64-bit addresses, which are pairs of INT32 instructions;
+- BF16 and FP8 values: sm_61 has no opcode for them, they are converted with shifts and computed in FP32, so the machine code cannot show them;
+- 64-bit integer divisions and matmul or attention kernels without DP4A or DP2A: `--notes` counts them, but they do not fail the check.
+
 ## Target layout
 
 - CUDA code: `ggml/src/ggml-cuda/pascal/<category>/`. Upstream files (`mmvq.cu`, `fattn-tile.cuh`, `ggml-cuda.cu` and the rest) keep thin hooks such as `if (pascal::try_X(...)) return;`.
