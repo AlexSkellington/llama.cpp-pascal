@@ -72,66 +72,19 @@ static bool lp0025_enabled() {
     static const bool on = PASCAL_ON("0025", kd_env_on("GGML_CUDA_LP0025"));
     return on;
 }
-// local patch 0025: packed-row kernel
-template <typename T, int dim>
-static __global__ void __launch_bounds__(CUDA_CONCAT_BLOCK_SIZE)
-    lp0025_concat_packed(
-        const char * src0,
-        const char * src1,
-              char * dst,
-           int64_t   ne00,
-           int64_t   ne01,
-           int64_t   ne02,
-           int64_t   ne03,
-          uint64_t   nb00,
-          uint64_t   nb01,
-          uint64_t   nb02,
-          uint64_t   nb03,
-           int64_t /*ne10*/,
-           int64_t /*ne11*/,
-           int64_t /*ne12*/,
-           int64_t /*ne13*/,
-          uint64_t   nb10,
-          uint64_t   nb11,
-          uint64_t   nb12,
-          uint64_t   nb13,
-           int64_t   ne0,
-           int64_t   ne1,
-           int64_t /*ne2*/,
-           int64_t /*ne3*/,
-          uint64_t   nb0,
-          uint64_t   nb1,
-          uint64_t   nb2,
-          uint64_t   nb3) {
-    static_assert(dim >= 0 && dim <= 3, "dim must be in [0, 3]");
-
-    const int64_t i3 = blockIdx.z;
-    const int64_t i2 = blockIdx.y;
-    const T * x;
-    // lp0025: (i0, i1) flattened so one block copies many narrow rows. Host bounds n01 <= 2^30.
-    const uint32_t n0 = (uint32_t) ne0;
-    const uint32_t n01 = (uint32_t) (ne0 * ne1);
-    for (uint32_t flat = blockIdx.x * blockDim.x + threadIdx.x;
-         flat < n01; flat += blockDim.x * gridDim.x) {
-        const int64_t i1 = flat / n0;
-        const int64_t i0 = flat - (uint32_t) i1 * n0;
-        if (i0 < ne00 && i1 < ne01 && i2 < ne02 && i3 < ne03) {
-            x = (const T *)(src0 + i3*nb03 + i2*nb02 + i1*nb01 + i0*nb00);
-        } else {
-            if constexpr (dim == 0) {
-                x = (const T *)(src1 + i3*nb13 + i2*nb12 + i1*nb11 + (i0 - ne00)*nb10);
-            } else if constexpr (dim == 1) {
-                x = (const T *)(src1 + i3*nb13 + i2*nb12 + (i1 - ne01)*nb11 + i0*nb10);
-            } else if constexpr (dim == 2) {
-                x = (const T *)(src1 + i3*nb13 + (i2 - ne02)*nb12 + i1*nb11 + i0*nb10);
-            } else if constexpr (dim == 3) {
-                x = (const T *)(src1 + (i3 - ne03)*nb13 + i2*nb12 + i1*nb11 + i0*nb10);
-            }
-        }
-
-        T * y = (T *)(dst + i3*nb3 + i2*nb2 + i1*nb1 + i0*nb0);
-
-        *y = *x;
+// 0025 (Alex_C_T): dim-0 concat of narrow rows, one thread per value and many rows per block. The launch shape gives i0 and i1, so
+// there is no division, and all offsets fit in 32 bits (checked by the caller): a sixth of the code.
+template <typename T>
+static __global__ void Alex_C_T_concat_rows(const char * src0, const char * src1, char * dst, const int ne00, const int ne1,
+        const int nb00, const int nb01, const int nb02, const int nb03, const int nb10, const int nb11, const int nb12, const int nb13,
+        const int nb0, const int nb1, const int nb2, const int nb3) {
+    const int i0 = threadIdx.x;
+    const int i1 = blockIdx.x * blockDim.y + threadIdx.y;
+    const int i2 = blockIdx.y;
+    const int i3 = blockIdx.z;
+    if (i1 >= ne1) {
+        return;
     }
+    const char * x = i0 < ne00 ? src0 + (i3*nb03 + i2*nb02 + i1*nb01 + i0*nb00) : src1 + (i3*nb13 + i2*nb12 + i1*nb11 + (i0 - ne00)*nb10);
+    *(T *) (dst + (i3*nb3 + i2*nb2 + i1*nb1 + i0*nb0)) = *(const T *) x;
 }
-

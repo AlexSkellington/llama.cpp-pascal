@@ -209,7 +209,7 @@
    "id": "0025",
    "name": "narrow-row-concat",
    "category": "fusion",
-   "description": "CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback; the general kernel, the row copies of one matrix and the transposed copy use short code with 32-bit indices when they fit: each launch fetches its code again",
+   "description": "CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback; the narrow rows, the general kernel, the row copies of one matrix, the transposed copy and the expert selection (softmax scores, up to 32 used experts, no bias or groups) use short code: each launch fetches its code again",
    "switch": [
     "GGML_CUDA_LP0025",
     "GGML_CUDA_LP0025_TRACE"

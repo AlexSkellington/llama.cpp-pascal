@@ -281,25 +281,22 @@ static void concat_cuda(const ggml_tensor * src0, const ggml_tensor * src1, ggml
 
         // lp0025: only the underfilled-row case; all other operations keep the original path.
         if (lp0025_enabled() && dim == 0 && dst->ne[0] > 0 && dst->ne[0] <= 32 &&
-                dst->ne[1] >= 128 && dst->ne[1] <= (1LL << 30) / dst->ne[0] &&
-                dst->ne[2] <= 65535 && dst->ne[3] <= 65535) {
-            const int64_t n01 = dst->ne[0] * dst->ne[1];
+                dst->ne[1] >= 128 && dst->ne[2] <= 65535 && dst->ne[3] <= 65535 &&
+                ggml_nbytes(src0) < INT_MAX && ggml_nbytes(src1) < INT_MAX && ggml_nbytes(dst) < INT_MAX) {
             PASCAL_FIRED("0025");
-            const dim3 packed_grid((unsigned) ((n01 + CUDA_CONCAT_BLOCK_SIZE - 1) / CUDA_CONCAT_BLOCK_SIZE), dst->ne[2], dst->ne[3]);
+            const int  rows = CUDA_CONCAT_BLOCK_SIZE / (int) dst->ne[0];
+            const dim3 grid((unsigned) ((dst->ne[1] + rows - 1) / rows), dst->ne[2], dst->ne[3]);
             static const bool trace = getenv("GGML_CUDA_LP0025_TRACE") != nullptr;
             static thread_local int logged = 0;
             if (trace && logged++ < 8) {
                 GGML_LOG_WARN("lp0025 concat name=%s n0=%lld n1=%lld n2=%lld n3=%lld bytes=%zu\n", dst->name,
                     (long long) dst->ne[0], (long long) dst->ne[1], (long long) dst->ne[2], (long long) dst->ne[3], sizeof(T));
             }
-            lp0025_concat_packed<T, 0><<<packed_grid, CUDA_CONCAT_BLOCK_SIZE, 0, stream>>>(
-                (const char *) src0->data, (const char *) src1->data, (char *) dst->data,
-                src0->ne[0], src0->ne[1], src0->ne[2], src0->ne[3],
-                src0->nb[0], src0->nb[1], src0->nb[2], src0->nb[3],
-                src1->ne[0], src1->ne[1], src1->ne[2], src1->ne[3],
-                src1->nb[0], src1->nb[1], src1->nb[2], src1->nb[3],
-                dst->ne[0], dst->ne[1], dst->ne[2], dst->ne[3],
-                dst->nb[0], dst->nb[1], dst->nb[2], dst->nb[3]);
+            Alex_C_T_concat_rows<T><<<grid, dim3((unsigned) dst->ne[0], rows, 1), 0, stream>>>(
+                (const char *) src0->data, (const char *) src1->data, (char *) dst->data, (int) src0->ne[0], (int) dst->ne[1],
+                (int) src0->nb[0], (int) src0->nb[1], (int) src0->nb[2], (int) src0->nb[3],
+                (int) src1->nb[0], (int) src1->nb[1], (int) src1->nb[2], (int) src1->nb[3],
+                (int) dst->nb[0], (int) dst->nb[1], (int) dst->nb[2], (int) dst->nb[3]);
             return;
         }
         {
