@@ -1,12 +1,6 @@
 {
  "generated_from": {
-<<<<<<< HEAD
-  "tree": "pascal 86c230eae",
-||||||| merged common ancestors
-  "tree": "pascal e8df1e827",
-=======
-  "tree": "pascal d94640c8e",
->>>>>>> origin/pascal
+  "tree": "pascal 141e5d953",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
