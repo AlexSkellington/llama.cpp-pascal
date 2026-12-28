@@ -1,7 +1,7 @@
 # load: Reading model files straight from disk to the GPUs (opt-in: `LLAMA_DIRECT_LOAD=1`)
 
 Alex_C.T Pascal fork. Code: `src/pascal/load/llama-direct-load.{h,cpp}` and `llama-direct-load-core.h`; CPU tests
-`tests/pascal/load/test-direct-load.cpp` and `test-direct-load-projector.cpp`. Off by default; with the switch off nothing changes.
+`tests/pascal/load/test-direct-load.cpp`, `test-direct-load-projector.cpp` and `test-load-async.cpp`. Off by default; with the switch off nothing changes.
 
 ## Today's path, and why it is slow
 
@@ -34,6 +34,7 @@ cache first.
   `tools/mtmd/mtmd-model.cpp` calls the loader. Nothing is read ahead: its tensors are read when the projector is loaded.
   Only the file header still goes through the page cache. A projector on the CPU and the text models inside some audio
   projectors keep the usual path.
+- A file that gets shorter while it is read is an error that names the tensor.
 - If `O_DIRECT` is refused (open or first read fails), it logs one line and the usual path loads everything.
 - Linux only. ZFS before 2.3 accepts `O_DIRECT` but reads through the ARC.
 
@@ -77,10 +78,40 @@ change it with `--device`), each with the usual and with the direct loader. The 
 a question about an image have to match, every projector tensor has to come from the direct loader, and at most 4 MiB of the projector
 file may be in the page cache afterwards (on ZFS before 2.3 this says nothing about the ARC).
 
+## Context set-up while the weights are read (opt-in: `LLAMA_DIRECT_LOAD_CTX=1` next to `LLAMA_DIRECT_LOAD=1`)
+
+Code: `src/pascal/load/llama-load-async.{h,cpp}`, `llama_model_load_async` in `src/llama-ext.h`. A context needs the
+buffers, shapes and places of the weights, not their bytes. So the model is allocated as always, then one thread runs
+`load_all_data` and the caller goes on: kv-plan, target context, and in the server the draft-mtp context. Before anything
+is computed (warm-up, projector, the first probe batch) it waits for the thread. `llama_decode` waits as well.
+
+- **Free memory.** All weight buffers are allocated before the thread starts, so the plan sees them as used. While weights
+  are read, the kv-plan decides one thing only: reuse a stored size (0203, 0213). Without a stored plan, with less or clearly
+  more free memory than in it, or when it has to be probed again, the plan waits for the weights, reads the free memory again
+  and goes on as without the switch. The size is the same in every case.
+- **Split tables.** A tensor-split buffer keeps tables without a lock. The caller gets the model once the loader has looked up
+  every layout. If tensors of such a buffer are left to the usual loader, that is when all of them are loaded.
+- **Failure.** A read error, a cancelled load or a file that ends early frees the contexts, then the model, and reports
+  `failed to load model` as before. A stored plan is not doubted because of it. A context that cannot be made while weights
+  are read is tried once more after them.
+- **Not covered**, these load as before: a separate draft model, LoRA, the MoE cache, `--mlock`, `--check-tensors`, models
+  with Hadamard-folded weights, FP8 cache scales or a scaled PLE table. The log says so when it depends on the model.
+
+Is it firing: `load_wait: direct load: the weights are in, <S> s after the context set-up`.
+
+```sh
+python3 scripts/pascal/ctx_load_check.py --server ./build/bin/llama-server --model <model.gguf> \
+    -- -sm tensor -ngl 999   # plus the usual production arguments
+```
+
+Pass: the last line is `PASS`. It compares weights, context size and an answer with the switch off and on, needs the context
+to be there before the weights, starts once with a context that is far too large (an error, not a crash), and prints the
+median time until the server is ready.
+
 ## Patches
 
 From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0215 | direct-disk-loader | Loads the GPU tensors of the model and the projector straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses. | `LLAMA_DIRECT_LOAD`, `LLAMA_PASCAL_ON=0215` | yes | opt-in |
+| 0215 | direct-disk-loader | Loads the GPU tensors of the model and the projector straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses. A second switch sets up the contexts while a thread reads the weights. | `LLAMA_DIRECT_LOAD`, `LLAMA_DIRECT_LOAD_CTX`, `LLAMA_PASCAL_ON=0215` | yes | opt-in |

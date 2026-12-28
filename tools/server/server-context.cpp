@@ -1430,6 +1430,17 @@ private:
         if (lp0230_defer_warmup) {
             params_base.warmup = false;
         }
+        // 0215 (LLAMA_DIRECT_LOAD_CTX=1): the weights may still be on their way until the wait below. No return from here may
+        // leave the thread that reads them running: it calls the progress callback of this function
+        struct load_guard {
+            const common_init_result_ptr & init;
+            ~load_guard() {
+                if (init && init->model()) {
+                    llama_model_load_cancel(init->model());
+                }
+            }
+        } guard { llama_init };
+        params_base.load_wait_later = true;
         llama_init = common_init_from_params(params_base);
         if (lp0230_defer_warmup) {
             params_base.warmup = true;
@@ -1470,8 +1481,11 @@ private:
 
         if (has_spec) {
             // spec_mtp doesn't use load a model internally, so we report 0.0 and 1.0 manually
-            load_progress_callback(0.0f, &load_progress_spec);
-            load_progress_spec.t_last_load_progress_ms = 0;  // reset so internal cbs aren't delayed
+            // 0215: not while the weights are read, their progress is the one to show
+            if (!llama_model_load_pending(model_tgt)) {
+                load_progress_callback(0.0f, &load_progress_spec);
+                load_progress_spec.t_last_load_progress_ms = 0;  // reset so internal cbs aren't delayed
+            }
 
             {
                 common_params params_dft = common_base_params_to_speculative(params_base);
@@ -1511,7 +1525,15 @@ private:
                 params_base.speculative.draft.ctx_tgt = ctx_tgt;
                 params_base.speculative.draft.ctx_dft = ctx_dft;
             }
+        }
 
+        if (!llama_init->wait_loaded()) {   // 0215: nothing above computes, everything below may
+            destroy();
+            SRV_ERR("failed to load model, '%s'\n", params_base.model.path.c_str());
+            return false;
+        }
+
+        if (has_spec) {
             load_progress_callback(1.0f, &load_progress_spec);
         }
 

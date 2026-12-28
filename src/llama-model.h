@@ -18,6 +18,7 @@
 
 struct llama_cparams;
 struct llama_ubatch;
+struct llama_load_async;
 struct llama_model_loader;
 struct llama_model;
 
@@ -1046,6 +1047,12 @@ struct llama_model {
     int64_t t_load_us  = 0;
     int64_t t_start_us = 0;
 
+    // 0215 (Alex_C.T): set while a thread reads the weights (pascal/load/llama-load-async.h)
+    std::unique_ptr<llama_load_async> load_async;
+    bool load_failed = false;
+    bool load_wait();     // true when the weights are in
+    void load_cancel();
+
     explicit llama_model(const llama_model_params & params);
     virtual ~llama_model();
 
@@ -1200,6 +1207,7 @@ struct llama_model_base : public llama_model {
     void load_hparams(llama_model_loader & ml) override;
     void load_vocab  (llama_model_loader & ml) override;
     bool load_tensors(llama_model_loader & ml) override;
+    bool load_async_covers(const llama_model_loader & ml) const;   // 0215
     void load_prec_policy(llama_model_loader & ml);
 
     // model must define these

@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal e5ff7c058",
+  "tree": "pascal 5470a5214",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1345,7 +1345,7 @@
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
     "ggml/src/ggml-backend.cpp:1542",
-    "src/llama-model.cpp:2286"
+    "src/llama-model.cpp:2288"
    ],
    "origin": "pascal",
    "source": "code"
@@ -1824,7 +1824,7 @@
    "patch": "0121",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:4842"
+    "tools/server/server-context.cpp:4864"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1837,7 +1837,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:2957"
+    "tools/server/server-context.cpp:2979"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1876,7 +1876,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4593"
+    "src/llama-context.cpp:4599"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1889,7 +1889,7 @@
    "patch": "0093",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:4824"
+    "tools/server/server-context.cpp:4846"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1928,7 +1928,7 @@
    "patch": "0215",
    "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:210"
+    "src/pascal/load/llama-direct-load.cpp:213"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1941,7 +1941,20 @@
    "patch": "0215",
    "meaning": "direct loader: size of one read and one ring slot, MiB",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:211"
+    "src/pascal/load/llama-direct-load.cpp:214"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_CTX",
+   "kind": "env",
+   "default": "off",
+   "category": "load",
+   "patch": "0215",
+   "meaning": "needs LLAMA_DIRECT_LOAD=1: a thread reads the weights while the contexts are set up; with no stored kv-plan that fits, planning waits for the weights",
+   "read_at": [
+    "src/pascal/load/llama-load-async.cpp:18"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1954,7 +1967,7 @@
    "patch": "0215",
    "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:212"
+    "src/pascal/load/llama-direct-load.cpp:215"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2006,7 +2019,7 @@
    "patch": "0136",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:4289"
+    "tools/server/server-context.cpp:4311"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2112,7 +2125,7 @@
    "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:42",
-    "common/pascal/fit/common-kv-plan.h:462"
+    "common/pascal/fit/common-kv-plan.h:477"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2125,7 +2138,7 @@
    "patch": "0213",
    "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:489"
+    "common/pascal/fit/common-kv-plan.h:516"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2153,7 +2166,7 @@
    "patch": "",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:662"
+    "common/pascal/fit/common-kv-plan.h:695"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2179,7 +2192,7 @@
    "patch": "0215",
    "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
    "read_at": [
-    "src/pascal/load/llama-direct-load.cpp:509"
+    "src/pascal/load/llama-direct-load.cpp:518"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2257,7 +2270,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4189"
+    "src/llama-context.cpp:4195"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2493,7 +2506,7 @@
    "patch": "0150",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1272"
+    "src/llama-model.cpp:1273"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2506,7 +2519,7 @@
    "patch": "0153",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:921"
+    "src/llama-model.cpp:922"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2761,7 +2774,7 @@
    "patch": "PLE-UVA",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2275"
+    "src/llama-model.cpp:2277"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -2774,7 +2787,7 @@
    "patch": "PLE-UVA",
    "meaning": "=1 with LLAMA_PLE_UVA: a pinned copy of the PLE table instead of registering its file mapping in place",
    "read_at": [
-    "src/llama-model.cpp:2293"
+    "src/llama-model.cpp:2295"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2839,7 +2852,7 @@
    "patch": "PLE-UVA",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2275"
+    "src/llama-model.cpp:2277"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2852,7 +2865,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:543"
+    "src/llama-model.cpp:544"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2865,7 +2878,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4062"
+    "src/llama-context.cpp:4068"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2917,7 +2930,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:5030"
+    "tools/server/server-context.cpp:5052"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2930,7 +2943,7 @@
    "patch": "0200",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4158"
+    "tools/server/server-context.cpp:4180"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2943,7 +2956,7 @@
    "patch": "0180",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:462"
+    "src/llama-model.cpp:463"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2969,8 +2982,8 @@
    "patch": "0180",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1322",
-    "src/llama-model.cpp:1412"
+    "src/llama-model.cpp:1323",
+    "src/llama-model.cpp:1413"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2983,7 +2996,7 @@
    "patch": "0179, QWEN4-SPLIT-SHEXP",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:543"
+    "src/llama-model.cpp:544"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -2996,7 +3009,7 @@
    "patch": "",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:504"
+    "src/llama-model.cpp:505"
    ],
    "origin": "#67",
    "source": "code (read by eye)"
@@ -3009,7 +3022,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4570"
+    "src/llama-context.cpp:4576"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3022,7 +3035,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4601"
+    "src/llama-context.cpp:4607"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3035,7 +3048,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4489"
+    "src/llama-context.cpp:4495"
    ],
    "origin": "pascal",
    "source": "ledger"

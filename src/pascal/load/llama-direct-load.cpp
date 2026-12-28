@@ -166,10 +166,11 @@ bool dl_describe(ggml_tensor * t, dl_devices & devs, dl_tensor & out) {
 } // namespace
 
 bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, const std::vector<int> & fds_in,
-        std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress) {
+        std::unordered_set<const ggml_tensor *> & loaded, size_t & loaded_bytes, const std::function<bool(size_t)> & progress,
+        const std::function<void(bool)> & started) {
     loaded_bytes = 0;
 #if !defined(__linux__)
-    GGML_UNUSED(items_in); GGML_UNUSED(fds_in); GGML_UNUSED(loaded); GGML_UNUSED(progress);
+    GGML_UNUSED(items_in); GGML_UNUSED(fds_in); GGML_UNUSED(loaded); GGML_UNUSED(progress); GGML_UNUSED(started);
     LLAMA_LOG_WARN("%s: direct load: only on Linux, using the usual loader\n", __func__);
     return true;
 #else
@@ -179,6 +180,7 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     std::vector<llama_dl::item> items;
     size_t n_skipped     = 0;
     size_t skipped_bytes = 0;
+    bool   split_left    = false;
     std::string first_skipped;
     {
         std::vector<size_t> order(items_in.size());
@@ -196,6 +198,7 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
                     first_skipped = ggml_get_name(it.tensor);
                 }
                 skipped_bytes += ggml_nbytes(it.tensor);
+                split_left = split_left || ggml_backend_buffer_is_meta(it.tensor->buffer);
                 continue;
             }
             tens.push_back(dt);
@@ -308,6 +311,9 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     }
 
     // 4. read, and upload what each chunk holds
+    if (started) {
+        started(split_left);
+    }
     const auto t0 = std::chrono::steady_clock::now();
     double wait_disk = 0.0;
     double wait_up   = 0.0;
@@ -341,6 +347,9 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
                     const size_t hi = std::min(it.offs + it.size, ch.off + ch.len);
                     if (lo >= hi) {
                         continue;
+                    }
+                    if (hi - ch.off > reader.filled(c)) {
+                        throw std::runtime_error(format("direct load: the file ends inside tensor '%s'", tens[i].t->name));
                     }
                     const dl_tensor & dt = tens[i];
                     const uint8_t * src = p + (lo - ch.off);
