@@ -1169,7 +1169,11 @@ void llama_context::split_ladder_probe(const llama_context_params & params) {
                 const uint32_t n_pp   = std::max<uint32_t>(n_seqs, std::min(cparams.n_ctx, n_ub));
                 for (const uint32_t n_tokens : {n_seqs, std::min<uint32_t>(4u*n_seqs, n_pp), n_pp}) {
                     const uint32_t n_outputs = n_tokens == n_seqs ? n_seqs : std::min(n_tokens, cparams.n_outputs_max);
+                    // the reserve has split its graph already: allocate a new one, as a decode does
                     ggml_cgraph * gf = graph_reserve(n_tokens, n_seqs, n_outputs, mctx.get());
+                    if (gf != nullptr) {
+                        gf = lp87_build(sched.get(), (n_tokens + n_seqs - 1)/n_seqs*n_seqs, n_seqs, n_outputs, mctx.get());
+                    }
                     if (gf != nullptr && ggml_backend_sched_alloc_graph(sched.get(), gf)) {
                         ran = true;
                     }

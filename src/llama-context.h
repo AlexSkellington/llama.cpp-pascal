@@ -719,6 +719,7 @@ private:
     int                    lp87_missing = 0; // local patch 0187f: slots of the ladder not reserved (built on demand)
     bool                   lp87_init_done = false; // local patch 0187f: the first reservation of this context ran
     void                   lp87_reserve();
+    ggml_cgraph * lp87_build(ggml_backend_sched_t s, uint32_t n_batch, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx);
     ggml_cgraph *          lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
                                       ggml_gallocr_t arena = nullptr);
     // local patch 0187e: reserve compute buffers after checking the smallest GPU of a tensor split
