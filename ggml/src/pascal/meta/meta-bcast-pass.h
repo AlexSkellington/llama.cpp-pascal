@@ -24,7 +24,15 @@ static bool ggml_backend_meta_bcast_pass_enabled() {
 
 static void ggml_backend_meta_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * cgraph,
         struct ggml_backend_graph_optimize_params * params) {
-    GGML_UNUSED(params);
+    // 0190: the devices' own graph_optimize never sees a split graph, so the lifetimes for their fused kernels are asked for here
+    if (ggml_backend_meta_n_backends(backend) > 0) {
+        typedef void (*alloc_deps_fn_t)(struct ggml_cgraph *, struct ggml_backend_graph_optimize_params *);
+        ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(ggml_backend_meta_simple_backend(backend, 0)));
+        const auto fn = reg ? (alloc_deps_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp_alloc_deps") : nullptr;
+        if (fn != nullptr) {
+            fn(cgraph, params);
+        }
+    }
     if (!ggml_backend_meta_bcast_pass_enabled() || cgraph->n_nodes == 0) {
         return;
     }

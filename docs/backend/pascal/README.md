@@ -17,6 +17,20 @@ The moves are under way (D5 batches 1 to 3); each one is behaviour-neutral.
   files into `pascal/<category>/` fragments, each included at its old position and moved verbatim. The `tests/pascal-62`
   tools and the qwen shapes driver now live in `tests/pascal/` and `scripts/pascal/`.
 
+## Arithmetic on sm_61
+
+Kernels for Pascal compute with these four only:
+
+| Arithmetic | For |
+|---|---|
+| DP4A (int8 x int8) | every matmul and attention, the default |
+| DP2A (int16 x int8) | the same places where int8 activations are measurably too coarse |
+| FP32 | what has no integer path: softmax, norms, scales, rotations, sampling |
+| INT32 multiply-add | integer sums and index arithmetic around them |
+
+No F16, BF16 or FP8 arithmetic: values stored in such a format are converted first. When a merge brings a kernel that computes in
+another format, port it or keep ours on sm_61.
+
 ## Target layout
 
 - CUDA code: `ggml/src/ggml-cuda/pascal/<category>/`. Upstream files (`mmvq.cu`, `fattn-tile.cuh`, `ggml-cuda.cu` and the rest) keep thin hooks such as `if (pascal::try_X(...)) return;`.
