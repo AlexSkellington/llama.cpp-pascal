@@ -333,6 +333,22 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         if (ctx == nullptr) {
             return false;
         }
+        // 0206: a first guess can be so large that the target context alone is over the margin. The draft context would run
+        // out of memory in the backend's own buffers then, which ends the process, so report what is left and let the search shrink
+        if ((spec_mtp || model_sep != nullptr) && PASCAL_ON("0206", true)) {
+            read_free(fr, nullptr);
+            bool over = false;
+            for (size_t j = 0; j < nd; ++j) {
+                fr[j] -= int64_t(llama_lazy_slots_size(ctx, devs[j], nullptr) + llama_fit_unallocated_bytes(ctx));
+                over = over || fr[j] < int64_t(params.fit_params_target[dev_idx[j]]);
+            }
+            if (over) {
+                PASCAL_FIRED("0206");
+                LOG_INF("kv-plan: n_ctx %u: the target context alone is over the margin, trying a smaller one%s", n_ctx, "\n");
+                llama_free(ctx);
+                return true;
+            }
+        }
         llama_context * ctx_dft = nullptr;
         if (model_sep != nullptr) { // 0167: the separate draft's context, built as common_speculative_init_result builds it
             llama_context_params cps = cparams_sep;
@@ -620,7 +636,7 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
         }
         return deficit;
     };
-    for (int it = 0; it < 4 && n_ctx >= align; ++it) {
+    for (int it = 0; it < 6 && n_ctx >= align; ++it) {
         if (!probe(uint32_t(n_ctx), freeV)) {
             n_fail = n_ctx;
             n_ctx = (n_ctx/2) - (n_ctx/2) % align;
