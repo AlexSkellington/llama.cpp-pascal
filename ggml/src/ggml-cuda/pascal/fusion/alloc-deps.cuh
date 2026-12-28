@@ -2,10 +2,11 @@
 // Alex_C.T Pascal fork, D5 category "fusion". Fragment of ggml/src/ggml-cuda/fusion.cu, included after the matchers it uses.
 //
 // A fused kernel may not write over an input that it still reads. The allocator frees an input after its last node, so
-// whether a kernel could be fused depended on where the output happened to land: on qwen4exp the expert sum was fused in 39
-// of 40 layers, and a change elsewhere in the graph moved the odd one to another layer, with other rounding.
-// ggml_cuda_fusion_add_alloc_deps prevents that, but only for one device: with tensor split the scheduler optimizes the
-// graph of the meta backend, which calls ggml_backend_cuda_lp_alloc_deps below. It only adds lifetimes, the node order stays.
+// whether 0190 could run depended on where the output happened to land, and on qwen4exp it ran in few places.
+// ggml_cuda_fusion_add_alloc_deps asks for longer lifetimes, but only for one device: with tensor split the scheduler
+// optimizes the graph of the meta backend, which calls ggml_backend_cuda_lp_alloc_deps below. The node order stays.
+// Not for the fused expert sum (ggml_cuda_op_moe_weighted_reduction): on qwen35moe its longer lifetimes break up 30 of the
+// shared activation groups of 0018, and writing got 5.6 % slower on two P5000.
 
 static bool lp0190_lifetimes_on() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return PASCAL_ON("0190", e == nullptr || atoi(e) != 0); }();
@@ -43,26 +44,11 @@ static void lp0190_hc_norm_alloc_deps(ggml_cgraph * g, int i, ggml_backend_graph
     }
 }
 
-// weights * experts summed over the experts, see ggml_cuda_op_moe_weighted_reduction; returns the nodes to skip
-static int lp0190_moe_sum_alloc_deps(ggml_cgraph * g, int i, ggml_backend_graph_optimize_params * params) {
-    ggml_cuda_moe_weighted_reduction_match match;
-    if (!ggml_cuda_match_moe_weighted_reduction(g, i, match)) {
-        return 0;
-    }
-    for (const ggml_tensor * t : { match.experts, match.weights, match.expert_scale }) {
-        if (t != nullptr) {
-            params->add_alloc_dep(params->user_data, const_cast<ggml_tensor *>(t), match.dst);
-        }
-    }
-    return match.node_count - 1;
-}
-
 void ggml_backend_cuda_lp_alloc_deps(ggml_cgraph * g, ggml_backend_graph_optimize_params * params) {
     if (!lp0190_lifetimes_on() || params == nullptr || params->add_alloc_dep == nullptr) {
         return;
     }
     for (int i = 0; i < g->n_nodes; ++i) {
         lp0190_hc_norm_alloc_deps(g, i, params);
-        i += lp0190_moe_sum_alloc_deps(g, i, params);
     }
 }
