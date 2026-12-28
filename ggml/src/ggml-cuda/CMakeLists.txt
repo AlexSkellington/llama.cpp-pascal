@@ -193,6 +193,12 @@ if (CUDAToolkit_FOUND)
         endif()
     endif()
 
+    # GGML_CUDA_KERNEL_REPORT (pascal/diag/ggml-cuda-launch-count.cuh): launches and kernel registrations go through the backend's own functions
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (BUILD_SHARED_LIBS OR GGML_BACKEND_DL))
+        target_compile_definitions(ggml-cuda PRIVATE GGML_CUDA_WRAP_LAUNCH)
+        target_link_options(ggml-cuda PRIVATE "LINKER:--wrap=cudaLaunchKernel" "LINKER:--wrap=__cudaRegisterFunction")
+    endif()
+
     set(CUDA_CXX_FLAGS "")
 
     set(CUDA_FLAGS -use_fast_math -extended-lambda)
