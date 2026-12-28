@@ -164,6 +164,11 @@ static bool server_prepare_params(common_params & params, server_role_type role_
             SRV_WRN("%s", "--kv-pool-sched needs --kv-unified (or --parallel auto), ignored\n");
             params.kv_pool_sched = false;
         }
+        // one scheduler for a full pool: --kv-pool-sched swaps a request out to RAM, --kv-unified-preempt would pause and recompute it
+        if (params.kv_pool_sched && params.kv_unified_preempt) {
+            SRV_INF("%s", "--kv-pool-sched swaps requests out when the pool is full, --kv-unified-preempt is off\n");
+            params.kv_unified_preempt = false;
+        }
     }
 
     // size the KV pool from --kv-unified-per-slot, unless the user pinned it with -c

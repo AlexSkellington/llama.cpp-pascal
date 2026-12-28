@@ -1295,6 +1295,17 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
             return ret;
         }
 
+        if (tensor->op == GGML_OP_NONE) {
+            if (tensor->view_src != nullptr) {
+                // full-tensor view created with ggml_view_tensor (including scheduler alloc_dep nodes),
+                // transparent for the split state regardless of any dummy src[] entries
+                const ggml_backend_meta_split_state ret = ggml_backend_meta_get_split_state(stc, tensor->view_src, assume_sync);
+                raw_partial = ggml_backend_meta_unsynced_axis(stc, tensor->view_src) == GGML_BACKEND_SPLIT_AXIS_PARTIAL;
+                return ret;
+            }
+            return {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
+        }
+
         ggml_backend_meta_src_states src_ss; // no allocation, this runs for every node of a new graph
         memset(src_ss.data(), 0, sizeof(src_ss));
         for (auto & ss : src_ss) {
@@ -1393,15 +1404,6 @@ static struct ggml_backend_meta_split_state ggml_backend_meta_get_split_state(
 
         ggml_backend_meta_split_state split_state;
         switch (tensor->op) {
-            case GGML_OP_NONE: {
-                if (tensor->view_src != nullptr) {
-                    // full-tensor view created with ggml_view_tensor, transparent for the split state
-                    split_state = ggml_backend_meta_get_split_state(stc, tensor->view_src, assume_sync);
-                    raw_partial = ggml_backend_meta_unsynced_axis(stc, tensor->view_src) == GGML_BACKEND_SPLIT_AXIS_PARTIAL;
-                } else {
-                    split_state = {GGML_BACKEND_SPLIT_AXIS_MIRRORED, {0}, {1}, 1};
-                }
-            } break;
             case GGML_OP_DUP: {
                 split_state = handle_generic(src_ss, /*scalar_only =*/ true);
             } break;
@@ -2048,7 +2050,27 @@ static enum ggml_status ggml_backend_meta_buffer_init_tensor_impl(ggml_backend_m
     if (g_meta_ss_missed) {
         return GGML_STATUS_FAILED;
     }
+
     stc.simple_tensors[j][tensor] = { t_ij, ggml_backend_meta_shadow_fp::of(tensor), g_meta_plan_no };
+
+    if (tensor->extra != nullptr) {
+        // - ggml_tensor::extra can hold arbitrary data
+        // - the CUDA backend stores a pointer to a scratch tensor
+        // - this is NOT the case in general so casting ggml_tensor::extra is also not valid in general
+        // - however, the allocator resolved the split state of every tensor of the buffer, so a key of that cache is a tensor
+        // the scratch is not a node of the graph: its shadow is made here, and links back to this one if the tensors do
+        const ggml_tensor * extra = (const ggml_tensor *) tensor->extra;
+        const auto it = buf_ctx->split_state_cache.find(std::make_pair(extra, true));
+        if (it != buf_ctx->split_state_cache.end() && it->second.matches(extra) && extra->buffer == tensor->buffer) {
+            if (stc.simple_tensors[j].count(extra) == 0) {
+                const ggml_status status = ggml_backend_meta_buffer_init_tensor_impl(stc, extra, j);
+                if (status != GGML_STATUS_SUCCESS) {
+                    return status;
+                }
+            }
+            t_ij->extra = stc.simple_tensors[j].at(extra).tensor;
+        }
+    }
 
     return GGML_STATUS_SUCCESS;
 }
@@ -3362,13 +3384,30 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                 // If we can delay the AllReduce we need to consider the interaction with zero-sized tensor slices.
                 // A backend with such a slice would normally have valid data after participating in the AllReduce with a node that has
                 //     its compute flag disabled and thus gets its data zeroed out.
-                // If the AllReduce is delayed then the nodes until that point also need to have their compute flag disabled.
+                // If the AllReduce is delayed then the dependent nodes until that point also need to have their compute flag disabled,
+                //     while unrelated nodes skipped over by get_i_delayed must keep their compute flag intact.
                 if (i_delayed > i) {
                     for (size_t j = 0; j < n_backends; j++) {
                         auto & bcj = backend_ctx->backend_configs[j];
                         if ((bcj.nodes[i]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+                            std::set<const ggml_tensor *> disabled;
+                            disabled.insert(bcj.nodes[i]);
                             for (int ii = i + 1; ii <= i_delayed; ii++) {
-                                bcj.nodes[ii]->flags &= ~GGML_TENSOR_FLAG_COMPUTE;
+                                ggml_tensor * node_ii = bcj.nodes[ii];
+                                if ((node_ii->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+                                    disabled.insert(node_ii);
+                                    continue;
+                                }
+                                bool depends = node_ii->view_src != nullptr && disabled.count(node_ii->view_src);
+                                for (int s = 0; !depends && s < GGML_MAX_SRC; s++) {
+                                    if (node_ii->src[s] != nullptr && disabled.count(node_ii->src[s])) {
+                                        depends = true;
+                                    }
+                                }
+                                if (depends) {
+                                    node_ii->flags &= ~GGML_TENSOR_FLAG_COMPUTE;
+                                    disabled.insert(node_ii);
+                                }
                             }
                         }
                     }

@@ -2110,7 +2110,7 @@
    "id": "FUSE-STRIDED-GATE",
    "name": "fuse-attention-output-gate",
    "category": "fusion",
-   "description": "opt-in CONT(strided view) -> UNARY -> MUL in one launch (gated-attention output gate)",
+   "description": "CONT(strided view) -> UNARY -> MUL in one launch. The Qwen graphs have no CONT any more (upstream #35118): there the UNARY + MUL pair reads the strided gate in place, also in one launch, so this no longer fires on them",
    "switch": [],
    "state": "new",
    "review": "NEEDS HARDWARE"
@@ -2251,7 +2251,7 @@
    "id": "KV-POOL-SCHED",
    "name": "shared-context-scheduler",
    "category": "fit",
-   "description": "--kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool",
+   "description": "--kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool. Turns --kv-unified-preempt (upstream #33562) off, one scheduler for a full pool",
    "switch": [
     "--kv-pool-sched"
    ],
@@ -2876,7 +2876,7 @@
    "id": "upstream-33868",
    "name": "fuse-gdn-conv-state",
    "category": "gdn",
-   "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
+   "description": "GDN conv-state / conv-history / prologue fusions (port, opt-in); prompt batches of any size since upstream #34386",
    "switch": [
     "GGML_CUDA_GDN_FUSE"
    ],

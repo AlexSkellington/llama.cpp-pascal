@@ -684,7 +684,7 @@ static bool lab_mmq_mul_mat_q(
     GGML_ASSERT(ne1 == n_expert_used);
 
     // kt-prefill r3: with a pair pack the second MUL_MAT_ID reuses the routing tables and the Q8_1 input of the first
-    const int  ktp_layout = (int) mmq_get_q8_1_ds_layout(src0->type);
+    const int  ktp_layout = (int) mmq_get_q8_1_ds_layout(src0->type, ggml_cuda_info().devices[ctx.device].cc);
     const bool ktp_reuse  = moe_pack && moe_pack->valid && !use_native_fp4 && !fuse_glu && moe_pack->J_best == J_best &&
         moe_pack->layout == ktp_layout && moe_pack->ne_get_rows == ne_get_rows && moe_pack->ne10_padded == ne10_padded;
     const bool ktp_use_pack = moe_pack && !use_native_fp4 && !fuse_glu && (ktp_reuse || !moe_pack->valid);
@@ -823,7 +823,7 @@ bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, 
             return false;
         }
     }
-    if (mmq_get_q8_1_ds_layout(first->src[0]->type) != mmq_get_q8_1_ds_layout(second->src[0]->type)) {
+    if (mmq_get_q8_1_ds_layout(first->src[0]->type, cc) != mmq_get_q8_1_ds_layout(second->src[0]->type, cc)) {
         return false;
     }
     // Storage lives only across the two original-order, same-stream matmuls.
@@ -837,7 +837,7 @@ bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, 
     if (trace) {
         fprintf(stderr, "LAB_MMQ_REUSE gpu=%d hit=%d q=%lld k=%lld layout=%d first=%s second=%s\n",
                 ctx.device, int(hit), (long long) x->ne[1], (long long) x->ne[0],
-                int(mmq_get_q8_1_ds_layout(first->src[0]->type)), first->name, second->name);
+                int(mmq_get_q8_1_ds_layout(first->src[0]->type, cc)), first->name, second->name);
     }
     return true;
 }
@@ -874,7 +874,7 @@ int ktp_mmq_prequant_layout(ggml_backend_cuda_context & ctx, const ggml_tensor *
             ggml_cuda_mmq_get_prec_src1(w->type, ggml_prec_get_src(mm, 1), cc) == GGML_PREC_Q4) {
         return -1;
     }
-    const mmq_q8_1_ds_layout layout = mmq_get_q8_1_ds_layout(w->type);
+    const mmq_q8_1_ds_layout layout = mmq_get_q8_1_ds_layout(w->type, cc);
     return layout == MMQ_Q8_1_DS_LAYOUT_D4 || layout == MMQ_Q8_1_DS_LAYOUT_DS4 ? (int) layout : -1;
 }
 
@@ -998,7 +998,7 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
         if (type == GGML_TYPE_Q4_0 || type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q5_0 || type == GGML_TYPE_Q5_1) {
             return true;
         }
-        if (ne11 <= 256 && (type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K)) {
+        if (ne11 <= 256 && (type == GGML_TYPE_Q2_K || type == GGML_TYPE_Q3_K || type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_IQ2_XS || type == GGML_TYPE_IQ2_S)) {
             return true;
         }
         return false;
@@ -1016,8 +1016,6 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
             // For some quantization types MMQ can have lower peak TOPS than hipBLAS
             //     so it's only faster for sufficiently small batch sizes:
             switch (type) {
-                case GGML_TYPE_Q2_K:
-                    return ne11 <= 128;
                 case GGML_TYPE_Q6_K:
                     return ne11 <= (GGML_CUDA_CC_IS_RDNA3_0(cc) ? 128 : 256);
                 case GGML_TYPE_IQ2_XS:

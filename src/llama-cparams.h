@@ -3,6 +3,7 @@
 #include "llama.h"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #define LLAMA_MAX_SEQ 256
@@ -40,6 +41,7 @@ struct llama_cparams {
     bool lp137 = false;           // local patch 0137: 1-token MTP draft steps embed from model.lp137_embd (table rows)
     int   lp137_step = 0;         // 0137 stage B: > 0 = step of a chained draft round (inputs + sampling on the devices)
     float lp137_u    = 0.0f;      // 0137 stage B: uniform draw of that step
+    bool embeddings_input_dev;
     bool embeddings_nextn;        // also extract the hidden state before the final output norm
     bool embeddings_nextn_masked; // extract for only rows where batch.logits != 0
     bool causal_attn;
@@ -68,6 +70,8 @@ struct llama_cparams {
 
     size_t moe_cache_size;
     float  moe_cache_cpu_share;
+
+    std::string kv_offload_dir; // K/V of the sparse attention layers in a mapped file in this dir, empty = off
 
     std::vector<bool> embeddings_layer_inp; // [n_layer()] extract input embeddings for layer
     bool embeddings_layer_inp_dev;  // write enabled layer inputs to a device buffer instead of host

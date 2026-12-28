@@ -1602,6 +1602,11 @@ static __global__ void mul_mat_vec_q_moe(
     }
 }
 
+static bool mmvq_has_fusion(const ggml_cuda_mm_fusion_args_device & fusion) {
+    return fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
+           fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+}
+
 template<ggml_type type>
 static std::pair<dim3, dim3> calc_launch_params(
         const int ncols_dst, const int nrows_x, const int nchannels_dst, const int nsamples_or_ntokens,
@@ -1672,8 +1677,7 @@ static void mul_mat_vec_q_switch_fusion(
     const bool use_grid_smem = alex_c_t_lowbit_mode() == 2 && grid_bytes > 0 && grid_bytes <= 4096 && ncols_x >= 8192;
     const int nbytes_shared = nbytes_shared_in + (use_grid_smem ? grid_bytes : 0);
 
-    const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-                            fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+    const bool has_fusion = mmvq_has_fusion(fusion);
     if constexpr (c_ncols_dst == 1 && kt_g == 1) { // local patch kt: lane-group launches never carry fusion
         if (has_fusion) {
             const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, nbytes_shared, stream);
@@ -1731,8 +1735,7 @@ static void mul_mat_vec_q_moe_launch(
     const dim3 block_dims(warp_size, ncols_dst);
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(block_nums, block_dims, 0, stream);
 
-    const bool has_fusion = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
-                            fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
+    const bool has_fusion = mmvq_has_fusion(fusion);
 
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
     if constexpr (type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_Q4_K) { // local patch kd-moe

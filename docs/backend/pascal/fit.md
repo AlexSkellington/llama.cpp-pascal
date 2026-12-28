@@ -38,7 +38,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0206 | count-released-buffers | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | `LLAMA_PASCAL_OFF=0206` | yes | always on |
 | FIT-LAZY | plan-counts-lazy-buffers | --fit-lazy: KV planner counts the lazy 0085 slot buffers | `LLAMA_PASCAL_ON=FIT-LAZY` | yes | opt-in |
 | KV-PAGED | gather-own-cells | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `LLAMA_KV_PAGED`, `LLAMA_KV_PAGED_MIN_RATIO`, `LLAMA_PASCAL_ON=KV-PAGED` | yes | opt-in |
-| KV-POOL-SCHED | shared-context-scheduler | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool | `--kv-pool-sched`, `LLAMA_PASCAL_OFF=KV-POOL-SCHED` | yes | opt-in |
+| KV-POOL-SCHED | shared-context-scheduler | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool. Turns --kv-unified-preempt (upstream #33562) off, one scheduler for a full pool | `--kv-pool-sched`, `LLAMA_PASCAL_OFF=KV-POOL-SCHED` | yes | opt-in |
 | KV-POOL-SPEC-RESERVE | reserve-next-draft-step | shared KV pool reserves the next speculative step by the active draft depth, not the whole generation budget | `LLAMA_PASCAL_OFF=KV-POOL-SPEC-RESERVE` | yes | new |
 
 ## Switches
