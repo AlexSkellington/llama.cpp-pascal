@@ -593,6 +593,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
                 LLAMA_LOG_WARN("%s: the draft step of %u tokens was not reserved\n", __func__, n_tokens_draft);
             }
         }
+        cache_only_reserve(n_tokens, n_seqs, mctx.get());
     }
 
     // reserve again with pp graph to avoid ggml-alloc reallocations during inference
@@ -655,6 +656,18 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     LLAMA_LOG_INFO("%s: reserve took %.2f ms, sched copies = %d\n",
             __func__, (t_end_us - t_start_us)/1000.0, ggml_backend_sched_get_n_copies(sched.get()));
+}
+
+// 0236: a prompt ubatch without outputs ends at the last cache update (cache_only in the model), a graph of its own size.
+// Without a plan of its own it grows with the pools while the prompt is read. Call it before the reserve of the full graph.
+// shortcut: glm5-next only, qwen4exp builds the same graph: measure it there before adding it
+void llama_context::cache_only_reserve(uint32_t n_tokens, uint32_t n_seqs, const llama_memory_context_i * mctx) {
+    if (model.arch != LLM_ARCH_GLM5_NEXT || !PASCAL_ON("0236", true)) {
+        return;
+    }
+    if (!graph_reserve(n_tokens, n_seqs, 0, mctx, model.no_alloc())) {
+        LLAMA_LOG_WARN("%s: the prompt graph without outputs was not reserved\n", __func__);
+    }
 }
 
 // --kv-unified on an indexer model (n_kvu_floor > 0): reserve the per-sequence cache's reserve ubatch (n_ubatch_kvu) at

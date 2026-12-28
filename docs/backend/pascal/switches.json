@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal c3184b227",
+  "tree": "pascal 13b483038",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1811,7 +1811,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2775"
+    "src/llama-context.cpp:2776"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2032,7 +2032,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2650"
+    "src/llama-context.cpp:2651"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2426,7 +2426,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2545"
+    "src/llama-context.cpp:2546"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2584,7 +2584,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2556",
+    "src/llama-context.cpp:2557",
     "src/models/qwen4exp.cpp:1209"
    ],
    "origin": "pascal",
@@ -2611,7 +2611,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2556",
+    "src/llama-context.cpp:2557",
     "src/models/qwen4exp.cpp:1211"
    ],
    "origin": "pascal",

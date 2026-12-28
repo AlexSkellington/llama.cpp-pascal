@@ -365,6 +365,7 @@ private:
     void ub_table_build();
     // --kv-unified on an indexer model: reserve the full ubatch at n_kv_floor (one sequence's share of the pool)
     bool kvu_floor_reserve(bool split_only, size_t * sizes);
+    void cache_only_reserve(uint32_t n_tokens, uint32_t n_seqs, const llama_memory_context_i * mctx);   // 0236
 
     // local patch 0090: make a scheduler lane the active one (sched, sched_params_cur, gf_res_prev, backend_ptrs)
     void lane_switch(int lane);
