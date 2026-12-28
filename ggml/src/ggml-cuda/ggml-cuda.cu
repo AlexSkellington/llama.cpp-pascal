@@ -250,6 +250,7 @@ static bool ggml_cuda_p2p_enabled() {
     return enabled;
 }
 
+#include "../pascal/diag/kernel-report.h"
 #include "pascal/diag/ggml-cuda-launch-count.cuh"   // D5 fragment: 0190: GGML_CUDA_LAUNCH_COUNT kernel counts per graph compute
 #include "pascal/diag/alex-c-t-optime.cuh"          // Alex_C.T 0218: GGML_CUDA_ALEX_C_T_OPTIME step and op times per device
 bool ggml_cuda_pool_debug_enabled() {
@@ -3011,6 +3012,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                     continue;
                 }
                 Alex_C_T_optime_node(cuda_ctx, node); // Alex_C.T 0218, op mode only
+                ggml_kernel_report_node(cuda_ctx->device, node); // GGML_CUDA_KERNEL_REPORT
 #ifdef USE_CUDA_GRAPH
                 // fused nodes are skipped together, so a cut never splits a fusion
                 // a concurrent region must join before its capture can end
@@ -3131,6 +3133,7 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
                }
             }
             lp0191_reset(); // local patch 0191: release the held activation before the evaluation ends
+            ggml_kernel_report_node(cuda_ctx->device, nullptr);
 
             ggml_cuda_internal_async_join(*cuda_ctx, nullptr);
         }

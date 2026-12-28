@@ -5,6 +5,7 @@
 #include "common-fastdiv.cuh"
 #include "common-math.cuh"
 #include "mmvq.cuh"
+#include "../pascal/diag/kernel-report.h"
 #include "convert.cuh"
 #if __has_include("pascal/mmvq/mmvq-q40-tune.h") && !defined(PASCAL_BUILD_OFF_0009f)
 #include "pascal/mmvq/mmvq-q40-tune.h"
@@ -2291,6 +2292,7 @@ static void mul_mat_vec_q_switch_type(
 static void lp0018_mul_mat_vec_q_impl(
         ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, ggml_tensor * dst,
         const ggml_cuda_mm_fusion_args_host * fusion, const void * quantized_src1) {
+    ggml_kernel_report_node(ctx.device, dst); // GGML_CUDA_KERNEL_REPORT: a shared activation group computes several nodes at once
     GGML_ASSERT(        src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16);
     GGML_ASSERT(        dst->type  == GGML_TYPE_F32 || dst->type  == GGML_TYPE_BF16);
     GGML_ASSERT(!ids || ids->type  == GGML_TYPE_I32); // Optional, used for batched GGML_MUL_MAT_ID.

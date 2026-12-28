@@ -6,6 +6,38 @@
 // "direct" and contribute no kernels. Logged every GGML_CUDA_LAUNCH_COUNT_EVERY computes per device (default 1000);
 // the meta backend (-sm tensor) also logs the kernels per meta graph compute (= per token at decode).
 // Off by default: no work at all unless set.
+// GGML_CUDA_KERNEL_REPORT=FILE (ggml/src/pascal/diag/kernel-report.h) names the kernels instead: the linker sends every launch and every
+// registration of a kernel through the two functions below (--wrap, see CMakeLists.txt). A CUDA graph launches its kernels itself after the
+// capture, so with graphs on each kernel is listed but the counts are those of the captures; GGML_CUDA_DISABLE_GRAPHS=1 counts all.
+#if defined(GGML_CUDA_WRAP_LAUNCH)
+static std::unordered_map<const void *, const char *> & Alex_C_T_kernel_names() {
+    static auto * names = new std::unordered_map<const void *, const char *>;   // filled before main
+    return *names;
+}
+
+extern "C" {
+void __real___cudaRegisterFunction(void ** fat, const char * host, char * dev, const char * name, int limit, void * tid, void * bid, void * bdim, void * gdim, int * wsize);
+void __wrap___cudaRegisterFunction(void ** fat, const char * host, char * dev, const char * name, int limit, void * tid, void * bid, void * bdim, void * gdim, int * wsize);
+cudaError_t __real_cudaLaunchKernel(const void * func, dim3 grid, dim3 block, void ** args, size_t shmem, cudaStream_t stream);
+cudaError_t __wrap_cudaLaunchKernel(const void * func, dim3 grid, dim3 block, void ** args, size_t shmem, cudaStream_t stream);
+
+void __wrap___cudaRegisterFunction(void ** fat, const char * host, char * dev, const char * name, int limit, void * tid, void * bid, void * bdim, void * gdim, int * wsize) {
+    if (ggml_kernel_report_on()) {
+        Alex_C_T_kernel_names()[host] = name;
+    }
+    __real___cudaRegisterFunction(fat, host, dev, name, limit, tid, bid, bdim, gdim, wsize);
+}
+
+cudaError_t __wrap_cudaLaunchKernel(const void * func, dim3 grid, dim3 block, void ** args, size_t shmem, cudaStream_t stream) {
+    if (ggml_kernel_report_on()) {
+        const auto it = Alex_C_T_kernel_names().find(func);
+        ggml_kernel_report_add(it == Alex_C_T_kernel_names().end() ? "unknown" : it->second);
+    }
+    return __real_cudaLaunchKernel(func, grid, block, args, shmem, stream);
+}
+}
+#endif // GGML_CUDA_WRAP_LAUNCH
+
 static bool lp0190_lc_on() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LAUNCH_COUNT"); return e != nullptr && atoi(e) != 0; }();
     return on;

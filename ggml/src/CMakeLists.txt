@@ -199,6 +199,7 @@ add_library(ggml-base
             ggml-threading.cpp
             ../include/ggml-pascal.h
             pascal/diag/patch-registry.cpp
+            pascal/diag/kernel-report.cpp
             ggml-threading.h
             ggml-quants.c
             ggml-quants.h

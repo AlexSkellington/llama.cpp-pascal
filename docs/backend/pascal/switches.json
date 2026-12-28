@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 2c5b3d372",
+  "tree": "pascal 24caf2e8e",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -440,7 +440,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2998"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:2999"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -459,6 +459,19 @@
    "source": "ledger"
   },
   {
+   "name": "GGML_CUDA_KERNEL_REPORT",
+   "kind": "env",
+   "default": "unset",
+   "category": "diag",
+   "patch": "GGML_CUDA_LAUNCH_COUNT",
+   "meaning": "file for the kernel behind every part of a model and the parts on the processor (FILE.<pid>), read with scripts/pascal/rule_check.py BUILD_DIR --ran",
+   "read_at": [
+    "ggml/src/pascal/diag/kernel-report.cpp:48"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
    "name": "GGML_CUDA_LAUNCH_COUNT",
    "kind": "env",
    "default": "off",
@@ -466,7 +479,7 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10",
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:42",
     "ggml/src/pascal/diag/meta-launch-count.h:8"
    ],
    "origin": "pascal",
@@ -480,7 +493,7 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14",
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:46",
     "ggml/src/pascal/diag/meta-launch-count.h:21"
    ],
    "origin": "pascal",
@@ -1201,7 +1214,7 @@
    "patch": "0220",
    "meaning": "Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:57"
+    "ggml/src/ggml-cuda/mmvq.cu:58"
    ],
    "origin": "pascal",
    "source": "code"
@@ -1346,7 +1359,7 @@
    "patch": "PLE-UVA",
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
-    "ggml/src/ggml-backend.cpp:1542",
+    "ggml/src/ggml-backend.cpp:1543",
     "src/llama-model.cpp:2305"
    ],
    "origin": "pascal",
@@ -1360,7 +1373,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:617"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:618"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1373,7 +1386,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:541"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:542"
    ],
    "origin": "pascal",
    "source": "ledger"

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pascal arithmetic rule check (Alex_C.T fork).
 
-Kernels for sm_61 compute with DP4A, DP2A, FP32 and INT32 multiply-add only (docs/backend/pascal/README.md). This script
+Kernels for sm_61 compute with DP4A (everything INT8), DP2A (INT16 only), FP32 and INT32 multiply-add only (docs/backend/pascal/README.md). This script
 reads the machine code the compiler made, not the source, and reports every kernel that computes in another format:
 
   python3 scripts/pascal/rule_check.py BUILD_DIR       every *.cu.o of a build (names the source of each kernel)
@@ -9,6 +9,8 @@ reads the machine code the compiler made, not the source, and reports every kern
     --list      every breaking kernel with its template arguments, opcodes and length
     --notes     also what is allowed but worth a look (see NOTES)
     --update    write the kernels that break the rule now to rule-check.json (rows of sources that were not built stay)
+    --ran FILE  the model parts of a GGML_CUDA_KERNEL_REPORT file with what their kernels compute with: the breaks, the sums and what ran on the
+                processor, every part with --list; exit 1 when one breaks the rule
     --selftest  compile tests/pascal/diag/rule-check.cu and check that each kernel in it gets the right verdict
 
 docs/backend/pascal/rule-check.json holds the breaks that are known. Exit 1: a kernel breaks the rule and is not in it, or more
@@ -146,7 +148,7 @@ def collect(paths, tool):
     if bad:
         sys.exit("\n".join(bad))
     names = demangle(sorted({f for fns, _, _ in found for f, _, _ in fns}))
-    kernels = [{"source": s, "name": names[f], "base": base(names[f]), "len": n, "ops": ops}
+    kernels = [{"source": s, "symbol": f, "name": names[f], "base": base(names[f]), "len": n, "ops": ops}
                for (s, _), (fns, _, _) in zip(jobs, found) for f, n, ops in fns]
     return kernels, {s for s, _ in jobs}
 
@@ -162,6 +164,37 @@ def judge(k):
     if MATMUL.search(k["base"]) and any(o.startswith("FFMA") for o in k["ops"]) and not any(o.startswith("IDP") for o in k["ops"]):
         notes.append("no-dp")
     return broken, notes
+
+
+FAMILY = [("DP4A (INT8)", r"IDP\.4A"), ("DP2A (INT16)", r"IDP\.2A"), ("FP32", r"F(ADD|MUL|FMA|MNMX)|MUFU"), ("INT32", r"XMAD|IMAD"), ("reads F16", r"F2F\.F32\.F16"), ("stores F16", r"F2F\.F16")]
+
+
+def ran(path, kernels, full):
+    """prints one report of GGML_CUDA_KERNEL_REPORT (full: every part, else the breaks and the sums); returns the number of parts whose kernel breaks the rule"""
+    by = {k["symbol"]: k for k in kernels}
+    rows, cpu, sums, bad = {}, Counter(), Counter(), 0
+    for line in Path(path).read_text(encoding="utf-8").splitlines()[1:]:
+        n, where, op, part, fmt, symbol = line.split("\t")
+        if where == "processor":
+            cpu[op, part, fmt] += int(n)
+        else:
+            rows.setdefault((part, op, fmt, symbol), Counter())[where] += int(n)
+    say(f"== {path}: {len(rows)} parts on the cards, {len(cpu)} on the processor")
+    for (part, op, fmt, symbol), where in sorted(rows.items()):
+        k = by.get(symbol)
+        broken = judge(k)[0] if k else {}
+        uses = [f for f, p in FAMILY if k and any(re.match(p, o) for o in k["ops"])]
+        slow = k and re.match(r"i?q\d", fmt) and MATMUL.search(k["base"]) and not any(o.startswith("IDP") for o in k["ops"])   # quantized, but no DP4A or DP2A
+        bad += bool(broken or slow) or not k
+        flag = "BREAK " + ", ".join(f"{n} {o}" for ops in broken.values() for o, n in ops.items()) if broken else "NO DP4A OR DP2A" if slow else "ok" if k else "NOT IN THIS BUILD"
+        sums[("matrix, " if MATMUL.search(k["base"]) and fmt[:1] in "qi" else "other, ") + ", ".join(uses or ["moves data only"]) if k else "unknown"] += 1
+        if full or flag != "ok":
+            say(f"{flag:<5} {part} [{op}, {fmt}]: {', '.join(uses) or 'moves data only'} | {k['base'] if k else symbol} | {sum(where.values())} launches")
+    for what, n in sums.most_common():
+        say(f"{n:6d} x {what}")
+    for (op, part, fmt), n in sorted(cpu.items()):
+        say(f"processor: {part} [{op}, {fmt}] {n} times")
+    return bad
 
 
 def say(text):
@@ -194,6 +227,7 @@ def main():
     ap.add_argument("paths", nargs="*")
     for flag in ("list", "notes", "update", "selftest"):
         ap.add_argument("--" + flag, action="store_true")
+    ap.add_argument("--ran", nargs="+", default=[], metavar="FILE")
     a = ap.parse_args()
     tool = find_tool("cuobjdump")
     if not tool:
@@ -207,6 +241,11 @@ def main():
     if not kernels:
         say("no sm_61 code found")
         return 2
+
+    if a.ran:
+        bad = sum(ran(f, kernels, a.list) for f in a.ran)
+        say(f"{bad} part(s) outside the rule")
+        return 1 if bad else 0
 
     now, notes, opcodes = {}, {}, {}
     for k in kernels:

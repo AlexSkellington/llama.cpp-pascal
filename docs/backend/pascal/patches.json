@@ -2126,12 +2126,13 @@
   },
   {
    "id": "GGML_CUDA_LAUNCH_COUNT",
-   "name": "",
+   "name": "launch-count-and-kernel-report",
    "category": "diag",
-   "description": "kernel-launch counter per graph compute (CUDA + per meta compute)",
+   "description": "kernel-launch counter per graph compute (CUDA + per meta compute); GGML_CUDA_KERNEL_REPORT=FILE lists the kernel behind every part of a model and the parts on the processor, rule_check.py --ran names what computes outside DP4A, DP2A, FP32 and INT32",
    "switch": [
     "GGML_CUDA_LAUNCH_COUNT",
-    "GGML_CUDA_LAUNCH_COUNT_EVERY"
+    "GGML_CUDA_LAUNCH_COUNT_EVERY",
+    "GGML_CUDA_KERNEL_REPORT"
    ],
    "state": "diagnostic-only",
    "review": "KEEP"
