@@ -32,6 +32,13 @@ static __global__ void mul_mat_vec_f(
         (std::is_same_v<T, nv_bfloat16> || std::is_same_v<T, ggml_fp8_e4m3_t>)), "a BF16 dst needs BF16 or FP8 weights");
     using T_y2 = std::conditional_t<std::is_same_v<T_y, nv_bfloat16>, nv_bfloat162, float2>; // a pair of src1 values
 
+#if defined(GGML_CUDA_SM61)
+    if constexpr (std::is_same_v<type_acc, half>) { // never launched: sm_61 sums in FP32, see fast_fp16_available
+        __trap();
+        return;
+    }
+#endif // defined(GGML_CUDA_SM61)
+
     const T       * GGML_CUDA_RESTRICT x   = x_ptr;
     const T_y     * GGML_CUDA_RESTRICT y   = y_ptr;
     const int32_t * GGML_CUDA_RESTRICT ids = ids_ptr;

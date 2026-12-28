@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal d94640c8e",
+  "tree": "pascal 2c5b3d372",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -48,7 +48,7 @@
    "meaning": "N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:3775",
-    "ggml/src/ggml-cuda/common.cuh:297",
+    "ggml/src/ggml-cuda/common.cuh:302",
     "ggml/src/ggml-cuda/ggml-cuda.cu:217",
     "ggml/src/ggml-cuda/ggml-cuda.cu:241"
    ],
@@ -861,7 +861,7 @@
    "patch": "0080",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1175"
+    "ggml/src/ggml-cuda/mmvf.cu:1182"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1214,7 +1214,7 @@
    "patch": "pascal-bf16-mmvf",
    "meaning": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1018"
+    "ggml/src/ggml-cuda/mmvf.cu:1025"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1253,7 +1253,7 @@
    "patch": "",
    "meaning": "opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept)",
    "read_at": [
-    "ggml/src/ggml-cuda/convert.cu:445"
+    "ggml/src/ggml-cuda/convert.cu:449"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -2086,7 +2086,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:735",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:740",
     "src/llama-kv-cache.cpp:1342"
    ],
    "origin": "pascal",
