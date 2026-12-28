@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal e8df1e827",
+  "tree": "pascal 84a352054",
   "upstream_base": "eab7ba7ff",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -3427,7 +3427,9 @@
    "patch": "",
    "meaning": "let the devices optimize the graph of a tensor split too (upstream #35367): node order, longer lifetimes for every fused kernel; other fusions can match and the compute buffers can grow, so time it before use",
    "read_at": [
-    "ggml/src/pascal/meta/meta-bcast-pass.h:29"
+    "ggml/src/pascal/meta/meta-bcast-pass.h:29",
+    "tests/pascal/meta/test-meta-graph-optimize.cpp:145",
+    "tests/pascal/meta/test-meta-graph-optimize.cpp:152"
    ],
    "origin": "upstream #35367",
    "source": "code"
