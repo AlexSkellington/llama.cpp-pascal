@@ -6,7 +6,6 @@
 #include "ggml.h"
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
-#include "ggml-cpu.h"
 #include "../../../ggml/src/ggml-backend-impl.h"
 #include "../../../ggml/src/ggml-impl.h"
 
@@ -151,6 +150,7 @@ int main() {
 #endif
     }
     const bool on = atoi(getenv("GGML_META_GRAPH_OPTIMIZE")) != 0;
+    ggml_backend_load_all();
     ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
     if (cpu == nullptr) {
         printf("no CPU device, skipped\n");
@@ -174,7 +174,11 @@ int main() {
 
     for (size_t j = 0; j < 2; j++) {
         ggml_backend_t simple = ggml_backend_meta_simple_backend(b_meta, j);
-        ggml_backend_cpu_set_n_threads(simple, 1);  // tiny parts, threads would only wait for each other
+        // tiny parts, threads would only wait for each other
+        auto set_n_threads = (ggml_backend_set_n_threads_t) ggml_backend_reg_get_proc_address(ggml_backend_dev_backend_reg(cpu), "ggml_backend_set_n_threads");
+        if (set_n_threads != nullptr) {
+            set_n_threads(simple, 1);
+        }
         cpu_graph_compute = simple->iface.graph_compute;
         simple->iface.graph_optimize = fake_graph_optimize;
         simple->iface.graph_compute  = fake_graph_compute;
