@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 7d541d3f3",
+  "tree": "pascal bf3e6a6b5",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -978,6 +978,7 @@
    "patch": "0190",
    "meaning": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
    "read_at": [
+    "ggml/src/ggml-cuda/pascal/fusion/alloc-deps.cuh:12",
     "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:459"
    ],
    "origin": "pascal",

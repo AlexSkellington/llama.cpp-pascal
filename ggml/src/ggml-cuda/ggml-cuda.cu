@@ -4671,6 +4671,9 @@ static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, con
     if (strcmp(name, "ggml_backend_comm_free") == 0) {
         return (void *)ggml_backend_cuda_comm_free;
     }
+    if (strcmp(name, "ggml_backend_cuda_lp_alloc_deps") == 0) {   // local patch 0190
+        return (void *) ggml_backend_cuda_lp_alloc_deps;
+    }
     if (strcmp(name, "ggml_backend_cuda_lp_launch_count") == 0) {   // local patch 0190
         return (void *)ggml_backend_cuda_lp_launch_count;
     }

@@ -2185,6 +2185,8 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     return 0;
 }
 
+#include "pascal/fusion/alloc-deps.cuh"   // D5 fragment: 0190: lifetimes for the fused kernels, with tensor split too
+
 void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params) {
     auto add_alloc_deps = [&](size_t start, size_t last_node) {
 
@@ -2200,6 +2202,11 @@ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_
     };
 
     ggml_cuda_set_device(cuda_ctx->device);
+    if (lp0190_lifetimes_on() && ggml_cuda_info().devices[cuda_ctx->device].cc == GGML_CUDA_CC_DP4A) {
+        for (int i = 0; i < cgraph->n_nodes; ++i) {
+            lp0190_hc_norm_alloc_deps(cgraph, i, params);
+        }
+    }
     if (ggml_cuda_gdn_fuse_enabled()) {
         for (int i = 0; i < cgraph->n_nodes; ++i) {
             ggml_cuda_gather_ssm_conv_state(cgraph, i, params);
