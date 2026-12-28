@@ -13,6 +13,8 @@
 #ifdef _WIN32
 #include <process.h>
 #define getpid _getpid
+#elif defined(__wasm__)
+static int getpid() { return 0; }   // WebAssembly has no process numbers
 #else
 #include <unistd.h>
 #endif
