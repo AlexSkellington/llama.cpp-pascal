@@ -37,6 +37,7 @@ bool lp0018_overlap(const ggml_tensor * a, const ggml_tensor * b);
 bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int i);
 
 // add alloc deps for the fusions that need their inputs to stay alive (called from graph_optimize)
+void ggml_backend_cuda_lp_alloc_deps(ggml_cgraph * g, ggml_backend_graph_optimize_params * params);   // local patch 0190
 void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params);
 
 // [TAG_CONVERT_SCRATCH] reserve the converted copy of producer outputs read by quantized matmuls (called from graph_optimize)

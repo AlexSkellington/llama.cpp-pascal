@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 5470a5214",
+  "tree": "pascal d079d52ef",
   "upstream_base": "4b6414fa9",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -1811,7 +1811,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2565"
+    "src/llama-context.cpp:2569"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1876,7 +1876,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4599"
+    "src/llama-context.cpp:4603"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2032,7 +2032,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2447"
+    "src/llama-context.cpp:2451"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2257,7 +2257,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:98"
+    "src/pascal/fit/llama-fit.cpp:105"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2270,7 +2270,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4195"
+    "src/llama-context.cpp:4199"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2283,7 +2283,7 @@
    "patch": "0187",
    "meaning": "decode slots: the reservation is fixed even with a fixed ctx-size, not limited by LLAMA_LP0187_MIB (D4)",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:247"
+    "src/pascal/fit/llama-fit.cpp:254"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2296,7 +2296,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:100"
+    "src/pascal/fit/llama-fit.cpp:107"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2309,7 +2309,7 @@
    "patch": "0198",
    "meaning": "LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:157"
+    "src/pascal/fit/llama-fit.cpp:164"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2322,7 +2322,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:204"
+    "src/pascal/fit/llama-fit.cpp:211"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2335,7 +2335,7 @@
    "patch": "0187",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:99"
+    "src/pascal/fit/llama-fit.cpp:106"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2348,7 +2348,7 @@
    "patch": "0187",
    "meaning": "decode slots: fail the first reservation instead of warning when slots are left unreserved (D4)",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:334"
+    "src/pascal/fit/llama-fit.cpp:341"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -2361,7 +2361,7 @@
    "patch": "0188",
    "meaning": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:178"
+    "src/pascal/fit/llama-fit.cpp:185"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2426,7 +2426,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2342"
+    "src/llama-context.cpp:2346"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2584,7 +2584,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2353",
+    "src/llama-context.cpp:2357",
     "src/models/qwen4exp.cpp:1188"
    ],
    "origin": "pascal",
@@ -2611,7 +2611,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2353",
+    "src/llama-context.cpp:2357",
     "src/models/qwen4exp.cpp:1190"
    ],
    "origin": "pascal",
@@ -2878,7 +2878,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4068"
+    "src/llama-context.cpp:4072"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3022,7 +3022,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4576"
+    "src/llama-context.cpp:4580"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3035,7 +3035,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4607"
+    "src/llama-context.cpp:4611"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3048,7 +3048,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4495"
+    "src/llama-context.cpp:4499"
    ],
    "origin": "pascal",
    "source": "ledger"

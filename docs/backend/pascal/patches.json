@@ -1725,12 +1725,12 @@
    "id": "0190",
    "name": "fuse-hc-combine",
    "category": "hc",
-   "description": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
+   "description": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel; keeps the inputs of this kernel and of the fused expert sum allocated until it is done, with tensor split too, so that both are fused in every layer",
    "switch": [
     "GGML_CUDA_LP0190"
    ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
+   "state": "default-on",
+   "review": "NEW"
   },
   {
    "id": "0191",

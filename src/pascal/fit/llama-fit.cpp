@@ -50,25 +50,21 @@
 // 14 slots), and then short chats lose the slots too. LLAMA_LP0187_KV=N reserves the slots for a KV length of at most N;
 // while the KV length is above N the batch runs on the main scheduler, as it does today with no slot. Default 0 = off.
 
-ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
-        ggml_gallocr_t arena) {
+// a worst-case graph on an empty scheduler, nothing split or allocated yet. A graph can be split only once: the split puts
+// its input copies into the graph, and a reset forgets the backends that the builder has set
+ggml_cgraph * llama_context::lp87_build(ggml_backend_sched_t s, uint32_t n_batch, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx) {
     ggml_backend_sched_reset(s);
 
     const auto save_n_outputs = this->n_outputs;
     const auto save_active    = sched_active;
 
-    // as in graph_reserve(): the full memory context holds every sequence, so the batch is a whole number of tokens per
-    // sequence (a slot of capacity n is reserved for n tokens rounded up to the number of sequences)
-    const uint32_t n_seqs  = std::max<uint32_t>(1, cparams.n_seq_max);
-    const uint32_t n_batch = ((n_tokens + n_seqs - 1) / n_seqs) * n_seqs;
-
-    this->n_outputs = n_batch;
+    this->n_outputs = n_outputs;
     sched_active    = s;   // graph_params() gives sched_cur() to the graph builder
 
     llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
     llama_ubatch ubatch = balloc.ubatch_reserve(n_batch / n_seqs, n_seqs);
 
-    ubatch_prepare_reserve(ubatch, n_batch, sampling.samplers, cparams.n_outputs_max_per_seq);
+    ubatch_prepare_reserve(ubatch, n_outputs, sampling.samplers, cparams.n_outputs_max_per_seq);
 
     auto * res = gf_res_reserve.get();
 
@@ -81,6 +77,17 @@ ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_token
     this->n_outputs = save_n_outputs;
     sched_active    = save_active;
 
+    return gf;
+}
+
+ggml_cgraph * llama_context::lp87_graph(ggml_backend_sched_t s, uint32_t n_tokens, const llama_memory_context_i * mctx, size_t * sizes,
+        ggml_gallocr_t arena) {
+    // as in graph_reserve(): the full memory context holds every sequence, so the batch is a whole number of tokens per
+    // sequence (a slot of capacity n is reserved for n tokens rounded up to the number of sequences)
+    const uint32_t n_seqs  = std::max<uint32_t>(1, cparams.n_seq_max);
+    const uint32_t n_batch = ((n_tokens + n_seqs - 1) / n_seqs) * n_seqs;
+
+    auto * gf = lp87_build(s, n_batch, n_seqs, n_batch, mctx);
     if (!gf) {
         return nullptr;
     }
