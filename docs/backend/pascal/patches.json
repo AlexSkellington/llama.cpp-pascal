@@ -1950,7 +1950,7 @@
    "id": "0220",
    "name": "low-bit-matvec",
    "category": "mmvq",
-   "description": "Alex_C.T: GGML_CUDA_MMVQ_LOWBIT=1: decode dot products for IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S with the sign masks built in registers and the signed dot as two native DP4A; =2 also copies the type's grid table (1 to 8 KB) into shared memory per block and reads it there. Same result bits. Off by default.",
+   "description": "Alex_C.T: GGML_CUDA_MMVQ_LOWBIT=1: decode dot products for IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS and IQ3_S with sign masks built in registers. IQ2 and IQ3_XXS use two native DP4A. IQ3_S packs signed byte weights before one DP4A. Mode 2 also copies the type's grid table (1 to 8 KB) into shared memory per block and reads it there. Same result bits. Off by default.",
    "switch": [
     "GGML_CUDA_MMVQ_LOWBIT"
    ],
