@@ -45,6 +45,18 @@ answer with drafts), then `python3 scripts/pascal/rule_check.py BUILD_DIR --ran 
 every matrix that runs without DP4A or DP2A, and what ran on the processor. With `--list`, one line per part: the tensor and its format, what its
 kernel computes with, and the kernel.
 
+## A new build must not change the output
+
+`scripts/pascal/output_check.py` compares an old and a new build on every model of a config file (the same file as for `ab_bench.py`) and stops at the
+first word whose text or probability is not the same to the last bit:
+
+- `output_check.py check.json --out DIR`: the words check. Run it for every kernel change, a few minutes per model.
+- `output_check.py check.json --out DIR --steps long`: the long context test with `ctx-kld` (`cmake --build BUILD --target ctx-kld`). KLD per depth against
+  16-bit K and V, 24 hidden numbers, and the same K/V type on both builds bit by bit. Can take hours at the full context.
+
+Exit code 0: no difference. 1: a difference, a missed number or a failed run. 2: could not run. 3: the old build does not repeat its own answer, so
+the difference says nothing about the new one.
+
 ## Target layout
 
 - CUDA code: `ggml/src/ggml-cuda/pascal/<category>/`. Upstream files (`mmvq.cu`, `fattn-tile.cuh`, `ggml-cuda.cu` and the rest) keep thin hooks such as `if (pascal::try_X(...)) return;`.
