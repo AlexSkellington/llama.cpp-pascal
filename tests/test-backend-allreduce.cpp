@@ -495,7 +495,7 @@ static void usage(char ** argv) {
     printf("  -t <type,...>      tensor types: f32, f16, bf16 (default: all)\n");
     printf("  -s <ne,...>        number of elements per tensor (default: depends on mode)\n");
     printf("  --perf-time <ms>   target time per perf case (default: 200)\n");
-    printf("  --int16-exact-ranks  check INT16 error bound and bit-exact rank symmetry (use with FP32 internal mode)\n");
+    printf("  --int16-exact-ranks  check INT16 error bound and bit-exact rank symmetry (use with FP32 NCCL communicator mode)\n");
     printf("  --list             list devices and exit\n\n");
     printf("Examples:\n");
     printf("  %s\n", argv[0]);
@@ -573,9 +573,9 @@ int main(int argc, char ** argv) {
     }
 
     if (int16 && (mode != MODE_TEST || list_only || types != std::vector<ggml_type>{GGML_TYPE_F32} ||
-                  method_filter != std::vector<std::string>{"internal"} || group_sizes != std::vector<size_t>{2} ||
+                  method_filter != std::vector<std::string>{"nccl"} || group_sizes != std::vector<size_t>{2} ||
                   sizes.empty())) {
-        fprintf(stderr, "INT16 test requires test -n 2 -m internal -t f32 and explicit eligible sizes (-s)\n");
+        fprintf(stderr, "INT16 test requires test -n 2 -m nccl -t f32 and explicit eligible sizes (-s)\n");
         return 1;
     }
 

@@ -44,13 +44,13 @@ Full rows in [switches.md](switches.md#allreduce).
 ## INT16 qualification
 
 Run both transports on two stock-clock SM 6.1 GPUs. The test requires
-an INT16 launch for each active-rank case and checks rank symmetry and
+an NCCL-enabled build and an INT16 launch for each active-rank case and checks rank symmetry and
 the maximum absolute error against the FP32 reference.
 
 ```sh
 for copy in 0 1; do
     GGML_CUDA_LP0077=1 GGML_CUDA_LP0077_INT16=1 GGML_CUDA_LP0091=$copy \
-        test-backend-allreduce test -n 2 -m internal -t f32 \
+        test-backend-allreduce test -n 2 -m nccl -t f32 \
         -s 65536,262144,1048576 --int16-exact-ranks
 done
 ```
