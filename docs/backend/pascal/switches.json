@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 4c3057330",
+  "tree": "pascal 585e0dd9a",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -245,7 +245,7 @@
    "patch": "",
    "meaning": "sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/moe-wr-kd.cuh:30"
+    "ggml/src/ggml-cuda/moe-weighted-reduction.cu:10"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -3456,6 +3456,32 @@
    "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
    "read_at": [
     "src/models/qwen4exp.cpp:2227"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_EXACT_MOE_WR",
+   "kind": "env",
+   "default": "off",
+   "category": "fusion",
+   "patch": "0251",
+   "meaning": "Preserve intermediate rounding in the SM 6.1 fused MoE weighted reduction.",
+   "read_at": [
+    "ggml/src/ggml-cuda/moe-weighted-reduction.cu:82"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_EXACT_HC_WEIGHTS",
+   "kind": "env",
+   "default": "off",
+   "category": "hc",
+   "patch": "0254",
+   "meaning": "Keep separate-node FP32 rounding in SM 6.1 fused hyper-connection weights.",
+   "read_at": [
+    "ggml/src/ggml-cuda/dsv4-hc.cu:109"
    ],
    "origin": "pascal",
    "source": "code"
