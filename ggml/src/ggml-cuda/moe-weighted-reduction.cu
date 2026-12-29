@@ -79,11 +79,7 @@ void ggml_cuda_op_moe_weighted_reduction(ggml_backend_cuda_context & ctx,
                                          const ggml_tensor *         expert_scale,
                                          const ggml_tensor *         weights,
                                          ggml_tensor *               dst) {
-    const char * env = getenv("GGML_CUDA_EXACT_MOE_WR");
-    const bool exact = ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A &&
-        PASCAL_ON("0251", env && atoi(env) != 0);
-    if (exact) {
-        PASCAL_FIRED("0251");
+    if (ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A) {
         moe_weighted_reduction_impl<true>(ctx, experts, expert_scale, weights, dst);
     } else {
         moe_weighted_reduction_impl<false>(ctx, experts, expert_scale, weights, dst);
