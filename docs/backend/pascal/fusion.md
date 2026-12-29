@@ -31,6 +31,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | inkling-short-conv-pr39 | in-place-short-conv | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE`, `LLAMA_PASCAL_OFF=inkling-short-conv-pr39` | yes | default-on |
 | kd-fuse | fuse-decode-activations | sm_61 decode fusions: scale+silu+Q8, norm+Q8, shared-expert tail, GLU+Q8 (fusion.cu matchers only) | `LLAMA_PASCAL_OFF=kd-fuse` | yes | default-on |
 | leejet-ops |  | leejet ggml ops: QUANTIZE_I8_CONVROT + I8 tensorwise matmul, F8_E5M2 type, SAGE_ATTN, SOL_ATTN, ROPE_APPLY (CPU/CUDA) | - | - | dead |
+| 0251 | exact-moe-reduction | Preserve intermediate rounding in the SM 6.1 fused MoE weighted reduction. | `GGML_CUDA_EXACT_MOE_WR`, `LLAMA_PASCAL_ON=0251` | yes | opt-in |
 
 ## Switches
 
@@ -65,3 +66,16 @@ Full rows in [switches.md](switches.md#fusion).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/fusion/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Separate-step MoE weighted reduction
+
+Set `GGML_CUDA_EXACT_MOE_WR=1` on SM 6.1 to preserve the rounding of the
+separate multiply and add nodes, including BF16 intermediate storage.
+Run the standalone test with the same fast-math flags as the production
+kernels.
+
+```sh
+nvcc -arch=sm_61 -std=c++17 -O3 --use_fast_math \
+    tests/pascal/fusion/moe-wr-rounding.cu -o test-moe-wr-rounding
+./test-moe-wr-rounding
+```

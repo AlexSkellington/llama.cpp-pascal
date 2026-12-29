@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 1f45177dc",
+  "tree": "pascal fc3248b50",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -245,7 +245,7 @@
    "patch": "",
    "meaning": "sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/moe-wr-kd.cuh:30"
+    "ggml/src/ggml-cuda/moe-weighted-reduction.cu:10"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -2060,7 +2060,7 @@
    "patch": "IDX-POOLED-COMPACT",
    "meaning": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:89"
+    "src/llama-memory-hybrid-idx.cpp:126"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2073,7 +2073,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:643"
+    "src/llama-memory-hybrid-idx.cpp:680"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2099,7 +2099,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:740",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:758",
     "src/llama-kv-cache.cpp:1342"
    ],
    "origin": "pascal",
@@ -2586,7 +2586,7 @@
    "patch": "0171, 0171b",
    "meaning": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:920"
+    "src/llama-memory-hybrid-idx.cpp:957"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3456,6 +3456,58 @@
    "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
    "read_at": [
     "src/models/qwen4exp.cpp:2227"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_EXACT_MOE_WR",
+   "kind": "env",
+   "default": "off",
+   "category": "fusion",
+   "patch": "0251",
+   "meaning": "Preserve intermediate rounding in the SM 6.1 fused MoE weighted reduction.",
+   "read_at": [
+    "ggml/src/ggml-cuda/moe-weighted-reduction.cu:82"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_EXACT_HC_WEIGHTS",
+   "kind": "env",
+   "default": "off",
+   "category": "hc",
+   "patch": "0254",
+   "meaning": "Keep separate-node FP32 rounding in SM 6.1 fused hyper-connection weights.",
+   "read_at": [
+    "ggml/src/ggml-cuda/dsv4-hc.cu:109"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_INDEXER_DP2A",
+   "kind": "env",
+   "default": "off",
+   "category": "indexer",
+   "patch": "0252",
+   "meaning": "Stage INT16 queries for the SM 6.1 short-batch indexer.",
+   "read_at": [
+    "ggml/src/ggml-cuda/lightning-indexer.cu:733"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_IDX_KV_TYPE",
+   "kind": "env",
+   "default": "off",
+   "category": "indexer",
+   "patch": "0253",
+   "meaning": "Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1.",
+   "read_at": [
+    "src/llama-memory-hybrid-idx.cpp:86"
    ],
    "origin": "pascal",
    "source": "code"

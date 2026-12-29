@@ -4663,7 +4663,15 @@ static void ggml_backend_cuda_gather_mapped(ggml_backend_t backend, const ggml_t
     CUDA_CHECK(cudaGetLastError());
 }
 
+static bool ggml_backend_cuda_device_is_sm61(ggml_backend_dev_t dev) {
+    const auto * ctx = static_cast<const ggml_backend_cuda_device_context *>(dev->context);
+    return ggml_cuda_info().devices[ctx->device].cc == GGML_CUDA_CC_DP4A;
+}
+
 static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+    if (strcmp(name, "ggml_backend_cuda_device_is_sm61") == 0) {
+        return (void *) ggml_backend_cuda_device_is_sm61;
+    }
     GGML_UNUSED(reg);
     if (strcmp(name, "ggml_backend_comm_set_exact") == 0) {   // local patch 0165
         return (void *)ggml_backend_cuda_comm_set_exact;

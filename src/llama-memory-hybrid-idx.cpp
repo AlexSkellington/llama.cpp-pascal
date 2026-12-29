@@ -10,13 +10,42 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <iterator>
 #include <stdexcept>
 #include <type_traits>
+#include <unordered_set>
 
 //
 // llama_memory_hybrid_idx
 //
+
+static bool indexer_layers_on_sm61(const llama_model & model, const llama_memory_i::layer_filter_cb & filter) {
+    const auto is_sm61 = [](ggml_backend_dev_t dev) {
+        if (dev == nullptr) {
+            return false;
+        }
+        auto reg = ggml_backend_dev_backend_reg(dev);
+        const auto fn = reinterpret_cast<bool (*)(ggml_backend_dev_t)>(
+            reg ? ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_device_is_sm61") : nullptr);
+        return fn && fn(dev);
+    };
+    std::unordered_set<ggml_backend_dev_t> devices;
+    for (uint32_t il = 0; il < model.hparams.n_layer(); ++il) {
+        if (filter(il)) {
+            devices.insert(model.dev_layer(il));
+        }
+    }
+    return !devices.empty() && std::all_of(devices.begin(), devices.end(), [&](ggml_backend_dev_t dev) {
+        const auto & selected = model.get_split_state_ud.split_devices;
+        const auto meta = std::find_if(model.devices.begin(), model.devices.end(),
+            [dev](const llama_device & d) { return d.is_meta && d.dev == dev; });
+        if (meta != model.devices.end()) {
+            return !selected.empty() && std::all_of(selected.begin(), selected.end(), is_sm61);
+        }
+        return is_sm61(dev);
+    });
+}
 
 llama_memory_hybrid_idx::llama_memory_hybrid_idx(
         const llama_model & model,
@@ -53,8 +82,16 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
     mem_idx(filter_idx == nullptr ? nullptr : [&] {
         // MQA with a single key head of indexer_head_size, as llama_kv_cache_dsa shapes its own
         std::fill(hparams_idx.n_head_kv_arr.begin(), hparams_idx.n_head_kv_arr.end(), 1);
+        ggml_type type_idx = type_k;
+        const char * idx_kv = getenv("LLAMA_IDX_KV_TYPE");
+        if (offload && type_k == GGML_TYPE_IQ4_NL && model.arch == LLM_ARCH_QWEN4EXP &&
+                model.hparams.indexer_head_size == 128 && model.hparams.indexer_n_head == 4 &&
+                idx_kv && strcmp(idx_kv, "q8_0") == 0 && indexer_layers_on_sm61(model, filter_idx) && PASCAL_ON("0253", true)) {
+            PASCAL_FIRED("0253");
+            type_idx = GGML_TYPE_Q8_0;
+        }
         // LLAMA_IDX_POOLED_COMPACT: the pooled keys move to a store of their own, see get_pooled_compact
-        pc_on = idx_pooled_compact_check(model.hparams, type_k, kv_size, n_seq_max, unified);
+        pc_on = idx_pooled_compact_check(model.hparams, type_idx, kv_size, n_seq_max, unified);
         // a k-pool indexer caches its per-token rows and the pooled key side by side
         // (glm5-next: key | gate | pooled, qwen4exp: key | pooled, qwen4exp compact: key)
         hparams_idx.n_embd_head_k_full = model.hparams.indexer_head_size *
@@ -68,10 +105,10 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
         hparams_idx.n_embd_head_k_mla_impl = model.hparams.indexer_head_size;
         hparams_idx.n_embd_head_v_mla_impl = model.hparams.indexer_head_size;
 
-        LLAMA_LOG_INFO("%s: creating indexer KV cache, size = %u cells\n", __func__, kv_size);
+        LLAMA_LOG_INFO("%s: creating indexer KV cache, size = %u cells, K = %s\n", __func__, kv_size, ggml_type_name(type_idx));
 
         return new llama_kv_cache(
-            model, no_alloc, hparams_idx, type_k, type_v, v_trans, offload, unified,
+            model, no_alloc, hparams_idx, type_idx, type_v, v_trans, offload, unified,
             kv_size, n_seq_max, n_swa, swa_type,
             nullptr, filter_idx, nullptr, nullptr, "idx_");
     }()),
