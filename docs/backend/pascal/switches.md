@@ -164,13 +164,15 @@ QSA lightning indexer, hybrid index memory and sparse attention. Page: [indexer.
 | `GGML_CUDA_LP0186` | env | on | 0186 | sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan) | `ggml/src/ggml-cuda/fattn-common.cuh:975` | pascal | ledger |
 | `GGML_CUDA_LP172` | env | on | 0172, 0172-live-tiles | sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact) | `ggml/src/ggml-cuda/fattn-common.cuh:759` | pascal | ledger |
 | `GGML_CUDA_LP174` | env | on (only exact leading '0' disables) | 0174 | small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact | `ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28` | pascal | ledger |
-| `LLAMA_IDX_POOLED_COMPACT` | env | off | IDX-POOLED-COMPACT | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `src/llama-memory-hybrid-idx.cpp:89` | pascal | ledger |
-| `LLAMA_LP171` | env | on | 0171, 0171b | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `src/llama-memory-hybrid-idx.cpp:920` | pascal | ledger |
+| `LLAMA_IDX_POOLED_COMPACT` | env | off | IDX-POOLED-COMPACT | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `src/llama-memory-hybrid-idx.cpp:98` | pascal | ledger |
+| `LLAMA_LP171` | env | on | 0171, 0171b | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `src/llama-memory-hybrid-idx.cpp:929` | pascal | ledger |
 | `LLAMA_LP173` | env | on (first char '0' = off) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2569`<br>`src/models/qwen4exp.cpp:1209` | pascal | ledger |
 | `LLAMA_LP173_MTP` | env | on (diag) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2569`<br>`src/models/qwen4exp.cpp:1211` | pascal | ledger |
 | `LLAMA_QSA_CHUNK` | env | 0 = off (0176d) | 0176, 0176d | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1684` | pascal | ledger |
 | `LLAMA_QSA_CHUNK_KV` | env | 32768 | 0176, 0176c | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1688` | pascal | ledger |
 | `LLAMA_QSA_PREFIX_BYPASS` | env | on (=0 off) | QSA-PREFIX-BYPASS | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `src/models/qwen4exp.cpp:830` | pascal | ledger |
+| `GGML_CUDA_INDEXER_DP2A` | env | off | 0252 | Stage INT16 queries for the SM 6.1 short-batch indexer. | `ggml/src/ggml-cuda/lightning-indexer.cu:733` | pascal | code |
+| `LLAMA_IDX_KV_TYPE` | env | off | 0253 | Set to q8_0 to use Q8_0 indexer keys for Qwen4 with offloaded IQ4_NL main keys. | `src/llama-memory-hybrid-idx.cpp:58` | pascal | code |
 
 ## gdn
 
@@ -238,7 +240,7 @@ Memory fit: KV plan, shared KV pool, decode slots, padding. Page: [fit.md](fit.m
 | `LLAMA_ARG_KV_POOL_SCHED` | CLI env alias | as --kv-pool-sched |  | env form of --kv-pool-sched / --no-kv-pool-sched: with --kv-unified, schedule the shared KV pool like vLLM: any slot may use the whole pool (up to the trained... | `common/arg.cpp:1744` | pascal | code (arg help) |
 | `LLAMA_ARG_KV_POOL_WATERMARK` | CLI env alias | as --kv-pool-watermark |  | env form of --kv-pool-watermark: with --kv-pool-sched, fraction of the KV pool kept free when a request is admitted or a swapped-out slot is resumed, so running... | `common/arg.cpp:1755` | pascal | code (arg help) |
 | `LLAMA_KV_PAD_DECODE` | env | 0 = off | 0184 | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | `src/llama-kv-cache.cpp:1330` | pascal | ledger |
-| `LLAMA_KV_PAGED` | env | off | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `ggml/src/ggml-cuda/lightning-indexer.cu:740`<br>`src/llama-kv-cache.cpp:1342` | pascal | ledger |
+| `LLAMA_KV_PAGED` | env | off | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `ggml/src/ggml-cuda/lightning-indexer.cu:758`<br>`src/llama-kv-cache.cpp:1342` | pascal | ledger |
 | `LLAMA_KV_PAGED_MIN_RATIO` | env | 2 | KV-PAGED | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `src/models/qwen4exp.cpp:1358` | pascal | ledger |
 | `LLAMA_KV_PLAN_CACHE` | env | on | 0203 | local patch 0203: reuse a stored kv-plan result (fast model switching; one verification probe instead of the probe contexts); 0 = off | `common/pascal/fit/common-kv-plan.h:37` | pascal | code |
 | `LLAMA_KV_PLAN_CACHE_DIR` | env | <llama.cpp cache dir>/kv-plan | 0203 | local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only | `common/pascal/fit/common-kv-plan.h:42`<br>`common/pascal/fit/common-kv-plan.h:493` | pascal | code |
@@ -266,7 +268,7 @@ Adaptive ubatch and the per-card ubatch speed table. Page: [ubatch.md](ubatch.md
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `LLAMA_ARG_UBATCH_RESERVE` | CLI env alias | as --ubatch-reserve |  | env form of --ubatch-reserve: adaptive ubatch: size the compute buffer for ubatches of N tokens at the full context, and run larger ones (up to --ubatch-size)... | `common/arg.cpp:1673` | pascal | code (arg help) |
-| `LLAMA_KVU_POOL_FULL` | env | off (=1 old pool count) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-memory-hybrid-idx.cpp:643` | pascal | ledger |
+| `LLAMA_KVU_POOL_FULL` | env | off (=1 old pool count) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-memory-hybrid-idx.cpp:652` | pascal | ledger |
 | `LLAMA_KV_UNIFIED_RES` | env | on (=0 old reserve) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:457` | pascal | ledger |
 | `LLAMA_RESERVE_LOG` | env | 0 (diag MiB) | KV-UNIFIED-SIZING | --kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once | `src/llama-context.cpp:4296` | pascal | ledger |
 | `LLAMA_UB_ADAPT` | env | on (=0 off) | 0175 | adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound | `src/pascal/ubatch/llama-ubatch.cpp:144` | pascal | ledger |

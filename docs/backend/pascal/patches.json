@@ -2986,6 +2986,28 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0252",
+   "name": "dp2a-lightning-indexer",
+   "category": "indexer",
+   "description": "Optional SM 6.1 INT16-query Lightning Indexer for decode and MTP verification with IQ4_NL or Q8_0 keys.",
+   "switch": [
+    "GGML_CUDA_INDEXER_DP2A"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
+  },
+  {
+   "id": "0253",
+   "name": "indexer-kv-type",
+   "category": "indexer",
+   "description": "Allow independent Q8_0 indexer key storage for Qwen4 when the main cache keys are IQ4_NL.",
+   "switch": [
+    "LLAMA_IDX_KV_TYPE"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
   }
  ]
 }
