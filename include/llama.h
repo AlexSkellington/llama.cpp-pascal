@@ -1274,6 +1274,10 @@ extern "C" {
     LLAMA_API int32_t llama_devs_verify_row(struct llama_context * ctx, int32_t idx, int32_t * decision, int32_t * draws_before,
                                             int32_t * draws_after, llama_token * resid);
     LLAMA_API bool    llama_devs_grammar_idle(const struct llama_sampler * smpl);
+    // whether a sequence has an upstream backend sampler; unlike llama_get_sampled_*_ith this does not wait for the devices
+    LLAMA_API bool    llama_devs_backend_samplers(const struct llama_context * ctx);
+    // whether the last decode left its candidate lists on the devices, so that the sampler can be launched behind it at once
+    LLAMA_API bool    llama_devs_ready(const struct llama_context * ctx);
 
     // local patch 0137: MTP draft chain. llama_mtp_chain_init puts the draft-vocabulary token embeddings of the model on
     // the devices (false when the model has no reduced draft head); afterwards every 1-token draft step of this context

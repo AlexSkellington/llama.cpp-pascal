@@ -90,7 +90,11 @@ static __global__ void dequantize_block_q8_0_f16(const void * __restrict__ vx, h
         i8x2 qs;
         ggml_cuda_memcpy_1<2>(&qs, (const int8_t *) (b0 + 1) + 2*(threadIdx.x % (QK8_0/2)));
 
+#if defined(GGML_CUDA_SM61)
+        y2[iy/2 + threadIdx.x] = make_half2(Alex_C_T_mul_i8_f16(qs.x, d), Alex_C_T_mul_i8_f16(qs.y, d));
+#else
         y2[iy/2 + threadIdx.x] = __hmul2(make_half2(qs.x, qs.y), __half2half2(d));
+#endif // defined(GGML_CUDA_SM61)
     }
 #else
     GGML_UNUSED_VARS(vx, y, k, rows, n_rows);

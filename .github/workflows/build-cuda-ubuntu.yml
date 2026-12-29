@@ -21,7 +21,8 @@ on:
     types: [opened, synchronize, reopened]
     paths: [
       '.github/workflows/build-cuda-ubuntu.yml',
-      'ggml/src/ggml-cuda/**'
+      'ggml/src/ggml-cuda/**',
+      'scripts/pascal/rule_check.py'
     ]
 
 cache-mode: none
@@ -85,6 +86,12 @@ jobs:
             -DGGML_CUDA=ON \
             -DGGML_CUDA_CCCL_VERSION=v3.4.3
           cmake --build build
+
+      - name: Kernels compute with DP4A, DP2A, FP32 and INT32 only
+        if: ${{ github.repository == 'AlexSkellington/llama.cpp-pascal' }}
+        run: |
+          python3 scripts/pascal/rule_check.py --selftest
+          python3 scripts/pascal/rule_check.py build --list
 
       - name: ccache-buckets-save
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}

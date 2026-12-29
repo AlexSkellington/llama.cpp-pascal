@@ -1,0 +1,4 @@
+{
+ "about": "Kernels that break the Pascal arithmetic rule and are known. Written by scripts/pascal/rule_check.py --update.",
+ "known": []
+}

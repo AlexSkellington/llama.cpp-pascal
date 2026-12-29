@@ -199,7 +199,7 @@ static __global__ void sage_quantize_value(const half* v, const float* scales, i
         // FP8 MMA consumes pairs of tokens in a permuted, transposed V tile.
         const int row           = i / D;
         const int permuted      = row / 16 * 16 + row % 16 / 8 * 2 + row % 8 / 2 * 4 + row % 2;
-        tile[permuted][channel] = __nv_cvt_float_to_fp8(value, __NV_SATFINITE, __NV_E4M3);
+        tile[permuted][channel] = ggml_cuda_fp32_to_f8_e4m3(value);
     }
     __syncthreads();
     for (int i = threadIdx.x; i < 32 * D; i += 256) {

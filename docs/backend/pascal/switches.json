@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 84a352054",
+  "tree": "pascal f1c77eca2",
   "upstream_base": "eab7ba7ff",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -48,7 +48,7 @@
    "meaning": "N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs)",
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:3814",
-    "ggml/src/ggml-cuda/common.cuh:297",
+    "ggml/src/ggml-cuda/common.cuh:302",
     "ggml/src/ggml-cuda/ggml-cuda.cu:217",
     "ggml/src/ggml-cuda/ggml-cuda.cu:241"
    ],
@@ -63,7 +63,7 @@
    "patch": "",
    "meaning": "CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:854"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:947"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -76,7 +76,7 @@
    "patch": "",
    "meaning": "CONT -> ADD chain over row-strided slices (-> SCALE) in one launch",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:918"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:1011"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -128,7 +128,7 @@
    "patch": "",
    "meaning": "kd graph fusion: GLU step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:416"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:441"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -141,7 +141,7 @@
    "patch": "",
    "meaning": "kd graph fusion: norm step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:414"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:439"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -154,7 +154,7 @@
    "patch": "",
    "meaning": "kd graph fusion: shared-expert step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:415"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:440"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -167,7 +167,7 @@
    "patch": "",
    "meaning": "kd graph fusion: SILU step",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:413"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:438"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -310,7 +310,7 @@
    "patch": "",
    "meaning": "kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:767"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:860"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -323,7 +323,7 @@
    "patch": "",
    "meaning": "kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:726"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:819"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -440,7 +440,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3000"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3001"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -459,6 +459,19 @@
    "source": "ledger"
   },
   {
+   "name": "GGML_CUDA_KERNEL_REPORT",
+   "kind": "env",
+   "default": "unset",
+   "category": "diag",
+   "patch": "GGML_CUDA_LAUNCH_COUNT",
+   "meaning": "file for the kernel behind every part of a model and the parts on the processor (FILE.<pid>), read with scripts/pascal/rule_check.py BUILD_DIR --ran",
+   "read_at": [
+    "ggml/src/pascal/diag/kernel-report.cpp:48"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
    "name": "GGML_CUDA_LAUNCH_COUNT",
    "kind": "env",
    "default": "off",
@@ -466,7 +479,7 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:10",
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:42",
     "ggml/src/pascal/diag/meta-launch-count.h:8"
    ],
    "origin": "pascal",
@@ -480,7 +493,7 @@
    "patch": "GGML_CUDA_LAUNCH_COUNT",
    "meaning": "kernel-launch counter per graph compute (CUDA + per meta compute)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:14",
+    "ggml/src/ggml-cuda/pascal/diag/ggml-cuda-launch-count.cuh:46",
     "ggml/src/pascal/diag/meta-launch-count.h:21"
    ],
    "origin": "pascal",
@@ -520,7 +533,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2063"
+    "ggml/src/ggml-cuda/fusion.cu:2072"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -533,7 +546,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2077"
+    "ggml/src/ggml-cuda/fusion.cu:2086"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -546,7 +559,7 @@
    "patch": "0023b",
    "meaning": "sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:196"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:266"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -559,7 +572,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:235"
+    "ggml/src/ggml-cuda/pascal/fusion/norm-add-gdn.cuh:305"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -861,7 +874,7 @@
    "patch": "0080",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1175"
+    "ggml/src/ggml-cuda/mmvf.cu:1182"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -978,8 +991,8 @@
    "patch": "0190",
    "meaning": "qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/alloc-deps.cuh:12",
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:459"
+    "ggml/src/ggml-cuda/pascal/fusion/alloc-deps.cuh:13",
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:484"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -992,7 +1005,8 @@
    "patch": "0191",
    "meaning": "DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:580"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:607",
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:673"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1031,7 +1045,7 @@
    "patch": "0193",
    "meaning": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:657"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:750"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1200,7 +1214,7 @@
    "patch": "0220",
    "meaning": "Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvq.cu:57"
+    "ggml/src/ggml-cuda/mmvq.cu:58"
    ],
    "origin": "pascal",
    "source": "code"
@@ -1213,7 +1227,7 @@
    "patch": "pascal-bf16-mmvf",
    "meaning": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1018"
+    "ggml/src/ggml-cuda/mmvf.cu:1025"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1252,7 +1266,7 @@
    "patch": "",
    "meaning": "opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept)",
    "read_at": [
-    "ggml/src/ggml-cuda/convert.cu:445"
+    "ggml/src/ggml-cuda/convert.cu:449"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -1345,7 +1359,7 @@
    "patch": "PLE-UVA",
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
-    "ggml/src/ggml-backend.cpp:1542",
+    "ggml/src/ggml-backend.cpp:1543",
     "src/llama-model.cpp:2305"
    ],
    "origin": "pascal",
@@ -1359,7 +1373,7 @@
    "patch": "GGML_CUDA_POOL_LOG",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:624"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:625"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1372,7 +1386,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:548"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:549"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1812,7 +1826,7 @@
    "patch": "",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2805"
+    "src/llama-context.cpp:2813"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1877,7 +1891,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4921"
+    "src/llama-context.cpp:4929"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2033,7 +2047,7 @@
    "patch": "0183",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2680"
+    "src/llama-context.cpp:2688"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2085,7 +2099,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:735",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:740",
     "src/llama-kv-cache.cpp:1477"
    ],
    "origin": "pascal",
@@ -2271,7 +2285,7 @@
    "patch": "0187e",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4454"
+    "src/llama-context.cpp:4462"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2427,7 +2441,7 @@
    "patch": "0085",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2575"
+    "src/llama-context.cpp:2583"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2585,7 +2599,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2586",
+    "src/llama-context.cpp:2594",
     "src/models/qwen4exp.cpp:1232"
    ],
    "origin": "pascal",
@@ -2612,7 +2626,7 @@
    "patch": "0173",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2586",
+    "src/llama-context.cpp:2594",
     "src/models/qwen4exp.cpp:1234"
    ],
    "origin": "pascal",
@@ -2879,7 +2893,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4327"
+    "src/llama-context.cpp:4335"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3023,7 +3037,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4898"
+    "src/llama-context.cpp:4906"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3036,7 +3050,7 @@
    "patch": "0124",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4929"
+    "src/llama-context.cpp:4937"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3049,7 +3063,7 @@
    "patch": "0092",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4817"
+    "src/llama-context.cpp:4825"
    ],
    "origin": "pascal",
    "source": "ledger"

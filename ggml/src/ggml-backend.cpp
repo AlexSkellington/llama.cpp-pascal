@@ -12,6 +12,7 @@
 #include "ggml-backend-impl.h"
 #include "ggml-alloc.h"
 #include "ggml-impl.h"
+#include "pascal/diag/kernel-report.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -2493,6 +2494,20 @@ static void ggml_backend_sched_prefetch_inputs(ggml_backend_sched_t sched, int s
     }
 }
 
+// GGML_CUDA_KERNEL_REPORT: the parts of a model that run on the processor
+static void ggml_backend_sched_report_cpu(ggml_backend_t backend, const struct ggml_cgraph * graph) {
+    if (!ggml_kernel_report_on() || ggml_backend_dev_type(ggml_backend_get_device(backend)) != GGML_BACKEND_DEVICE_TYPE_CPU) {
+        return;
+    }
+    for (int i = 0; i < graph->n_nodes; ++i) {
+        if (!ggml_op_is_empty(graph->nodes[i]->op)) {
+            ggml_kernel_report_node(-1, graph->nodes[i]);
+            ggml_kernel_report_add(nullptr);
+        }
+    }
+    ggml_kernel_report_node(-1, nullptr);
+}
+
 static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t sched) {
     GGML_ASSERT(sched);
     struct ggml_backend_sched_split * splits = sched->splits;
@@ -2504,6 +2519,7 @@ static enum ggml_status ggml_backend_sched_compute_splits(ggml_backend_sched_t s
         struct ggml_backend_sched_split * split = &splits[split_id];
         int split_backend_id = split->backend_id;
         ggml_backend_t split_backend = sched->backends[split_backend_id];
+        ggml_backend_sched_report_cpu(split_backend, &split->graph);
 
         // ensure the previous split's async work has completed before we start
         // this split, the allocator may have reused buffer regions across splits

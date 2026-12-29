@@ -503,6 +503,8 @@ private:
 public:
     int32_t lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids, const float ** vals);
     void    lp140_prepare(llama_sampler * chain, const int32_t * idxs, int32_t n_rows, const llama_token * prefix);
+    bool lp140_backend_samplers() const { return !sampling.samplers.empty(); }
+    bool lp140_ready() const { return lp140.valid && !lp140.materialized; }
     int32_t lp140_sample_ith(llama_sampler * chain, int32_t idx, const llama_token * dis, int32_t n_dis, llama_devs_row * out);
     int32_t lp140_candidates(int32_t i, const llama_token ** ids, const float ** vals);
     void    lp140_set_bans(int32_t idx, const llama_token * ids, int32_t n);

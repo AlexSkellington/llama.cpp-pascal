@@ -23,13 +23,27 @@ Kernels for Pascal compute with these four only:
 
 | Arithmetic | For |
 |---|---|
-| DP4A (int8 x int8) | every matmul and attention, the default |
-| DP2A (int16 x int8) | the same places where int8 activations are measurably too coarse |
+| DP4A (int8 x int8) | everything INT8: every matmul and attention, the default |
+| DP2A (int16 x int8) | INT16 only: the same places where int8 activations are measurably too coarse. Never for INT8 work |
 | FP32 | what has no integer path: softmax, norms, scales, rotations, sampling |
 | INT32 multiply-add | integer sums and index arithmetic around them |
 
 No F16, BF16 or FP8 arithmetic: values stored in such a format are converted first. When a merge brings a kernel that computes in
 another format, port it or keep ours on sm_61.
+
+`scripts/pascal/rule_check.py BUILD_DIR` checks this on the machine code of a build (`cuobjdump`, no card needed) and the CUDA job runs it on
+every pull request that touches the backend. It fails when a kernel computes in FP64 or F16, uses another SIMD integer instruction, or holds an
+opcode the script does not know. [rule-check.json](rule-check.json) lists the known breaks. It is empty and should stay empty
+(`--update` after a fix). `--list` prints every breaking kernel with its opcodes and length. Not breaks:
+
+- loading and storing F16 (`F2F` between F16 and F32), and 64-bit addresses, which are pairs of INT32 instructions;
+- BF16 and FP8 values: sm_61 has no opcode for them, they are converted with shifts and computed in FP32, so the machine code cannot show them;
+- 64-bit integer divisions and matmul or attention kernels without DP4A or DP2A: `--notes` counts them, but they do not fail the check.
+
+Which part of a model runs on what: start the server with `GGML_CUDA_KERNEL_REPORT=/tmp/kernels`, use the model (a long prompt, an image, an
+answer with drafts), then `python3 scripts/pascal/rule_check.py BUILD_DIR --ran /tmp/kernels.*`. It names every part outside the rule and
+every matrix that runs without DP4A or DP2A, and what ran on the processor. With `--list`, one line per part: the tensor and its format, what its
+kernel computes with, and the kernel.
 
 ## Target layout
 

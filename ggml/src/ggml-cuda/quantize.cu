@@ -490,7 +490,7 @@ static __global__ void quantize_mmq_mxfp4(const src_t * __restrict__ x,
         scales[b] = e;
         const float inv_s = (amax == 0.0f) ? 0.0f : __frcp_rn(ggml_cuda_e8m0_to_fp32(e));
 
-#if CUDART_VERSION >= 12080
+#if CUDART_VERSION >= 12080 && !defined(GGML_CUDA_SM61) // the conversion in cuda_fp4.h goes through FP64 on sm_61
         const float scaled_val = xi * inv_s;
 
         const float val0 = ggml_cuda_shfl(scaled_val, base, WARP_SIZE);
@@ -513,7 +513,7 @@ static __global__ void quantize_mmq_mxfp4(const src_t * __restrict__ x,
         q.x = (q_hi_0 << 4) | q_lo_0;
         q.y = (q_hi_1 << 4) | q_lo_1;
         packed[b] = q;
-#endif // CUDART_VERSION >= 12080
+#endif // CUDART_VERSION >= 12080 && !defined(GGML_CUDA_SM61)
     }
 
     block_fp4_mmq * y = (block_fp4_mmq *) vy;

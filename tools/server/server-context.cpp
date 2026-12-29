@@ -5460,7 +5460,9 @@ private:
                 llama_synchronize(ctx_dft);
             }
             ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
-            if (ret == 0 && has_output) {
+            // 0140: when the devices sample, a short step is not waited for here: the sampler is launched right behind it and waits
+            // for its own result. Otherwise the devices stand idle at every word while the host prepares that launch
+            if (ret == 0 && has_output && !(batch.view.size() <= 8 && llama_devs_ready(ctx_tgt))) {
                 llama_synchronize(ctx_tgt);
             }
         });

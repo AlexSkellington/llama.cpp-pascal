@@ -331,7 +331,7 @@ static bool kd_mmvf_try(const T * x, const float * y, const int32_t * ids, const
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
 // local patch kd-fuse: shared-expert tail. MUL_MAT with an F32 [2048, 1] weight (the dot exactly as kd_mmvf_k2048<float,
 // ncols, 1>, i.e. as mul_mat_vec_f with block 256) -> sigmoid (1/(1+expf(-v)), as op_sigmoid) -> MUL by the broadcast
-// gate -> ADD, all outputs written. Every block recomputes the (tiny) dot; each thread owns one row index (all columns) and loads its elementwise operands before the dot.
+// gate -> ADD. The outputs before the ADD are written only when another node reads them (else null). Every block recomputes the (tiny) dot; each thread owns one row index (all columns) and loads its elementwise operands before the dot.
 template <int ncols_dst>
 __launch_bounds__(256, 1)
 static __global__ void kd_shexp_tail_k(const float * __restrict__ w, const float * __restrict__ y, float * mmdst, float * sigdst,
@@ -395,7 +395,7 @@ static __global__ void kd_shexp_tail_k(const float * __restrict__ w, const float
             if (tid == j) {
                 const float sg = 1.0f / (1.0f + expf(-v));
                 gs[j] = sg;
-                if (blockIdx.x == 0) {
+                if (blockIdx.x == 0 && mmdst != nullptr) {
                     mmdst[j*stride_col_mm]   = v;
                     sigdst[j*stride_col_sig] = sg;
                 }
@@ -407,14 +407,16 @@ static __global__ void kd_shexp_tail_k(const float * __restrict__ w, const float
     if (own) {
 #pragma unroll
         for (int j = 0; j < ncols_dst; ++j) {
-            const float m = kd_opaque(a[j] * gs[j]);
-            muldst[j*s_mul + i0] = m;
+            const float m = __fmul_rn(a[j], gs[j]);   // rounded before the sum: a plain product becomes an fma
+            if (muldst != nullptr) {
+                muldst[j*s_mul + i0] = m;
+            }
             adddst[j*s_add + i0] = b[j] + m;
         }
     }
 }
 
-bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add) {
+bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tensor * sig, ggml_tensor * mul, ggml_tensor * add, bool inner) {
     const ggml_tensor * w   = mm->src[0];
     const ggml_tensor * y   = mm->src[1];
     const ggml_tensor * sh  = mul->src[0];
@@ -432,7 +434,7 @@ bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tenso
     const int smul = int(mul->nb[1] / sizeof(float)), sadd = int(add->nb[1] / sizeof(float));
     cudaStream_t stream = ctx.stream();
 #define KD_SHEXP_LAUNCH(NC) kd_shexp_tail_k<NC><<<G, 256, 0, stream>>>((const float *) w->data, (const float *) y->data, \
-        (float *) mm->data, (float *) sig->data, (const float *) sh->data, (const float *) moe->data, (float *) mul->data, \
+        inner ? nullptr : (float *) mm->data, (float *) sig->data, (const float *) sh->data, (const float *) moe->data, inner ? nullptr : (float *) mul->data, \
         (float *) add->data, sy2, smm, ssg, (int) n, ssh, smoe, smul, sadd)
     switch (nt) {
         case 1: KD_SHEXP_LAUNCH(1); break;
@@ -446,7 +448,7 @@ bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tenso
     return true;
 }
 #else
-bool kd_shexp_tail(ggml_backend_cuda_context &, ggml_tensor *, ggml_tensor *, ggml_tensor *, ggml_tensor *) {
+bool kd_shexp_tail(ggml_backend_cuda_context &, ggml_tensor *, ggml_tensor *, ggml_tensor *, ggml_tensor *, bool) {
     return false;
 }
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
