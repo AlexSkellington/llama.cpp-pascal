@@ -2986,6 +2986,17 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
+  },
+  {
+   "id": "0251",
+   "name": "exact-moe-reduction",
+   "category": "fusion",
+   "description": "Preserve intermediate rounding in the SM 6.1 fused MoE weighted reduction.",
+   "switch": [
+    "GGML_CUDA_EXACT_MOE_WR"
+   ],
+   "state": "opt-in",
+   "review": "TEST"
   }
  ]
 }
