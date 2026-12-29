@@ -1561,6 +1561,14 @@ int32_t llama_devs_sample_ith(llama_context * ctx, llama_sampler * chain, int32_
     return ctx->lp140_sample_ith(chain, idx, disallowed, n_disallowed, out);
 }
 
+bool llama_devs_ready(const llama_context * ctx) {
+    return ctx->lp140_ready();
+}
+
+bool llama_devs_backend_samplers(const llama_context * ctx) {
+    return ctx->lp140_backend_samplers();
+}
+
 int32_t llama_devs_candidates_ith(llama_context * ctx, int32_t idx, const llama_token ** ids, const float ** logits) {
     return ctx->lp140_candidates(idx, ids, logits);
 }

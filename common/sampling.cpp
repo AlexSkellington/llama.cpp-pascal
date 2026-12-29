@@ -733,17 +733,19 @@ struct llama_sampler * common_sampler_get(const struct common_sampler * gsmpl) {
 
 #include "pascal/sampling/sampling-device-chain.h"   // D5 fragment: 0140: the sampler chain on the devices
 llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_context * ctx, int idx, bool grammar_first) {
-    llama_synchronize(ctx);
-
-    // start measuring sampling time after the llama_context synchronization in order to not measure any ongoing async operations
-    const auto tm = gsmpl->tm();
-
     llama_token id = LLAMA_TOKEN_NULL;
 
-    if (lp140_try(gsmpl, ctx, idx, grammar_first, id)) { // local patch 0140
+    const bool on_devices = lp140_try(gsmpl, ctx, idx, grammar_first, id); // local patch 0140, before the wait
+
+    llama_synchronize(ctx);
+
+    if (on_devices) {
         PASCAL_FIRED("0140");
         return id;
     }
+
+    // start measuring sampling time after the llama_context synchronization in order to not measure any ongoing async operations
+    const auto tm = gsmpl->tm();
 
     auto & grmr  = gsmpl->grmr;
     auto & rbudget = gsmpl->rbudget;
