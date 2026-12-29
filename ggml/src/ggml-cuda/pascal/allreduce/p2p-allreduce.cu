@@ -504,7 +504,9 @@ static size_t lp0077_scale_bytes(int64_t n, bool wide) {
 
 void lp0091_init(alexct_p2p_ar * c) {
     const char * on = getenv("GGML_CUDA_LP0091");
-    if (!c->lp0077_ready || !PASCAL_ON("0091", on && atoi(on) != 0)) {
+    // INT16 goes over the copy engines unless GGML_CUDA_LP0091=0 forces the direct writes; INT8 stays direct unless asked
+    const bool copy = on ? atoi(on) != 0 : c->lp0077_int16;
+    if (!c->lp0077_ready || !PASCAL_ON("0091", copy)) {
         return;
     }
     for (int r = 0; r < 2; ++r) {
@@ -612,7 +614,7 @@ void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
     }
     static std::atomic<int> logged{0};
     if (logged.exchange(1) == 0) {
-        GGML_LOG_WARN("LP0077: %s all-reduce in use (%s model, mode %d)\n", c->lp0077_int16 ? "int16" : "int8",
+        GGML_LOG_WARN("LP0077: %s all-reduce in use (%s model, mode %d)\n", c->lp0077_int16 ? (c->lp0091_on ? "int16 copy-engine" : "int16 direct") : "int8",
                       lp0077_moe_seen.load() ? "MoE" : "dense",
                       lp0077_eff_mode(c));
     }

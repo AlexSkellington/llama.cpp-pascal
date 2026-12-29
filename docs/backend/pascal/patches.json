@@ -634,7 +634,7 @@
       "id": "0091",
       "name": "copy-engine-all-reduce",
       "category": "allreduce",
-      "description": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
+      "description": "copy-engine transport for the 0077 quantized all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap); used by default for the 0250 INT16 payload",
       "switch": [
         "GGML_CUDA_LP0091"
       ],
@@ -2991,7 +2991,7 @@
       "id": "0250",
       "name": "int16-p2p-allreduce",
       "category": "allreduce",
-      "description": "Optional SM 6.1 block-scaled INT16 payload with FP32 scales for direct and copy-engine AllReduce.",
+      "description": "Optional SM 6.1 block-scaled INT16 payload with FP32 scales for AllReduce, over the copy engines (0091) unless GGML_CUDA_LP0091=0 forces direct peer writes.",
       "switch": [
         "GGML_CUDA_LP0077_INT16"
       ],

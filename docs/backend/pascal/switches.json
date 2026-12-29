@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal b6bbc68d6",
+  "tree": "pascal 140a9c467",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -809,7 +809,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:565"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:567"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -822,7 +822,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:576"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:578"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -835,7 +835,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:575"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:577"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -848,7 +848,7 @@
    "patch": "0077, 0077b",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:579"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:581"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -895,10 +895,10 @@
   {
    "name": "GGML_CUDA_LP0091",
    "kind": "env",
-   "default": "off (=1 on; needs 0077 ready)",
+   "default": "unset = on with GGML_CUDA_LP0077_INT16=1, else off; =1 copy engines, =0 direct (needs 0077 ready)",
    "category": "allreduce",
    "patch": "0091",
-   "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
+   "meaning": "copy-engine transport for the 0077 quantized all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:506"
    ],
@@ -3518,9 +3518,9 @@
    "default": "off",
    "category": "allreduce",
    "patch": "0250",
-   "meaning": "Use the optional INT16 payload for SM 6.1 direct and copy-engine AllReduce.",
+   "meaning": "Use the optional INT16 payload for SM 6.1 AllReduce: over the copy engines, or direct with GGML_CUDA_LP0091=0.",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:571"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:573"
    ],
    "origin": "pascal",
    "source": "code"
