@@ -106,9 +106,7 @@ static __global__ void dsv4_hc_comb_f32(
 #include "pascal/hc/hc-weight-rounding.cuh"
 
 static bool hc_exact_weights(const ggml_backend_cuda_context & ctx) {
-    const char * env = getenv("GGML_CUDA_EXACT_HC_WEIGHTS");
-    return ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A &&
-        PASCAL_ON("0254", env && atoi(env) != 0);
+    return ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
 }
 
 // affine: weights = w_scale_out*sigmoid(weights*w_scale_in + w_base) + w_bias_out, the fused MUL -> ADD -> SIGMOID -> SCALE chain
@@ -261,9 +259,6 @@ void ggml_cuda_op_dsv4_hc_weights(ggml_backend_cuda_context & ctx, const ggml_te
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, ctx.stream());
 
     const bool exact = hc_exact_weights(ctx);
-    if (exact) {
-        PASCAL_FIRED("0254");
-    }
     auto kernel = exact ? dsv4_hc_weights_f32<true> : dsv4_hc_weights_f32<false>;
     ggml_cuda_kernel_launch(kernel, launch_params,
             (const float *) x->data, (const float *) scale_in->data, (const float *) base->data, (float *) dst->data,
@@ -366,7 +361,6 @@ static void dsv4_hc_pre_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst,
     auto kernel = gated ? dsv4_hc_pre<true, false, T> : (affine ? dsv4_hc_pre<false, true, T> : dsv4_hc_pre<false, false, T>);
     if constexpr (std::is_same_v<T, float>) {
         if (affine && hc_exact_weights(ctx)) {
-            PASCAL_FIRED("0254");
             kernel = dsv4_hc_pre<false, true, float, true>;
         }
     }
