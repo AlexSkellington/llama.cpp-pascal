@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 1f45177dc",
+  "tree": "pascal 7c27d6ca0",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -3469,6 +3469,19 @@
    "meaning": "Preserve intermediate rounding in the SM 6.1 fused MoE weighted reduction.",
    "read_at": [
     "ggml/src/ggml-cuda/moe-weighted-reduction.cu:82"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_EXACT_HC_WEIGHTS",
+   "kind": "env",
+   "default": "off",
+   "category": "hc",
+   "patch": "0254",
+   "meaning": "Keep separate-node FP32 rounding in SM 6.1 fused hyper-connection weights.",
+   "read_at": [
+    "ggml/src/ggml-cuda/dsv4-hc.cu:109"
    ],
    "origin": "pascal",
    "source": "code"

@@ -2997,6 +2997,17 @@
    ],
    "state": "opt-in",
    "review": "TEST"
+  },
+  {
+   "id": "0254",
+   "name": "exact-hc-weights",
+   "category": "hc",
+   "description": "Match the separate MUL, ADD, SIGMOID and SCALE nodes in fused SM 6.1 hyper-connection weights.",
+   "switch": [
+    "GGML_CUDA_EXACT_HC_WEIGHTS"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
   }
  ]
 }
