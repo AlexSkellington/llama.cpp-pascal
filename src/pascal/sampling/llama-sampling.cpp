@@ -680,6 +680,9 @@ int32_t llama_context::lp140_run(llama_sampler * chain, const int32_t * idxs, in
     lp140_plan pl;
     if (!lp140_make_plan(chain, pl)) { return fail(pl.why); }
 
+    if (!output_swaps.empty()) {
+        synchronize();   // the rows on the host change places, no copy into them may still be running
+    }
     output_reorder();
     std::vector<int32_t> phys(n_rows), lrow(n_rows);
     for (int32_t r = 0; r < n_rows; ++r) {

@@ -132,6 +132,8 @@ static void lp140_prepare(common_sampler * g, llama_context * ctx, const std::ve
 }
 
 // true = the devices sampled row idx (cur_p holds the chain's result, the chain's draw is consumed)
+// The caller does not wait for the devices first: the launch goes in right behind the graph, so they do not stand idle while the
+// host prepares it. Every path that reads results waits by itself.
 static bool lp140_try(common_sampler * g, llama_context * ctx, int idx, bool grammar_first, llama_token & id) {
     if (!lp140_on()) {
         return false;
@@ -146,7 +148,7 @@ static bool lp140_try(common_sampler * g, llama_context * ctx, int idx, bool gra
         return false;
     }
     // local patch 0164b: the upstream backend sampler picked the token or filtered the candidates on the GPU already
-    if (llama_get_sampled_token_ith(ctx, idx) != LLAMA_TOKEN_NULL || llama_get_sampled_candidates_count_ith(ctx, idx) > 0) {
+    if (llama_devs_backend_samplers(ctx) && (llama_get_sampled_token_ith(ctx, idx) != LLAMA_TOKEN_NULL || llama_get_sampled_candidates_count_ith(ctx, idx) > 0)) {
         lp140_count(LLAMA_DEVS_BACKEND_SAMPLED);
         return false;
     }
