@@ -316,12 +316,13 @@ static __device__ __forceinline__ float4 lp0077_q16_sum4(int a, int b, float f, 
                        lp0077_q16_sum(b, f, d, fp, 0), lp0077_q16_sum(b, f, d, fp, 16));
 }
 
-template <bool wide>
+// stride = distance of the two int4 halves of an int16 packet
+template <bool wide, int stride = 1>
 static __device__ __forceinline__ void lp0077_combine_chunk(
-        float4 * dst, const lp0077_packet<wide> & q, float f, const lp0077_packet<wide> * peer, float fp, int mode) {
+        float4 * dst, const lp0077_packet<wide> & q, float f, const int4 * peer, float fp, int mode) {
     if constexpr (wide) {
-        const int4 lo = __ldcg(&peer->lo);
-        const int4 hi = __ldcg(&peer->hi);
+        const int4 lo = __ldcg(peer);
+        const int4 hi = __ldcg(peer + stride);
         dst[0] = lp0077_q16_sum4(q.lo.x, q.lo.y, f, lo.x, lo.y, fp);
         dst[1] = lp0077_q16_sum4(q.lo.z, q.lo.w, f, lo.z, lo.w, fp);
         dst[2] = lp0077_q16_sum4(q.hi.x, q.hi.y, f, hi.x, hi.y, fp);
@@ -345,6 +346,15 @@ static __device__ __forceinline__ float lp0077_peer_scale(const lp0077_scale<wid
     }
 }
 
+// Peer payload of the direct path, in int4 units. INT16 sends two int4 per thread: a warp writes its 32 low halves, then its 32 high
+// halves, so that each store instruction of the warp fills 512 contiguous bytes (as INT8 does) and can cross PCIe in
+// full-size packets.
+// With the halves of a thread side by side every store would leave a 16-byte gap to the next lane.
+template <bool wide>
+static __device__ __forceinline__ int64_t lp0077_slot(const int64_t c, const int lane) {   // c = 16-element chunk, lane = c % 32
+    return wide ? 2*c - lane : c;
+}
+
 template <bool wide>
 static __global__ void lp0077_allreduce_quantized(
         float * __restrict__ data, int8_t * __restrict__ peer_qs, void * __restrict__ peer_d, unsigned int * __restrict__ peer_flag,
@@ -364,7 +374,7 @@ static __global__ void lp0077_allreduce_quantized(
     const int64_t c1   = ((int64_t) b * per + per < nw ? (int64_t) b * per + per : nw) * 32;
     const float4 * d4  = (const float4 *) data;
     const int lane     = threadIdx.x & 31;
-    auto * pq = (lp0077_packet<wide> *) peer_qs + slot/16;
+    int4 * pq = (int4 *) ((lp0077_packet<wide> *) peer_qs + slot/16);
     auto * pd = (int4 *) ((lp0077_scale<wide> *) peer_d + slot/32);
     constexpr int scales_per_store = 16 / sizeof(lp0077_scale<wide>);
     constexpr int scale_stores_per_warp = 16 / scales_per_store;
@@ -396,7 +406,13 @@ static __global__ void lp0077_allreduce_quantized(
             }
         }
         if (act) {
-            pq[c] = q;
+            const int64_t i = lp0077_slot<wide>(c, lane);
+            if constexpr (wide) {
+                pq[i]      = q.lo;
+                pq[i + 32] = q.hi;
+            } else {
+                pq[i] = q;
+            }
             if (lane < scale_stores_per_warp) {
                 pd[(c - lane)/(2*scales_per_store) + lane] = sc;
             }
@@ -410,7 +426,7 @@ static __global__ void lp0077_allreduce_quantized(
         __threadfence();
     }
     __syncthreads();
-    const auto * mq = (const lp0077_packet<wide> *) my_qs + slot/16;
+    const int4 * mq = (const int4 *) ((const lp0077_packet<wide> *) my_qs + slot/16);
     const auto * md = (const lp0077_scale<wide> *) my_d + slot/32;
     float4 * w4 = (float4 *) data;
     for (int64_t cb = c0; cb < c1; cb += blockDim.x) {
@@ -426,7 +442,7 @@ static __global__ void lp0077_allreduce_quantized(
         lp0077_pack_chunk<wide>(v, mode, h, f, q);                                    // own value exactly as sent
         if (act) {
             const float fp = lp0077_peer_scale<wide>(md + c/2, mode);
-            lp0077_combine_chunk<wide>(w4 + 4*c, q, f, mq + c, fp, mode);
+            lp0077_combine_chunk<wide, 32>(w4 + 4*c, q, f, mq + lp0077_slot<wide>(c, lane), fp, mode);
         }
     }
 }
@@ -474,7 +490,7 @@ static __global__ void lp0091_combine(float * __restrict__ data, const lp0077_pa
             }
         }();
         const float fp = lp0077_peer_scale<wide>(rd + c/2, mode);
-        lp0077_combine_chunk<wide>(w4 + 4*c, sq[c], f, rq + c, fp, mode);
+        lp0077_combine_chunk<wide>(w4 + 4*c, sq[c], f, (const int4 *) (rq + c), fp, mode);
     }
 }
 
