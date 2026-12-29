@@ -3002,7 +3002,7 @@
    "id": "0253",
    "name": "indexer-kv-type",
    "category": "indexer",
-   "description": "Allow independent Q8_0 indexer key storage for Qwen4 when the main cache keys are IQ4_NL.",
+   "description": "Allow independent Q8_0 indexer key storage for Qwen4 with IQ4_NL main keys on SM 6.1.",
    "switch": [
     "LLAMA_IDX_KV_TYPE"
    ],

@@ -25,7 +25,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | IDX-POOLED-COMPACT | compact-key-pools | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `LLAMA_IDX_POOLED_COMPACT`, `LLAMA_PASCAL_ON=IDX-POOLED-COMPACT` | yes | opt-in |
 | QSA-PREFIX-BYPASS | indexer-bypass-short-context | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `LLAMA_QSA_PREFIX_BYPASS`, `LLAMA_PASCAL_ON=QSA-PREFIX-BYPASS` | yes | opt-in |
 | 0252 | dp2a-lightning-indexer | Optional SM 6.1 INT16-query Lightning Indexer for decode and MTP verification with IQ4_NL or Q8_0 keys. | `GGML_CUDA_INDEXER_DP2A`, `LLAMA_PASCAL_ON=0252` | yes | opt-in |
-| 0253 | indexer-kv-type | Allow independent Q8_0 indexer key storage for Qwen4 when the main cache keys are IQ4_NL. | `LLAMA_IDX_KV_TYPE`, `LLAMA_PASCAL_ON=0253` | yes | opt-in |
+| 0253 | indexer-kv-type | Allow independent Q8_0 indexer key storage for Qwen4 with IQ4_NL main keys on SM 6.1. | `LLAMA_IDX_KV_TYPE`, `LLAMA_PASCAL_ON=0253` | yes | opt-in |
 
 ## Switches
 
@@ -51,7 +51,8 @@ Full rows in [switches.md](switches.md#indexer).
 Set `GGML_CUDA_INDEXER_DP2A=1` for batches of up to four tokens, a
 single stream and at least 1024 keys on SM 6.1. The indexer accepts
 IQ4_NL and Q8_0 compressed keys. Set `LLAMA_IDX_KV_TYPE=q8_0` independently
-to allocate Q8_0 keys for the Qwen4 indexer with IQ4_NL main keys.
+to allocate Q8_0 keys for the Qwen4 indexer with IQ4_NL main keys
+when all its layers are assigned to SM 6.1 devices.
 
 ```sh
 nvcc -arch=sm_61 -std=c++17 -O3 --use_fast_math \
