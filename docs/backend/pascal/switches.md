@@ -101,7 +101,7 @@ CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops). P
 | `GGML_CUDA_KD_FUSE_NORM` | env | on (=0 off) |  | kd graph fusion: norm step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:439` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_FUSE_SHEXP` | env | on (=0 off) |  | kd graph fusion: shared-expert step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:440` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_FUSE_SILU` | env | on (=0 off) |  | kd graph fusion: SILU step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:438` | pascal | code (read by eye) |
-| `GGML_CUDA_KD_MOEWR` | env | on (=0 off) |  | sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token) | `ggml/src/ggml-cuda/pascal/fusion/moe-wr-kd.cuh:30` | pascal | code (read by eye) |
+| `GGML_CUDA_KD_MOEWR` | env | on (=0 off) |  | sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token) | `ggml/src/ggml-cuda/moe-weighted-reduction.cu:10` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_USTRIDED` | env | on (=0 off) |  | sm_61 unary op on strided input without a copy | `ggml/src/ggml-cuda/unary.cu:195` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_CONCAT` | env | on (=0 off) |  | kt-prefill: sm_61 CONCAT along dim 0 with strided src1 | `ggml/src/ggml-cuda/concat.cu:306` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_FUSE_NORM` | env | on (=0 off) |  | kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:819` | pascal | code (read by eye) |
@@ -118,6 +118,7 @@ CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops). P
 | `GGML_CUDA_LP144` | env | on | 0144 | Inkling decode depth-mix split over the hidden dimension | `ggml/src/ggml-cuda/inkling2.cu:335` | pascal | ledger |
 | `GGML_CUDA_LP146` | env | on | 0146 | PAD with narrow rows: one thread per dst element over the flattened dst | `ggml/src/ggml-cuda/pad.cu:69` | pascal | ledger |
 | `GGML_CUDA_LP152` | env | on | 0152 | PAD -> MUL_MAT -> SUB relative-position bias table in one kernel | `ggml/src/ggml-cuda/pascal/fusion/rel-table.cuh:30` | pascal | ledger |
+| `GGML_CUDA_EXACT_MOE_WR` | env | off | 0251 | Preserve intermediate rounding in the SM 6.1 fused MoE weighted reduction. | `ggml/src/ggml-cuda/moe-weighted-reduction.cu:82` | pascal | code |
 
 ## allreduce
 
@@ -195,6 +196,7 @@ Hyper-connection (HC) fusions. Page: [hc.md](hc.md).
 | `GGML_CUDA_LP0190` | env | on (=0 off) | 0190 | qwen4exp hc combine (SIGMOID->SCALE->DSV4_HC_POST) fused into the next norm+Q8_1 kernel | `ggml/src/ggml-cuda/pascal/fusion/alloc-deps.cuh:13`<br>`ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:484` | pascal | ledger |
 | `GGML_CUDA_LP0191` | env | on (=0 off) | 0191 | DSV4_HC_PRE also writes the Q8_1 activation for its MMVQ consumers | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:607`<br>`ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:673` | pascal | ledger |
 | `LLAMA_PLE_CONV_LOW_VRAM` | env | on (=0 off) | 0235 | keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235) | `src/models/qwen4exp.cpp:2227` | pascal | code |
+| `GGML_CUDA_EXACT_HC_WEIGHTS` | env | off | 0254 | Keep separate-node FP32 rounding in SM 6.1 fused hyper-connection weights. | `ggml/src/ggml-cuda/dsv4-hc.cu:109` | pascal | code |
 
 ## meta
 
