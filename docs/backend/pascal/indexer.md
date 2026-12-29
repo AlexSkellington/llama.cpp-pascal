@@ -59,3 +59,22 @@ nvcc -arch=sm_61 -std=c++17 -O3 --use_fast_math \
     tests/pascal/indexer/indexer-dp2a.cu -o test-indexer-dp2a
 ./test-indexer-dp2a
 ```
+
+Stock Quadro P2200, four heads of width 128 and one query token.
+Each table entry is the median of three operator measurements in
+microseconds.
+
+| Cache keys | Format | Baseline | DP2A |
+|:--|:--|--:|--:|
+| 4,096 | Q8_0 | 25.95 | 9.31 |
+| 4,096 | IQ4_NL | 9.91 | 8.75 |
+| 65,536 | Q8_0 | 377.23 | 341.54 |
+| 65,536 | IQ4_NL | 119.88 | 113.19 |
+
+```sh
+for mode in 0 1 1 0 0 1; do
+    GGML_CUDA_INDEXER_DP2A=$mode LLAMA_PASCAL_REPORT=1 \
+        test-backend-ops perf -b CUDA0 -o LIGHTNING_INDEXER \
+        -p 'hsk=128,nh=4,kv=(4096|65536),nb=1,ns=1,nm=1,type_K=(q8_0|iq4_nl)'
+done
+```

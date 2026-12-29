@@ -61,17 +61,18 @@ static __global__ void lp0252_indexer_rows(
 #pragma unroll
             for (int j = 0; j < pairs; j += 2) {
                 uint32_t w = 0;
+                if constexpr (std::is_same_v<K, block_iq4_nl>) {
 #pragma unroll
-                for (int k = 0; k < 4; ++k) {
-                    const int e = 2*j + k;
-                    uint8_t value;
-                    if constexpr (std::is_same_v<K, block_iq4_nl>) {
+                    for (int k = 0; k < 4; ++k) {
+                        const int e = 2*j + k;
                         const unsigned shift = e < 16 ? 0 : 4;
-                        value = uint8_t(kvalues_iq4nl[(kb[b].qs[e % 16] >> shift) & 15]);
-                    } else {
-                        value = uint8_t(kb[b].qs[e]);
+                        const auto value = uint8_t(kvalues_iq4nl[(kb[b].qs[e % 16] >> shift) & 15]);
+                        w |= uint32_t(value) << (8*k);
                     }
-                    w |= uint32_t(value) << (8*k);
+                } else {
+                    // Q8_0 blocks are halfword-aligned, including the payload after the scale.
+                    const auto * q = (const uint16_t *) (kb[b].qs + 2*j);
+                    w = uint32_t(__ldg(q)) | (uint32_t(__ldg(q + 1)) << 16);
                 }
 #pragma unroll
                 for (int h = 0; h < heads; ++h) {
