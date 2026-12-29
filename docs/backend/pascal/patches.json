@@ -2391,9 +2391,10 @@
       "id": "PR#30",
       "name": "short-query-tiles",
       "category": "fattn",
-      "description": "8/16-column DP4A tiles for 1-2 query decode from 8192 cells on (GQA 6/8); below, the 4-query tile stays, because the last digits of the two differ",
+      "description": "8/16-column DP4A tiles for 1-2 query decode from 8192 cells on (GQA 6/8); below, the 4-query tile stays, because the last digits of the two differ; GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV sets an earlier start",
       "switch": [
-        "GGML_CUDA_PASCAL_Q8_SHORT_TILES"
+        "GGML_CUDA_PASCAL_Q8_SHORT_TILES",
+        "GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV"
       ],
       "state": "default-on",
       "review": "REWORK"
@@ -2402,9 +2403,10 @@
       "id": "PR#31",
       "name": "three-query-verify-tile",
       "category": "fattn",
-      "description": "24-column 8-warp DP4A tile for exactly 3 queries (MTP verify)",
+      "description": "24-column 8-warp DP4A tile for exactly 3 queries (MTP verify), from 8192 cells on or from GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV",
       "switch": [
-        "GGML_CUDA_PASCAL_Q8_VERIFY_TILES"
+        "GGML_CUDA_PASCAL_Q8_VERIFY_TILES",
+        "GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV"
       ],
       "state": "default-on",
       "review": "KEEP"
