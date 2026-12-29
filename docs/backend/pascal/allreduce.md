@@ -16,6 +16,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0165 | exact-vision-all-reduce | exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8) | `MTMD_LP165`, `LLAMA_PASCAL_OFF=0165` | yes | default-on |
 | 0182 | spin-then-yield-wait | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `GGML_CUDA_SCHED`, `GGML_META_LP170_PURE_US`, `GGML_META_LP170_YIELD`, `LLAMA_PASCAL_OFF=0182` | yes | default-on |
 | 0199 | all-reduce-timeout | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `GGML_CUDA_LP0199`, `GGML_CUDA_LP0199_TEST`, `LLAMA_PASCAL_OFF=0199` | yes | default-on |
+| 0250 | int16-p2p-allreduce | Optional SM 6.1 block-scaled INT16 payload with FP32 scales for direct and copy-engine AllReduce. | `GGML_CUDA_LP0077_INT16`, `LLAMA_PASCAL_ON=0250` | yes | opt-in |
 
 ## Switches
 
@@ -39,3 +40,17 @@ Full rows in [switches.md](switches.md#allreduce).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/allreduce/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## INT16 qualification
+
+Run both transports on two stock-clock SM 6.1 GPUs. The test requires
+an INT16 launch for each active-rank case and checks rank symmetry and
+the maximum absolute error against the FP32 reference.
+
+```sh
+for copy in 0 1; do
+    GGML_CUDA_LP0077=1 GGML_CUDA_LP0077_INT16=1 GGML_CUDA_LP0091=$copy \
+        test-backend-allreduce test -n 2 -m internal -t f32 \
+        -s 65536,262144,1048576 --int16-exact-ranks
+done
+```

@@ -10,6 +10,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpp.h"
+#include "ggml-pascal.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -287,7 +288,7 @@ static double max_nmse(ggml_type type) {
 
 static ar_result test_allreduce(
         const ar_method & method, ar_comm * comm, const std::vector<ggml_backend_t> & backends,
-        ggml_type type, int64_t ne, int inactive, std::string & info) {
+        ggml_type type, int64_t ne, int inactive, std::string & info, bool int16 = false) {
     const size_t n         = backends.size();
     const size_t nbytes    = ne*ggml_type_size(type);
     const size_t type_size = ggml_type_size(type);
@@ -300,6 +301,7 @@ static ar_result test_allreduce(
     std::vector<double>  ref(ne, 0.0);
     std::vector<double>  abs_sum(ne, 0.0);
     double               in_sq = 0.0;
+    double               amax  = 0.0;
     std::vector<float>   xf(ne);
     std::vector<uint8_t> raw(nbytes);
 
@@ -324,6 +326,7 @@ static ar_result test_allreduce(
         // the reference uses the inputs after the rounding to the tensor type
         convert_to_f32(type, raw.data(), xf.data(), ne);
         for (int64_t i = 0; i < ne; i++) {
+            amax        = std::max(amax, std::fabs((double) xf[i]));
             ref[i]     += xf[i];
             abs_sum[i] += std::fabs(xf[i]);
             in_sq      += (double) xf[i]*xf[i];
@@ -338,6 +341,7 @@ static ar_result test_allreduce(
     const double bound_scale = (n + 1)*unit_roundoff(type);
     double       nmse_max    = 0.0;
     int64_t      n_bad       = 0;
+    double       max_abs_err = 0.0;
     int64_t      n_nonfinite = 0;
     int64_t      n_differ    = 0;
     int          first_bad_rank = -1;
@@ -354,7 +358,9 @@ static ar_result test_allreduce(
             const double err = (double) xf[i] - ref[i];
             const bool finite = std::isfinite(xf[i]);
             n_nonfinite += !finite;
-            if (!finite || std::fabs(err) > bound_scale*abs_sum[i]) {
+            max_abs_err = std::max(max_abs_err, std::fabs(err));
+            const double tolerance = int16 ? 1e-4 * amax : bound_scale * abs_sum[i];
+            if (!finite || std::fabs(err) > tolerance) {
                 if (n_bad == 0) {
                     first_bad_rank = (int) j;
                     first_bad_i    = i;
@@ -384,7 +390,11 @@ static ar_result test_allreduce(
         info += " (" + std::to_string(n_differ) + " values)";
     }
 
-    const bool ok = n_bad == 0 && nmse_max <= max_nmse(type);
+    if (int16) {
+        snprintf(buf, sizeof(buf), " max_abs=%.6g (limit=%.6g)", max_abs_err, 1e-4 * amax);
+        info += buf;
+    }
+    const bool ok = n_bad == 0 && (int16 ? n_differ == 0 : nmse_max <= max_nmse(type));
     if (!ok) {
         snprintf(buf, sizeof(buf), " bad=%" PRId64 " nonfinite=%" PRId64, n_bad, n_nonfinite);
         info += buf;
@@ -485,11 +495,20 @@ static void usage(char ** argv) {
     printf("  -t <type,...>      tensor types: f32, f16, bf16 (default: all)\n");
     printf("  -s <ne,...>        number of elements per tensor (default: depends on mode)\n");
     printf("  --perf-time <ms>   target time per perf case (default: 200)\n");
+    printf("  --int16-exact-ranks  check INT16 error bound and bit-exact rank symmetry (use with FP32 internal mode)\n");
     printf("  --list             list devices and exit\n\n");
     printf("Examples:\n");
     printf("  %s\n", argv[0]);
     printf("  %s -d CUDA0,CUDA1 -m internal -t f32\n", argv[0]);
     printf("  %s perf -n 2 -s 4096,1048576\n", argv[0]);
+}
+
+static uint64_t int16_launches() {
+    std::string report(ggml_pascal_patch_report(nullptr, 0) + 1, '\0');
+    ggml_pascal_patch_report(report.data(), report.size());
+    const std::string key = "\"0250\": {\"on\": true, \"fired\": ";
+    const auto pos = report.find(key);
+    return pos == std::string::npos ? 0 : std::strtoull(report.c_str() + pos + key.size(), nullptr, 10);
 }
 
 int main(int argc, char ** argv) {
@@ -501,6 +520,7 @@ int main(int argc, char ** argv) {
     std::vector<int64_t>     sizes;
     double                   perf_time_ms = 200.0;
     bool                     list_only    = false;
+    bool                     int16        = false;
 
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
@@ -542,12 +562,21 @@ int main(int argc, char ** argv) {
             }
         } else if (arg == "--perf-time" && has_value) {
             perf_time_ms = std::stod(argv[++i]);
+        } else if (arg == "--int16-exact-ranks") {
+            int16 = true;
         } else if (arg == "--list") {
             list_only = true;
         } else {
             usage(argv);
             return 1;
         }
+    }
+
+    if (int16 && (mode != MODE_TEST || list_only || types != std::vector<ggml_type>{GGML_TYPE_F32} ||
+                  method_filter != std::vector<std::string>{"internal"} || group_sizes != std::vector<size_t>{2} ||
+                  sizes.empty())) {
+        fprintf(stderr, "INT16 test requires test -n 2 -m internal -t f32 and explicit eligible sizes (-s)\n");
+        return 1;
     }
 
     if (sizes.empty()) {
@@ -592,7 +621,7 @@ int main(int argc, char ** argv) {
     }
     if (devs.size() < 2) {
         printf("Need at least 2 devices for AllReduce, nothing to test\n");
-        return 0;
+        return int16 ? 1 : 0;
     }
 
     if (group_sizes.empty()) {
@@ -672,7 +701,8 @@ int main(int argc, char ** argv) {
                         // no inactive rank, first rank inactive, last rank inactive
                         for (int inactive : { -1, 0, (int) k - 1 }) {
                             std::string info;
-                            const ar_result res = test_allreduce(method, comm.get(), backends, type, ne, inactive, info);
+                            const uint64_t before = int16 && inactive < 0 ? int16_launches() : 0;
+                            const ar_result res = test_allreduce(method, comm.get(), backends, type, ne, inactive, info, int16);
                             char case_name[128];
                             snprintf(case_name, sizeof(case_name), "%-8s %-4s ne=%9" PRId64 " inactive=%s",
                                 method.name.c_str(), ggml_type_name(type), ne, inactive < 0 ? "-" : std::to_string(inactive).c_str());
@@ -683,6 +713,11 @@ int main(int argc, char ** argv) {
                                 continue;
                             }
                             n_tests++;
+                            if (int16 && inactive < 0 && int16_launches() == before) {
+                                printf("FAIL (INT16 dispatch did not run)\n");
+                                failed.push_back(group_name + " " + case_name);
+                                continue;
+                            }
                             if (res == AR_OK) {
                                 n_ok++;
                                 printf("\033[1;32mOK\033[0m   %s\n", info.c_str());
@@ -700,6 +735,10 @@ int main(int argc, char ** argv) {
 
     if (mode == MODE_TEST) {
         printf("\n%d/%d tests passed, %d not supported\n", n_ok, n_tests, n_unsup);
+        if (int16 && int16_launches() == 0) {
+            fprintf(stderr, "INT16 dispatch did not run\n");
+            return 1;
+        }
         if (!failed.empty()) {
             printf("Failed tests:\n");
             for (const std::string & name : failed) {
