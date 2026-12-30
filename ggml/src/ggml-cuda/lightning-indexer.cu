@@ -799,6 +799,9 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
         dim3 grid(num_kv_blocks, n_batch, n_stream);
 
+        if (pascal_score && strcmp(score_mode, "off") != 0) {
+            PASCAL_FIRED_MODE("indexer-score", "fp32");
+        }
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_F16)
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q4_0)
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q4_1)
@@ -810,9 +813,6 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_F32)
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_IQ4_NL) // local patch 0173
         GGML_ABORT("fatal error");
-        if (pascal_score && strcmp(score_mode, "off") != 0) {
-            PASCAL_FIRED_MODE("indexer-score", "fp32");
-        }
     } else {
         GGML_ABORT("fatal error");
     }
