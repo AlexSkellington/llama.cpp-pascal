@@ -1585,42 +1585,30 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             }
         }
         } else {
-        __syncthreads();
-        int acc[DV/64][cpw][2];
-#pragma unroll
-        for (int i = 0; i < DV/64; ++i) {
-#pragma unroll
-            for (int jc = 0; jc < cpw; ++jc) {
-                acc[i][jc][0] = 0;
-                acc[i][jc][1] = 0;
-            }
-        }
-#pragma unroll
-        for (int kg = 0; kg < nkg; ++kg) {
-            int pb[cpw];
-#pragma unroll
-            for (int jc = 0; jc < cpw; ++jc) {
-                pb[jc] = __shfl_sync(0xffffffff, pk[jc], 4*kg);
-            }
+            __syncthreads();
+            // Complete each output pair at a static accumulator index.
+            // Repeated shared reads trade a little reuse for shorter live state.
 #pragma unroll
             for (int i = 0; i < DV/64; ++i) {
-                const int2 v = *(const int2 *) (V8T + kg*DV + 64*i + 2*threadIdx.x);
+                int acc[cpw][2] = {};
+#pragma unroll
+                for (int kg = 0; kg < nkg; ++kg) {
+                    const long long bits = *(const volatile long long *) (V8T + kg*DV + 64*i + 2*threadIdx.x);
+                    const int2 v = make_int2(int(bits), int(bits >> 32));
+#pragma unroll
+                    for (int jc = 0; jc < cpw; ++jc) {
+                        const int packed = __shfl_sync(0xffffffff, pk[jc], 4*kg);
+                        acc[jc][0] = ggml_cuda_dp4a(packed, v.x, acc[jc][0]);
+                        acc[jc][1] = ggml_cuda_dp4a(packed, v.y, acc[jc][1]);
+                    }
+                }
+                const float2 sd = *(const float2 *) (Vsd + 64*i + 2*threadIdx.x);
 #pragma unroll
                 for (int jc = 0; jc < cpw; ++jc) {
-                    acc[i][jc][0] = ggml_cuda_dp4a(pb[jc], v.x, acc[i][jc][0]);
-                    acc[i][jc][1] = ggml_cuda_dp4a(pb[jc], v.y, acc[i][jc][1]);
+                    VKQ[jc*((DVp/2)/warp_size) + i].x += ps[jc]*sd.x*float(acc[jc][0]);
+                    VKQ[jc*((DVp/2)/warp_size) + i].y += ps[jc]*sd.y*float(acc[jc][1]);
                 }
             }
-        }
-#pragma unroll
-        for (int i = 0; i < DV/64; ++i) {
-            const float2 sd = *(const float2 *) (Vsd + 64*i + 2*threadIdx.x);
-#pragma unroll
-            for (int jc = 0; jc < cpw; ++jc) {
-                VKQ[jc*((DVp/2)/warp_size) + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
-                VKQ[jc*((DVp/2)/warp_size) + i].y += ps[jc]*sd.y*float(acc[i][jc][1]);
-            }
-        }
         }
         __syncthreads();
         return;

@@ -220,7 +220,9 @@ static __global__ void alexct_fattn_dp2a_pv(
     __shared__ int4  V_tile[nrows/4*(D/4)];
     __align__(16) __shared__ float V_scale[nrows*nblk];
     __align__(16) __shared__ float V_max[nblk]; // max |d| per block of the tile
-    __align__(16) __shared__ float V_inv[nblk]; // ALEXCT_PV_QMAX / V_max
+    __align__(16) __shared__ float V_inv[nblk]; // quantization range / V_max
+    constexpr bool stage_p_scale = pv_quant && mapped && D == 256 && cpw > 2;
+    __shared__ float P_scale[stage_p_scale ? columns : 1];
 
     // The wide tiles read their pointers from shared memory once per tile, or they would spill to local memory.
     constexpr bool ptr_shared = cpw > 2;
@@ -431,7 +433,15 @@ static __global__ void alexct_fattn_dp2a_pv(
                 out[jc][i] *= rescale;
             }
             if constexpr (pv_quant) {
-                ps[jc] = expf(tile_max - max_new);
+                if constexpr (stage_p_scale) {
+                    // The two maxima are warp-wide. One copy becomes visible
+                    // at the existing barrier between scoring and values.
+                    if (threadIdx.x == 0) {
+                        P_scale[threadIdx.y*cpw + jc] = expf(tile_max - max_new);
+                    }
+                } else {
+                    ps[jc] = expf(tile_max - max_new);
+                }
                 pn[jc] = expf(KQ[jc] - (tile_max >= -FLT_MAX ? tile_max : 0.0f)); // all keys masked: 0
             } else {
                 pn[jc] = weight;
@@ -508,7 +518,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                     }
 #pragma unroll
                     for (int jc = 0; jc < pass_cols; ++jc) {
-                        const float s = ps[first + jc]*dmax;
+                        const float s = (stage_p_scale ? P_scale[threadIdx.y*cpw + first + jc] : ps[first + jc])*dmax;
 #pragma unroll
                         for (int i = 0; i < dpp; ++i) {
                             out[first + jc][d0 + i] += s*float(acc[jc][i]);
@@ -532,7 +542,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             // A warp packs four keys without changing the order of the V tile.
             constexpr int groups = nrows/4;
             constexpr int p_stride = nblk*groups;
-            constexpr int cols_per_pass = cpw >= 4 ? 2 : 1;
+            constexpr int cols_per_pass = !stage_p_scale && cpw >= 4 ? 2 : 1;
             const int column = threadIdx.y*cpw;
             const int key = threadIdx.x;
             const int start = key & ~3;
@@ -584,7 +594,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                     }
 #pragma unroll
                     for (int jc = 0; jc < count; ++jc) {
-                        const float s = ps[start_col + jc]*v_scale;
+                        const float s = (stage_p_scale ? P_scale[threadIdx.y*cpw + start_col + jc] : ps[start_col + jc])*v_scale;
 #pragma unroll
                         for (int i = 0; i < 4; ++i) {
                             out[start_col + jc][d0 + i] += s*float(lo[jc][i] + 256*hi[jc][i]);
@@ -598,6 +608,9 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
             if constexpr (2*cols_per_pass < cpw) {
                 accumulate(std::integral_constant<int, 2*cols_per_pass>{});
+            }
+            if constexpr (3*cols_per_pass < cpw) {
+                accumulate(std::integral_constant<int, 3*cols_per_pass>{});
             }
         } else {
             float * probabilities = reinterpret_cast<float *>(KP_tile);
