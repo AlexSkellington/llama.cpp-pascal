@@ -1200,6 +1200,24 @@ static __global__ void mul_mat_vec_q(
                 }
             }
         } else {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+            if constexpr (type == GGML_TYPE_IQ3_S && ncols_dst == 4 && !has_fusion) {
+                if (alex_c_t_mmvq_lowbit_on) {
+                    const block_q8_1 * y_block = y + kby + kqs/2;
+#pragma unroll
+                    for (int i = 0; i < rows_per_cuda_block; ++i) {
+                        const auto packed = pascal_iq3_s_unpack(vx, kbx_offset + i*stride_row_x + kbx, kqs);
+                        float dots[ncols_dst];
+                        pascal_iq3_s_columns(packed, y_block, stride_col_y, dots);
+#pragma unroll
+                        for (int j = 0; j < ncols_dst; ++j) {
+                            tmp[j][i] += dots[j];
+                        }
+                    }
+                    continue;
+                }
+            }
+#endif
 #pragma unroll
         for (int j = 0; j < ncols_dst; ++j) {
 #pragma unroll

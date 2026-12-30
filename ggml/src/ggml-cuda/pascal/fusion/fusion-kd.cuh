@@ -1008,8 +1008,11 @@ static __global__ void fuse_view_sum_scale_k(const fuse_view_sum_args a, const i
     const int64_t r = (int) i / (int) n0; // fuse_view_sum takes fewer than 2^30 elements
     const int64_t c = i - r*n0;
     float v = a.src[0][r*a.stride[0] + c];
-    for (int t = 1; t < n_src; ++t) {
-        v = v + a.src[t][r*a.stride[t] + c];
+#pragma unroll
+    for (int t = 1; t < FUSE_VIEW_SUM_MAX; ++t) {
+        if (t < n_src) {
+            v = v + a.src[t][r*a.stride[t] + c];
+        }
     }
     if (has_scale) {
         v = scale * v + bias;
