@@ -77,6 +77,10 @@ static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int
 
 // returns true when node i was computed (together with the other group members)
 bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int i) {
+    if (ggml_cuda_info().devices[ctx->device].cc == GGML_CUDA_CC_DP4A &&
+            !ggml_pascal_mode_on(ggml_pascal_fusion_matvec_mode())) {
+        return false;
+    }
     static const bool enabled = PASCAL_ON("0018", kd_env_on("GGML_CUDA_LP0018"));
     if (!enabled || !ctx->stream_context().concurrent_events.empty()) {
         return false;
@@ -144,6 +148,9 @@ bool lp0018_try_group(ggml_backend_cuda_context * ctx, ggml_cgraph * graph, int 
         lp0018_done.insert(group[m]);
     }
     PASCAL_FIRED("0018");
+    if (ggml_cuda_info().devices[ctx->device].cc == GGML_CUDA_CC_DP4A) {
+        PASCAL_FIRED_MODE("fusion-matvec", "auto");
+    }
     return true;
 }
 
@@ -447,29 +454,34 @@ static int kd_try_fuse(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int i, 
         return 0;
     }
     const ggml_op op = g->nodes[i]->op;
-    if (on_silu && op == GGML_OP_SCALE) {
+    const bool norm = ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode());
+    const bool matvec = ggml_pascal_mode_on(ggml_pascal_fusion_matvec_mode());
+    if (norm && on_silu && op == GGML_OP_SCALE) {
         const int n = kd_fuse_scale_silu(ctx, g, i, cc);
         if (n > 0) {
+            PASCAL_FIRED_MODE("fusion-normalize", "auto");
             PASCAL_FIRED("kd-fuse");
         }
         return n;
     }
-    if (on_norm && op == GGML_OP_RMS_NORM) {
+    if (norm && on_norm && op == GGML_OP_RMS_NORM) {
         const int n = kd_fuse_norm_q8(ctx, g, i, cc);
         if (n > 0) {
+            PASCAL_FIRED_MODE("fusion-normalize", "auto");
             PASCAL_FIRED("kd-fuse");
         }
         return n;
     }
-    if (on_shexp && op == GGML_OP_MUL_MAT) {
+    if (matvec && on_shexp && op == GGML_OP_MUL_MAT) {
         const int n = kd_fuse_shexp_tail(ctx, g, i, cc);
         if (n > 0) {
+            PASCAL_FIRED_MODE("fusion-matvec", "auto");
             PASCAL_FIRED("kd-fuse");
         }
         return n;
     }
-    if (on_glu && op == GGML_OP_GLU) {
-        kd_fuse_glu_q8(ctx, g, i, cc, nodes_fused);
+    if (matvec && on_glu && op == GGML_OP_GLU && kd_fuse_glu_q8(ctx, g, i, cc, nodes_fused)) {
+        PASCAL_FIRED_MODE("fusion-matvec", "auto");
     }
     return 0;
 }
@@ -608,7 +620,7 @@ static void * lp0191_hold(ggml_backend_cuda_context * ctx, ggml_cgraph * g, int 
     const ggml_tensor * prod = g->nodes[i_prod];
     const int cc = ggml_cuda_info().devices[ctx->device].cc;
     lp0191_cache_t & c = lp0191_cache;
-    if (!on || cc != GGML_CUDA_CC_DP4A || c.data != nullptr || prod->view_src != nullptr || prod->ne[0] % MATRIX_ROW_PADDING != 0 ||
+    if (!on || cc != GGML_CUDA_CC_DP4A || !ggml_pascal_mode_on(ggml_pascal_hc_mode()) || c.data != nullptr || prod->view_src != nullptr || prod->ne[0] % MATRIX_ROW_PADDING != 0 ||
             !ggml_is_contiguous(prod) || !ctx->stream_context().concurrent_events.empty()) {
         return nullptr;
     }

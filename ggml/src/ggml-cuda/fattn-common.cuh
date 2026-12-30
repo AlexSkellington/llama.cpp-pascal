@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ggml-pascal-modes.h"
 #include <type_traits> // local patch 0172
 
 #include "common-arch.cuh"
@@ -998,6 +999,9 @@ void launch_fattn(
 #ifndef PASCAL_BUILD_OFF_upstream_34597
         if (mask->ne[3] == 1 && Q->ne[3] > 1) {
             PASCAL_FIRED("upstream-34597");
+            if (cc == GGML_CUDA_CC_DP4A && ggml_pascal_mode_on(ggml_pascal_fattn_guards_mode())) {
+                PASCAL_FIRED_MODE("fattn-guards", "auto");
+            }
         }
 #endif
         launch_fattn_mask_to_KV_max<ncols1>(launch_params,
@@ -1091,11 +1095,14 @@ void launch_fattn(
         // fits with a 256 MiB margin (it is ~1% faster on Pascal); otherwise start at 1 instead of running out of memory.
         if (K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 && parallel_blocks > 1 &&
                 ntiles_dst >= 8*nsm*max_blocks_per_sm && lp0022_enabled()) {
-                PASCAL_FIRED("0022");
+            PASCAL_FIRED("0022");
             const size_t need = size_t(parallel_blocks) * (size_t(ggml_nelements(KQV))*sizeof(float) + size_t(ggml_nrows(KQV))*sizeof(float2));
             size_t free_b = 0, total_b = 0;
             if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && free_b < need + (size_t(256) << 20)) {
                 parallel_blocks = 1;
+                if (cc == GGML_CUDA_CC_DP4A && ggml_pascal_mode_on(ggml_pascal_fattn_guards_mode())) {
+                    PASCAL_FIRED_MODE("fattn-guards", "auto");
+                }
             }
         }
 

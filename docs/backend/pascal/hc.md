@@ -8,7 +8,7 @@ From [registry/hc.json](registry/hc.json), written by `scripts/pascal/patches.py
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| hc-execution | Hc execution | Hyper-connection fusions, shared quantized activations and PLE convolution memory. | - | legacy | consolidated |
+| hc-execution | Hc execution | Hyper-connection fusions, shared quantized activations and PLE convolution memory. | `GGML_CUDA_PASCAL_HC`, `LLAMA_PASCAL_OFF=hc-execution` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -40,3 +40,11 @@ nvcc -arch=sm_61 -std=c++17 -O3 --use_fast_math \
     tests/pascal/fusion/hc-weight-rounding.cu -o test-hc-weight-rounding
 ./test-hc-weight-rounding
 ```
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_HC` (`off`, `auto`). Specialized HC pre/post, activation-sharing and norm fusion paths.
+
+Disabling the group bypasses the specialized HC execution and HC activation sharing. The regular HC operations and the separate PLE convolution policy remain available.

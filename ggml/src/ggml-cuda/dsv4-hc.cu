@@ -353,6 +353,7 @@ static void dsv4_hc_pre_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst,
                 (int) (nbx0 / sizeof(float)), (int) (nbx1 / sizeof(float)), (int) (nbx2 / sizeof(float)),
                 (int) (nbw0 / sizeof(float)), (int) (nbw1 / sizeof(float)), (int) (nbw2 / sizeof(float)),
                 (int) (nbd0 / sizeof(float)), (int) (nbd1 / sizeof(float)), scale);
+            PASCAL_FIRED_MODE("hc-execution", "auto");
             return;
         }
     }
@@ -446,6 +447,7 @@ static void dsv4_hc_post_cuda(ggml_backend_cuda_context & ctx, ggml_tensor * dst
                 (int) (nbp0 / sizeof(float)), (int) (nbp1 / sizeof(float)),
                 (int) (nbd0 / sizeof(float)), (int) (nbd1 / sizeof(float)), (int) (nbd2 / sizeof(float)),
                 gate_in, gate_out);
+            PASCAL_FIRED_MODE("hc-execution", "auto");
             return;
         }
     }

@@ -530,11 +530,18 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     // 24 heads +19..26% (3 waves), 4 heads under-fills the GPU. Short batches stay sequential too.
     const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
     const int64_t nblk = H*n_seqs*(LP49_D/LP49_NC);
-    if (!on49 || S_v != LP49_D || S_k != LP49_D || n_tokens < 256 || !aligned || warp_size != 32 ||
+    const bool sm61 = ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
+    const char * mode = sm61 ? ggml_pascal_gdn_mode() : "auto";
+    if (!ggml_pascal_mode_on(mode) || !on49 || S_v != LP49_D || S_k != LP49_D || n_tokens < 256 || !aligned || warp_size != 32 ||
             !alex_c_t_gdn_scan_grid_ok(nblk, nsm)) {   // floor 16 blocks at 20 SMs, 4/5 of the SMs elsewhere (gdn-gate.h)
         return false;
     }
     PASCAL_FIRED("0049");
+    static const bool legacy_nc32 = [] { const char * e = getenv("GGML_CUDA_KTP_GDN_NC"); return e && atoi(e) == 32; }();
+    const bool use_nc32 = sm61 && (std::strcmp(mode, "nc32") == 0 || legacy_nc32);
+    if (sm61) {
+        PASCAL_FIRED_MODE("gdn-kernels", use_nc32 ? "nc32" : "auto");
+    }
 #ifndef PASCAL_BUILD_OFF_0222
     if (alex_c_t_gdn_scan_min_blocks(nsm) != 16) {
         PASCAL_FIRED("0222");   // the SM-relative floor differs from the fixed 16 of the P5000 here
@@ -562,8 +569,7 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     }
     // local patch kt-prefill r3 (sm_61, OPT-IN, GGML_CUDA_KTP_GDN_NC=32; measured within 0.5 %): 32 state columns per block (4 blocks
     // per head). Every column's arithmetic is the same (columns are independent), only the block split changes.
-    static const int ktp_nc = [] { const char * e = getenv("GGML_CUDA_KTP_GDN_NC"); return e ? atoi(e) : 64; }();
-    if (ktp_nc == 32 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610) {
+    if (use_nc32) {
         const dim3 grid32(H, n_seqs, LP49_D / 32);
         if (keep_rs) {
             gdn49_scan<true, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), suffix.get(), s_d, dst_d,

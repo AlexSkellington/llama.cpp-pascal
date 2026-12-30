@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include "llama-model.h"
 #include "ggml-pascal.h"
 #include "pascal/load/llama-direct-load.h"   // Alex_C.T direct loader (LLAMA_DIRECT_LOAD)
@@ -1311,10 +1312,15 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         const std::string group = llama_model::split_ladder_group(tensor_name);
         auto & lad = *ud->model->split_ladder;
         std::lock_guard<std::mutex> lock(lad.mtx);
-        const bool layer = !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
+        const bool indexer = tensor_name.compare(0, 10, "cache_idx_") == 0;
+        const bool indexer_layer = !indexer || ggml_pascal_mode_on(ggml_pascal_indexer_storage_mode());
+        const bool layer = indexer_layer && !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
             llama_split_prefer_layer() && lad.denied.count(group) == 0;
         if (layer) {
             PASCAL_FIRED("QWEN4-IDX-UNMIRROR");
+            if (indexer) {
+                PASCAL_FIRED_MODE("indexer-storage", "auto");
+            }
             tc.axis = GGML_BACKEND_SPLIT_AXIS_NONE;
             tc.dev  = -1;
             lad.layer.insert(tensor_name);
