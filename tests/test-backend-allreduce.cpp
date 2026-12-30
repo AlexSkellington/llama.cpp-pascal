@@ -323,7 +323,7 @@ static ar_result test_allreduce(
             if (activation == "dense") {
                 xf[i] = uniform * (0.25f + 0.125f*float((i/32) % 17));
             } else if (activation == "moe") {
-                const bool outlier = i % 64 == (7 + 13*j) % 64;
+                const bool outlier = (size_t) (i % 64) == (7 + 13*j) % 64;
                 xf[i] = uniform * (outlier ? 32.0f : 0.25f);
             } else {
                 xf[i] = uniform;
