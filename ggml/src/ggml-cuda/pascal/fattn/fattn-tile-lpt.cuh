@@ -474,6 +474,8 @@ struct lpt_tile_cold_sources {
     const void * value;
     int stride_mask;
     int stride_value;
+    float score_slope;
+    float score_softcap;
 };
 
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
@@ -486,8 +488,8 @@ static __device__ __forceinline__ void lpt_tile_iter(
         const half  * const __restrict__ mask,
         const volatile lpt_tile_cold_sources * cold_sources,
         const uint3 ne01,
-        const float logit_softcap,
-        const float slope,
+        const float logit_softcap_arg,
+        const float slope_arg,
         T_KQ      * const KQ,
         T_vec_dot * const KV_tmp,
         const int stride_K2,
@@ -518,12 +520,6 @@ static __device__ __forceinline__ void lpt_tile_iter(
     static_assert(cpw % KQ_cs == 0, "bad KQ_cs");
     const int k_VKQ_sup = k_VKQ_max - k_VKQ_0; // k supremum, only smaller k values have valid KV data
 
-    float KQ_max_new[cpw];
-#pragma unroll
-    for (int jc0 = 0; jc0 < cpw; ++jc0) {
-        KQ_max_new[jc0] = KQ_max[jc0];
-    }
-
     float KQ_acc[nbatch_fa/(np*warp_size) * cpw] = {0.0f}; // Accumulators for KQ matrix multiplication.
 
     // KQ = K @ Q matrix multiplication:
@@ -545,8 +541,15 @@ static __device__ __forceinline__ void lpt_tile_iter(
     }
 
     // Apply logit softcap + mask, update KQ_max:
+    float KQ_max_new[cpw];
+#pragma unroll
+    for (int jc0 = 0; jc0 < cpw; ++jc0) {
+        KQ_max_new[jc0] = KQ_max[jc0];
+    }
     const half * const __restrict__ mask_tile = stage_cold ? cold_sources->mask : mask;
     const int stride_mask = stage_cold ? cold_sources->stride_mask : stride_mask_arg;
+    const float slope = stage_cold && ncols2 == 1 ? cold_sources->score_slope : slope_arg;
+    const float logit_softcap = stage_cold && use_logit_softcap ? cold_sources->score_softcap : logit_softcap_arg;
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
         // lp0024: the padded eight-head tile packs six real heads per query.
@@ -894,6 +897,12 @@ static __global__ void lpt_flash_attn_tile(
             cold_sources.value = V_h2;
             cold_sources.stride_mask = stride_mask;
             cold_sources.stride_value = stride_V2;
+            if constexpr (ncols2 == 1) {
+                cold_sources.score_slope = slope;
+            }
+            if constexpr (use_logit_softcap) {
+                cold_sources.score_softcap = logit_softcap;
+            }
         }
     }
 
