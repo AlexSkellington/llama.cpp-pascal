@@ -423,6 +423,26 @@ static __device__ __forceinline__ void lpt_tile_iter_KQ(
     for (int k_KQ_1 = 0; k_KQ_1 < nbatch_K/2; k_KQ_1 += cpy_ne) {
         __align__(16) half2 K_k[nbatch_fa/(np*warp_size)][cpy_ne];
         __align__(16) half2 Q_k[cpw][cpy_ne];
+#elif defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    static_assert(cpy_ne == 2 && nbatch_K % cpy_ne == 0, "bad Pascal fragment");
+    // Keep one vector from each operand live. Each output sees the
+    // original K sequence and both multiplies in their original order.
+#pragma unroll 2
+    for (int k_KQ_1 = 0; k_KQ_1 < nbatch_K; k_KQ_1 += cpy_ne) {
+#pragma unroll
+        for (int i0 = 0; i0 < nbatch_fa; i0 += np*warp_size) {
+            const int i = i0 + (threadIdx.y % np)*warp_size + threadIdx.x;
+            const float2 kv = *(const float2 *) &KV_tmp[i*(nbatch_K + cpy_ne) + k_KQ_1];
+#pragma unroll
+            for (int j0 = 0; j0 < cpw; ++j0) {
+                const int j = j0 + (threadIdx.y / np)*cpw;
+                const float2 query = *(const float2 *) &Q_tmp[j*DKQ + k_KQ_0 + k_KQ_1];
+                float & acc = KQ_acc[i0/(np*warp_size)*cpw + j0];
+                ggml_cuda_mad(acc, kv.x, query.x);
+                ggml_cuda_mad(acc, kv.y, query.y);
+            }
+        }
+    }
 #else
     static_assert(nbatch_K % cpy_ne == 0, "bad nbatch_K");
 #pragma unroll
@@ -431,6 +451,7 @@ static __device__ __forceinline__ void lpt_tile_iter_KQ(
         __align__(16) float Q_k[cpw][cpy_ne];
 #endif // FAST_FP16_AVAILABLE
 
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ != GGML_CUDA_CC_DP4A || defined(FAST_FP16_AVAILABLE)
 #pragma unroll
         for (int i_KQ_0 = 0; i_KQ_0 < nbatch_fa; i_KQ_0 += np*warp_size) {
             const int i_KQ = i_KQ_0 + (threadIdx.y % np)*warp_size + threadIdx.x;
@@ -463,6 +484,7 @@ static __device__ __forceinline__ void lpt_tile_iter_KQ(
             }
         }
     }
+#endif
 
     if (k_KQ_0 + nbatch_K < DKQ) {
         __syncthreads(); // Sync not needed on last iteration.
@@ -857,8 +879,8 @@ static __global__ void lpt_flash_attn_tile(
     __shared__ half  KQ[ncols * nbatch_fa];
     __align__(16) half2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #else
-    __shared__ float Q_tmp[ncols * DKQ];
-    __shared__ float KV_tmp[nbatch_fa * (nbatch_K + cpy_ne) + DVp-DV];
+    __align__(8) __shared__ float Q_tmp[ncols * DKQ];
+    __align__(8) __shared__ float KV_tmp[nbatch_fa * (nbatch_K + cpy_ne) + DVp-DV];
     __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #endif // FAST_FP16_AVAILABLE
