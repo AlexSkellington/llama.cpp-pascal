@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pascal patch table check (Alex_C.T fork).
 
-docs/backend/pascal/patches.json is the one list of the patches of this fork. Every patch needs a name, a description,
+The legacy patch table and per-category registry describe the patches of this fork. Every patch needs a name, a description,
 a switch and a probe (PASCAL_FIRED in the code, see ggml/include/ggml-pascal.h):
 
   python3 scripts/pascal/patches.py            check the table against the code; exit 1 on a problem
@@ -16,15 +16,11 @@ new patch has to be complete.
 
 The check also refuses agent names in the files of this fork: they are signed by their owner only.
 """
-import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from registry import DOCS, ROOT, Registry
 
-ROOT = Path(__file__).resolve().parents[2]
-DOCS = ROOT / "docs/backend/pascal"
-TABLE = DOCS / "patches.json"
 CODE = ["*.c", "*.cpp", "*.cu", "*.cuh", "*.h"]
 # this fork is signed by its owner only: no agent names in its own files (split, so that this line is not a hit itself)
 AGENTS = "cla" "ude|cod" "ex|gem" "ini|du" "et"
@@ -68,13 +64,21 @@ def rows(patches, on, fired):
 
 
 def main():
-    table = json.loads(TABLE.read_text(encoding="utf-8"))
+    registry = Registry()
+    table = registry.patches
     patches = table["patches"]
     update = "--update" in sys.argv
     on, fired = used("PASCAL_ON"), used("PASCAL_FIRED")
+    mode, mode_fired = used("PASCAL_MODE"), used("PASCAL_FIRED_MODE")
+    on |= mode
+    fired |= mode_fired
     ids = [p["id"] for p in patches]
     bad = [f"{i} is listed twice" for i in sorted({i for i in ids if ids.count(i) > 1})]
-    bad += [f"{i} is used in the code but not in patches.json" for i in sorted((on | fired) - set(ids))]
+    aliases = {alias for p in patches for alias in p.get("legacy_probes", ())}
+    bad += [f"{i} is used in the code but is absent from the registry" for i in sorted((on | fired) - set(ids) - aliases)]
+    mode_ids = {p["id"] for p in patches if p.get("modes")}
+    bad += [f"{i}: missing mode selection or mode-specific probe" for i in sorted(mode_ids - (mode & mode_fired))]
+    bad += [f"{i}: mode probe has no modes in the registry" for i in sorted((mode | mode_fired) - mode_ids)]
     for p in patches:
         for s in p["switch"]:
             macro = re.match(r"build: -D(\w+)", s)
@@ -98,7 +102,8 @@ def main():
     for c in sorted({p["category"] for p in patches}):
         page = DOCS / f"{c}.md"
         old = page.read_text(encoding="utf-8")
-        text = "\n## Patches\n\nFrom [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.\n\n"
+        where = f"registry/{c}.json" if c in registry.modules else "patches.json"
+        text = f"\n## Patches\n\nFrom [{where}]({where}), written by `scripts/pascal/patches.py --update`.\n\n"
         text += rows([p for p in patches if p["category"] == c], on, fired)
         new = re.sub(r"\n## Patches\n.*?(?=\n## |\Z)", lambda _: text, old, count=1, flags=re.S)
         if update:
@@ -106,8 +111,8 @@ def main():
         elif new != old:
             bad.append(f"{page.name} differs from patches.json: run with --update")
     if update:
-        table["max_todo"] = min(table["max_todo"], count)
-        TABLE.write_text(json.dumps(table, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        registry.legacy_patches["max_todo"] = min(table["max_todo"], count)
+        registry.save()
     for b in bad:
         sys.stdout.write(b + "\n")
     own = sum(map(needs_all, patches))

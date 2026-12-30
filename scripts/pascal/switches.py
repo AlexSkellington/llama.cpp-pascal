@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pascal switch registry check (Alex_C.T fork, D5).
 
-docs/backend/pascal/switches.json is the one table of every environment switch and build macro this fork adds on
+The legacy switch table and category registry list every environment switch and build macro this fork adds on
 top of upstream (name, kind, default, category, patch, meaning, read_at). This script keeps it honest:
 
   python3 scripts/pascal/switches.py            check: every fork-only switch the code reads is in the table,
@@ -14,14 +14,11 @@ top of upstream (name, kind, default, category, patch, meaning, read_at). This s
 and llama_env_get / llama_env_flag("X", "OLD_X").
 """
 import argparse
-import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from registry import ROOT, Registry
 
-ROOT = Path(__file__).resolve().parents[2]
-TABLE = ROOT / "docs/backend/pascal/switches.json"
 READ = re.compile(r'\b(?:getenv|kd_env_on|kd_env_int|set_env)\s*\(\s*"([A-Z][A-Z0-9_]+)"')
 # llama_env_get("NEW", "OLD") / llama_env_flag("NEW", "OLD", def): both the name and its older name are reads
 RENAMED = re.compile(r'\bllama_env_(?:get|flag)\s*\(\s*"([A-Z][A-Z0-9_]+)"\s*,\s*"([A-Z][A-Z0-9_]+)"')
@@ -97,7 +94,8 @@ def main():
     ap.add_argument("--update", action="store_true")
     ap.add_argument("--list", nargs="?", const="", metavar="CATEGORY")
     a = ap.parse_args()
-    table = json.loads(TABLE.read_text())
+    registry = Registry()
+    table = registry.switches
     rows = table["switches"]
     if a.list is not None:
         for r in rows:
@@ -131,7 +129,7 @@ def main():
     if a.update:
         table["generated_from"]["tree"] = "pascal " + git("rev-parse", "--short=9", "HEAD").strip()
         table["generated_from"]["upstream_base"] = base[:9]
-        TABLE.write_text(json.dumps(table, indent=1, ensure_ascii=False) + "\n")
+        registry.save()
         (ROOT / "docs/backend/pascal/switches.md").write_text(markdown(table))
         sys.stdout.write(f"read_at refreshed for {len(rows)} rows (base {base[:9]})" + "\n")
         bad = sum(1 for n in fork if n not in by_name) + sum(1 for r in rows if r["kind"] == "env" and r["name"] not in fork)
