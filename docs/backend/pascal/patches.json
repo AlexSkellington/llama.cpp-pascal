@@ -1248,104 +1248,6 @@
    "part_of": "0170"
   },
   {
-   "id": "0171",
-   "name": "key-pool-marks-in-memory",
-   "category": "indexer",
-   "description": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch; the padded entries look for free rows only in the part of the memory that must hold one, not in a flag table of every cell",
-   "switch": [
-    "LLAMA_LP171"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0171b",
-   "name": "",
-   "category": "indexer",
-   "description": "diagnostic LLAMA_LP171=0: old per-context marks for an A/B in one binary",
-   "switch": [
-    "LLAMA_LP171"
-   ],
-   "state": "diagnostic-only",
-   "review": "REMOVE AFTER PROOF"
-  },
-  {
-   "id": "0172",
-   "name": "skip-dead-attention-tiles",
-   "category": "indexer",
-   "description": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
-   "switch": [
-    "GGML_CUDA_LP172"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0172-live-tiles",
-   "name": "",
-   "category": "indexer",
-   "description": "named work: 0172 sparse-mask live tiles in the DP4A kernels",
-   "switch": [
-    "GGML_CUDA_LP172"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0172",
-   "part_of": "0172"
-  },
-  {
-   "id": "0172b",
-   "name": "",
-   "category": "indexer",
-   "description": "declare the live-tile pool buffer before dst_tmp (VMM pool frees LIFO)",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0172",
-   "part_of": "0172"
-  },
-  {
-   "id": "0173",
-   "name": "score-key-pools-in-place",
-   "category": "indexer",
-   "description": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
-   "switch": [
-    "LLAMA_LP173",
-    "LLAMA_LP173_MTP",
-    "LLAMA_LP173_DEP"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0174",
-   "name": "small-batch-indexer",
-   "category": "indexer",
-   "description": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
-   "switch": [
-    "GGML_CUDA_LP174"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0174b",
-   "name": "",
-   "category": "indexer",
-   "description": "one token per block + smaller blocks for short contexts",
-   "switch": [],
-   "state": "archived",
-   "review": "ARCHIVE"
-  },
-  {
-   "id": "0174c",
-   "name": "",
-   "category": "indexer",
-   "description": "back to one block per key range with token loop, 8-byte row loads, from 1024 pools up",
-   "switch": [],
-   "state": "default-on",
-   "review": "MERGE INTO 0174",
-   "part_of": "0174"
-  },
-  {
    "id": "0175",
    "name": "adaptive-batch-size",
    "category": "ubatch",
@@ -1377,52 +1279,6 @@
    "state": "opt-in",
    "review": "MERGE INTO 0175",
    "part_of": "0175"
-  },
-  {
-   "id": "0176",
-   "name": "indexer-per-chunk",
-   "category": "indexer",
-   "description": "QSA scores/selects/attends per token chunk inside a large ubatch",
-   "switch": [
-    "LLAMA_QSA_CHUNK",
-    "LLAMA_QSA_CHUNK_KV"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0176b",
-   "name": "",
-   "category": "indexer",
-   "description": "chunks only for single-stream ubatches",
-   "switch": [],
-   "state": "opt-in",
-   "review": "MERGE INTO 0176",
-   "part_of": "0176"
-  },
-  {
-   "id": "0176c",
-   "name": "",
-   "category": "indexer",
-   "description": "chunks only at short KV (LLAMA_QSA_CHUNK_KV)",
-   "switch": [
-    "LLAMA_QSA_CHUNK_KV"
-   ],
-   "state": "opt-in",
-   "review": "MERGE INTO 0176",
-   "part_of": "0176"
-  },
-  {
-   "id": "0176d",
-   "name": "",
-   "category": "indexer",
-   "description": "QSA chunks opt-in (default 0)",
-   "switch": [
-    "LLAMA_QSA_CHUNK"
-   ],
-   "state": "opt-in",
-   "review": "MERGE INTO 0176",
-   "part_of": "0176"
   },
   {
    "id": "0179",
@@ -1522,17 +1378,6 @@
    "state": "default-on",
    "review": "MERGE INTO 0085",
    "part_of": "0085"
-  },
-  {
-   "id": "0186",
-   "name": "skip-dead-tiles-in-prompts",
-   "category": "indexer",
-   "description": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
-   "switch": [
-    "GGML_CUDA_LP0186"
-   ],
-   "state": "default-on",
-   "review": "REWORK"
   },
   {
    "id": "0187",
@@ -2108,17 +1953,6 @@
    "review": "KEEP"
   },
   {
-   "id": "IDX-POOLED-COMPACT",
-   "name": "compact-key-pools",
-   "category": "indexer",
-   "description": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
-   "switch": [
-    "LLAMA_IDX_POOLED_COMPACT"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
-  },
-  {
    "id": "IQ4NL-PACK-PAIR",
    "name": "iq4_nl-paired-loads",
    "category": "fattn",
@@ -2363,17 +2197,6 @@
    ],
    "state": "default-on",
    "review": "KEEP"
-  },
-  {
-   "id": "QSA-PREFIX-BYPASS",
-   "name": "indexer-bypass-short-context",
-   "category": "indexer",
-   "description": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
-   "switch": [
-    "LLAMA_QSA_PREFIX_BYPASS"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
   },
   {
    "id": "QWEN4-IDX-UNMIRROR",
@@ -2889,28 +2712,6 @@
    "description": "Alex_C_T: events for the meta backend, one per device, and an MTP draft that reads the target's hidden rows on the devices under tensor split. While a prompt is read, the draft gets the rows of one ubatch as soon as the next ubatch is queued, inside the target decode, and waits for them on the device. The last row stays there for the next ubatch. Before, every row went through host memory, and the devices ran dry after every prompt batch and at every restore point. Same tokens and rows for the draft. Prompt ubatches of at least 64 text tokens without outputs only, whose draft graphs hold no all-reduce (see 0200). The rows of batches below 64 tokens (draft verification) go to the host with the other outputs.",
    "switch": [],
    "state": "default-on",
-   "review": "NEW"
-  },
-  {
-   "id": "0252",
-   "name": "dp2a-lightning-indexer",
-   "category": "indexer",
-   "description": "Optional SM 6.1 INT16-query Lightning Indexer for decode and MTP verification with IQ4_NL or Q8_0 keys.",
-   "switch": [
-    "GGML_CUDA_INDEXER_DP2A"
-   ],
-   "state": "opt-in",
-   "review": "NEW"
-  },
-  {
-   "id": "0253",
-   "name": "indexer-kv-type",
-   "category": "indexer",
-   "description": "Allow independent Q8_0 indexer key storage for Qwen4 with IQ4_NL main keys on SM 6.1.",
-   "switch": [
-    "LLAMA_IDX_KV_TYPE"
-   ],
-   "state": "opt-in",
    "review": "NEW"
   },
   {

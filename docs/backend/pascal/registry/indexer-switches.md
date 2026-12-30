@@ -1,0 +1,20 @@
+# indexer switches
+
+From [indexer.json](indexer.json).
+
+| switch | kind | default | patch | meaning | read at | origin | source |
+|---|---|---|---|---|---|---|---|
+| `GGML_CUDA_INDEXER_DP2A` | env | off | indexer-score | Stage INT16 queries for the SM 6.1 short-batch indexer. | `ggml/src/ggml-cuda/lightning-indexer.cu:747` | pascal | code |
+| `GGML_CUDA_LP0186` | env | on | 0186 | sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan) | `ggml/src/ggml-cuda/fattn-common.cuh:975` | pascal | ledger |
+| `GGML_CUDA_LP172` | env | on | 0172, 0172-live-tiles | sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact) | `ggml/src/ggml-cuda/fattn-common.cuh:759` | pascal | ledger |
+| `GGML_CUDA_LP174` | env | on (only exact leading '0' disables) | indexer-score | small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact | `ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28` | pascal | ledger |
+| `GGML_CUDA_PASCAL_INDEXER_SCORE` | env | unset (legacy; normally fp32) | indexer-score | off uses generic FP32, fp32 retains the tuned FP32 row kernel where eligible, dp2a opts into quantized query scoring. | `ggml/src/ggml-cuda/lightning-indexer.cu:738` | pascal | code |
+| `LLAMA_IDX_KV_TYPE` | env | off | indexer-cache | Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1. | `src/llama-memory-hybrid-idx.cpp:98` | pascal | code |
+| `LLAMA_IDX_POOLED_COMPACT` | env | off | IDX-POOLED-COMPACT | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `src/llama-memory-hybrid-idx.cpp:154` | pascal | ledger |
+| `LLAMA_LP171` | env | on | 0171, 0171b | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `src/llama-memory-hybrid-idx.cpp:985` | pascal | ledger |
+| `LLAMA_LP173` | env | on (first char '0' = off) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2569`<br>`src/models/qwen4exp.cpp:1209` | pascal | ledger |
+| `LLAMA_LP173_MTP` | env | on (diag) | 0173 | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2569`<br>`src/models/qwen4exp.cpp:1211` | pascal | ledger |
+| `LLAMA_PASCAL_INDEXER_CACHE` | env | unset (legacy; inherits main K) | indexer-cache | off inherits main K; iq4_nl and q8_0 select the Qwen4 indexer K type on the eligible SM 6.1 route. | `src/llama-memory-hybrid-idx.cpp:88` | pascal | code |
+| `LLAMA_QSA_CHUNK` | env | 0 = off (0176d) | 0176, 0176d | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1684` | pascal | ledger |
+| `LLAMA_QSA_CHUNK_KV` | env | 32768 | 0176, 0176c | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1688` | pascal | ledger |
+| `LLAMA_QSA_PREFIX_BYPASS` | env | on (=0 off) | QSA-PREFIX-BYPASS | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `src/models/qwen4exp.cpp:830` | pascal | ledger |

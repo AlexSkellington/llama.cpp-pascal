@@ -854,19 +854,6 @@
    "source": "ledger"
   },
   {
-   "name": "GGML_CUDA_LP0186",
-   "kind": "env",
-   "default": "on",
-   "category": "indexer",
-   "patch": "0186",
-   "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
-   "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:975"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "GGML_CUDA_LP0190",
    "kind": "env",
    "default": "on (=0 off)",
@@ -1020,32 +1007,6 @@
    "meaning": "Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:84"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP172",
-   "kind": "env",
-   "default": "on",
-   "category": "indexer",
-   "patch": "0172, 0172-live-tiles",
-   "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
-   "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:759"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP174",
-   "kind": "env",
-   "default": "on (only exact leading '0' disables)",
-   "category": "indexer",
-   "patch": "0174",
-   "meaning": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1897,19 +1858,6 @@
    "source": "ledger"
   },
   {
-   "name": "LLAMA_IDX_POOLED_COMPACT",
-   "kind": "env",
-   "default": "off",
-   "category": "indexer",
-   "patch": "IDX-POOLED-COMPACT",
-   "meaning": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
-   "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:126"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "LLAMA_KVU_POOL_FULL",
    "kind": "env",
    "default": "off (=1 old pool count)",
@@ -1917,7 +1865,7 @@
    "patch": "KV-UNIFIED-SIZING",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:680"
+    "src/llama-memory-hybrid-idx.cpp:708"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1943,7 +1891,7 @@
    "patch": "KV-PAGED",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:758",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:776",
     "src/llama-kv-cache.cpp:1342"
    ],
    "origin": "pascal",
@@ -2423,33 +2371,6 @@
    "source": "ledger"
   },
   {
-   "name": "LLAMA_LP171",
-   "kind": "env",
-   "default": "on",
-   "category": "indexer",
-   "patch": "0171, 0171b",
-   "meaning": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
-   "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:957"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_LP173",
-   "kind": "env",
-   "default": "on (first char '0' = off)",
-   "category": "indexer",
-   "patch": "0173",
-   "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
-   "read_at": [
-    "src/llama-context.cpp:2569",
-    "src/models/qwen4exp.cpp:1209"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "LLAMA_LP173_DEP",
    "kind": "env",
    "default": "off (diag)",
@@ -2458,20 +2379,6 @@
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
     "src/models/qwen4exp.cpp:1214"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_LP173_MTP",
-   "kind": "env",
-   "default": "on (diag)",
-   "category": "indexer",
-   "patch": "0173",
-   "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
-   "read_at": [
-    "src/llama-context.cpp:2569",
-    "src/models/qwen4exp.cpp:1211"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2651,45 +2558,6 @@
    ],
    "origin": "pascal",
    "source": "code"
-  },
-  {
-   "name": "LLAMA_QSA_CHUNK",
-   "kind": "env",
-   "default": "0 = off (0176d)",
-   "category": "indexer",
-   "patch": "0176, 0176d",
-   "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
-   "read_at": [
-    "src/models/qwen4exp.cpp:1684"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_QSA_CHUNK_KV",
-   "kind": "env",
-   "default": "32768",
-   "category": "indexer",
-   "patch": "0176, 0176c",
-   "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
-   "read_at": [
-    "src/models/qwen4exp.cpp:1688"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "LLAMA_QSA_PREFIX_BYPASS",
-   "kind": "env",
-   "default": "on (=0 off)",
-   "category": "indexer",
-   "patch": "QSA-PREFIX-BYPASS",
-   "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
-   "read_at": [
-    "src/models/qwen4exp.cpp:830"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
   },
   {
    "name": "LLAMA_QWEN4_IDX_UNMIRROR",
@@ -3301,32 +3169,6 @@
    "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
    "read_at": [
     "src/models/qwen4exp.cpp:2227"
-   ],
-   "origin": "pascal",
-   "source": "code"
-  },
-  {
-   "name": "GGML_CUDA_INDEXER_DP2A",
-   "kind": "env",
-   "default": "off",
-   "category": "indexer",
-   "patch": "0252",
-   "meaning": "Stage INT16 queries for the SM 6.1 short-batch indexer.",
-   "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:733"
-   ],
-   "origin": "pascal",
-   "source": "code"
-  },
-  {
-   "name": "LLAMA_IDX_KV_TYPE",
-   "kind": "env",
-   "default": "off",
-   "category": "indexer",
-   "patch": "0253",
-   "meaning": "Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1.",
-   "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:86"
    ],
    "origin": "pascal",
    "source": "code"

@@ -730,10 +730,27 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, 4, k, GGML_TYPE_F32)
         GGML_ABORT("fatal error");
     } else if (n_embd == 128 && n_head == 4) {
-        const char * dp2a = getenv("GGML_CUDA_INDEXER_DP2A");
-        if (cc == GGML_CUDA_CC_DP4A && n_stream == 1 && n_batch <= 4 && n_kv >= 1024 &&
-                (k->type == GGML_TYPE_IQ4_NL || k->type == GGML_TYPE_Q8_0) &&
-                nbk2 % 2 == 0 && uintptr_t(k_d) % 2 == 0 && PASCAL_ON("0252", dp2a && atoi(dp2a) != 0)) {
+        const bool pascal_score = cc == GGML_CUDA_CC_DP4A &&
+            (k->type == GGML_TYPE_IQ4_NL || k->type == GGML_TYPE_Q8_0);
+        const char * score_mode = "fp32";
+        if (pascal_score) {
+            static const char * selected = [] {
+                const char * mode = getenv("GGML_CUDA_PASCAL_INDEXER_SCORE");
+                if (mode && *mode) {
+                    if (strcmp(mode, "off") == 0) { return PASCAL_MODE("indexer-score", "off"); }
+                    if (strcmp(mode, "fp32") == 0) { return PASCAL_MODE("indexer-score", "fp32"); }
+                    if (strcmp(mode, "dp2a") == 0) {
+                        return PASCAL_MODE("indexer-score", PASCAL_ON("0252", true) ? "dp2a" : "fp32");
+                    }
+                    GGML_LOG_WARN("Pascal indexer: invalid score mode; using legacy selection\n");
+                }
+                const char * dp2a = getenv("GGML_CUDA_INDEXER_DP2A");
+                return PASCAL_MODE("indexer-score", PASCAL_ON("0252", dp2a && atoi(dp2a) != 0) ? "dp2a" : "fp32");
+            }();
+            score_mode = selected;
+        }
+        if (pascal_score && n_stream == 1 && n_batch <= 4 && n_kv >= 1024 &&
+                nbk2 % 2 == 0 && uintptr_t(k_d) % 2 == 0 && strcmp(score_mode, "dp2a") == 0) {
             constexpr int threads = 128;
             const dim3 grid((n_kv + threads - 1) / threads);
             if (k->type == GGML_TYPE_IQ4_NL) {
@@ -743,13 +760,14 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
                 lp0252_indexer_rows<block_q8_0><<<grid, threads, 0, ctx.stream()>>>(
                     q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
             }
-            PASCAL_FIRED("0252");
             CUDA_CHECK(cudaGetLastError());
+            PASCAL_FIRED("0252");
+            PASCAL_FIRED_MODE("indexer-score", "dp2a");
             return;
         }
         // local patch 0174: IQ4_NL rows (decode / draft verify over the qwen4exp k-pool), one key per thread, bit-exact
         // 0174c: from 1024 pools (4k tokens) up; below that the vec kernel's warp per key fills the GPU better
-        if (lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
+        if (strcmp(score_mode, "off") != 0 && lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
                 nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0) {
             const int nth = 128;
             PASCAL_FIRED("0174");
@@ -767,6 +785,9 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             }
 #undef LP174_LAUNCH
             CUDA_CHECK(cudaGetLastError());
+            if (pascal_score) {
+                PASCAL_FIRED_MODE("indexer-score", "fp32");
+            }
             return;
         }
         // a batch smaller than a token tile, use vector kernel
@@ -789,6 +810,9 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_F32)
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_IQ4_NL) // local patch 0173
         GGML_ABORT("fatal error");
+        if (pascal_score && strcmp(score_mode, "off") != 0) {
+            PASCAL_FIRED_MODE("indexer-score", "fp32");
+        }
     } else {
         GGML_ABORT("fatal error");
     }
