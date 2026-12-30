@@ -358,80 +358,7 @@ __global__ void topk_moe_cuda(const float *         logits,
     }
 }
 
-// 0025 (Alex_C_T): expert selection for softmax scores without bias or groups, up to 32 used experts. Same values and the same
-// order of every sum as topk_moe_cuda, but a fifth of the code: each launch while decoding fetches its code again.
-template <int n_experts>
-__launch_bounds__(TOPK_MOE_ROWS_PER_BLOCK * WARP_SIZE, 1)
-__global__ void Alex_C_T_topk_softmax(const float * logits, float * weights, int32_t * ids, const int n_rows, const int n_used,
-                                      const float clamp_val, const float scale_val, const float norm_bias, const bool with_norm) {
-    const int row  = blockIdx.x * blockDim.y + threadIdx.y;
-    const int lane = threadIdx.x;
-    if (row >= n_rows) {
-        return;
-    }
-    logits  += n_experts * row;
-    weights += n_used * row;
-    ids     += n_experts * row;
-
-    constexpr int n = n_experts / WARP_SIZE;
-    float wt[n];
-#pragma unroll
-    for (int i = 0; i < n; i++) {
-        wt[i] = logits[i * WARP_SIZE + lane];
-    }
-    __syncthreads(); // weights and ids can alias logits
-
-    softmax_warp_inplace<n, false>(wt, n_experts, lane);
-#pragma unroll
-    for (int i = 0; i < n; i++) {
-        if (__isnanf(wt[i])) {
-            wt[i] = -FLT_MAX;
-        }
-    }
-
-    float sum = 0.0f;
-    float out = 0.0f;
-#pragma unroll 1
-    for (int k = 0; k < n_used; k++) {
-        float best = wt[0];
-#pragma unroll
-        for (int i = 1; i < n; i++) {
-            best = fmaxf(best, wt[i]);
-        }
-        best = warp_reduce_max<WARP_SIZE>(best);
-
-        int e = n_experts; // lowest expert with the best value
-#pragma unroll
-        for (int i = n - 1; i >= 0; i--) {
-            if (wt[i] == best) {
-                e = i * WARP_SIZE + lane;
-            }
-        }
-#pragma unroll 1
-        for (int o = WARP_SIZE / 2; o > 0; o >>= 1) {
-            e = min(e, __shfl_xor_sync(0xffffffff, e, o));
-        }
-#pragma unroll
-        for (int i = 0; i < n; i++) {
-            if (e == i * WARP_SIZE + lane) {
-                wt[i] = -INFINITY;
-            }
-        }
-        if (k == lane) {
-            out = best;
-        }
-        if ((e & (WARP_SIZE - 1)) == lane) {
-            ids[k] = e;
-            sum += best;
-        }
-    }
-    if (with_norm) {
-        out *= 1.0f / (max(warp_reduce_sum<WARP_SIZE>(sum), clamp_val) + norm_bias);
-    }
-    if (lane < n_used) {
-        weights[lane] = out * scale_val;
-    }
-}
+#include "pascal/fusion/topk-moe-kd.cuh"   // sm_61: the same selection with the rounding and the sums of the single kernels
 
 template<bool has_bias>
 static void launch_topk_moe_cuda(ggml_backend_cuda_context & ctx,
@@ -454,13 +381,12 @@ static void launch_topk_moe_cuda(ggml_backend_cuda_context & ctx,
     cudaStream_t stream = ctx.stream();
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
 
-    if (!has_bias && !config.use_sigmoid && !config.use_sqrt_softplus && !config.delayed_softmax && config.n_groups == 0 &&
-            n_expert_used <= WARP_SIZE && (n_expert == 64 || n_expert == 128 || n_expert == 256) && PASCAL_ON("0025", true)) {
+    if (ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A) {
+        GGML_ASSERT(n_expert_used <= WARP_SIZE);
+        const bool done = Alex_C_T_topk_moe_launch<1, 2, 4, 8, 16, 32, 64, 128, 256, 288, 384, 512, 576>(logits, weights, ids, bias, n_rows,
+            n_expert, n_expert_used, clamp_val, scale_val, config, stream);
+        GGML_ASSERT(done);
         PASCAL_FIRED("0025");
-        const auto kernel = n_expert == 256 ? Alex_C_T_topk_softmax<256> : n_expert == 128 ? Alex_C_T_topk_softmax<128> : Alex_C_T_topk_softmax<64>;
-        kernel<<<grid_dims, block_dims, 0, stream>>>(logits, weights, ids, n_rows, n_expert_used, clamp_val, scale_val,
-            config.norm_bias, config.with_norm);
-        CUDA_CHECK(cudaGetLastError());
         return;
     }
 
@@ -585,6 +511,11 @@ bool ggml_cuda_should_use_topk_moe(const ggml_tensor * gating_op,
     // or one of the non-power-of-2 expert counts of supported models
     const int n_expert = ids->nb[1] / ids->nb[0];
     if (((n_expert & (n_expert - 1)) != 0 || n_expert > 512) && n_expert != 288 && n_expert != 384 && n_expert != 576) {
+        return false;
+    }
+
+    // the sm_61 kernel keeps one used expert per lane; here "logits" is the result [1, n_expert_used, n_tokens]
+    if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A && logits->ne[1] > WARP_SIZE) {
         return false;
     }
 

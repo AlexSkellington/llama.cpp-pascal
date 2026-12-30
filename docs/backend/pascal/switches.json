@@ -1,6 +1,6 @@
 {
  "generated_from": {
-  "tree": "pascal 2def4ad5d",
+  "tree": "pascal c2e976968",
   "upstream_base": "775593b4b",
   "ledger": "docs/backend/pascal-62/consolidation.json"
  },
@@ -533,7 +533,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2072"
+    "ggml/src/ggml-cuda/fusion.cu:2098"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -546,7 +546,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2086"
+    "ggml/src/ggml-cuda/fusion.cu:2112"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -586,7 +586,7 @@
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2215",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2402"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2417"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -613,7 +613,7 @@
    "meaning": "GQA-6 fold layout: six real heads packed into the 8-column tile for 1-3 token q8_0 decode (lpt_flash_attn_tile fold_gqa) + launch_fattn fold_gqa template",
    "read_at": [
     "ggml/src/ggml-cuda/fattn-common.cuh:1158",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2299"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2314"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -717,7 +717,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2362"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2377"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -730,7 +730,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2364"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2379"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -743,7 +743,7 @@
    "patch": "0031",
    "meaning": "DP4A Q.K decode / MTP-verify route (<128 queries) for q8_0 K and q8_0/q4_0 V with a KV gate of 1024/2048/4096",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2363"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2378"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -769,8 +769,8 @@
    "patch": "0067",
    "meaning": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2403",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3063"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2418",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3080"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -809,7 +809,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:567"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:445"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -822,7 +822,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:578"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:452"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -835,7 +835,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:577"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:451"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -848,7 +848,7 @@
    "patch": "0077, 0077b",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:581"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:455"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -895,12 +895,12 @@
   {
    "name": "GGML_CUDA_LP0091",
    "kind": "env",
-   "default": "unset = on with GGML_CUDA_LP0077_INT16=1, else off; =1 copy engines, =0 direct (needs 0077 ready)",
+   "default": "off (=1 on; needs 0077 ready)",
    "category": "allreduce",
    "patch": "0091",
-   "meaning": "copy-engine transport for the 0077 quantized all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
+   "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:506"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:389"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -926,7 +926,7 @@
    "patch": "0111",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2326"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2341"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1084,7 +1084,7 @@
    "patch": "0201",
    "meaning": "hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2580"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2597"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -1240,7 +1240,7 @@
    "patch": "GGML_CUDA_PASCAL_DUAL_KV_STAGING, PR#32",
    "meaning": "opt-out for #32/#34/#35 staged Q8 prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2835"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2852"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1253,7 +1253,7 @@
    "patch": "GGML_CUDA_PASCAL_IQ4_NL_STAGED_PREFILL, PR#37",
    "meaning": "opt-out for #37 staged IQ4_NL-V prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2898"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2915"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1279,7 +1279,7 @@
    "patch": "0111",
    "meaning": "opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2715"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2732"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -1292,8 +1292,8 @@
    "patch": "0111, GGML_CUDA_PASCAL_Q8_SHORT_TILES, PR#30",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2262",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2434"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2277",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2449"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1306,11 +1306,24 @@
    "patch": "0111, GGML_CUDA_PASCAL_Q8_VERIFY_TILES, PR#31",
    "meaning": "low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes; IQ4_NL as an FA KV type",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2280",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2438"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2295",
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2453"
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV",
+   "kind": "env",
+   "default": "8192 (32 to 8192, steps of 32)",
+   "category": "fattn",
+   "patch": "PR#30, PR#31",
+   "meaning": "smallest KV length that uses the 1/2/3-query DP4A tiles. A start below 8192 changes the last digits of the attention result, so check the model's output first. Any other value: one warning and 8192. The caches of this route are multiples of 256 rows long, so 4000 acts like 4096. GQA 6 with K and V in q8_0 starts at 4096 (0067), so a lower value changes nothing there. K in q8_0 with V in q4_0 has no short tiles",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2259"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
   },
   {
    "name": "GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE",
@@ -1320,7 +1333,7 @@
    "patch": "PR#32",
    "meaning": "opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2776"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2793"
    ],
    "origin": "#70",
    "source": "code (read by eye)"

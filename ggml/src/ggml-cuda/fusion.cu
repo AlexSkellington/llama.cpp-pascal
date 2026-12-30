@@ -1527,6 +1527,26 @@ static int ggml_cuda_try_fuse_hc_weights(ggml_backend_cuda_context * cuda_ctx, g
     return idxs[3] - i;
 }
 
+// sm_61: the norm alone and the norm with a product [and a sum] have to take the same kernel path, it sets the order of the sum of squares
+static bool Alex_C_T_norm_fuse_ok(const ggml_backend_cuda_context & ctx, const ggml_tensor * norm, const ggml_tensor * mul, const ggml_tensor * add) {
+    if (ggml_cuda_info().devices[ctx.device].cc != GGML_CUDA_CC_DP4A) {
+        return true;
+    }
+    const auto ok = [&](const ggml_tensor * op, const ggml_tensor * prev) {
+        const ggml_tensor * v = op->src[0] == prev ? op->src[1] : op->src[0];
+        return v->ne[0] == norm->ne[0] && ggml_cuda_is_aligned(v, 16) && ggml_cuda_is_aligned(op, 16);
+    };
+    return ggml_cuda_is_aligned(norm, 16) && ok(mul, norm) && (add == nullptr || ok(add, mul));
+}
+
+static bool Alex_C_T_fuse_norm_rope(ggml_backend_cuda_context & ctx, ggml_tensor * rms_norm, ggml_tensor * mul, ggml_tensor * rope, ggml_tensor * out) {
+    if (ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A) {
+        return Alex_C_T_norm_rope(ctx, rms_norm, mul, rope, out);
+    }
+    ggml_cuda_op_rms_norm_mul_rope_fused(ctx, rms_norm, mul, rope, out);
+    return true;
+}
+
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
     if (const int n = fuse_strided_gate(cuda_ctx, cgraph, i)) {
@@ -1628,6 +1648,12 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
                 return match.node_count - 1;
             }
         }
+    }
+
+    // the other fused kernels keep a value between two nodes in F32: on sm_61 a F16 or BF16 node rounds it, so it runs alone
+    if (ggml_cuda_info().devices[cuda_ctx->device].cc == GGML_CUDA_CC_DP4A && !nodes_fused[i] &&
+            (node->type == GGML_TYPE_F16 || node->type == GGML_TYPE_BF16)) {
+        return 0;
     }
 
     // gated_delta_net -> cpy: scatter recurrent-state snapshots into the cache
@@ -2108,37 +2134,39 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         }
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {})) {
-        ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], cgraph->nodes[i + 4]);
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_VIEW, GGML_OP_SET_ROWS }, {}) &&
+            Alex_C_T_fuse_norm_rope(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], cgraph->nodes[i + 4])) {
         return 4;
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_CPY }, {})) {
-        ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], cgraph->nodes[i + 3]);
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE, GGML_OP_CPY }, {}) &&
+            Alex_C_T_fuse_norm_rope(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], cgraph->nodes[i + 3])) {
         return 3;
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE }, {})) {
-        ggml_cuda_op_rms_norm_mul_rope_fused(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], nullptr);
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ROPE }, {}) &&
+            Alex_C_T_fuse_norm_rope(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], nullptr)) {
         return 2;
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_NORM, GGML_OP_MUL, GGML_OP_ADD }, {})) {
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_NORM, GGML_OP_MUL, GGML_OP_ADD }, {}) &&
+            Alex_C_T_norm_fuse_ok(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2])) {
         ggml_cuda_op_norm(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2]);
         return 2;
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_NORM, GGML_OP_MUL }, {})) {
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_NORM, GGML_OP_MUL }, {}) && Alex_C_T_norm_fuse_ok(*cuda_ctx, node, cgraph->nodes[i + 1], nullptr)) {
         ggml_cuda_op_norm(*cuda_ctx, node, cgraph->nodes[i + 1]);
         return 1;
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ADD }, {})) {
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL, GGML_OP_ADD }, {}) &&
+            Alex_C_T_norm_fuse_ok(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2])) {
         ggml_cuda_op_rms_norm_fused_add(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2]);
         return 2;
     }
 
-    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {})) {
+    if (ggml_cuda_can_fuse(cgraph, i, { GGML_OP_RMS_NORM, GGML_OP_MUL }, {}) && Alex_C_T_norm_fuse_ok(*cuda_ctx, node, cgraph->nodes[i + 1], nullptr)) {
         ggml_cuda_op_rms_norm_fused(*cuda_ctx, node, cgraph->nodes[i + 1]);
         return 1;
     }
