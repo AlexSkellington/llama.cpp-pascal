@@ -17,8 +17,13 @@ static bool alexct_pv_fold(const ggml_tensor * dst) {
     return dst->src[0]->ne[0] == 256 && lp111_fold_shape(dst);
 }
 
-bool ggml_cuda_fattn_dp2a_qk_eligible(const ggml_tensor * dst, const int cc) {
-    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_qk_mode(), "dp2a") != 0) {
+bool ggml_cuda_fattn_packed_decode_eligible(const ggml_tensor * dst, const int cc) {
+    if (cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    const char * qk = lp_fattn_decode_qk_mode();
+    if (strcmp(qk, "off") == 0 ||
+            (strcmp(qk, "dp2a") != 0 && strcmp(lp_fattn_decode_pv_mode(), "dp4a") != 0)) {
         return false;
     }
     const auto * Q = dst->src[0], * K = dst->src[1], * V = dst->src[2], * mask = dst->src[3], * rows = dst->src[5];
@@ -104,70 +109,89 @@ static void alexct_pv_switch_V(ggml_backend_cuda_context & ctx, ggml_tensor * ds
     }
 }
 
-template <int kt, int vt, int D, int qcols, int heads, bool fold, bool pv16>
-static void alexct_qk_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
-    launch_fattn<D, qcols, heads, char, char, fold>(ctx, dst,
-        alexct_fattn_dp2a_pv<kt, vt, D, qcols, heads, fold, true, pv16>,
-        alexct_pv_nwarps(qcols*heads), 0, ALEXCT_PV_ROWS, false, false, false, false, 32);
+template <int kt, int vt, int D, int heads, bool fold, bool q16, bool pv16, bool pv8>
+static void alexct_qk_launch_queries(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int queries) {
+    const auto launch = [&](auto tag) {
+        constexpr int qcols = decltype(tag)::value;
+        launch_fattn<D, qcols, heads, char, char, fold>(ctx, dst,
+            alexct_fattn_dp2a_pv<kt, vt, D, qcols, heads, fold, q16, pv16, pv8>,
+            alexct_pv_nwarps(qcols*heads), 0, ALEXCT_PV_ROWS, false, false, false, false, 32);
+    };
+    switch (queries) {
+        case 1: launch(std::integral_constant<int, 1>{}); return;
+        case 2: launch(std::integral_constant<int, 2>{}); return;
+        case 3: launch(std::integral_constant<int, 3>{}); return;
+        default: launch(std::integral_constant<int, 4>{}); return;
+    }
 }
 
-template <int kt, int vt, int D, bool pv16>
+template <int kt, int vt, int D, bool q16, bool pv16, bool pv8>
 static void alexct_qk_launch_shape(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const ggml_tensor * Q = dst->src[0], * K = dst->src[1];
     const int gqa = Q->ne[2]/K->ne[2];
+    const int nq = Q->ne[1];
     if (gqa % 8 == 0) {
-        if (Q->ne[1] == 1) {
-            alexct_qk_launch<kt, vt, D, 1, 8, false, pv16>(ctx, dst);
-        } else {
-            alexct_qk_launch<kt, vt, D, 4, 8, false, pv16>(ctx, dst);
-        }
+        alexct_qk_launch_queries<kt, vt, D, 8, false, q16, pv16, pv8>(ctx, dst, nq);
         return;
     }
-    // Non-multiple GQA uses one query head per group. In particular, compact
-    // QSA lists and sparse masks can use the same launcher as dense inputs.
-    alexct_qk_launch<kt, vt, D, 4, 1, false, pv16>(ctx, dst);
+    if constexpr (D == 256) {
+        // Preserve the existing live-tile skip for sparse masks.
+        if (alexct_pv_fold(dst) && !dst->src[5] && ggml_get_op_params_i32(dst, 4) == 0) {
+            alexct_qk_launch_queries<kt, vt, D, 8, true, q16, pv16, pv8>(ctx, dst, nq == 4 ? 3 : nq);
+            return;
+        }
+    }
+    alexct_qk_launch_queries<kt, vt, D, 1, false, q16, pv16, pv8>(ctx, dst, nq);
 }
 
-template <int kt, bool pv16>
+template <int kt, bool q16, bool pv16, bool pv8>
 static void alexct_qk_switch_V(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const bool v8 = dst->src[2]->type == GGML_TYPE_Q8_0;
     if (dst->src[0]->ne[0] == 128) {
         if (v8) {
-            alexct_qk_launch_shape<kt, GGML_TYPE_Q8_0, 128, pv16>(ctx, dst);
+            alexct_qk_launch_shape<kt, GGML_TYPE_Q8_0, 128, q16, pv16, pv8>(ctx, dst);
         } else {
-            alexct_qk_launch_shape<kt, GGML_TYPE_IQ4_NL, 128, pv16>(ctx, dst);
+            alexct_qk_launch_shape<kt, GGML_TYPE_IQ4_NL, 128, q16, pv16, pv8>(ctx, dst);
         }
     } else if (v8) {
-        alexct_qk_launch_shape<kt, GGML_TYPE_Q8_0, 256, pv16>(ctx, dst);
+        alexct_qk_launch_shape<kt, GGML_TYPE_Q8_0, 256, q16, pv16, pv8>(ctx, dst);
     } else {
-        alexct_qk_launch_shape<kt, GGML_TYPE_IQ4_NL, 256, pv16>(ctx, dst);
+        alexct_qk_launch_shape<kt, GGML_TYPE_IQ4_NL, 256, q16, pv16, pv8>(ctx, dst);
     }
 }
 
-template <bool pv16>
+template <bool q16, bool pv16, bool pv8>
 static void alexct_qk_dispatch(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     if (dst->src[1]->type == GGML_TYPE_Q8_0) {
-        alexct_qk_switch_V<GGML_TYPE_Q8_0, pv16>(ctx, dst);
+        alexct_qk_switch_V<GGML_TYPE_Q8_0, q16, pv16, pv8>(ctx, dst);
     } else {
-        alexct_qk_switch_V<GGML_TYPE_IQ4_NL, pv16>(ctx, dst);
+        alexct_qk_switch_V<GGML_TYPE_IQ4_NL, q16, pv16, pv8>(ctx, dst);
     }
 }
 
 bool ggml_cuda_fattn_dp2a_pv(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
     const int cc = ggml_cuda_info().devices[ctx.device].cc;
-    if (ggml_cuda_fattn_dp2a_qk_eligible(dst, cc)) {
+    if (ggml_cuda_fattn_packed_decode_eligible(dst, cc)) {
+        const bool q16 = strcmp(lp_fattn_decode_qk_mode(), "dp2a") == 0;
         const char * pv = lp_fattn_decode_pv_mode();
-        if (strcmp(pv, "dp2a") == 0) {
-            alexct_qk_dispatch<true>(ctx, dst);
+        if (strcmp(pv, "dp4a") == 0) {
+            if (q16) {
+                alexct_qk_dispatch<true, false, true>(ctx, dst);
+            } else {
+                alexct_qk_dispatch<false, false, true>(ctx, dst);
+            }
+            PASCAL_FIRED_MODE("fattn-decode-pv", "dp4a");
+        } else if (strcmp(pv, "dp2a") == 0) {
+            alexct_qk_dispatch<true, true, false>(ctx, dst);
             PASCAL_FIRED("0256");
             PASCAL_FIRED_MODE("fattn-decode-pv", "dp2a");
         } else {
-            alexct_qk_dispatch<false>(ctx, dst);
+            alexct_qk_dispatch<true, false, false>(ctx, dst);
             if (strcmp(pv, "off") != 0) {
                 PASCAL_FIRED_MODE("fattn-decode-pv", "fp32");
             }
         }
-        PASCAL_FIRED_MODE("fattn-decode-qk", "dp2a");
+        PASCAL_FIRED_MODE("fattn-decode-qk", q16 ? "dp2a" : "dp4a");
         return true;
     }
     if (!ggml_cuda_fattn_dp2a_pv_eligible(dst, cc)) {
@@ -186,7 +210,7 @@ bool ggml_cuda_fattn_dp2a_pv(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
 
 #else
 
-bool ggml_cuda_fattn_dp2a_qk_eligible(const ggml_tensor *, int) {
+bool ggml_cuda_fattn_packed_decode_eligible(const ggml_tensor *, int) {
     return false;
 }
 
