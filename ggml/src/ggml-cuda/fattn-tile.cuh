@@ -9,6 +9,7 @@
 #include "vecdotq.cuh"   // get_int_from_table_16 for pascal/fattn/fattn-tile-lpt.cuh
 
 #include "pascal/fattn/pascal-attention-policy.h"
+#include "pascal/fattn/short-tile-min-kv.h"
 
 #ifndef LP73_ON
 #define LP73_ON 1 // local patch 0073: K8T pre-pass for the 0027 prefill kernel

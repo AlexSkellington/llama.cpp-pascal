@@ -65,8 +65,8 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | IQ4NL-PACK-PAIR | iq4_nl-paired-loads | opt-in fused IQ4_NL K/V tile preparation for DP4A attention, paired nibble loads, grid by SM count | `LLAMA_PASCAL_OFF=IQ4NL-PACK-PAIR` | yes | new |
 | PASCAL-POLICY | attention-shape-policy | one shape policy header (pascal-attention-policy.h) for the DP4A decode and staged prefill gates, launcher and allocator | - | - | part of 0031 |
 | PR#28 |  | avoid unused F16 workspace in Pascal Q8 prefill (lp27_prefill_eligible shared with allocator; opt-in) | - | - | part of 0108 |
-| PR#30 | short-query-tiles | 8/16-column DP4A tiles for 1-2 query decode from 8192 cells on (GQA 6/8); below, the 4-query tile stays, because the last digits of the two differ | `GGML_CUDA_PASCAL_Q8_SHORT_TILES`, `LLAMA_PASCAL_OFF=PR#30` | yes | default-on |
-| PR#31 | three-query-verify-tile | 24-column 8-warp DP4A tile for exactly 3 queries (MTP verify) | `GGML_CUDA_PASCAL_Q8_VERIFY_TILES`, `LLAMA_PASCAL_OFF=PR#31` | yes | default-on |
+| PR#30 | short-query-tiles | 8/16-column DP4A tiles for 1-2 query decode from 8192 cells on (GQA 6/8); below, the 4-query tile stays, because the last digits of the two differ; GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV sets an earlier start | `GGML_CUDA_PASCAL_Q8_SHORT_TILES`, `GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV`, `LLAMA_PASCAL_OFF=PR#30` | yes | default-on |
+| PR#31 | three-query-verify-tile | 24-column 8-warp DP4A tile for exactly 3 queries (MTP verify), from 8192 cells on or from GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV | `GGML_CUDA_PASCAL_Q8_VERIFY_TILES`, `GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV`, `LLAMA_PASCAL_OFF=PR#31` | yes | default-on |
 | PR#32 | staged-q8-prefill | staged V8T prefill (separate shared buffer, one barrier fewer) for q8/q8, GQA 6/8, 1024 queries | `GGML_CUDA_PASCAL_DUAL_KV_STAGING`, `LLAMA_PASCAL_OFF=PR#32` | yes | default-on |
 | PR#33 |  | integration merge of #32 staged prefill with #30/#31 short-query decode | - | - | part of PR |
 | PR#34 |  | staged prefill reuses the tile's raw score maximum for the Q8 probability scale (one warp max-reduction fewer) | - | - | part of PR |
@@ -99,6 +99,7 @@ Full rows in [switches.md](switches.md#fattn).
 - `GGML_CUDA_PASCAL_PACK_PAIR` (off (=1 on)): opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys
 - `GGML_CUDA_PASCAL_Q8_SHORT_TILES` (on): low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes;
 - `GGML_CUDA_PASCAL_Q8_VERIFY_TILES` (on): low-bit KV (q4_0/q4_1/q5_0/q5_1/iq4_nl, mixed with q8_0) on the Pascal DP4A decode/verify/fold/prefill routes;
+- `GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV` (8192): smallest KV length that uses the 1/2/3-query DP4A tiles (PR#30, PR#31), 32 to 8192 in steps of 32; below 8192 the last digits of the result change, any other value gives a warning and 8192
 - `GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE` (off (=1 on)): opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape
 - `GGML_CUDA_TILE_FUSED_Q8` (on): GGML_CUDA_TILE_FUSED_Q8*: fused q8_0 (and q4_0 V) loads in the forked FP32 tile kernel lpt_flash_attn_tile (no
 - `GGML_CUDA_TILE_FUSED_Q8_D512` (on): head 512 on the fused q8_0 FP32 tile (Gemma task models)

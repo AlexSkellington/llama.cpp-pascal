@@ -372,6 +372,7 @@ set_tests_properties(test-thread-safety PROPERTIES FIXTURES_REQUIRED test-downlo
 
 llama_build_and_test(pascal/ubatch/test-ub-profile.cpp  LABEL behavior)
 llama_build_and_test(pascal/diag/test-patch-registry.cpp LABEL behavior)
+llama_build_and_test(pascal/fattn/test-short-tile-min-kv.cpp LABEL behavior)
 llama_build_and_test(pascal/meta/test-meta-split-gate.cpp LABEL behavior)
 llama_build_and_test(pascal/meta/test-meta-bcast-pass.cpp LABEL behavior)
 llama_build_and_test(pascal/fit/test-kv-pool-fit.cpp  LABEL behavior)
