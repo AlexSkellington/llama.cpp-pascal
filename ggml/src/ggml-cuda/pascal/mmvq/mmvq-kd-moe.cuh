@@ -10,7 +10,10 @@
 // GGML_CUDA_KD_MOE_CFG=8,1,1,1 (IQ4_XS) or 8,1,0,1 (Q4_K). Same lanes, same order, same butterfly per row -> bit-identical.
 struct kd_moe_cfg { int rpb; int swap; int w8; int minb; };
 static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
-    static const int en = [] { const char * e = getenv("GGML_CUDA_KD_MOE"); return PASCAL_ON("kd-moe", !e || atoi(e) != 0); }();
+    static const int en = [] {
+        const char * e = getenv("GGML_CUDA_KD_MOE");
+        return pascal_mmvq_experts_enabled() && PASCAL_ON("kd-moe", !e || atoi(e) != 0);
+    }();
     static const kd_moe_cfg ovr = [] {
         kd_moe_cfg c = {0, 0, 0, 0};
         const char * e = getenv("GGML_CUDA_KD_MOE_CFG");
@@ -22,6 +25,9 @@ static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
     }
     if (ovr.rpb > 0) {
         return ovr;
+    }
+    if (strcmp(pascal_mmvq_experts_mode(), "rpb8") == 0) {
+        return {8, 1, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
     }
     (void) type; // Some tuning tables depend only on batch size.
     return KD_MOE_TABLE(type, ncols_dst);
@@ -58,6 +64,7 @@ static bool kd_moe_try(
             stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride);
         done = true;
         PASCAL_FIRED("kd-moe");
+        PASCAL_FIRED_MODE("mmvq-experts", c.rpb == 8 ? "rpb8" : "auto");
     };
     const int kd = (c.swap ? 1 : 0) | (c.w8 && type == GGML_TYPE_IQ4_XS ? 2 : 0);
     const auto by_minb = [&](auto rpb_t, auto kd_t) {
