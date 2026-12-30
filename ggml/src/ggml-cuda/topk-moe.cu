@@ -145,6 +145,35 @@ static __device__ constexpr int calc_experts_per_thread(int n_experts, int warp_
     return n_experts / warp_size + 1;
 }
 
+template <int experts_per_thread>
+static __device__ __forceinline__ void topk_moe_write_weights(float (&output_weights)[experts_per_thread],
+        float * weights, float wt_sum, const int lane, const int n_expert_used,
+        const float clamp_val, const float scale_val, const topk_moe_config & config) {
+    constexpr int warp_size = ggml_cuda_get_physical_warp_size();
+    if (config.with_norm) {
+        wt_sum              = warp_reduce_sum<warp_size>(wt_sum);
+        wt_sum              = max(wt_sum, clamp_val) + config.norm_bias;
+        const float inv_sum = 1.0f / wt_sum;
+
+#pragma unroll
+        for (int i = 0; i < experts_per_thread; i++) {
+            output_weights[i] *= inv_sum;
+        }
+    }
+
+    if (config.delayed_softmax) {
+        softmax_warp_inplace<experts_per_thread, true>(output_weights, n_expert_used, lane);
+    }
+
+#pragma unroll
+    for (int i = 0; i < experts_per_thread; i++) {
+        const int idx = i * warp_size + lane;
+        if (idx < n_expert_used) {
+            weights[idx] = output_weights[i] * scale_val;
+        }
+    }
+}
+
 /*
     This kernel does the following:
     1. optionally softmax over the logits per token [n_experts, n_tokens]
@@ -263,12 +292,8 @@ __global__ void topk_moe_cuda(const float *         logits,
 #endif
     [[maybe_unused]] uint32_t selected_slots = 0;
     float wt_sum = 0.f;
-    float output_weights[experts_per_thread];
-
-#pragma unroll
-    for (int i = 0; i < experts_per_thread; i++) {
-        output_weights[i] = 0.f;
-    }
+    float output_weights[use_register_slots ? 1 : experts_per_thread] = {};
+    __shared__ float selected_weights[use_register_slots ? TOPK_MOE_ROWS_PER_BLOCK*n_experts : 1];
 
     ggml_cuda_pdl_lc();
     for (int k = 0; k < n_expert_used; k++) {
@@ -339,13 +364,7 @@ __global__ void topk_moe_cuda(const float *         logits,
 
         if ((k & (warp_size - 1)) == threadIdx.x) {
             if constexpr (use_register_slots) {
-                // Compile-time slots keep the register array addressable without a local pointer.
-#pragma unroll
-                for (int i = 0; i < experts_per_thread; ++i) {
-                    if (i == k / warp_size) {
-                        output_weights[i] = max_val;
-                    }
-                }
+                selected_weights[threadIdx.y*n_experts + k] = max_val;
             } else {
                 output_weights[k / warp_size] = max_val;
             }
@@ -362,27 +381,18 @@ __global__ void topk_moe_cuda(const float *         logits,
         }
     }
 
-    if (config.with_norm) {
-        wt_sum              = warp_reduce_sum<warp_size>(wt_sum);
-        wt_sum              = max(wt_sum, clamp_val) + config.norm_bias;
-        const float inv_sum = 1.0f / wt_sum;
-
+    if constexpr (use_register_slots) {
+        // Candidate logits are dead when the per-lane outputs become live.
+        // Each lane reads the same slots it wrote.
+        float outputs[experts_per_thread];
 #pragma unroll
-        for (int i = 0; i < experts_per_thread; i++) {
-            output_weights[i] *= inv_sum;
+        for (int i = 0; i < experts_per_thread; ++i) {
+            const int ix = i*warp_size + threadIdx.x;
+            outputs[i] = ix < n_expert_used ? selected_weights[threadIdx.y*n_experts + ix] : 0.0f;
         }
-    }
-
-    if (config.delayed_softmax) {
-        softmax_warp_inplace<experts_per_thread, true>(output_weights, n_expert_used, threadIdx.x);
-    }
-
-#pragma unroll
-    for (int i = 0; i < experts_per_thread; i++) {
-        const int idx = i * warp_size + threadIdx.x;
-        if (idx < n_expert_used) {
-            weights[idx] = output_weights[i] * scale_val;
-        }
+        topk_moe_write_weights(outputs, weights, wt_sum, threadIdx.x, n_expert_used, clamp_val, scale_val, config);
+    } else {
+        topk_moe_write_weights(output_weights, weights, wt_sum, threadIdx.x, n_expert_used, clamp_val, scale_val, config);
     }
 }
 

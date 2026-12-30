@@ -55,18 +55,22 @@ static __global__ void lp137_sample_kernel(
     if (threadIdx.x == 0) {
         const float m = topv[0];
         float s = 0.0f;
-        float e[32];
-        for (int r = 0; r < k; ++r) { e[r] = topi[r] >= 0 ? expf(topv[r] - m) : 0.0f; s += e[r]; }
+        // No thread uses the winning logits after this point. Reuse their
+        // shared slots for exponentials instead of a dynamic local array.
+        for (int r = 0; r < k; ++r) {
+            topv[r] = topi[r] >= 0 ? expf(topv[r] - m) : 0.0f;
+            s += topv[r];
+        }
         const float target = u * s;
         float c = 0.0f; int pick = 0;
         for (int r = 0; r < k; ++r) {
-            c += e[r];
+            c += topv[r];
             if (target < c) { pick = r; break; }
             pick = r;
         }
         out_row[0] = topi[pick];
         if (out_row2) { out_row2[0] = topi[pick]; }
-        for (int r = 0; r < k; ++r) { out_ids[r] = topi[r]; out_p[r] = e[r] / s; }
+        for (int r = 0; r < k; ++r) { out_ids[r] = topi[r]; out_p[r] = topv[r] / s; }
     }
 }
 

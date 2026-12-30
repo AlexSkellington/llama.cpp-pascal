@@ -119,6 +119,12 @@ static __global__ void ggml_cuda_ar_kernel(
         int *                       arrival_other,
         int                         token) {
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    // The host excludes this transport on Pascal; its wait needs nanosleep.
+    GGML_UNUSED_VARS(sendbuf, recvbuf, host_mine, host_other, count, arrival_mine, arrival_other, token);
+    NO_DEVICE_CODE;
+#else
+
     // Vector unit for the wire type, sized to the arch's widest single-instruction
     // copy (16 B on Volta+).  Each phase-1 iter writes one vector to host memory;
     // each phase-3 iter reads one and produces ELEMS_PER_VEC sums.
@@ -201,6 +207,7 @@ static __global__ void ggml_cuda_ar_kernel(
                 ggml_cuda_cast<float>(host_other[tail + tid]));
         }
     }
+#endif
 }
 
 // Combined load-convert-add kernel.  The peer's contribution arrives as T_src

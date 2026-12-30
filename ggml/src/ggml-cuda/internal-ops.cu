@@ -141,7 +141,7 @@ static bool cache_state_supported(
         ggml_nelements(lru) >= 4*n_slots + 2*n_class + 4;
 }
 
-static __device__ void cache_move(const cache_state & st, const int32_t s, const int c) {
+static __device__ __forceinline__ void cache_move(const cache_state & st, const int32_t s, const int c) {
     const int from = st.list_of[s];
     if (from == c && s == st.tail[from]) {
         return;
@@ -167,13 +167,13 @@ static __device__ void cache_move(const cache_state & st, const int32_t s, const
     st.list_of[s] = c;
 }
 
-static __device__ void cache_use(const cache_state & st, const int il, const int32_t key) {
+static __device__ __forceinline__ void cache_use(const cache_state & st, const int il, const int32_t key) {
     const int64_t d = st.clock[il] - st.last_use[key];
     st.crf[key]      = fmaf(st.crf[key], d < st.n_decay ? st.decay[d] : 0.0f, 1.0f);
     st.last_use[key] = st.clock[il];
 }
 
-static __device__ int cache_class_of(const cache_state & st, const int32_t key) {
+static __device__ __forceinline__ int cache_class_of(const cache_state & st, const int32_t key) {
     const float crf = st.crf[key];
     int c = 0;
     for (int i = 1; i < st.n_class; ++i) {
@@ -184,7 +184,7 @@ static __device__ int cache_class_of(const cache_state & st, const int32_t key) 
 
 // an empty slot, else the least recently used slot of each list not selected by this layer with the max age/2^class
 // called by a warp, lane c searches list c
-static __device__ int32_t cache_victim(const cache_state & st, const int il, const int32_t * s_slot, const int lane) {
+static __device__ __forceinline__ int32_t cache_victim(const cache_state & st, const int il, const int32_t * s_slot, const int lane) {
     int32_t s     = -1;
     int64_t score = -1; // no candidate
     bool    empty = false;
@@ -725,7 +725,11 @@ static __global__ void host_call_store(const host_call_args args, char * host_pt
 
     if (count > 0) {
         int64_t offset = CUDA_HOST_CALL_ARGS;
-        for (int a = 0; a < args.n; ++a) {
+#pragma unroll
+        for (int a = 0; a < CUDA_HOST_CALL_MAX_ARGS; ++a) {
+            if (a >= args.n) {
+                break;
+            }
             const char * s = args.data[a];
             char       * d = host + offset;
             if ((((uintptr_t) s | (uintptr_t) d | (uintptr_t) args.size[a]) & 15) == 0) {

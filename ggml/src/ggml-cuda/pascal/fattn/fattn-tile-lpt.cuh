@@ -521,7 +521,7 @@ static __device__ __forceinline__ void lpt_tile_iter(
     // KQ = K @ Q matrix multiplication:
     constexpr int nbatch_K_last = DKQ % nbatch_K;
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
-    constexpr int k_unroll = DKQ >= 128 && cpw > 1 ? 1 : DKQ/nbatch_K;
+    constexpr int k_unroll = (DKQ >= 128 && cpw > 1) || DKQ < nbatch_K ? 1 : DKQ/nbatch_K;
 #pragma unroll (k_unroll)
 #else
 #pragma unroll
@@ -693,7 +693,12 @@ static __device__ __forceinline__ void lpt_tile_iter(
             }
         }
 #else
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int value_unroll = DV >= 128 && cpw > 1 ? 1 : nbatch_V/np;
+#pragma unroll (value_unroll)
+#else
 #pragma unroll
+#endif
         for (int k1 = 0; k1 < nbatch_V; k1 += np) {
             __align__(16) float2 V_k[(DVp/2)/warp_size];
             __align__(16) float  KQ_k[cpw];

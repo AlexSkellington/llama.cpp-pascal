@@ -39,16 +39,21 @@ static __device__ __forceinline__ void alexct_vit_rotate(float * x, const float 
     constexpr int PER = (D + WARP_SIZE - 1) / WARP_SIZE;
     const int lane = threadIdx.x % WARP_SIZE;
     float y[PER] = {0.0f};
-#pragma unroll 4
-    for (int j = 0; j < D; ++j) {
-        const float xj = __shfl_sync(0xffffffff, x[j / WARP_SIZE], j % WARP_SIZE, WARP_SIZE);
 #pragma unroll
-        for (int i = 0; i < PER; ++i) {
-            const int d = lane + i*WARP_SIZE;
-            if (d < D) {
-                const int r = transpose ? j : d, c = transpose ? d : j;   // R[r][c]
-                const float h = (__popc((r / n) & (c / n)) & 1) ? -0.35355339059327373f : 0.35355339059327373f;
-                y[i] += h * C[(r % n)*n + c % n] * xj;
+    for (int src_part = 0; src_part < PER; ++src_part) {
+        const float local = x[src_part];
+#pragma unroll 4
+        for (int src_lane = 0; src_lane < WARP_SIZE && src_part*WARP_SIZE + src_lane < D; ++src_lane) {
+            const int j = src_part*WARP_SIZE + src_lane;
+            const float xj = __shfl_sync(0xffffffff, local, src_lane, WARP_SIZE);
+#pragma unroll
+            for (int i = 0; i < PER; ++i) {
+                const int d = lane + i*WARP_SIZE;
+                if (d < D) {
+                    const int r = transpose ? j : d, c = transpose ? d : j;
+                    const float h = (__popc((r / n) & (c / n)) & 1) ? -0.35355339059327373f : 0.35355339059327373f;
+                    y[i] += h * C[(r % n)*n + c % n] * xj;
+                }
             }
         }
     }

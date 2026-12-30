@@ -24,6 +24,18 @@ static __device__ __forceinline__ float4 lp173_iq4nl_f4(const void * vx, const i
 #define LP174_D     128
 #define LP174_NHEAD 4
 
+static constexpr int lp174_threads = 128;
+static constexpr int lp174_words = 18;
+static constexpr size_t lp174_row_bytes = lp174_threads*lp174_words*sizeof(uint32_t);
+
+struct lp174_packed_row {
+    uint32_t * data;
+
+    __device__ __forceinline__ uint32_t & operator[](const int word) const {
+        return data[word*lp174_threads];
+    }
+};
+
 static bool lp174_enabled() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LP174"); return PASCAL_ON("0174", !(e && e[0] == '0')); }();
     return on;
@@ -31,7 +43,7 @@ static bool lp174_enabled() {
 
 // halfword hw of a row held as 18 packed words (4 IQ4_NL blocks of 18 bytes = 36 halfwords)
 static __device__ __forceinline__ uint32_t lp174_hw(const uint32_t * wp, const int hw) {
-    return (wp[hw/2] >> (16*(hw & 1))) & 0xFFFFu;
+    return (wp[(hw/2)*lp174_threads] >> (16*(hw & 1))) & 0xFFFFu;
 }
 
 // elements 4g..4g+3 widened like get_rows' dequantize_iq4_nl_pair / lp173_iq4nl_f4
@@ -60,16 +72,28 @@ static __device__ __forceinline__ float lp174_dot4(const float4 q, const float4 
     return acc;
 }
 
-template <int stride, int group>
 static __device__ __forceinline__ float2 lp174_butterfly(const uint32_t * wp, const float4 * qt) {
-    if constexpr (stride == LP174_D/4) {
-        const float4 k = lp174_group(wp, group);
-        return make_float2(lp174_dot4(qt[group], k), lp174_dot4(qt[LP174_D/4 + group], k));
-    } else {
-        const float2 lo = lp174_butterfly<2*stride, group>(wp, qt);
-        const float2 hi = lp174_butterfly<2*stride, group + stride>(wp, qt);
-        return make_float2(lo.x + hi.x, lo.y + hi.y);
+    // Bit-reversed leaf order visits the same subtrees as the lane-0
+    // butterfly. Keep each unfinished left subtree in a named register.
+    float2 l0 = {}, l1 = {}, l2 = {}, l3 = {}, l4 = {};
+    float2 sum = {};
+#pragma unroll (1)
+    for (unsigned i = 0; i < LP174_D/4; ++i) {
+        const unsigned g = __brev(i) >> 27;
+        const float4 k = lp174_group(wp, int(g));
+        float2 v = make_float2(lp174_dot4(qt[g], k), lp174_dot4(qt[LP174_D/4 + g], k));
+        if ((i & 1u) == 0) { l0 = v; continue; }
+        v = make_float2(__fadd_rn(l0.x, v.x), __fadd_rn(l0.y, v.y));
+        if ((i & 2u) == 0) { l1 = v; continue; }
+        v = make_float2(__fadd_rn(l1.x, v.x), __fadd_rn(l1.y, v.y));
+        if ((i & 4u) == 0) { l2 = v; continue; }
+        v = make_float2(__fadd_rn(l2.x, v.x), __fadd_rn(l2.y, v.y));
+        if ((i & 8u) == 0) { l3 = v; continue; }
+        v = make_float2(__fadd_rn(l3.x, v.x), __fadd_rn(l3.y, v.y));
+        if ((i & 16u) == 0) { l4 = v; continue; }
+        sum = make_float2(__fadd_rn(l4.x, v.x), __fadd_rn(l4.y, v.y));
     }
+    return sum;
 }
 
 // 0174c: row8 = rows 8-byte aligned -> 9 x uint2 loads, else 36 x uint16. skip_masked (LLAMA_KV_PAGED) is a template
@@ -115,7 +139,10 @@ static __global__ void lp174_indexer_rows_iq4nl(
     }
 
     const char * rowp = K + int64_t(R ? R[i_kv] : i_kv)*nbk2;
-    uint32_t wp[18];
+    // Each lane owns a row. Store the indexed packed words explicitly in
+    // shared memory so a dynamic leaf index never creates a local array.
+    __shared__ uint32_t row_words[lp174_words*lp174_threads];
+    const lp174_packed_row wp{row_words + threadIdx.x};
     if constexpr (row8) {
 #pragma unroll
         for (int i = 0; i < 9; ++i) {
@@ -143,7 +170,7 @@ static __global__ void lp174_indexer_rows_iq4nl(
         float score = 0.0f;
 #pragma unroll (1)
         for (int h = 0; h < LP174_NHEAD; h += 2) {
-            const float2 dot = lp174_butterfly<1, 0>(wp, qt + h*(LP174_D/4));
+            const float2 dot = lp174_butterfly(wp.data, qt + h*(LP174_D/4));
             const float sum0 = (dot.x > 0.0f) ? dot.x : 0.0f;
             const float sum1 = (dot.y > 0.0f) ? dot.y : 0.0f;
             score += sum0 * w_s[t*LP174_NHEAD + h];

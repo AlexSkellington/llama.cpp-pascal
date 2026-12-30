@@ -540,6 +540,12 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+    constexpr bool bound_load_unroll = J >= 72;
+#else
+    constexpr bool bound_load_unroll = false;
+#endif
+
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -558,7 +564,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     const int kbx  = txi / QI8_0;
     const int kqsx = txi % QI8_0;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nrows*nwarps) - 1)/(nrows*nwarps))
     for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
@@ -581,7 +587,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps * rows_per_warp) - 1)/(nwarps * rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
@@ -766,6 +772,12 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+    constexpr bool bound_load_unroll = J >= 72;
+#else
+    constexpr bool bound_load_unroll = false;
+#endif
+
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -782,7 +794,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nrows*nwarps) - 1)/(nrows*nwarps))
     for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
@@ -803,7 +815,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int rows_per_warp = warp_size / 2;
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*rows_per_warp) - 1)/(nwarps*rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
 #if defined(AMD_MFMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         // Need if on AMD instead of % because warp_size == 64
@@ -839,7 +851,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
         }
     }
 #else
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*warp_size) - 1)/(nwarps*warp_size))
     for (int i0 = 0; i0 < I; i0 += nwarps*warp_size) {
         int i = (i0 + threadIdx.y*warp_size + threadIdx.x) % I;
 
@@ -852,7 +864,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
         x_dm[i] = bxi->dm;
     }
     constexpr int rows_per_warp = warp_size / 4;
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*rows_per_warp) - 1)/(nwarps*rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
@@ -877,6 +889,12 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+    constexpr bool bound_load_unroll = J >= 72;
+#else
+    constexpr bool bound_load_unroll = false;
+#endif
+
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -893,7 +911,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nrows*nwarps) - 1)/(nrows*nwarps))
     for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
@@ -926,7 +944,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int rows_per_warp = warp_size / 2;
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*rows_per_warp) - 1)/(nwarps*rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
 #if defined(AMD_MFMA_AVAILABLE)
         // Need if on AMD instead of % because warp_size == 64
@@ -962,7 +980,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
         }
     }
 #else
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*warp_size) - 1)/(nwarps*warp_size))
     for (int i0 = 0; i0 < I; i0 += nwarps*warp_size) {
         int i = (i0 + threadIdx.y*warp_size + threadIdx.x) % I;
 
@@ -976,7 +994,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 4;
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*rows_per_warp) - 1)/(nwarps*rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
@@ -1001,6 +1019,12 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+    constexpr bool bound_load_unroll = J >= 72;
+#else
+    constexpr bool bound_load_unroll = false;
+#endif
+
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -1018,7 +1042,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nrows*nwarps) - 1)/(nrows*nwarps))
     for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
@@ -1048,7 +1072,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*warp_size) - 1)/(nwarps*warp_size))
     for (int i0 = 0; i0 < I; i0 += nwarps*warp_size) {
         int i = (i0 + threadIdx.y*warp_size + threadIdx.x) % I;
 
@@ -1066,7 +1090,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 4;
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps*rows_per_warp) - 1)/(nwarps*rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
@@ -1568,6 +1592,12 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+    constexpr bool bound_load_unroll = J >= 72;
+#else
+    constexpr bool bound_load_unroll = false;
+#endif
+
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -1583,7 +1613,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int kqsx = threadIdx.x % threads_per_row;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nrows*nwarps) - 1)/(nrows*nwarps))
     for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
@@ -1607,7 +1637,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 8;
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps * rows_per_warp) - 1)/(nwarps * rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / (MMQ_TILE_NE_K/4);
 
@@ -1637,6 +1667,12 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+    constexpr bool bound_load_unroll = J >= 72;
+#else
+    constexpr bool bound_load_unroll = false;
+#endif
+
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -1654,7 +1690,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI4_NL;
     const int kqsx = txi % QI4_NL;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nrows*nwarps) - 1)/(nrows*nwarps))
     for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
@@ -1681,7 +1717,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
-#pragma unroll
+#pragma unroll (bound_load_unroll ? 1 : (I + (nwarps * rows_per_warp) - 1)/(nwarps * rows_per_warp))
     for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
