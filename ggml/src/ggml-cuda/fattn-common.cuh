@@ -307,7 +307,11 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, false, oo
                     break;
                 }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+                constexpr const half2 * zero = nullptr;
+#else
                 const __align__(16) half2 zero[h2_per_chunk] = {{0.0f, 0.0f}};
+#endif
 #pragma unroll
                 for (int k0 = k0_start; k0 < k0_stop; k0 += stride_k) {
                     const int k = k0 + (stride_k == warp_size ? threadIdx.x : threadIdx.x % stride_k);
@@ -331,6 +335,18 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, false, oo
                         src = zero;
                     }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+                    if constexpr (use_sparse || oob_check) {
+                        if (src == nullptr) {
+                            // Fill absent rows in shared memory without a per-thread zero buffer.
+#pragma unroll
+                            for (int l = 0; l < cpy_ne; ++l) {
+                                tile_KV[i*stride_tile + k*cpy_ne + l] = 0.0f;
+                            }
+                            continue;
+                        }
+                    }
+#endif
                     __align__(16) half2 tmp_h2[h2_per_chunk];
                     ggml_cuda_memcpy_1<sizeof(tmp_h2)>(tmp_h2, src);
 

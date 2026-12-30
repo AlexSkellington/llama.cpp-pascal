@@ -406,21 +406,31 @@ __global__ void ssm_ssd_prepare_dt_kernel(
 
     const int items_per_thread = (n_tok + BLOCK_SIZE - 1) / BLOCK_SIZE;
 
-    // Phase 1: softplus with interleaved distribution (t = i*BLOCK_SIZE + threadIdx.x).
-    // Each warp reads BLOCK_SIZE consecutive tokens, giving coalesced dt_raw loads
-    // (stride n_head between threads vs. items_per_thread*n_head in blocked layout).
+    // Interleaved layout: each lap consumes consecutive tokens in the same scan order.
+    const auto prepare_token = [&](const int t) {
+        if (t >= n_tok) {
+            return 0.0f;
+        }
+        const float val = dt_seq[h + t * dt_stride_tok];
+        const float sp = (val <= 20.0f) ? log1pf(expf(val)) : val;
+        dt_sp_seq[t * n_head + h] = sp;
+        return sp;
+    };
+
+#if !defined(__CUDA_ARCH__) || __CUDA_ARCH__ != GGML_CUDA_CC_DP4A
     float local_vals[MAX_ITEMS];
     for (int i = 0; i < items_per_thread; i++) {
-        const int t = i * BLOCK_SIZE + threadIdx.x;
-        if (t < n_tok) {
-            float val = dt_seq[h + t * dt_stride_tok];
-            float sp = (val <= 20.0f) ? log1pf(expf(val)) : val;
-            local_vals[i] = sp;
-            dt_sp_seq[t * n_head + h] = sp;
-        } else {
-            local_vals[i] = 0.0f;
-        }
+        local_vals[i] = prepare_token(i * BLOCK_SIZE + threadIdx.x);
     }
+#endif
+    const auto slab_value = [&](const int i) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+        // Keep one value live instead of indexing a per-thread MAX_ITEMS array.
+        return prepare_token(i * BLOCK_SIZE + threadIdx.x);
+#else
+        return local_vals[i];
+#endif
+    };
 
     // Phase 2+3: per-step inclusive scan to build cs[] in token order.
     // With interleaved distribution the per-thread total scan would not give token-order
@@ -433,7 +443,7 @@ __global__ void ssm_ssd_prepare_dt_kernel(
     float running = 0.0f;
     for (int i = 0; i < items_per_thread; i++) {
         float inclusive;
-        BlockScan(scan_temp).InclusiveSum(local_vals[i], inclusive);
+        BlockScan(scan_temp).InclusiveSum(slab_value(i), inclusive);
         const int t = i * BLOCK_SIZE + threadIdx.x;
         if (t < n_tok) {
             cs_seq[t * n_head + h] = running + inclusive;
@@ -450,7 +460,7 @@ __global__ void ssm_ssd_prepare_dt_kernel(
     float running = 0.0f;
     for (int i = 0; i < items_per_thread; i++) {
         const int t = i * BLOCK_SIZE + threadIdx.x;
-        sdata[threadIdx.x] = local_vals[i];
+        sdata[threadIdx.x] = slab_value(i);
         __syncthreads();
         if (threadIdx.x == 0) {
             for (int j = 1; j < BLOCK_SIZE; j++) {

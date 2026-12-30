@@ -125,7 +125,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:976"
+    "ggml/src/ggml-cuda/fattn-common.cuh:992"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -138,7 +138,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:760"
+    "ggml/src/ggml-cuda/fattn-common.cuh:776"
    ],
    "origin": "pascal",
    "source": "ledger"
