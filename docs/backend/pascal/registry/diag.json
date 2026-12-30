@@ -262,7 +262,7 @@
    "patch": "diag-state",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:625"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:628"
    ],
    "origin": "pascal",
    "source": "ledger"

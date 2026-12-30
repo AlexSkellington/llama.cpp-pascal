@@ -67,7 +67,7 @@ static __device__ __forceinline__ void lp174_partial(const uint32_t * wp, const 
 
 // 0174c: row8 = rows 8-byte aligned -> 9 x uint2 loads, else 36 x uint16. skip_masked (LLAMA_KV_PAGED) is a template
 // parameter so the default instance compiles as before 69d40d179 (a runtime flag cost ~3 % of a 125k decode step on sm_61)
-template <bool row8, bool skip_masked>
+template <bool row8, bool skip_masked, bool stream_keys = false>
 static __global__ void lp174_indexer_rows_iq4nl(
         const float * __restrict__ Q, const char * __restrict__ K, const float * __restrict__ W, const half * __restrict__ M,
         float * __restrict__ dst, const int32_t * __restrict__ R, const int n_batch, const int n_kv,
@@ -112,7 +112,12 @@ static __global__ void lp174_indexer_rows_iq4nl(
     if constexpr (row8) {
 #pragma unroll
         for (int i = 0; i < 9; ++i) {
-            const uint2 v = ((const uint2 *) rowp)[i];
+            const uint2 * word = reinterpret_cast<const uint2 *>(rowp) + i;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+            const uint2 v = stream_keys ? __ldcs(word) : *word;
+#else
+            const uint2 v = *word;
+#endif
             wp[2*i + 0] = v.x;
             wp[2*i + 1] = v.y;
         }

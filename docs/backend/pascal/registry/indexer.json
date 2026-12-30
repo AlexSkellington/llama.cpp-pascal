@@ -14,6 +14,7 @@
    "modes": [
     "off",
     "fp32",
+    "fp32-stream",
     "dp2a"
    ],
    "default_mode": "fp32",
@@ -111,7 +112,7 @@
    "patch": "indexer-score",
    "meaning": "Stage INT16 queries for the SM 6.1 short-batch indexer.",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:747"
+    "ggml/src/ggml-cuda/lightning-indexer.cu:748"
    ],
    "origin": "pascal",
    "source": "code"
@@ -161,7 +162,7 @@
    "default": "unset (legacy; normally fp32)",
    "category": "indexer",
    "patch": "indexer-score",
-   "meaning": "off uses generic FP32, fp32 retains the tuned FP32 row kernel where eligible, dp2a opts into quantized query scoring.",
+   "meaning": "Select the Pascal indexer score path. fp32-stream keeps FP32 scoring and uses streaming loads for eligible linear IQ4_NL sweeps larger than L2. dp2a selects INT16 queries for eligible IQ4_NL and Q8_0 keys.",
    "read_at": [
     "ggml/src/ggml-cuda/lightning-indexer.cu:738"
    ],
