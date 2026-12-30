@@ -6564,7 +6564,7 @@ void server_routes::init_routes() {
 
     this->get_pascal_patches = [this](const server_http_req &) {
         auto res = create_response(true);
-        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 1, '\\0');
+        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 1, '\0');
         for (;;) {
             const size_t len = ggml_pascal_patch_report(buf.data(), buf.size());
             if (len < buf.size()) {
