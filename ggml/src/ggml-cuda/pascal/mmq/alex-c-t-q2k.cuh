@@ -18,7 +18,7 @@ static __device__ __forceinline__ int Alex_C_T_dp2a_hi(const int a, const int b,
     return r;
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void Alex_C_T_load_tiles_q2_K(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void Alex_C_T_load_tiles_q2_K(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
@@ -36,33 +36,38 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 
     // all loads first and no branches: a branch between two rows makes the second row wait for the memory again
     constexpr int nr = I / (nrows*nwarps);
-    int   qs[nr], sc[nr][2];
-    half2 dm[nr];
+    // the widest edge tile of the tiled kernel loads its rows in two parts: the sums leave no registers for the addresses and values of all rows (stack spills)
+    constexpr int part = fallback && !split_k && J >= 64 ? nr/2 : nr;
+#pragma unroll 1
+    for (int rp = 0; rp < nr; rp += part) {
+        int   qs[part], sc[part][2];
+        half2 dm[part];
 #pragma unroll
-    for (int r = 0; r < nr; ++r) {
-        int i = (r*nwarps + threadIdx.y)*nrows + threadIdx.x/threads_per_row;
-        if (fallback) {
-            i = min(i, i_max);
+        for (int r = 0; r < part; ++r) {
+            int i = ((rp + r)*nwarps + threadIdx.y)*nrows + threadIdx.x/threads_per_row;
+            if (fallback) {
+                i = min(i, i_max);
+            }
+            const block_q2_K * bxi = (const block_q2_K *) x + kbx0 + i*stride; // 84 bytes, all fields 4 byte aligned
+            qs[r]    = get_int_b4(bxi->qs, kqsx);
+            sc[r][0] = get_int_b4(bxi->scales, 2*half);
+            sc[r][1] = get_int_b4(bxi->scales, 2*half + 1);
+            dm[r]    = bxi->dm;
         }
-        const block_q2_K * bxi = (const block_q2_K *) x + kbx0 + i*stride; // 84 bytes, all fields 4 byte aligned
-        qs[r]    = get_int_b4(bxi->qs, kqsx);
-        sc[r][0] = get_int_b4(bxi->scales, 2*half);
-        sc[r][1] = get_int_b4(bxi->scales, 2*half + 1);
-        dm[r]    = bxi->dm;
-    }
 #pragma unroll
-    for (int r = 0; r < nr; ++r) {
-        const int i = (r*nwarps + threadIdx.y)*nrows + threadIdx.x/threads_per_row;
+        for (int r = 0; r < part; ++r) {
+            const int i = ((rp + r)*nwarps + threadIdx.y)*nrows + threadIdx.x/threads_per_row;
 #pragma unroll
-        for (int l = 0; l < QR2_K; ++l) {
-            const int k   = half*32 + l*8 + kqsx % 8;
-            const int sck = (sc[r][l/2] >> (8*(2*(l%2) + (kqsx%8)/4))) & 0x0F;
-            x_qs[i*(2*MMQ_TILE_NE_K + 1) + k] = ((qs[r] >> (2*l)) & 0x03030303) * sck; // no carry between bytes
+            for (int l = 0; l < QR2_K; ++l) {
+                const int k   = half*32 + l*8 + kqsx % 8;
+                const int sck = (sc[r][l/2] >> (8*(2*(l%2) + (kqsx%8)/4))) & 0x0F;
+                x_qs[i*(2*MMQ_TILE_NE_K + 1) + k] = ((qs[r] >> (2*l)) & 0x03030303) * sck; // no carry between bytes
+            }
+            const float2 df = __half22float2(dm[r]);
+            const int    ds = __float_as_int(kqsx % 2 ? df.y*0.0625f : df.x); // the integer sums are stored times 16
+            const int    sm = ((kqsx % 2 ? sc[r][1] : sc[r][0]) >> 4) & 0x0F0F0F0F;
+            x_e[i*(MMQ_TILE_NE_K + 1) + kqsx] = kqsx % 8 < 2 ? sm : ds;
         }
-        const float2 df = __half22float2(dm[r]);
-        const int    ds = __float_as_int(kqsx % 2 ? df.y*0.0625f : df.x); // the integer sums are stored times 16
-        const int    sm = ((kqsx % 2 ? sc[r][1] : sc[r][0]) >> 4) & 0x0F0F0F0F;
-        x_e[i*(MMQ_TILE_NE_K + 1) + kqsx] = kqsx % 8 < 2 ? sm : ds;
     }
 }
 
