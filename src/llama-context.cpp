@@ -159,7 +159,7 @@ static const llm_fused_op_probe llm_fused_op_flash_attn_probe = {
 static const llm_fused_op_probe llm_fused_op_flash_attn_kv_rows_probe = {
     /*.op               =*/ LLM_FUSED_OP_FLASH_ATTN_KV_ROWS,
     /*.name             =*/ "Flash Attention over K/V rows",
-    /*.n_tokens_per_seq =*/ 1,
+    /*.n_tokens_per_seq =*/ 16, // >8 so decode-only kv_rows backends do not trigger unified-KV prefill fallback
 };
 
 static const llm_fused_op_probe llm_fused_op_dsv4_hc_pre_probe = {
@@ -849,7 +849,7 @@ void llama_context::resolve_fused_ops(const llama_memory_context_i * mctx, uint3
             return;
         }
 
-        const uint32_t n_tokens_probe = probe.n_tokens_per_seq*n_seqs;
+        const uint32_t n_tokens_probe = std::min(probe.n_tokens_per_seq, std::max<uint32_t>(1, std::min(cparams.n_ubatch, cparams.n_ctx)/std::max<uint32_t>(1, n_seqs)))*n_seqs;
 
         auto * gf = graph_reserve(n_tokens_probe, n_seqs, n_tokens_probe, mctx, true);
         if (!gf) {

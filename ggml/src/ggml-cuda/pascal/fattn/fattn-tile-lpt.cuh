@@ -1302,14 +1302,29 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #pragma unroll
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
+        if constexpr (kv_q8 && qst % 2 == 0) {
 #pragma unroll
-        for (int word=0; word<8; ++word) {
-            const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
+            for (int word = 0; word < 8; word += 2) {
+                const int k0 = packed_K[(block*8 + word + 0)*pitch + threadIdx.x];
+                const int k1 = packed_K[(block*8 + word + 1)*pitch + threadIdx.x];
 #pragma unroll
-            for (int col=0; col<cpw; ++col) {
-                const int jc=col+threadIdx.y*cpw;
-                const int q=((const int *)Q_tmp)[jc*qst+block*8+word];
-                sums[col]=ggml_cuda_dp4a(k,q,sums[col]);
+                for (int col = 0; col < cpw; ++col) {
+                    const int jc = col + threadIdx.y*cpw;
+                    const int2 q = *reinterpret_cast<const int2 *>((const int *) Q_tmp + jc*qst + block*8 + word);
+                    sums[col] = ggml_cuda_dp4a(k0, q.x, sums[col]);
+                    sums[col] = ggml_cuda_dp4a(k1, q.y, sums[col]);
+                }
+            }
+        } else {
+#pragma unroll
+            for (int word=0; word<8; ++word) {
+                const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
+#pragma unroll
+                for (int col=0; col<cpw; ++col) {
+                    const int jc=col+threadIdx.y*cpw;
+                    const int q=((const int *)Q_tmp)[jc*qst+block*8+word];
+                    sums[col]=ggml_cuda_dp4a(k,q,sums[col]);
+                }
             }
         }
         const float kd=KV_tmp[(words+block)*pitch+threadIdx.x];
@@ -1817,7 +1832,7 @@ static __global__ void lpdp4a_tile(
     __shared__ half  KQ[ncols * nbatch_fa];
     __align__(16) half2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #else
-    __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
+    __align__(8) __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
     __shared__ float KV_tmp[(DKQ/4+(lp111_aff(kt) ? 2 : 1)*DKQ/32)*(nbatch_fa+1)];       // 0111: + m' rows
     __align__(16) __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
@@ -2195,6 +2210,7 @@ static const char * lp_fattn_decode_pv_mode() {
         if (value && *value) {
             if (strcmp(value, "off") == 0) { return "off"; }
             if (strcmp(value, "fp32") == 0) { return "fp32"; }
+            if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
             if (strcmp(value, "dp2a") == 0) { return PASCAL_ON("0256", true) ? "dp2a" : "fp32"; }
             GGML_LOG_WARN("Pascal FlashAttention: invalid decode P.V mode; using legacy selection\n");
         }

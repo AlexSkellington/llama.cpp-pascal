@@ -911,7 +911,7 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
         return BEST_FATTN_KERNEL_NONE;
     }
 
-    if (ggml_cuda_fattn_dp2a_qk_eligible(dst, cc)) {
+    if (ggml_cuda_fattn_packed_decode_eligible(dst, cc)) {
         return BEST_FATTN_KERNEL_TILE;
     }
 
@@ -1117,7 +1117,7 @@ size_t ggml_cuda_flash_attn_ext_get_alloc_size(int device, const ggml_tensor * d
             }();
             const int cc = ggml_cuda_info().devices[device].cc;
             // the indexed bias runs on the upstream tile kernel, which needs the F16 copies (see ggml_cuda_flash_attn_ext_tile_case)
-            const bool reads_quantized_cache = ggml_cuda_fattn_dp2a_qk_eligible(dst, cc) ||
+            const bool reads_quantized_cache = ggml_cuda_fattn_packed_decode_eligible(dst, cc) ||
                 (!ggml_flash_attn_ext_bias_is_indexed(dst) && (ggml_cuda_fattn_dp2a_pv_eligible(dst, cc) || ggml_cuda_fattn_tile_fused_q8(dst, cc) || lp111_decode_eligible(dst, cc) || lp31_decode_eligible(dst, cc) || // 0162
                 (reserve_native_prefill && (lp27_prefill_eligible(dst, cc) || lp111_prefill_eligible(dst, cc))))); // 0111
             if (reserve_native_prefill && reads_quantized_cache && Q->ne[1] >= 128) {

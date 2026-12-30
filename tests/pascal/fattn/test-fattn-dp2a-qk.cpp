@@ -59,9 +59,8 @@ static void reference(const float * q, const std::vector<float> & k, const std::
     std::printf(" max_abs=%.9g nmse=%.9g", max_abs, ref2 > 0.0 ? err2/ref2 : err2);
 }
 
-static bool run(ggml_backend_t backend, ggml_type type, int width, int queries, int kv, bool sparse, bool live_mask) {
+static bool run(ggml_backend_t backend, ggml_type type, int width, int queries, int kv, bool sparse, bool live_mask, int heads) {
     // An indexed bias enables compact row lists on the legacy path too.
-    constexpr int heads = 8;
     const int keys = sparse ? kv/2 : kv;
     ggml_context_ptr ctx(ggml_init({32*ggml_tensor_overhead() + ggml_graph_overhead(), nullptr, true}));
     ggml_tensor * Q = ggml_new_tensor_4d(ctx.get(), GGML_TYPE_F32, width, queries, heads, 1);
@@ -158,8 +157,8 @@ static bool run(ggml_backend_t backend, ggml_type type, int width, int queries, 
     const auto end = std::chrono::steady_clock::now();
     std::vector<float> output(ggml_nelements(out));
     ggml_backend_tensor_get(out, output.data(), 0, ggml_nbytes(out));
-    std::printf("%s d=%d q=%d kv=%d rows=%d op_us=%.3f",
-        ggml_type_name(type), width, queries, kv, keys,
+    std::printf("%s d=%d q=%d kv=%d rows=%d heads=%d op_us=%.3f",
+        ggml_type_name(type), width, queries, kv, keys, heads,
         std::chrono::duration<double, std::micro>(end - start).count()/repeats);
     reference(q.data(), k, v, rows, width, heads, queries, scale, output);
     const bool finite = std::all_of(output.begin(), output.end(), [](float x) { return std::isfinite(x); });
@@ -168,8 +167,8 @@ static bool run(ggml_backend_t backend, ggml_type type, int width, int queries, 
 }
 
 int main(int argc, char ** argv) {
-    if (argc != 7) {
-        std::fprintf(stderr, "usage: %s CUDA0 iq4_nl|q8_0 128|256 queries kv dense|rows|mask\n", argv[0]);
+    if (argc != 7 && argc != 8) {
+        std::fprintf(stderr, "usage: %s CUDA0 iq4_nl|q8_0 128|256 queries kv dense|rows|mask [gqa-heads]\n", argv[0]);
         return 2;
     }
     ggml_backend_load_all();
@@ -182,17 +181,18 @@ int main(int argc, char ** argv) {
     }
     const bool iq4 = std::strcmp(argv[2], "iq4_nl") == 0;
     const int width = std::atoi(argv[3]), queries = std::atoi(argv[4]), kv = std::atoi(argv[5]);
+    const int heads = argc == 8 ? std::atoi(argv[7]) : 8;
     const bool sparse = std::strcmp(argv[6], "rows") == 0;
     const bool live_mask = std::strcmp(argv[6], "mask") == 0;
     if ((!iq4 && std::strcmp(argv[2], "q8_0") != 0) || (width != 128 && width != 256) ||
-            queries < 1 || queries > 8 || kv < 32 || kv > 262144 || (!sparse && !live_mask && std::strcmp(argv[6], "dense") != 0)) {
+            heads < 1 || heads > 32 || queries < 1 || queries > 8 || kv < 32 || kv > 262144 || (!sparse && !live_mask && std::strcmp(argv[6], "dense") != 0)) {
         return 2;
     }
     ggml_backend_ptr backend(ggml_backend_dev_init(dev, nullptr));
     if (!backend) {
         return 1;
     }
-    const bool ok = run(backend.get(), iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q8_0, width, queries, kv, sparse, live_mask);
+    const bool ok = run(backend.get(), iq4 ? GGML_TYPE_IQ4_NL : GGML_TYPE_Q8_0, width, queries, kv, sparse, live_mask, heads);
     std::string report(ggml_pascal_patch_report(nullptr, 0) + 1, '\0');
     ggml_pascal_patch_report(report.data(), report.size());
     std::puts(report.c_str());
