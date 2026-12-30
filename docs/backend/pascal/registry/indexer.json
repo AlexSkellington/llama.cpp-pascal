@@ -14,6 +14,7 @@
    "modes": [
     "off",
     "fp32",
+    "fp32-stream",
     "dp2a"
    ],
    "default_mode": "fp32",
@@ -124,7 +125,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:977"
+    "ggml/src/ggml-cuda/fattn-common.cuh:976"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -137,7 +138,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:761"
+    "ggml/src/ggml-cuda/fattn-common.cuh:760"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -161,9 +162,9 @@
    "default": "unset (legacy; normally fp32)",
    "category": "indexer",
    "patch": "indexer-score",
-   "meaning": "off uses generic FP32, fp32 retains the tuned FP32 row kernel where eligible, dp2a opts into quantized query scoring.",
+   "meaning": "Select the Pascal indexer score path. fp32-stream keeps FP32 scoring and uses streaming loads for eligible linear IQ4_NL sweeps larger than L2. dp2a selects INT16 queries for eligible IQ4_NL and Q8_0 keys.",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:739"
+    "ggml/src/ggml-cuda/lightning-indexer.cu:738"
    ],
    "origin": "pascal",
    "source": "code"
