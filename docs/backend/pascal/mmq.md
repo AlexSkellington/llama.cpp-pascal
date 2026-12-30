@@ -13,9 +13,9 @@ From [registry/mmq.json](registry/mmq.json), written by `scripts/pascal/patches.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| mmq-tiles | Mmq tiles | Pascal dense and MoE matmul tile dimensions, launch shapes, and expert row scheduling. | - | legacy | consolidated |
-| mmq-lowbit | Mmq lowbit | Pascal DP4A matmul kernels for low-bit K and IQ formats, including packing and row loaders. | - | legacy | consolidated |
-| mmq-arithmetic | Mmq arithmetic | Prefill activation preparation, floating-point arithmetic, and INT16-by-INT8 matrix paths. | - | legacy | consolidated |
+| mmq-tiles | pascal-mmq-tiles | Pascal dense and MoE matmul tile dimensions, launch shapes, and expert row scheduling. | `GGML_CUDA_PASCAL_MMQ_TILES`, `LLAMA_PASCAL_OFF=mmq-tiles` | yes | default-on |
+| mmq-lowbit | pascal-mmq-lowbit | Pascal DP4A matmul kernels for low-bit K and IQ formats, including packing and row loaders. | `GGML_CUDA_PASCAL_MMQ_LOWBIT`, `LLAMA_PASCAL_OFF=mmq-lowbit` | yes | default-on |
+| mmq-arithmetic | pascal-mmq-arithmetic | Prefill activation preparation, floating-point arithmetic, and INT16-by-INT8 matrix paths. | `GGML_CUDA_PASCAL_MMQ_ARITHMETIC`, `LLAMA_PASCAL_OFF=mmq-arithmetic` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 

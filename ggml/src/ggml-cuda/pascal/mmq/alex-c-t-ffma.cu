@@ -9,6 +9,7 @@
 // Large dense shapes (N > 160) fall through to cuBLAS SGEMM. GGML_CUDA_FFMA_PASCAL=0 disables.
 
 #include "alex-c-t-ffma.cuh"
+#include "mmq-mode.cuh"
 #include "../../convert.cuh"
 
 #include <cstdint>
@@ -414,7 +415,7 @@ static __global__ void alex_c_t_ffma_128x64(
 static bool alex_c_t_ffma_enabled() {
     static const bool v = [] {
         const char * e = getenv("GGML_CUDA_FFMA_PASCAL");
-        return PASCAL_ON("0233", !(e && atoi(e) == 0));
+        return pascal_mmq_arithmetic_enabled() && PASCAL_ON("0233", !(e && atoi(e) == 0));
     }();
     return v;
 }
@@ -516,6 +517,7 @@ bool ggml_cuda_alex_c_t_ffma_mul_mat(ggml_backend_cuda_context & ctx, const ggml
         return false;
     }
     PASCAL_FIRED("0233");
+    PASCAL_FIRED_MODE("mmq-arithmetic", "fp32");
     CUDA_CHECK(cudaGetLastError());
     return true;
 #endif

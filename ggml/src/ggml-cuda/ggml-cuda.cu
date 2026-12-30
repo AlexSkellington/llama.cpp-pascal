@@ -8,6 +8,7 @@
 #include "ggml-cuda/common-launch.cuh"
 #include "pascal/sampling/sampling-device.cuh"
 #include "pascal/allreduce/p2p-allreduce.cuh"   // D5: direct-P2P all-reduce
+#include "pascal/mmq/mmq-mode.cuh"
 #include "ggml-cuda/graph.cuh"
 #include "ggml-cuda/acc.cuh"
 #include "ggml-cuda/add-id.cuh"
@@ -3008,7 +3009,10 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
             static const int lab_mmq_prefill_pack = [] {
                 const char * value = getenv("GGML_CUDA_LAB_MMQ_PACK");
-                const int  level = value ? atoi(value) : 0;
+                const int level = value ? atoi(value) : 0;
+                const char * mode = pascal_mmq_arithmetic_mode(level != 0 ? "pack" : "fp32");
+                if (strcmp(mode, "off") == 0) { return 0; }
+                if (strcmp(mode, "pack") == 0) { return PASCAL_ON("lab-mmq-pack", true) ? std::max(level, 1) : 0; }
                 return PASCAL_ON("lab-mmq-pack", level != 0) ? std::max(level, 1) : 0;
             }();
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
