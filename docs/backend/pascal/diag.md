@@ -8,8 +8,8 @@ From [registry/diag.json](registry/diag.json), written by `scripts/pascal/patche
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| diag-tracing | Diag tracing | Execution traces, CUDA Graph and launch reporting, and per-step timing and sweeps. | - | legacy | consolidated |
-| diag-state | Diag state | Registry controls, buffer and allocator diagnostics, and checkpoint/state diagnostics. | - | - | consolidated |
+| diag-tracing | Diag tracing | Execution traces, CUDA Graph and launch reporting, and per-step timing and sweeps. | `GGML_PASCAL_DIAG_TRACING`, `LLAMA_PASCAL_OFF=diag-tracing` | yes | default-on |
+| diag-state | Diag state | Registry controls, buffer and allocator diagnostics, and checkpoint/state diagnostics. | `GGML_PASCAL_DIAG_STATE`, `LLAMA_PASCAL_OFF=diag-state` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -43,3 +43,12 @@ See the [category switch table](registry/diag-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/diag/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_PASCAL_DIAG_TRACING` (`off`, `auto`). CUDA dispatch tracing and operator timing. Off suppresses these traces.
+- `GGML_PASCAL_DIAG_STATE` (`off`, `auto`). CUDA allocator pool growth logging. The patch report is available in both modes.
+
+The patch registry reports configured host modes even if the corresponding operation did not run.

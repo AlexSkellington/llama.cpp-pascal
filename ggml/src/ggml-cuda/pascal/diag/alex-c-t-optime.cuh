@@ -17,6 +17,7 @@
 // GGML_CUDA_ALEX_C_T_OPTIME_TOP (default 20): ops printed per log in op mode.
 // Events are read once they are done (cudaEventQuery), so the timer adds no synchronization. Off: nothing runs.
 // The lines are logged as warnings: llama-server prints ggml's info lines only at a higher verbosity.
+#include "ggml-pascal-host-modes.h"
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -30,7 +31,7 @@ static int Alex_C_T_optime_mode() {
     static const int mode = [] {
         const char * e = getenv("GGML_CUDA_ALEX_C_T_OPTIME");
         const int    m = e ? atoi(e) : 0;
-        return PASCAL_ON("0218", m > 0) ? std::max(1, std::min(2, m)) : 0;
+        return ggml_pascal_diag_tracing_on() && PASCAL_ON("0218", m > 0) ? std::max(1, std::min(2, m)) : 0;
     }();
     return mode;
 }
@@ -251,6 +252,7 @@ static void Alex_C_T_optime_begin(ggml_backend_cuda_context * ctx, int n_nodes) 
         return;
     }
     PASCAL_FIRED("0218");
+    PASCAL_FIRED_MODE("diag-tracing", "auto");
     Alex_C_T_optime_dev & d = Alex_C_T_optime_get(ctx->device);
     std::lock_guard<std::mutex> lock(d.m);
     const int64_t now = Alex_C_T_optime_now();

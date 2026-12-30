@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include <set>
 #include "llama-context.h"
 #include "ggml-pascal.h"
@@ -2349,7 +2350,7 @@ void llama_context::set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos 
 }
 
 bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
-    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !PASCAL_ON("MTP-KV-WINDOW", true)) {
+    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !ggml_pascal_spec_model_on() || !PASCAL_ON("MTP-KV-WINDOW", true)) {
         return false;
     }
     for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
@@ -2361,6 +2362,7 @@ bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
         }
     }
     PASCAL_FIRED("MTP-KV-WINDOW");
+    PASCAL_FIRED_MODE("spec-model", "auto");
     return true;
 }
 

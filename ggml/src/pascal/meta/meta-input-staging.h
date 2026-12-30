@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 // 0169: deferred upload of small mirrored graph inputs.
 // Alex_C.T Pascal fork, D5 category "meta". Fragment of ggml/src/ggml-backend-meta.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/meta.md.
 // local patch 0169: deferred upload of small MIRRORED graph inputs. llama sets every graph input with a synchronous
@@ -78,7 +79,7 @@ static size_t ring_take(int k, size_t len) {
 // 0 = off, 1 = async copy per input, 2 (default) = one scatter kernel per GPU (0169b, CUDA only; falls back to 1)
 static int mode() {
     static const int m = [] { const char * v = getenv("GGML_META_LP169"); const int n = v == nullptr ? 2 : atoi(v); return PASCAL_ON("0169", n != 0) ? (n != 0 ? n : 2) : 0; }();
-    return m;
+    return ggml_pascal_meta_transfer_on() ? m : 0;
 }
 static bool enabled() {
     return mode() != 0;
@@ -228,6 +229,7 @@ static bool defer(ggml_backend_buffer_t buffer, const ggml_tensor * tensor, size
     }
     any.store(true, std::memory_order_release);
     PASCAL_FIRED("0169");
+    PASCAL_FIRED_MODE("meta-transfer", "auto");
     return true;
 }
 

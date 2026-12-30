@@ -13,9 +13,9 @@ From [registry/spec.json](registry/spec.json), written by `scripts/pascal/patche
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| spec-model | Spec model | Draft model placement, vocabulary, context window and architecture-specific features. | - | legacy | consolidated |
-| spec-execution | Spec execution | GPU draft chaining, draft state reuse, synchronization and cache-only catch-up. | - | legacy | consolidated |
-| spec-policy | Spec policy | Context-sensitive draft depth, adaptive goodput control, and n-gram/model selection. | - | legacy | consolidated |
+| spec-model | Spec model | Draft model placement, vocabulary, context window and architecture-specific features. | `LLAMA_PASCAL_SPEC_MODEL`, `LLAMA_PASCAL_OFF=spec-model` | yes | default-on |
+| spec-execution | Spec execution | GPU draft chaining, draft state reuse, synchronization and cache-only catch-up. | `LLAMA_PASCAL_SPEC_EXECUTION`, `LLAMA_PASCAL_OFF=spec-execution` | yes | default-on |
+| spec-policy | Spec policy | Context-sensitive draft depth, adaptive goodput control, and n-gram/model selection. | `LLAMA_PASCAL_SPEC_POLICY`, `LLAMA_PASCAL_OFF=spec-policy` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -70,3 +70,13 @@ The draft length choice runs on the host from the verified rounds; the on-device
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/spec/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_SPEC_MODEL` (`off`, `auto`). Optional draft-only KV window setup and trimming.
+- `LLAMA_PASCAL_SPEC_EXECUTION` (`off`, `auto`). Device draft table and chained MTP steps. The ordinary MTP path remains available.
+- `LLAMA_PASCAL_SPEC_POLICY` (`off`, `auto`). Adaptive speculative depth and backend selection.
+
+The ordinary speculative path remains available in off mode. Existing draft-memory capacity checks still apply.

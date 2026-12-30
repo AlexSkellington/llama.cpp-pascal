@@ -12,7 +12,7 @@ From [registry/mtmd.json](registry/mtmd.json), written by `scripts/pascal/patche
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| mtmd-projector | Mtmd projector | Device-split multimodal projector and its exact communication policy. | - | legacy | consolidated |
+| mtmd-projector | Mtmd projector | Device-split multimodal projector and its exact communication policy. | `LLAMA_PASCAL_MTMD_PROJECTOR`, `LLAMA_PASCAL_OFF=mtmd-projector` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -81,3 +81,11 @@ The rule also gives about 60 MiB less VRAM per GPU and files about 100 MB smalle
 normalized pixels back into u - 128, which int8 holds exactly, and `build_patch_conv` runs a patch gather + DP4A
 matmul. Qwen3.8: step KLD vs the true-F32 projector 0.0056 -> 0.0048 (best of all arms), image prompt unchanged.
 Projectors without the pix tensors keep the F32 im2col conv (`build_conv_2d_f32`, no F16 anywhere).
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_MTMD_PROJECTOR` (`off`, `auto`). Experimental tensor split for eligible vision projectors. Off uses the ordinary projector placement.
+
+Auto applies the existing projector type and device eligibility rules.

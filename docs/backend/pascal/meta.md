@@ -12,10 +12,10 @@ From [registry/meta.json](registry/meta.json), written by `scripts/pascal/patche
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| meta-placement | Meta placement | Device and expert placement, shape-aware tensor splits, and full-width draft inputs. | - | legacy | consolidated |
-| meta-scheduling | Meta scheduling | CUDA Graph selection and device workers for parallel launch and prompt overlap. | - | legacy | consolidated |
-| meta-memory | Meta memory | Split-state caches, graph planning, allocation guards and shared compute arenas. | - | legacy | consolidated |
-| meta-transfer | Meta transfer | Meta-backend staging, host table reads, peer broadcast and draft reads. | - | legacy | consolidated |
+| meta-placement | Meta placement | Device and expert placement, shape-aware tensor splits, and full-width draft inputs. | `GGML_PASCAL_META_PLACEMENT`, `LLAMA_PASCAL_OFF=meta-placement` | yes | default-on |
+| meta-scheduling | Meta scheduling | CUDA Graph selection and device workers for parallel launch and prompt overlap. | `GGML_PASCAL_META_SCHEDULING`, `LLAMA_PASCAL_OFF=meta-scheduling` | yes | default-on |
+| meta-memory | Meta memory | Split-state caches, graph planning, allocation guards and shared compute arenas. | `GGML_PASCAL_META_MEMORY`, `LLAMA_PASCAL_OFF=meta-memory` | yes | default-on |
+| meta-transfer | Meta transfer | Meta-backend staging, host table reads, peer broadcast and draft reads. | `GGML_PASCAL_META_TRANSFER`, `LLAMA_PASCAL_OFF=meta-transfer` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -48,3 +48,14 @@ See the [category switch table](registry/meta-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/meta/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_PASCAL_META_PLACEMENT` (`off`, `auto`). Pascal split size adjustment for P6000 configurations. Off uses the normal placement policy.
+- `GGML_PASCAL_META_SCHEDULING` (`off`, `auto`). Pascal CUDA graph selection and concurrent meta graph launch.
+- `GGML_PASCAL_META_MEMORY` (`off`, `auto`). Shared decode compute arenas and reuse of a plan after rebuilding the same graph.
+- `GGML_PASCAL_META_TRANSFER` (`off`, `auto`). Deferred input staging and the peer broadcast pass. Off uses ordinary transfers.
+
+Legacy policies govern each eligible route in auto. Core transfer and allocation safeguards apply in both modes.

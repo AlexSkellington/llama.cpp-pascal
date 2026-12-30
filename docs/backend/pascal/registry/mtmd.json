@@ -6,8 +6,10 @@
    "name": "Mtmd projector",
    "category": "mtmd",
    "description": "Device-split multimodal projector and its exact communication policy.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_MTMD_PROJECTOR"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0163",
@@ -16,7 +18,12 @@
    "legacy_controls": [
     "LLAMA_MMPROJ_SPLIT",
     "MTMD_LP165"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -28,10 +35,23 @@
    "patch": "mtmd-projector",
    "meaning": "tensor-split projector with -sm tensor",
    "read_at": [
-    "tools/mtmd/mtmd-model.cpp:50"
+    "tools/mtmd/mtmd-model.cpp:51"
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "LLAMA_PASCAL_MTMD_PROJECTOR",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "mtmd",
+   "patch": "mtmd-projector",
+   "meaning": "Experimental tensor split for eligible vision projectors. Off uses the ordinary projector placement.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:127"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "MTMD_LP165",
