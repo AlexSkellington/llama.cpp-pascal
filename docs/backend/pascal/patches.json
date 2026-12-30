@@ -230,19 +230,6 @@
    "review": "REWORK"
   },
   {
-   "id": "0029",
-   "name": "direct-small-all-reduce",
-   "category": "allreduce",
-   "description": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce); 32-bit indices, no 64-bit division",
-   "switch": [
-    "GGML_CUDA_LP0029",
-    "GGML_CUDA_LP0029_BLOCKS",
-    "GGML_CUDA_LP0029_MAX"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
    "id": "0031",
    "name": "dp4a-attention-decode",
    "category": "fattn",
@@ -526,32 +513,6 @@
    "part_of": "0111"
   },
   {
-   "id": "0077",
-   "name": "int8-all-reduce",
-   "category": "allreduce",
-   "description": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
-   "switch": [
-    "GGML_CUDA_LP0077",
-    "GGML_CUDA_LP0077_BLOCKS",
-    "GGML_CUDA_LP0077_MAX",
-    "GGML_CUDA_LP0077_MODE"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
-   "id": "0077b",
-   "name": "",
-   "category": "allreduce",
-   "description": "0077 enabled for dense models too, quantisation mode per architecture",
-   "switch": [
-    "GGML_CUDA_LP0077_MODE"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0077",
-   "part_of": "0077"
-  },
-  {
    "id": "0079",
    "name": "dp4a-attention-1-2-tokens",
    "category": "fattn",
@@ -572,18 +533,6 @@
    ],
    "state": "default-on",
    "review": "KEEP"
-  },
-  {
-   "id": "0081",
-   "name": "",
-   "category": "allreduce",
-   "description": "16-byte (float4) P2P payload in the 0029 kernel",
-   "switch": [
-    "GGML_CUDA_LP0081"
-   ],
-   "state": "default-on",
-   "review": "MERGE INTO 0029",
-   "part_of": "0029"
   },
   {
    "id": "0083",
@@ -629,17 +578,6 @@
    "switch": [],
    "state": "opt-in",
    "review": "KEEP"
-  },
-  {
-   "id": "0091",
-   "name": "copy-engine-all-reduce",
-   "category": "allreduce",
-   "description": "copy-engine transport for the 0077 quantized all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap); used by default for the 0250 INT16 payload",
-   "switch": [
-    "GGML_CUDA_LP0091"
-   ],
-   "state": "opt-in",
-   "review": "NEEDS HARDWARE"
   },
   {
    "id": "0092",
@@ -1188,17 +1126,6 @@
    "part_of": "0164"
   },
   {
-   "id": "0165",
-   "name": "exact-vision-all-reduce",
-   "category": "allreduce",
-   "description": "exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8)",
-   "switch": [
-    "MTMD_LP165"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
    "id": "0165-mtmd",
    "name": "",
    "category": "mtmd",
@@ -1531,19 +1458,6 @@
    "review": "KEEP"
   },
   {
-   "id": "0182",
-   "name": "spin-then-yield-wait",
-   "category": "allreduce",
-   "description": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
-   "switch": [
-    "GGML_CUDA_SCHED",
-    "GGML_META_LP170_PURE_US",
-    "GGML_META_LP170_YIELD"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
-  },
-  {
    "id": "0183",
    "name": "",
    "category": "diag",
@@ -1785,18 +1699,6 @@
    ],
    "state": "opt-in",
    "review": "NEEDS HARDWARE"
-  },
-  {
-   "id": "0199",
-   "name": "all-reduce-timeout",
-   "category": "allreduce",
-   "description": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
-   "switch": [
-    "GGML_CUDA_LP0199",
-    "GGML_CUDA_LP0199_TEST"
-   ],
-   "state": "default-on",
-   "review": "KEEP"
   },
   {
    "id": "0200",
@@ -2988,17 +2890,6 @@
    "switch": [],
    "state": "default-on",
    "review": "NEW"
-  },
-  {
-   "id": "0250",
-   "name": "int16-p2p-allreduce",
-   "category": "allreduce",
-   "description": "Optional SM 6.1 block-scaled INT16 payload with FP32 scales for AllReduce, over the copy engines (0091) unless GGML_CUDA_LP0091=0 forces direct peer writes.",
-   "switch": [
-    "GGML_CUDA_LP0077_INT16"
-   ],
-   "state": "opt-in",
-   "review": "TEST"
   },
   {
    "id": "0252",

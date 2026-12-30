@@ -19,7 +19,7 @@ static bool ggml_backend_cuda_comm_lp170_rank(void * comm_ctx_v, struct ggml_ten
     if (tensors[0]->flags & GGML_TENSOR_FLAG_BCAST) {
         return false;
     }
-    if (ggml_nelements(tensors[1]) != ne || !(c->p2p.lp165_exact || ne < 32768) || ne > c->p2p.lp0029_max ||
+    if (ggml_nelements(tensors[1]) != ne || !pascal_allreduce_direct_fp32(&c->p2p, ne, ne < 32768) ||
             tensors[0]->type != GGML_TYPE_F32 || tensors[1]->type != GGML_TYPE_F32 ||
             !ggml_is_contiguously_allocated(tensors[0]) || !ggml_is_contiguously_allocated(tensors[1])) {
         return false;

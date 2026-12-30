@@ -4,42 +4,89 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/allr
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/allreduce.json](registry/allreduce.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0029 | direct-small-all-reduce | one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce); 32-bit indices, no 64-bit division | `GGML_CUDA_LP0029`, `GGML_CUDA_LP0029_BLOCKS`, `GGML_CUDA_LP0029_MAX`, `LLAMA_PASCAL_OFF=0029` | yes | default-on |
-| 0077 | int8-all-reduce | direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture | `GGML_CUDA_LP0077`, `GGML_CUDA_LP0077_BLOCKS`, `GGML_CUDA_LP0077_MAX`, `GGML_CUDA_LP0077_MODE`, `LLAMA_PASCAL_OFF=0077` | yes | default-on |
-| 0077b |  | 0077 enabled for dense models too, quantisation mode per architecture | `GGML_CUDA_LP0077_MODE` | - | part of 0077 |
-| 0081 |  | 16-byte (float4) P2P payload in the 0029 kernel | `GGML_CUDA_LP0081` | - | part of 0029 |
-| 0091 | copy-engine-all-reduce | copy-engine transport for the 0077 quantized all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap); used by default for the 0250 INT16 payload | `GGML_CUDA_LP0091`, `LLAMA_PASCAL_ON=0091` | yes | opt-in |
-| 0165 | exact-vision-all-reduce | exact FP32 all-reduce mode for the tensor-split vision projector (no BF16, no 0077 int8) | `MTMD_LP165`, `LLAMA_PASCAL_OFF=0165` | yes | default-on |
+| allreduce | pascal-allreduce | Select legacy, NCCL-only, exact FP32, block-scaled INT8 or INT16 transport on two SM 6.1 GPUs. | `GGML_CUDA_PASCAL_ALLREDUCE`, `LLAMA_PASCAL_OFF=allreduce` | yes | default-on |
 | 0182 | spin-then-yield-wait | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `GGML_CUDA_SCHED`, `GGML_META_LP170_PURE_US`, `GGML_META_LP170_YIELD`, `LLAMA_PASCAL_OFF=0182` | yes | default-on |
 | 0199 | all-reduce-timeout | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `GGML_CUDA_LP0199`, `GGML_CUDA_LP0199_TEST`, `LLAMA_PASCAL_OFF=0199` | yes | default-on |
-| 0250 | int16-p2p-allreduce | Optional SM 6.1 block-scaled INT16 payload with FP32 scales for AllReduce, over the copy engines (0091) unless GGML_CUDA_LP0091=0 forces direct peer writes. | `GGML_CUDA_LP0077_INT16`, `LLAMA_PASCAL_ON=0250` | yes | opt-in |
 
 ## Switches
 
-Full rows in [switches.md](switches.md#allreduce).
+See the [category switch table](registry/allreduce-switches.md).
 
-- `GGML_CUDA_LP0029` (on (=0 off)): one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)
-- `GGML_CUDA_LP0029_BLOCKS` (8): one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)
-- `GGML_CUDA_LP0029_MAX` (32768 elements): one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)
-- `GGML_CUDA_LP0077` (unset = LP0077_DEFAULT_MOE(1)/DENSE(1); '1' both, 'moe', 'dense', anything else off): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
-- `GGML_CUDA_LP0077_BLOCKS` (20): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
-- `GGML_CUDA_LP0077_MAX` (6291456 elements): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
-- `GGML_CUDA_LP0077_MODE` (-1 = per arch (MoE 0 linear, dense 2 cube-root); 0/1/2 force): direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture
-- `GGML_CUDA_LP0081` (on (=0 scalar)): 16-byte (float4) P2P payload in the 0029 kernel
-- `GGML_CUDA_LP0091` (off (=1 on; needs 0077 ready)): copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce u
-- `GGML_CUDA_LP0199` (on (=0 unlimited wait)): in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize
-- `GGML_CUDA_LP0199_TEST` (0 (test hook: drop rank 1 kernel of the N-th all-reduce)): in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize
-- `GGML_CUDA_SCHED` (unset = driver auto; spin|yield|block; other non-empty = cudaDeviceScheduleAuto): spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag
-- `GGML_META_LP170_PURE_US` (50): spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag
-- `GGML_META_LP170_YIELD` (on): spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag
+`GGML_CUDA_PASCAL_ALLREDUCE` selects a mode on two physical SM 6.1
+devices in an NCCL communicator. An unset value uses the legacy
+dispatcher and the existing environment controls.
 
-## Status
+| Mode | Automatic transport | Representation |
+|---|---|---|
+| `off` | NCCL | Existing NCCL precision policy |
+| `fp32` | Direct through the configured small limit, then peer copies | FP32 |
+| `int8` | Direct for eligible large tensors | 16 values per FP32 scale |
+| `int16` | Peer copies for eligible large tensors | 32 values per FP32 scale |
 
-- Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/allreduce/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+Append `:direct` or `:copy` to override the numerical mode’s transport.
+An explicit INT8 copy mode can pipeline two chunks for tensors from
+262,144 elements. Each rank encodes on its compute stream and copies on
+its DMA stream. Both paths share the same receive-completion events so a
+call can switch between the chunked and unchunked paths without reusing
+a buffer that the other rank still reads.
+
+The INT8 mode uses square-root companding for MoE and cube-root
+companding for dense. `GGML_CUDA_LP0077_MODE=0`, `1`, or `2` enables
+paired linear, square-root, or cube-root qualification. The direct
+INT8 payload already writes adjacent 16-byte packets across a warp.
+Its FP32 block scales now use contiguous 16-byte warp stores as well.
+
+Explicit INT8 and INT16 keep small reductions exact and use NCCL FP32
+if an eligible quantized route is unavailable. Explicit FP32 also
+falls back to exact NCCL FP32. The projector’s exactness policy takes
+precedence over quantization. `LLAMA_PASCAL_OFF=allreduce` bypasses the
+fork reductions on eligible devices. Broadcasts are separate operations.
+
+The mode probe reports the selected precision and counts the actual
+fork launches by precision. NCCL fallbacks do not increment those
+counters. Legacy probes remain available during migration.
+
+## Qualification handoff
+
+Pin one stock-clock GPU pair and compare the same communicator and sizes.
+The accuracy fixture compares real GPU outputs against the unquantized
+sum and reports NMSE, maximum error, and rank symmetry. Dense and MoE
+inputs are deterministic synthetic profiles. Activation captures and
+model KLD are separate release checks.
+
+```sh
+# Use the matching CUDA device order for the pair under qualification.
+sizes=65536,262144,1048576,4194304
+for profile in dense moe; do
+    for cfg in fp32:copy int8:direct int8:copy int16:copy; do
+        GGML_CUDA_PASCAL_ALLREDUCE=$cfg test-backend-allreduce test \
+            -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes" \
+            --pascal-check "${cfg%:*}" --activation "$profile"
+    done
+    for companding in 0 2; do
+        GGML_CUDA_PASCAL_ALLREDUCE=legacy GGML_CUDA_LP0077=1 \
+            GGML_CUDA_LP0077_INT16=0 GGML_CUDA_LP0077_MODE=$companding \
+            test-backend-allreduce test -d CUDA0,CUDA1 -n 2 -m nccl -t f32 \
+            -s "$sizes" --pascal-check legacy-int8 --activation "$profile"
+    done
+done
+for cfg in off fp32:auto fp32:copy int8:direct int8:copy int16:copy; do
+    LLAMA_PASCAL_REPORT=1 GGML_CUDA_PASCAL_ALLREDUCE=$cfg \
+        test-backend-allreduce perf -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes"
+done
+```
+
+For intermediate FP32 sizes, compare the existing direct reduction with
+NCCL FP32 fallback by using `fp32:direct` and varying
+`GGML_CUDA_LP0029_MAX` and `GGML_CUDA_LP0029_BLOCKS`. Check both active
+ranks, either inactive rank, repeat buffer reuse, mixed small/large graph
+captures, and a forced NCCL fallback. Record the transport, register and
+local memory use, KLD, prefill, and draft acceptance before changing
+production defaults.
 
 ## INT16 qualification
 
