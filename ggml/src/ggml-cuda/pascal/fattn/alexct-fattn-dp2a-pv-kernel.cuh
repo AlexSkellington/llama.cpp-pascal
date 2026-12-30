@@ -15,6 +15,8 @@
 
 static constexpr int   ALEXCT_PV_ROWS = 32;       // keys per tile
 static constexpr float ALEXCT_PV_QMAX = 32760.0f; // INT16 range with room for the rounding of p*d
+// Largest symmetric range representable by two signed bytes with radix 256.
+static constexpr int ALEXCT_PV_DP4A_QMAX = 32639;
 
 static constexpr __host__ __device__ int alexct_pv_nwarps(const int ncols) {
     return ncols <= 8 ? 4 : 8;
@@ -211,7 +213,8 @@ static __global__ void alexct_fattn_dp2a_pv(
     constexpr int k_ints = (words + nblk)*pitch;
     constexpr int p_grp  = nblk + 1;            // int4 per group
     constexpr int p_col  = nrows/8*p_grp;       // int4 per column
-    constexpr int p_ints = pv16 ? columns*p_col*4 : pv8 ? columns*nblk*(nrows/4) : columns*nrows;
+    constexpr int p_ints = pv16 ? columns*p_col*4 : pv8 ? 2*columns*nblk*(nrows/4) : columns*nrows;
+    constexpr float p_quant_max = pv16 ? ALEXCT_PV_QMAX : float(ALEXCT_PV_DP4A_QMAX);
     __align__(16) __shared__ int Q_tmp[columns*qst];
     __align__(16) __shared__ int KP_tile[k_ints > p_ints ? k_ints : p_ints];
     __shared__ int4  V_tile[nrows/4*(D/4)];
@@ -351,7 +354,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                     const float m = warp_reduce_max<32>(fabsf(V_scale[threadIdx.x*nblk + b]));
                     if (threadIdx.x == 0) {
                         V_max[b] = m;
-                        V_inv[b] = m > 0.0f ? (pv16 ? ALEXCT_PV_QMAX : 127.0f)/m : 0.0f;
+                        V_inv[b] = m > 0.0f ? p_quant_max/m : 0.0f;
                     }
                 }
             }
@@ -516,56 +519,77 @@ static __global__ void alexct_fattn_dp2a_pv(
                 accumulate(std::integral_constant<int, cols_per_pass>{});
             }
         } else if constexpr (pv8) {
-            // A scale per value block normalizes P*d. The four signed bytes
-            // of each probability word have the same key order as V_tile.
-            constexpr int p_stride = nblk*(nrows/4);
+            static_assert(cpw <= 4);
+            // Store the rounded P*d as hi*256 + lo, with two signed byte planes.
+            // A warp packs four keys without changing the order of the V tile.
+            constexpr int groups = nrows/4;
+            constexpr int p_stride = nblk*groups;
+            constexpr int cols_per_pass = cpw >= 4 ? 2 : 1;
             const int column = threadIdx.y*cpw;
             const int key = threadIdx.x;
-            const int group = key/4;
-#pragma unroll
+            const int start = key & ~3;
+            int2 * const packed_p = reinterpret_cast<int2 *>(KP_tile);
+#pragma unroll (1)
             for (int b = 0; b < nblk; ++b) {
                 const float d = V_scale[key*nblk + b]*V_inv[b];
 #pragma unroll
                 for (int jc = 0; jc < cpw; ++jc) {
                     const int q = __float2int_rn(pn[jc]*d);
-                    const uint32_t p = uint8_t(max(-127, min(127, q)));
-                    const int start = key & ~3;
-                    const uint32_t p1 = __shfl_sync(0xffffffffu, p, start + 1);
-                    const uint32_t p2 = __shfl_sync(0xffffffffu, p, start + 2);
-                    const uint32_t p3 = __shfl_sync(0xffffffffu, p, start + 3);
+                    const int bounded = max(-ALEXCT_PV_DP4A_QMAX, min(ALEXCT_PV_DP4A_QMAX, q));
+                    const int hi = (bounded + 128) >> 8;
+                    const uint32_t bytes = uint32_t(uint8_t(bounded - 256*hi)) | (uint32_t(uint8_t(hi)) << 8);
+                    const uint32_t p1 = __shfl_sync(0xffffffffu, bytes, start + 1);
+                    const uint32_t p2 = __shfl_sync(0xffffffffu, bytes, start + 2);
+                    const uint32_t p3 = __shfl_sync(0xffffffffu, bytes, start + 3);
                     if ((key & 3) == 0) {
-                        KP_tile[(column + jc)*p_stride + b*(nrows/4) + group] =
-                            int(p | (p1 << 8) | (p2 << 16) | (p3 << 24));
+                        const int lo_word = int(__byte_perm(bytes | (p1 << 16), p2 | (p3 << 16), 0x6420));
+                        const int hi_word = int(__byte_perm(bytes | (p1 << 16), p2 | (p3 << 16), 0x7531));
+                        packed_p[(column + jc)*p_stride + b*groups + key/4] = make_int2(lo_word, hi_word);
                     }
                 }
             }
             __syncthreads();
             const int block = threadIdx.x*dpl/32;
-            const float dmax = V_max[block]*(1.0f/127.0f);
+            const float v_scale = V_max[block]*(1.0f/p_quant_max);
+            // Finish a small group of columns before opening accumulators for the next group.
+            const auto accumulate = [&](auto first) {
+                constexpr int start_col = decltype(first)::value;
+                constexpr int count = cpw - start_col < cols_per_pass ? cpw - start_col : cols_per_pass;
 #pragma unroll
-            for (int d0 = 0; d0 < dpl; d0 += 4) {
-                int acc[cpw][4] = {};
-                const int at = alexct_pv_v_index<D>(threadIdx.x*(dpl/4) + d0/4);
+                for (int d0 = 0; d0 < dpl; d0 += 4) {
+                    int lo[count][4] = {};
+                    int hi[count][4] = {};
+                    const int at = alexct_pv_v_index<D>(threadIdx.x*(dpl/4) + d0/4);
+#pragma unroll (2)
+                    for (int g = 0; g < groups; ++g) {
+                        const int4 v = V_tile[g*(D/4) + at];
+                        const int values[4] = {v.x, v.y, v.z, v.w};
 #pragma unroll
-                for (int g = 0; g < nrows/4; ++g) {
-                    const int4 v = V_tile[g*(D/4) + at];
+                        for (int jc = 0; jc < count; ++jc) {
+                            const int2 ab = packed_p[(column + start_col + jc)*p_stride + block*groups + g];
 #pragma unroll
-                    for (int jc = 0; jc < cpw; ++jc) {
-                        const int p = KP_tile[(column + jc)*p_stride + block*(nrows/4) + g];
-                        acc[jc][0] = ggml_cuda_dp4a(p, v.x, acc[jc][0]);
-                        acc[jc][1] = ggml_cuda_dp4a(p, v.y, acc[jc][1]);
-                        acc[jc][2] = ggml_cuda_dp4a(p, v.z, acc[jc][2]);
-                        acc[jc][3] = ggml_cuda_dp4a(p, v.w, acc[jc][3]);
+                            for (int i = 0; i < 4; ++i) {
+                                lo[jc][i] = ggml_cuda_dp4a(ab.x, values[i], lo[jc][i]);
+                                hi[jc][i] = ggml_cuda_dp4a(ab.y, values[i], hi[jc][i]);
+                            }
+                        }
+                    }
+#pragma unroll
+                    for (int jc = 0; jc < count; ++jc) {
+                        const float s = ps[start_col + jc]*v_scale;
+#pragma unroll
+                        for (int i = 0; i < 4; ++i) {
+                            out[start_col + jc][d0 + i] += s*float(lo[jc][i] + 256*hi[jc][i]);
+                        }
                     }
                 }
-#pragma unroll
-                for (int jc = 0; jc < cpw; ++jc) {
-                    const float s = ps[jc]*dmax;
-#pragma unroll
-                    for (int i = 0; i < 4; ++i) {
-                        out[jc][d0 + i] += s*float(acc[jc][i]);
-                    }
-                }
+            };
+            accumulate(std::integral_constant<int, 0>{});
+            if constexpr (cols_per_pass < cpw) {
+                accumulate(std::integral_constant<int, cols_per_pass>{});
+            }
+            if constexpr (2*cols_per_pass < cpw) {
+                accumulate(std::integral_constant<int, 2*cols_per_pass>{});
             }
         } else {
             float * probabilities = reinterpret_cast<float *>(KP_tile);

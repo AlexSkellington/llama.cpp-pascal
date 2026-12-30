@@ -1299,10 +1299,29 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         }
     }
     __syncthreads();
-#pragma unroll
+    // Preserve online FP32 scale application order while bounding the wide tile's live loads.
+    constexpr int k_block_unroll = DKQ == 256 && cpw >= 4 ? 2 : DKQ/32;
+#pragma unroll (k_block_unroll)
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
-        if constexpr (kv_q8 && qst % 2 == 0) {
+        if constexpr (DKQ == 256 && qst % 4 == 0) {
+#pragma unroll
+            for (int word = 0; word < 8; word += 4) {
+                const int k0 = packed_K[(block*8 + word + 0)*pitch + threadIdx.x];
+                const int k1 = packed_K[(block*8 + word + 1)*pitch + threadIdx.x];
+                const int k2 = packed_K[(block*8 + word + 2)*pitch + threadIdx.x];
+                const int k3 = packed_K[(block*8 + word + 3)*pitch + threadIdx.x];
+#pragma unroll
+                for (int col = 0; col < cpw; ++col) {
+                    const int jc = col + threadIdx.y*cpw;
+                    const int4 q = *reinterpret_cast<const int4 *>((const int *) Q_tmp + jc*qst + block*8 + word);
+                    sums[col] = ggml_cuda_dp4a(k0, q.x, sums[col]);
+                    sums[col] = ggml_cuda_dp4a(k1, q.y, sums[col]);
+                    sums[col] = ggml_cuda_dp4a(k2, q.z, sums[col]);
+                    sums[col] = ggml_cuda_dp4a(k3, q.w, sums[col]);
+                }
+            }
+        } else if constexpr (kv_q8 && qst % 2 == 0) {
 #pragma unroll
             for (int word = 0; word < 8; word += 2) {
                 const int k0 = packed_K[(block*8 + word + 0)*pitch + threadIdx.x];
@@ -1528,7 +1547,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             PK[threadIdx.x/4] = make_int4(pk[0], pk[1], pk[2], pk[3]);
         }
         __syncthreads();
-        constexpr int pv_step = (DV/64)/2;
+        constexpr int pv_step = 1; // one pair of output dimensions per pass, keeping the 3-CTA prefill target
 #pragma unroll
         for (int p0 = 0; p0 < DV/64; p0 += pv_step) {
             int acc[pv_step][cpw][2];
@@ -1706,7 +1725,8 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #endif
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, int kt = GGML_TYPE_Q8_0, int vt = -1> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2),
-                  !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) : (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044 / 0130 (GQA-6 prefill tiles)
+                  !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) :
+                      (ncols2 == 8 || (DKQ == 256 && ncols1*ncols2 >= 32)) ? 2 : 3) // 0044 / 0130
 static __global__ void lpdp4a_tile(
         const float2 * Q_f2,
         const char   * K_ptr,
@@ -1832,7 +1852,7 @@ static __global__ void lpdp4a_tile(
     __shared__ half  KQ[ncols * nbatch_fa];
     __align__(16) half2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #else
-    __align__(8) __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
+    __align__(16) __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
     __shared__ float KV_tmp[(DKQ/4+(lp111_aff(kt) ? 2 : 1)*DKQ/32)*(nbatch_fa+1)];       // 0111: + m' rows
     __align__(16) __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};

@@ -100,8 +100,10 @@ The wide P.V DP2A path accumulates a subset of query columns at a time
 to reduce its live register set.
 
 The experimental `P.V=dp4a` path quantizes the product of the
-softmax probability and the stored V-block scale to signed INT8.
-One DP4A processes four keys per instruction. Each tile accumulates
+softmax probability times the stored V-block scale to a signed integer
+in [-32639, 32639]. Two signed byte planes reconstruct that integer as
+high × 256 + low. Two DP4A instructions process four keys, with the two
+integer sums combined before FP32 scale application. Each tile accumulates
 in INT32 before applying the block scale in FP32. This adds rounding
 compared with DP2A and remains opt-in.
 
@@ -201,3 +203,15 @@ Unset or `auto` uses the existing switches and shape guards. `off` bypasses the 
 - `GGML_CUDA_PASCAL_FATTN_GUARDS` (`off`, `auto`). Prefer the fork's quantized-cache dispatch over upstream quantized tiles. Capacity guards remain in effect.
 
 Off for the FP32-tile group bypasses its fused cache readers. Off for the guards group lets the upstream quantized route qualify under its usual rules. Required mask scans and vision memory safeguards still run when needed.
+
+### DP4A resource qualification
+
+Compare against 5ebf405ea on stock-clock P5000 and P6000. Check ptxas spill
+loads/stores separately from stack frame size. For value accumulation compare
+all six QK/PV pairs and include dense GQA6 and compact row-list tails. The
+two-plane value path expands shared probability storage. Record occupancy,
+shared memory and both error and time before considering a default change.
+
+For the legacy QK tile compare D=256, GQA2/4/6/8, aligned and partial KV, Q8_0
+and IQ4_NL. Include packed prefill independently from decode and verify the
+emitted shared-load width and the two- versus three-block configurations.
