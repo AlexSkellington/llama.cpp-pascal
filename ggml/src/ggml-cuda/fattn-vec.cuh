@@ -141,7 +141,7 @@ static __global__ void flash_attn_ext_vec(
     __shared__ half   KQ[ne_KQ > ne_combine ? ne_KQ : ne_combine];
 #else
     float2           VKQ[ncols][(D/2)/nthreads_V] = {{{0.0f, 0.0f}}};
-    __align__(8) __shared__ float KQ[ne_KQ > ne_combine ? ne_KQ : ne_combine];
+    __shared__ float  KQ[ne_KQ > ne_combine ? ne_KQ : ne_combine];
 #endif // V_DOT2_F32_F16_AVAILABLE
 
     float KQ_max[ncols];
@@ -452,41 +452,15 @@ static __global__ void flash_attn_ext_vec(
             }
 #pragma unroll
             for (int i_VKQ_0 = 0; i_VKQ_0 < D/2; i_VKQ_0 += nthreads_V*V_rows_per_thread/2) {
-                const int v0 = 2*i_VKQ_0 + (nthreads_V == WARP_SIZE ? threadIdx.x : threadIdx.x % nthreads_V)*V_rows_per_thread;
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
-                if constexpr (type_V == GGML_TYPE_F16 || type_V == GGML_TYPE_BF16) {
+                float2 tmp[V_rows_per_thread/2];
+                dequantize_V(V_row, tmp,
+                    2*i_VKQ_0 + (nthreads_V == WARP_SIZE ? threadIdx.x : threadIdx.x % nthreads_V)*V_rows_per_thread);
 #pragma unroll
-                    for (int i1 = 0; i1 < V_rows_per_thread/2; ++i1) {
-                        const int i = v0 + 2*i1;
-                        const float2 v = [&] {
-                            if constexpr (type_V == GGML_TYPE_F16) {
-                                const half * src = (const half *) V_row + i;
-                                return make_float2(__half2float(src[0]), __half2float(src[1]));
-                            } else {
-                                const nv_bfloat16 * src = (const nv_bfloat16 *) V_row + i;
-                                return make_float2(ggml_cuda_cast<float>(src[0]), ggml_cuda_cast<float>(src[1]));
-                            }
-                        }();
+                for (int i_VKQ_1 = 0; i_VKQ_1 < V_rows_per_thread/2; ++i_VKQ_1) {
 #pragma unroll
-                        for (int j = 0; j < ncols; ++j) {
-                            float2 & acc = VKQ[j][i_VKQ_0/nthreads_V + i1];
-                            acc.x += v.x*KQ_k[j];
-                            acc.y += v.y*KQ_k[j];
-                        }
-                    }
-                } else
-#endif
-                {
-                    float2 tmp[V_rows_per_thread/2];
-                    dequantize_V(V_row, tmp, v0);
-#pragma unroll
-                    for (int i1 = 0; i1 < V_rows_per_thread/2; ++i1) {
-#pragma unroll
-                        for (int j = 0; j < ncols; ++j) {
-                            float2 & acc = VKQ[j][i_VKQ_0/nthreads_V + i1];
-                            acc.x += tmp[i1].x*KQ_k[j];
-                            acc.y += tmp[i1].y*KQ_k[j];
-                        }
+                    for (int j = 0; j < ncols; ++j) {
+                        VKQ[j][i_VKQ_0/nthreads_V + i_VKQ_1].x += tmp[i_VKQ_1].x*KQ_k[j];
+                        VKQ[j][i_VKQ_0/nthreads_V + i_VKQ_1].y += tmp[i_VKQ_1].y*KQ_k[j];
                     }
                 }
             }
@@ -499,6 +473,15 @@ static __global__ void flash_attn_ext_vec(
     if (sinks && blockIdx.y == 0) {
         const float sink = sinks[head];
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+        // Keep each accumulator column statically indexed. Warp ownership
+        // remains the same as in the strided sink pass.
+#pragma unroll
+        for (int j = 0; j < ncols; ++j) {
+            if (j % nwarps != int(threadIdx.y)) {
+                continue;
+            }
+#else
 #pragma unroll
         for (int j0 = 0; j0 < ncols; j0 += nwarps) {
             const int j = j0 + threadIdx.y;
@@ -506,7 +489,7 @@ static __global__ void flash_attn_ext_vec(
             if (j0 + nwarps > ncols && j >= ncols) {
                 break;
             }
-
+#endif
             const float kqmax_new_j = fmaxf(sink, KQ_max[j]);
             const float KQ_max_scale = expf(KQ_max[j] - kqmax_new_j);
             KQ_max[j] = kqmax_new_j;
@@ -588,17 +571,8 @@ static __global__ void flash_attn_ext_vec(
         for (int i_VKQ_0 = 0; i_VKQ_0 < D/2; i_VKQ_0 += nthreads_V*V_rows_per_thread/2) {
             const int i_VKQ = i_VKQ_0 + (nthreads_V == WARP_SIZE ? threadIdx.x : threadIdx.x % nthreads_V)*(V_rows_per_thread/2);
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
-            // Use statically indexed vector stores, without taking addresses
-            // into the register accumulator array.
-#pragma unroll
-            for (int i1 = 0; i1 < V_rows_per_thread/2; ++i1) {
-                VKQ_tmp[i_VKQ + i1] = VKQ[j_VKQ][i_VKQ_0/nthreads_V + i1];
-            }
-#else
             ggml_cuda_memcpy_1<V_rows_per_thread/2*sizeof(float)>(VKQ_tmp + i_VKQ,                       &VKQ[j_VKQ][i_VKQ_0/nthreads_V]);
             ggml_cuda_memcpy_1<V_rows_per_thread/2*sizeof(float)>(VKQ_tmp + i_VKQ + V_rows_per_thread/4, &VKQ[j_VKQ][i_VKQ_0/nthreads_V + V_rows_per_thread/4]);
-#endif
         }
 #endif // V_DOT2_F32_F16_AVAILABLE
 
