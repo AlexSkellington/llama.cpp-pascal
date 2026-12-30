@@ -1054,3 +1054,5 @@ void ggml_cuda_op_rms_norm_mul_rope_fused(ggml_backend_cuda_context & ctx,
         GGML_ABORT("fatal error");
     }
 }
+
+#include "pascal/fusion/norm-rope-kd.cuh"   // sm_61: the fused norm and rope with the rounding of the single kernels

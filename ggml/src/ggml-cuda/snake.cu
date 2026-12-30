@@ -22,7 +22,11 @@ static __global__ void snake_kernel(
 
     const float xi = ggml_cuda_cast<float>(x[idx]);
     const float s  = sinf(a[c] * xi);
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    dst[idx] = ggml_cuda_cast<T>(__fadd_rn(xi, __fmul_rn(s * s, inv_b[c]))); // MUL and ADD are two nodes with a rounding each
+#else
     dst[idx] = ggml_cuda_cast<T>(xi + s * s * inv_b[c]);
+#endif
 }
 
 // Internal launcher with explicit x/a/inv_b/dst tensors.

@@ -533,7 +533,7 @@
    "patch": "0023",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2072"
+    "ggml/src/ggml-cuda/fusion.cu:2098"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -546,7 +546,7 @@
    "patch": "0023d",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2086"
+    "ggml/src/ggml-cuda/fusion.cu:2112"
    ],
    "origin": "pascal",
    "source": "ledger"
