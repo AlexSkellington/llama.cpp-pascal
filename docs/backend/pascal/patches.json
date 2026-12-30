@@ -3021,6 +3021,17 @@
    ],
    "state": "opt-in",
    "review": "NEW"
+  },
+  {
+   "id": "0256",
+   "name": "dp2a-decode-values",
+   "category": "fattn",
+   "description": "Alex_C.T: opt-in decode and MTP-verify attention tile for sm_61 that multiplies P and V with DP2A (INT16 x INT8) instead of expanding V to FP32. IQ4_NL and Q8_0 K/V, head size 128 and 256, 8 (or 6 folded) query heads per K/V head. Q.K stays on DP4A, the softmax on FP32; prefill is not touched.",
+   "switch": [
+    "GGML_CUDA_FATTN_DP2A_PV"
+   ],
+   "state": "opt-in",
+   "review": "NEW"
   }
  ]
 }

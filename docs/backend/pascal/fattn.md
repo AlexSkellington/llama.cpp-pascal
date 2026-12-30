@@ -76,6 +76,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | lp111-template-instances |  | fattn-tile-lp111-k{q8_0,q4_0,q4_1,q5_0,q5_1,iq4_nl}.cu: 34 lp111_launch_decode<kt,vt> instances | - | - | build-time |
 | upstream-34597 | shared-attention-mask-scan | FA mask scan reads a mask shared by every sequence (fastmodulo(sequence, ne33)) | `build: -DPASCAL_BUILD_OFF_upstream_34597` | yes | default-on |
 | 0238 | keep-quant-kv-paths | Alex_C.T: with a q4_0 or q8_0 KV cache, sm_61 keeps the attention paths it had (the lpt tiles, else a conversion to F16) instead of upstream's new tile kernels that read q4_0/q8_0 directly. Upstream's kernels are not timed on Pascal; LLAMA_PASCAL_OFF=0238 turns them on. | `LLAMA_PASCAL_OFF=0238` | yes | default-on |
+| 0256 | dp2a-decode-values | Alex_C.T: opt-in decode and MTP-verify attention tile for sm_61 that multiplies P and V with DP2A (INT16 x INT8) instead of expanding V to FP32. IQ4_NL and Q8_0 K/V, head size 128 and 256, 8 (or 6 folded) query heads per K/V head. Q.K stays on DP4A, the softmax on FP32; prefill is not touched. | `GGML_CUDA_FATTN_DP2A_PV`, `LLAMA_PASCAL_ON=0256` | yes | opt-in |
 
 ## Switches
 
@@ -123,3 +124,31 @@ SageAttention-style K/V mean smoothing (no gain).
 
 Also measured 12-20 (Qwen3.8, 6 images x 3 questions vs the true-F32 projector): P.V with int16 P on DP2A was slower
 (4K prompt 16.1 vs 14.3 s) and not more precise (step KLD 0.0084 vs 0.0056): dropped.
+
+## Decode attention with P.V on DP2A (0256, Alex_C.T, 2026-12-29, opt-in, not timed on a card yet)
+
+`GGML_CUDA_FATTN_DP2A_PV=1`. Kernel: `pascal/fattn/alexct-fattn-dp2a-pv-kernel.cuh`, launcher and conditions: `alexct-fattn-dp2a-pv.cu`.
+Off (default), nothing changes. On, it takes the decode and MTP-verify batches (fewer than 128 queries) of sm_61 with
+
+- K and V in IQ4_NL or Q8_0, any mix,
+- head size 256 with 8 query heads per K/V head (or a multiple) or the six-head fold, head size 128 with a multiple of 8,
+- a shared FP16 mask, cache rows in multiples of 256, no ALiBi, soft cap, sinks or row lists.
+
+Everything else takes the path it takes today. Head size 128 has no DP4A decode tile today: with the switch on it also stops converting such a
+cache to FP16 for each call.
+
+Q.K (INT8, DP4A) and the FP32 softmax are those of 0111 / 0031 and give the same bits. The 32 rows of V of a tile stay INT8 in 8 KB of shared
+memory; the FP32 tile needs four stages of 8 KB. The scale of each V block goes into P, `P*d` becomes INT16 against the largest `P` and `d` of the
+tile, and DP2A sums two keys at a time in INT32. The rounding of `P*d` is the only approximation, so **the output is not bit for bit that of the
+FP32 tile**: 3e-5 to 5e-5 of its length away from the exact product, where the FP32 tile is 5e-7 away and the INT8 Q of both tiles costs 1e-2.
+
+An INT16 P on DP2A was slower in the ViT attention above. There it replaced DP4A; here it replaces FP32 with a V that is unpacked in each tile.
+
+Accuracy and timing against today's tiles, same query columns (last argument: largest cache, `0` for accuracy only):
+
+```sh
+nvcc -arch=sm_61 -std=c++17 -O3 -use_fast_math -extended-lambda \
+    -Iggml/include -Iggml/src -Iggml/src/ggml-cuda \
+    tests/pascal/fattn/fattn-dp2a-pv.cu -o test-fattn-dp2a-pv
+./test-fattn-dp2a-pv 262144
+```

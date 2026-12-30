@@ -861,7 +861,7 @@
    "patch": "0079",
    "meaning": "1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn.cu:1074"
+    "ggml/src/ggml-cuda/fattn.cu:1079"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -913,7 +913,7 @@
    "patch": "0108, PR#28",
    "meaning": "allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn.cu:1106"
+    "ggml/src/ggml-cuda/fattn.cu:1111"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1075,6 +1075,19 @@
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_FATTN_DP2A_PV",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "fattn",
+   "patch": "0256",
+   "meaning": "opt-in: decode and MTP-verify attention with P.V on DP2A (INT16 P x INT8 V) for IQ4_NL and Q8_0 caches, head 128 and 256",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/fattn/alexct-fattn-dp2a-pv.cu:21"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "GGML_CUDA_LP0201",

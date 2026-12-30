@@ -1,5 +1,6 @@
 #include "common-context.cuh"
 #include "fattn-tile.cuh"
+#include "pascal/fattn/alexct-fattn-dp2a-pv.cuh"
 
 template <ggml_type type_K, ggml_type type_V>
 static void ggml_cuda_flash_attn_ext_tile_switch_head_size(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
@@ -142,6 +143,10 @@ bool ggml_cuda_flash_attn_ext_tile_shall_use_quant(const int cc, const ggml_tens
 }
 
 void ggml_cuda_flash_attn_ext_tile(ggml_backend_cuda_context & ctx, ggml_tensor * dst) {
+    if (ggml_cuda_fattn_dp2a_pv(ctx, dst)) { // 0256 (opt-in, sm_61)
+        return;
+    }
+
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
 
