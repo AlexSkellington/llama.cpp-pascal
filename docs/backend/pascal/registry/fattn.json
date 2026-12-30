@@ -203,7 +203,7 @@
    "patch": "fattn-guards",
    "meaning": "F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:750"
+    "ggml/src/ggml-cuda/fattn-common.cuh:766"
    ],
    "origin": "pascal",
    "source": "ledger"

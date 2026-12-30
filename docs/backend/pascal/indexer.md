@@ -24,7 +24,7 @@ See the [category switch table](registry/indexer-switches.md).
 
 | Switch | Modes | Unset |
 |---|---|---|
-| `GGML_CUDA_PASCAL_INDEXER_SCORE` | `off`, `fp32`, `dp2a` | Existing FP32 scorer, or DP2A via `GGML_CUDA_INDEXER_DP2A=1` |
+| `GGML_CUDA_PASCAL_INDEXER_SCORE` | `off`, `fp32`, `fp32-stream`, `dp2a` | Existing FP32 scorer, or DP2A via `GGML_CUDA_INDEXER_DP2A=1` |
 | `LLAMA_PASCAL_INDEXER_CACHE` | `off`, `iq4_nl`, `q8_0` | Inherit main K, with existing `LLAMA_IDX_KV_TYPE=q8_0` override |
 
 The score switch covers the four-head, width-128 Pascal scorer with IQ4_NL
@@ -36,6 +36,12 @@ the required layout and alignment. Ineligible calls use the existing
 floating-point path. The score counters report DP2A or FP32 after the
 corresponding dispatch and omit the generic path when the switch is off.
 Larger batches and other devices retain their existing dispatch.
+
+`fp32-stream` retains the same FP32 operations. For aligned IQ4_NL key
+sweeps larger than the device-reported L2 size it selects streaming loads,
+with or without the paged-KV mask skip. Small sweeps, indirect row lists,
+unaligned keys and unavailable L2 telemetry keep cached reads. The mode
+counter records `fp32-stream` only when the streaming specialization launches.
 
 The cache switch only affects the indexer store when the main K cache is
 IQ4_NL, the Qwen4 indexer has four heads of width 128, and all indexer
