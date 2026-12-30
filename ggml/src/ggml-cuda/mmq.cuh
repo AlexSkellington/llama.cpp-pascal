@@ -570,8 +570,14 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     constexpr int after_bytes = GGML_PAD(tile_bytes + sizeof(mmq_writeback_state), 256);
     constexpr bool wide_tail_type = type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q8_0 ||
         type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0;
+    constexpr bool checked_tile = fallback && wide_tail_type && J >= 48 && J <= 80;
+    constexpr bool full_tile = !fallback && (
+        (type == GGML_TYPE_Q5_0 && (J == 64 || J == 72 || J == 80)) ||
+        (type == GGML_TYPE_Q5_1 && (J == 72 || J == 80)) ||
+        (type == GGML_TYPE_Q8_0 && J == 80) ||
+        (type == GGML_TYPE_TQ1_0 && J == 64));
     // Keep output-only operands out of the tile loaders and dot-product register sets.
-    constexpr bool stage_writeback = wide_tail_type && fallback && !fixup && J >= 48 && J <= 80 &&
+    constexpr bool stage_writeback = (checked_tile || full_tile) && !fixup &&
         !ggml_cuda_mmq_get_stream_k(type, J, fallback, prec_src1) &&
         after_bytes <= 48*1024 && (96*1024)/after_bytes == (96*1024)/before_bytes;
 #else
