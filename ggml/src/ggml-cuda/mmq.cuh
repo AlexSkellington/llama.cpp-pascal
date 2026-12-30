@@ -521,12 +521,6 @@ static __device__ __forceinline__ void ggml_cuda_mmq_write_back(
 
 // ---------------------------------------------------------------------------------------------
 
-struct mmq_writeback_state {
-    float * dst;
-    int stride_col;
-    int tile_j_sup;
-};
-
 // has_fusion: x and x_gate are the up and gate weights.
 // dst is a tensor of type type_dst, offset_dst is the offset of the tile in its values.
 template <ggml_type type, int J, bool fallback, bool fixup, ggml_prec prec_src1, bool has_fusion>
@@ -562,39 +556,6 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
 
     constexpr int ITER_K          = ggml_cuda_mmq_get_K_vram(type, J, fallback, prec_src1);
     constexpr int blocks_per_iter = ITER_K / qk;
-
-#ifdef GGML_CUDA_SM61
-    constexpr tile_x_sizes txs = mmq_get_dp4a_tile_x_sizes(type, I);
-    constexpr int tile_bytes = sizeof(int)*(J + GGML_PAD(J*MMQ_TILE_Y_K, nwarps*warp_size) + txs.qs + txs.dm + txs.sc);
-    constexpr int before_bytes = GGML_PAD(tile_bytes, 256);
-    constexpr int after_bytes = GGML_PAD(tile_bytes + sizeof(mmq_writeback_state), 256);
-    constexpr bool wide_tail_type = type == GGML_TYPE_Q4_1 || type == GGML_TYPE_Q8_0 ||
-        type == GGML_TYPE_IQ4_NL || type == GGML_TYPE_IQ4_XS || type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0;
-    constexpr bool checked_tile = fallback && wide_tail_type && J >= 48 && J <= 80;
-    constexpr bool full_tile = !fallback && (
-        (type == GGML_TYPE_Q5_0 && (J == 64 || J == 72 || J == 80)) ||
-        (type == GGML_TYPE_Q5_1 && (J == 72 || J == 80)) ||
-        (type == GGML_TYPE_Q8_0 && J == 80) ||
-        (type == GGML_TYPE_TQ1_0 && J == 64));
-    // Keep output-only operands out of the tile loaders and dot-product register sets.
-    constexpr bool stage_writeback = (checked_tile || full_tile) && !fixup &&
-        !ggml_cuda_mmq_get_stream_k(type, J, fallback, prec_src1) &&
-        after_bytes <= 48*1024 && (96*1024)/after_bytes == (96*1024)/before_bytes;
-#else
-    constexpr bool stage_writeback = false;
-#endif
-    __shared__ volatile mmq_writeback_state writeback;
-    if constexpr (stage_writeback) {
-        if (threadIdx.x == 0 && threadIdx.y == 0) {
-            writeback.dst = (float *) dst + offset_dst;
-            writeback.stride_col = stride_col_dst;
-            writeback.tile_j_sup = tile_y_j_sup;
-        }
-        // The first K step publishes the state. The empty range has no K-step barrier.
-        if (kb0_start >= kb0_stop) {
-            __syncthreads();
-        }
-    }
 
     float sum[J*I / (nwarps*warp_size)] = {0.0f};
 
@@ -643,11 +604,9 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
 
 #ifdef GGML_CUDA_MM_DST_F32_ONLY
     // no BF16 results on this architecture, see common.cuh
-    float * const dst_tile = stage_writeback ? writeback.dst : (float *) dst + offset_dst;
-    const int dst_stride = stage_writeback ? writeback.stride_col : stride_col_dst;
-    const int dst_j_sup = stage_writeback ? writeback.tile_j_sup : tile_y_j_sup;
     ggml_cuda_mmq_write_back<type, J, fallback, prec_src1, has_fusion, GGML_TYPE_F32>(
-        sum, ids_dst, dst_tile, y_scale, dst_stride, tile_x_i_max, dst_j_sup, glu_op, glu_limit, x_scale, gate_scale);
+        sum, ids_dst, (float *) dst + offset_dst, y_scale, stride_col_dst, tile_x_i_max, tile_y_j_sup,
+        glu_op, glu_limit, x_scale, gate_scale);
 #else
     // The type of dst is a runtime value: as a template parameter it would double the number of compiled MMQ kernels.
     switch (type_dst) {
