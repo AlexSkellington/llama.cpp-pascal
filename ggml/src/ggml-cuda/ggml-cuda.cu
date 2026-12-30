@@ -1743,7 +1743,7 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
     if (comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne <= comm_ctx->p2p.lp0077_max && ne % 512 == 0 &&
             tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
             ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
-        ggml_cuda_dispatch_trace_ar("lp0077-int8", tensors, ne);
+        ggml_cuda_dispatch_trace_ar(comm_ctx->p2p.lp0077_int16 ? "lp0077-int16" : "lp0077-int8", tensors, ne);
         lp0077_allreduce(&comm_ctx->p2p, tensors, ne);
         return true;
     }

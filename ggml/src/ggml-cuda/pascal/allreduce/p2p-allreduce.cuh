@@ -37,11 +37,12 @@ struct alexct_p2p_ar {
     bool                        lp0077_ready  = false;
     bool                        lp0077_moe    = false;  // enabled for MoE models (expert weights / MUL_MAT_ID seen)
     bool                        lp0077_dense  = false;  // enabled for dense models
+    bool                        lp0077_int16  = false;
     int                         lp0077_blocks = 20;
     int                         lp0077_mode   = 0;      // 0 linear, 1 sqrt companding, 2 cube-root companding
     int64_t                     lp0077_max    = 0;
     int8_t *                    lp0077_qs[2]   = {nullptr, nullptr};
-    half *                      lp0077_d[2]    = {nullptr, nullptr};
+    void *                      lp0077_d[2]    = {nullptr, nullptr};
     unsigned int *              lp0077_flag[2] = {nullptr, nullptr};
     unsigned int *              lp0077_cnt[2]  = {nullptr, nullptr};
     // local patch 0091: copy-engine transport for 0077 (send = local quantized copy, recv = written by the peer's DMA)
@@ -49,9 +50,9 @@ struct alexct_p2p_ar {
     // local patch 0165: always reduce in FP32 (no BF16 squeeze, no 0077 int8): the tensor-split vision projector
     bool                        lp165_exact   = false;
     int8_t *                    lp0091_sq[2]  = {nullptr, nullptr};
-    half *                      lp0091_sd[2]  = {nullptr, nullptr};
+    void *                      lp0091_sd[2]  = {nullptr, nullptr};
     int8_t *                    lp0091_rq[2]  = {nullptr, nullptr};
-    half *                      lp0091_rd[2]  = {nullptr, nullptr};
+    void *                      lp0091_rd[2]  = {nullptr, nullptr};
     cudaEvent_t                 lp0091_ev_copy[2] = {nullptr, nullptr};   // on device r: r's DMA into the peer is done
     cudaEvent_t                 lp0091_ev_done[2] = {nullptr, nullptr};   // on device r: r's combine has read its recv
 
