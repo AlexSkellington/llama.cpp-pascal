@@ -127,8 +127,8 @@
    "read_at": [
     "ggml/src/ggml-backend-meta.cpp:3775",
     "ggml/src/ggml-cuda/common.cuh:302",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:217",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:241"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:218",
+    "ggml/src/ggml-cuda/ggml-cuda.cu:242"
    ],
    "origin": "pascal",
    "source": "code"
@@ -154,7 +154,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:836"
+    "ggml/src/ggml-cuda/mmq.cu:851"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -248,7 +248,7 @@
    "patch": "diag-state",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:618"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:619"
    ],
    "origin": "pascal",
    "source": "ledger"

@@ -14,10 +14,10 @@ From [registry/mmvq.json](registry/mmvq.json), written by `scripts/pascal/patche
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| mmvq-dispatch | Mmvq dispatch | Pascal quantized matvec shape tables, tile launch and output-store policy. | - | legacy | consolidated |
-| mmvq-dot | Mmvq dot | Packed quantized dot products, scale reuse and shared Q8 activation reads. | - | legacy | consolidated |
-| mmvq-experts | Mmvq experts | MoE matvec expert grouping, row blocking, scheduling and quantized layouts. | - | legacy | consolidated |
-| mmvq-float | Mmvq float | Pascal floating-point matvec and shape-specific narrow kernels. | - | legacy | consolidated |
+| mmvq-dispatch | pascal-mmvq-dispatch | Pascal quantized matvec shape tables, tile launch and output-store policy. | `GGML_CUDA_PASCAL_MMVQ_DISPATCH`, `LLAMA_PASCAL_OFF=mmvq-dispatch` | yes | default-on |
+| mmvq-dot | pascal-mmvq-dot | Packed quantized dot products, scale reuse and shared Q8 activation reads. | `GGML_CUDA_PASCAL_MMVQ_DOT`, `LLAMA_PASCAL_OFF=mmvq-dot` | yes | default-on |
+| mmvq-experts | pascal-mmvq-experts | MoE matvec expert grouping, row blocking, scheduling and quantized layouts. | `GGML_CUDA_PASCAL_MMVQ_EXPERTS`, `LLAMA_PASCAL_OFF=mmvq-experts` | yes | default-on |
+| mmvq-float | pascal-mmvq-float | Pascal floating-point matvec and shape-specific narrow kernels. | `GGML_CUDA_PASCAL_MMVQ_FLOAT`, `LLAMA_PASCAL_OFF=mmvq-float` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
