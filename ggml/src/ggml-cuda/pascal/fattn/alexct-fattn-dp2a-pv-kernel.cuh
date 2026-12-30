@@ -452,7 +452,8 @@ static __global__ void alexct_fattn_dp2a_pv(
         if constexpr (pv16) {
             // INT16 P*d
             int16_t * p16 = (int16_t *) KP_tile + (threadIdx.y*cpw*p_col + threadIdx.x/8*p_grp)*8 + threadIdx.x%8;
-#pragma unroll
+            constexpr int pack_unroll = mapped && D == 256 && cpw > 2 ? 1 : nblk;
+#pragma unroll (pack_unroll)
             for (int b = 0; b < nblk; ++b) {
                 const float dn = V_scale[threadIdx.x*nblk + b]*V_inv[b];
 #pragma unroll
@@ -469,7 +470,8 @@ static __global__ void alexct_fattn_dp2a_pv(
             const int   block = threadIdx.x*dpl/32;
             const float dmax  = V_max[block]*(1.0f/ALEXCT_PV_QMAX);
             constexpr int dpp = cpw > 2 ? 4 : dpl;
-            constexpr int cols_per_pass = q16 && cpw > 2 ? 2 : cpw;
+            constexpr int cols_per_pass = mapped && D == 256 && cpw > 2 ? 1 : q16 && cpw > 2 ? 2 : cpw;
+            constexpr int group_unroll = mapped && D == 256 && cpw > 2 ? 1 : nrows/8;
             const auto accumulate = [&](auto start) {
                 constexpr int first = decltype(start)::value;
                 constexpr int pass_cols = cpw - first < cols_per_pass ? cpw - first : cols_per_pass;
@@ -483,7 +485,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                             acc[jc][i] = 0;
                         }
                     }
-#pragma unroll
+#pragma unroll (group_unroll)
                     for (int g = 0; g < nrows/8; ++g) {
                         int4 p[pass_cols];
 #pragma unroll
@@ -517,6 +519,12 @@ static __global__ void alexct_fattn_dp2a_pv(
             accumulate(std::integral_constant<int, 0>{});
             if constexpr (cols_per_pass < cpw) {
                 accumulate(std::integral_constant<int, cols_per_pass>{});
+            }
+            if constexpr (2*cols_per_pass < cpw) {
+                accumulate(std::integral_constant<int, 2*cols_per_pass>{});
+            }
+            if constexpr (3*cols_per_pass < cpw) {
+                accumulate(std::integral_constant<int, 3*cols_per_pass>{});
             }
         } else if constexpr (pv8) {
             static_assert(cpw <= 4);
@@ -599,7 +607,8 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
             __syncthreads();
             const int block = threadIdx.x*dpl/32;
-#pragma unroll
+            constexpr int group_unroll = mapped && D == 256 && cpw > 1 ? 1 : nrows/4;
+#pragma unroll (group_unroll)
             for (int group = 0; group < nrows/4; ++group) {
                 float d[4];
 #pragma unroll
