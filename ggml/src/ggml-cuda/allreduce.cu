@@ -61,12 +61,15 @@
 // portable choice.
 // ---------------------------------------------------------------------------
 
+#if !(defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA))
+// Pascal excludes the kernel that polls these (its wait needs nanosleep), so they would be unreferenced there.
 static __device__ __forceinline__ void ggml_cuda_ar_signal_set(int * p, int token) {
     *(volatile int *)p = token;
 }
 static __device__ __forceinline__ int ggml_cuda_ar_signal_get(const int * p) {
     return *(const volatile int *)p;
 }
+#endif
 
 // Byte spacing between adjacent arrival ints.  64 bytes (one cache line)
 // ensures each GPU/block's arrival slot lives on its own line, preventing

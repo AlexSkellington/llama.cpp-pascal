@@ -242,6 +242,7 @@ static __global__ void cache_assign(
     __shared__ int n_uniq;
     __shared__ int n_miss;
     __shared__ int n_host; // the misses left to the host are the first ones of s_miss
+    __shared__ uint64_t s_token_zero[CUDA_CACHE_SHARE_MAX_TOKENS]; // thread 0 only, dynamically indexed
 
     int32_t * map = st.map + (int64_t) il*st.n_expert;
 
@@ -328,7 +329,10 @@ static __global__ void cache_assign(
             }
             // each gets one of the n_zero slots after the cached ones that its tokens do not use yet, a miss that gets none is copied
             const int n_used = n_ids/n_tokens;
-            uint64_t token_zero[CUDA_CACHE_SHARE_MAX_TOKENS] = { 0 };
+            uint64_t * token_zero = s_token_zero;
+            for (int i = 0; i < CUDA_CACHE_SHARE_MAX_TOKENS; ++i) {
+                token_zero[i] = 0;
+            }
             for (int i = 0; i < n_keep; ) {
                 const int32_t e = s_uniq[s_miss[i]];
                 uint64_t used = 0;

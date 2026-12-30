@@ -560,21 +560,13 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     float sum[J*I / (nwarps*warp_size)] = {0.0f};
 
     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
-    constexpr bool bound_y_staging = J >= 72;
-#else
-    constexpr bool bound_y_staging = false;
-#endif
-    constexpr int y_step = nwarps*warp_size;
-    constexpr int y_load_unroll = bound_y_staging ? 1 : (J*MMQ_TILE_Y_K + y_step - 1)/y_step;
-
 
     for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
         load_tiles(x, x_gate, tile_x, offset_x + kb0, tile_x_i_max, stride_row_x);
         {
             const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
-#pragma unroll (y_load_unroll)
-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += y_step) {
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
                 int l = l0 + threadIdx.y*warp_size + threadIdx.x;
 
                 tile_y[l] = by0[l];
@@ -589,8 +581,8 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
 
         {
             const int * by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
-#pragma unroll (y_load_unroll)
-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += y_step) {
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
                 int l = l0 + threadIdx.y*warp_size + threadIdx.x;
 
                 tile_y[l] = by0[l];

@@ -286,7 +286,7 @@ __global__ void topk_moe_cuda(const float *         logits,
     //the expert weight as -inf to exclude from the next iteration
 
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
-    constexpr bool use_register_slots = n_experts >= 384 && experts_per_thread <= 32;
+    constexpr bool use_register_slots = n_experts >= 256 && experts_per_thread <= 32;
 #else
     constexpr bool use_register_slots = false;
 #endif
