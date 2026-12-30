@@ -111,10 +111,20 @@ static void alexct_pv_switch_V(ggml_backend_cuda_context & ctx, ggml_tensor * ds
 
 template <int kt, int vt, int D, int heads, bool fold, bool q16, bool pv16, bool pv8>
 static void alexct_qk_launch_queries(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int queries) {
+    const bool need_map = dst->src[5] != nullptr || dst->src[3] == nullptr ||
+            dst->src[1]->ne[1] % ALEXCT_PV_ROWS != 0 || ggml_flash_attn_ext_bias_is_indexed(dst);
     const auto launch = [&](auto tag) {
         constexpr int qcols = decltype(tag)::value;
+        if constexpr (heads == 8) {
+            if (!need_map) {
+                launch_fattn<D, qcols, heads, char, char, fold>(ctx, dst,
+                    alexct_fattn_dp2a_pv<kt, vt, D, qcols, heads, fold, q16, pv16, pv8, false>,
+                    alexct_pv_nwarps(qcols*heads), 0, ALEXCT_PV_ROWS, false, false, false, false, 32);
+                return;
+            }
+        }
         launch_fattn<D, qcols, heads, char, char, fold>(ctx, dst,
-            alexct_fattn_dp2a_pv<kt, vt, D, qcols, heads, fold, q16, pv16, pv8>,
+            alexct_fattn_dp2a_pv<kt, vt, D, qcols, heads, fold, q16, pv16, pv8, true>,
             alexct_pv_nwarps(qcols*heads), 0, ALEXCT_PV_ROWS, false, false, false, false, 32);
     };
     switch (queries) {

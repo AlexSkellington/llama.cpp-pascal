@@ -143,7 +143,7 @@ static __device__ __forceinline__ void alexct_pv_load_V(
 
 // ncols1 x ncols2 query columns per block, 32 keys per tile. fold: 6 heads of one K/V head share the 8 columns of ncols2 (0067).
 // Arguments: fattn_kernel_t, byte strides (launch_fattn with T_K_stride = T_V_stride = char).
-template <int kt, int vt, int D, int ncols1, int ncols2, bool fold, bool q16 = false, bool pv16 = true, bool pv8 = false>
+template <int kt, int vt, int D, int ncols1, int ncols2, bool fold, bool q16 = false, bool pv16 = true, bool pv8 = false, bool mapped = false>
 __launch_bounds__(32*alexct_pv_nwarps(ncols1*ncols2), ncols1*ncols2 <= 8 ? 4 : 2)
 static __global__ void alexct_fattn_dp2a_pv(
         const float2 * Q_f2,
@@ -176,7 +176,7 @@ static __global__ void alexct_fattn_dp2a_pv(
     constexpr int nthr   = 32*nwarps;
     static_assert(!pv16 || !pv8);
     constexpr bool pv_quant = pv16 || pv8;
-    constexpr bool mapped = q16 || pv8;
+    // mapped template parameter: false for aligned dense KV, true for compact rows/partial tails/indexed bias
     constexpr int cpw    = (ncols + nwarps - 1)/nwarps;
     constexpr int columns = cpw*nwarps;     // query columns per warp
     constexpr int nrows  = ALEXCT_PV_ROWS;
@@ -322,9 +322,23 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
         }
         const int base = indexed_rows ? 0 : k0;
-        alexct_pv_load_K<kt, D, nthr, pitch, mapped>(K_t + int64_t(base)*nb11, nb11, KP_tile, tile_rows);
-        if constexpr (!q16 || pv_quant) {
-            alexct_pv_load_V<vt, D, nthr, mapped>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
+        if constexpr (mapped) {
+            if (tile_rows) {
+                alexct_pv_load_K<kt, D, nthr, pitch, true>(K_t + int64_t(base)*nb11, nb11, KP_tile, tile_rows);
+                if constexpr (!q16 || pv_quant) {
+                    alexct_pv_load_V<vt, D, nthr, true>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
+                }
+            } else {
+                alexct_pv_load_K<kt, D, nthr, pitch, false>(K_t + int64_t(base)*nb11, nb11, KP_tile, nullptr);
+                if constexpr (!q16 || pv_quant) {
+                    alexct_pv_load_V<vt, D, nthr, false>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, nullptr);
+                }
+            }
+        } else {
+            alexct_pv_load_K<kt, D, nthr, pitch, false>(K_t + int64_t(base)*nb11, nb11, KP_tile, nullptr);
+            if constexpr (!q16 || pv_quant) {
+                alexct_pv_load_V<vt, D, nthr, false>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, nullptr);
+            }
         }
         __syncthreads();
 
@@ -424,7 +438,11 @@ static __global__ void alexct_fattn_dp2a_pv(
         // warps start scoring before issuing V loads, then join at the P handoff.
         if constexpr (q16 && !pv_quant) {
             const char * values = ptr_shared ? (const char *) ((const volatile unsigned long long *) ptrs)[1] : V;
-            alexct_pv_load_V<vt, D, nthr, mapped>(values + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
+            if (tile_rows) {
+                alexct_pv_load_V<vt, D, nthr, true>(values + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
+            } else {
+                alexct_pv_load_V<vt, D, nthr, false>(values + int64_t(base)*nb21, nb21, V_tile, V_scale, nullptr);
+            }
         }
         __syncthreads(); // V is ready and all warps have finished reading K.
 
