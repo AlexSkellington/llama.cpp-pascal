@@ -214,5 +214,4 @@ shared memory and both error and time before considering a default change.
 
 For the legacy QK tile compare D=256, GQA2/4/6/8, aligned and partial KV, Q8_0
 and IQ4_NL. Include packed prefill independently from decode and verify the
-emitted shared-load width and the resident-block bounds. Prefill reuses the score buffer for packed P and
-per-warp scales. The online softmax and split layout are unchanged.
+emitted shared-load width and the two- versus three-block configurations.
