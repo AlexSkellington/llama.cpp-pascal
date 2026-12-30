@@ -17,7 +17,7 @@ import argparse
 import re
 import subprocess
 import sys
-from registry import ROOT, Registry
+from registry import DIRECTORY, DOCS, ROOT, Registry
 
 READ = re.compile(r'\b(?:getenv|kd_env_on|kd_env_int|set_env)\s*\(\s*"([A-Z][A-Z0-9_]+)"')
 # llama_env_get("NEW", "OLD") / llama_env_flag("NEW", "OLD", def): both the name and its older name are reads
@@ -36,7 +36,7 @@ def reads(ref=None):
         files = [p for p in git("ls-files").splitlines() if p.endswith(EXTS)]
         for f in files:
             try:
-                text = (ROOT / f).read_text(errors="replace")
+                text = (ROOT / f).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             for i, line in enumerate(text.splitlines(), 1):
@@ -69,23 +69,38 @@ def cell(v):
     return str(v).replace("|", "\\|")
 
 
-def markdown(table):
-    """switches.md: the intro kept from the file, then one table per category, generated from switches.json."""
-    md = (ROOT / "docs/backend/pascal/switches.md").read_text()
-    intro = md.split("\n## ", 1)[0].rstrip() + "\n"
-    out = [intro]
-    for name, what in table["categories"].items():
-        rows = [r for r in table["switches"] if r["category"] == name]
-        if not rows:
-            continue
-        out.append(f"\n## {name}\n\n{what}. Page: [{name}.md]({name}.md).\n\n"
-                   "| switch | kind | default | patch | meaning | read at | origin | source |\n"
-                   "|---|---|---|---|---|---|---|---|\n")
-        for r in rows:
-            at = "<br>".join(f"`{x}`" for x in r["read_at"]) or "-"
-            out.append(f"| `{r['name']}` | {r['kind']} | {cell(r['default'])} | {cell(r['patch'])} | "
-                       f"{cell(r['meaning'])} | {at} | {r['origin']} | {r['source']} |\n")
+def rows_markdown(rows):
+    out = ["| switch | kind | default | patch | meaning | read at | origin | source |\n"
+           "|---|---|---|---|---|---|---|---|\n"]
+    for r in rows:
+        at = "<br>".join(f"`{x}`" for x in r["read_at"]) or "-"
+        out.append(f"| `{r['name']}` | {r['kind']} | {cell(r['default'])} | {cell(r['patch'])} | "
+                   f"{cell(r['meaning'])} | {at} | {r['origin']} | {r['source']} |\n")
     return "".join(out)
+
+
+def generated_docs(registry):
+    """Keep migrating categories on separate pages so later changes stay local."""
+    master = DOCS / "switches.md"
+    intro = master.read_text(encoding="utf-8").split("\n## ", 1)[0].rstrip() + "\n"
+    out = [intro]
+    pages = {}
+    for name, what in registry.switches["categories"].items():
+        rows = [r for r in registry.legacy_switches["switches"] if r["category"] == name]
+        module = registry.modules.get(name)
+        if not rows and not module:
+            continue
+        out.append(f"\n## {name}\n\n{what}. Page: [{name}.md]({name}.md).\n\n")
+        if module:
+            category_page = DIRECTORY / f"{name}-switches.md"
+            out.append(f"[Category switch table](registry/{category_page.name}).\n\n")
+            pages[category_page] = (f"# {name} switches\n\n"
+                                    f"From [{name}.json]({name}.json).\n\n"
+                                    + rows_markdown(module["switches"]))
+        if rows:
+            out.append(rows_markdown(rows))
+    pages[master] = "".join(out)
+    return pages
 
 
 def main():
@@ -123,14 +138,18 @@ def main():
     for n in macros(rows):
         sys.stdout.write(f"STALE MACRO: {n} not found in the source" + "\n")
         bad += 1
-    if not a.update and (ROOT / "docs/backend/pascal/switches.md").read_text() != markdown(table):
-        sys.stdout.write("switches.md differs from switches.json: run with --update" + "\n")
-        bad += 1
+    for path, contents in generated_docs(registry).items():
+        previous = path.read_text(encoding="utf-8") if path.is_file() else None
+        if contents != previous:
+            if a.update:
+                path.write_text(contents, encoding="utf-8")
+            else:
+                sys.stdout.write(f"{path.name} differs from the registry: run with --update\n")
+                bad += 1
     if a.update:
         table["generated_from"]["tree"] = "pascal " + git("rev-parse", "--short=9", "HEAD").strip()
         table["generated_from"]["upstream_base"] = base[:9]
         registry.save()
-        (ROOT / "docs/backend/pascal/switches.md").write_text(markdown(table))
         sys.stdout.write(f"read_at refreshed for {len(rows)} rows (base {base[:9]})" + "\n")
         bad = sum(1 for n in fork if n not in by_name) + sum(1 for r in rows if r["kind"] == "env" and r["name"] not in fork)
     sys.stdout.write(f"{len(rows)} rows, {len(fork)} fork-only switches read in the tree, {bad} problem(s)" + "\n")
