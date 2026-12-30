@@ -334,7 +334,12 @@ static __global__ void flash_attn_ext_vec(
                 KQ_reg[j] = sum;
             }
         } else {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+            constexpr int kq_unroll = D >= 256 ? 2 : nthreads_KQ;
+#pragma unroll (kq_unroll)
+#else
 #pragma unroll
+#endif
             for (int i_KQ_0 = 0; i_KQ_0 < nthreads_KQ; ++i_KQ_0) {
                 const int i_KQ = threadIdx.y*WARP_SIZE + (nthreads_KQ == WARP_SIZE ? 0 : (threadIdx.x & ~(nthreads_KQ-1))) + i_KQ_0;
                 const char * K_row = use_kv_rows ? K + int64_t(max(rows[k_VKQ_0 + i_KQ], 0))*s11 : K + i_KQ*s11;
@@ -399,7 +404,13 @@ static __global__ void flash_attn_ext_vec(
 
         ggml_cuda_syncwarp(); // Needed for KQ synchronization.
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+        // Keep dequantized rows and their positions live only for a short span.
+        constexpr int value_unroll = D >= 256 ? 2 : WARP_SIZE/V_cols_per_iter;
+#pragma unroll (value_unroll)
+#else
 #pragma unroll
+#endif
         for (int k0 = 0; k0 < WARP_SIZE; k0 += V_cols_per_iter) {
             const int k = threadIdx.y*WARP_SIZE + k0 + (nthreads_V == WARP_SIZE ? 0 : threadIdx.x / nthreads_V);
             const char * V_row = V + (use_kv_rows ? int64_t(max(rows[k_VKQ_0 + k], 0))*s21 : k*s21);
@@ -591,9 +602,21 @@ static __global__ void flash_attn_ext_vec(
 
     }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    if (gridDim.y != 1) {
+        // Select the writer without indexing the two register arrays by lane.
+#pragma unroll
+        for (int j = 0; j < ncols; ++j) {
+            if (tid == j && (ncols == 1 || ic0 + j < int(ne01.z))) {
+                dst_meta[((sequence*int(ne01.z) + ic0 + j)*ne02 + head)*gridDim.y + blockIdx.y] = make_float2(KQ_max[j], KQ_sum[j]);
+            }
+        }
+    }
+#else
     if (gridDim.y != 1 && tid < ncols && (ncols == 1 || ic0 + tid < int(ne01.z))) {
         dst_meta[((sequence*int(ne01.z) + ic0 + tid)*ne02 + head)*gridDim.y + blockIdx.y] = make_float2(KQ_max[tid], KQ_sum[tid]);
     }
+#endif
 #else
     GGML_UNUSED_VARS(Q_ptr, K_ptr, V_ptr, mask_ptr, sinks_ptr, KV_max_ptr, KV_rows_ptr, dst_ptr, dst_meta_ptr, scale,
         max_bias, m0, m1, n_head_log2, logit_softcap,

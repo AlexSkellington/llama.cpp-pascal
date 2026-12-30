@@ -77,13 +77,72 @@ static __global__ void rwkv_wkv7_f32(const int B, const int T, const int C, cons
     const int state_size = C * head_size;
     const int n_seq_tokens = T / B;
 
-    float state[head_size];
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    // Put the last 24 values of the 128-wide state in a bank-contiguous
+    // shared window. The dot-product order is still the original 0..127.
+    constexpr int tail = block_size == 128 ? 24 : 0;
+    constexpr int resident = block_size - tail;
+    __shared__ float state_tail[tail > 0 ? tail*block_size : 1];
+    float4 state[resident/4];
+#else
+    constexpr int resident = block_size;
+    float state[resident];
+#endif
+    const auto get_state4 = [&](const int j) -> float4 & {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+        return state[j/4];
+#else
+        return (float4 &)(state[j]);
+#endif
+    };
     __shared__ float _r[head_size], _w[head_size], _k[head_size], _a[head_size], _b[head_size];
 
-    #pragma unroll
-    for (int i = 0; i < head_size; i++) {
-        state[i] = s[batch_i * state_size + head_i * head_size * head_size + tid * head_size + i];
+    const auto add_sa = [&](float & sum, const float4 & av, const float4 & sv) {
+        sum += av.x * sv.x;
+        sum += av.y * sv.y;
+        sum += av.z * sv.z;
+        sum += av.w * sv.w;
+    };
+    const auto update = [&](float & y, const int j, const float token_v, const float sa, float4 & st) {
+        const float4 & rv = (float4 &)(_r[j]);
+        const float4 & wv = (float4 &)(_w[j]);
+        const float4 & kv = (float4 &)(_k[j]);
+        const float4 & bv = (float4 &)(_b[j]);
+
+        const float kx = kv.x * token_v;
+        const float ky = kv.y * token_v;
+        const float kz = kv.z * token_v;
+        const float kw = kv.w * token_v;
+
+        st.x = st.x * wv.x + kx + sa * bv.x;
+        st.y = st.y * wv.y + ky + sa * bv.y;
+        st.z = st.z * wv.z + kz + sa * bv.z;
+        st.w = st.w * wv.w + kw + sa * bv.w;
+
+        y += st.x * rv.x;
+        y += st.y * rv.y;
+        y += st.z * rv.z;
+        y += st.w * rv.w;
+    };
+
+    const int state_offset = batch_i * state_size + head_i * head_size * head_size + tid * head_size;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll
+    for (int i = 0; i < resident; i += 4) {
+        const float * src = s + state_offset + i;
+        state[i/4] = make_float4(src[0], src[1], src[2], src[3]);
     }
+#pragma unroll 1
+    for (int i = resident; i < head_size; ++i) {
+        state_tail[(i - resident)*head_size + tid] =
+                s[state_offset + i];
+    }
+#else
+#pragma unroll
+    for (int i = 0; i < resident; ++i) {
+        state[i] = s[state_offset + i];
+    }
+#endif
 
     for (int t = batch_i * n_seq_tokens * C + head_i * head_size + tid; t < (batch_i + 1) * n_seq_tokens * C + head_i * head_size + tid; t += C) {
         __syncthreads();
@@ -95,49 +154,65 @@ static __global__ void rwkv_wkv7_f32(const int B, const int T, const int C, cons
         __syncthreads();
 
         float sa = 0;
-        #pragma unroll
-        for (int j = 0; j < head_size; j += 4)
-        {
-            const float4& a = (float4&)(_a[j]);
-            const float4& s = (float4&)(state[j]);
-            sa += a.x * s.x;
-            sa += a.y * s.y;
-            sa += a.z * s.z;
-            sa += a.w * s.w;
+#pragma unroll
+        for (int j = 0; j < resident; j += 4) {
+            add_sa(sa, (float4 &)(_a[j]), get_state4(j));
         }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+        for (int j = resident; j < head_size; j += 4) {
+            const int index = (j - resident)*head_size + tid;
+            const float4 st = make_float4(state_tail[index], state_tail[index + head_size],
+                                          state_tail[index + 2*head_size], state_tail[index + 3*head_size]);
+            add_sa(sa, (float4 &)(_a[j]), st);
+        }
+#endif
 
         const float _v = v[t];
         float y = 0;
-        for (int j = 0; j < head_size; j += 4) {
-            const float4& r = (float4&)(_r[j]);
-            const float4& w = (float4&)(_w[j]);
-            const float4& k = (float4&)(_k[j]);
-            const float4& b = (float4&)(_b[j]);
-            float4& s = (float4&)(state[j]);
-            float4 kv;
-
-            kv.x = k.x * _v;
-            kv.y = k.y * _v;
-            kv.z = k.z * _v;
-            kv.w = k.w * _v;
-
-            s.x = s.x * w.x + kv.x + sa * b.x;
-            s.y = s.y * w.y + kv.y + sa * b.y;
-            s.z = s.z * w.z + kv.z + sa * b.z;
-            s.w = s.w * w.w + kv.w + sa * b.w;
-
-            y += s.x * r.x;
-            y += s.y * r.y;
-            y += s.z * r.z;
-            y += s.w * r.w;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll
+#endif
+        for (int j = 0; j < resident; j += 4) {
+            update(y, j, _v, sa, get_state4(j));
         }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+        for (int j = resident; j < head_size; j += 4) {
+            const int index = (j - resident)*head_size + tid;
+            float4 st = make_float4(state_tail[index], state_tail[index + head_size],
+                                    state_tail[index + 2*head_size], state_tail[index + 3*head_size]);
+            update(y, j, _v, sa, st);
+            state_tail[index] = st.x;
+            state_tail[index + head_size] = st.y;
+            state_tail[index + 2*head_size] = st.z;
+            state_tail[index + 3*head_size] = st.w;
+        }
+#endif
         dst[t] = y;
     }
 
-    #pragma unroll
-    for (int i = 0; i < head_size; i++) {
-        dst[T * C + batch_i * state_size + head_i * head_size * head_size + tid * head_size + i] = state[i];
+    float * const final_state = dst + T * C + state_offset;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll
+    for (int i = 0; i < resident; i += 4) {
+        const float4 st = state[i/4];
+        final_state[i + 0] = st.x;
+        final_state[i + 1] = st.y;
+        final_state[i + 2] = st.z;
+        final_state[i + 3] = st.w;
     }
+#pragma unroll 1
+    for (int i = resident; i < head_size; ++i) {
+        final_state[i] =
+                state_tail[(i - resident)*head_size + tid];
+    }
+#else
+#pragma unroll
+    for (int i = 0; i < resident; ++i) {
+        final_state[i] = state[i];
+    }
+#endif
 }
 
 template <int rows_per_block>

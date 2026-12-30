@@ -125,7 +125,11 @@ static __global__ void conv3d_implicit_gemm_f16(const half * __restrict__ input,
     const int                  end            = int(int64_t(tiles) * (split + 1) / split_k) * BK;
     for (int k0 = begin; k0 < end; k0 += BK) {
         if (aligned_weights) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+#else
 #pragma unroll
+#endif
             for (int i0 = 0; i0 < BM * BK / 8; i0 += nthreads) {
                 const int  i   = i0 + tid;
                 const int  row = i / (BK / 8), col = 8 * (i % (BK / 8));
@@ -135,7 +139,11 @@ static __global__ void conv3d_implicit_gemm_f16(const half * __restrict__ input,
                 *(int4 *) &a_s[row][col / 2] = v;
             }
         } else {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+#else
 #pragma unroll
+#endif
             for (int i0 = 0; i0 < BM * BK / 2; i0 += nthreads) {
                 const int i   = i0 + tid;
                 const int row = i / (BK / 2), col = 2 * (i % (BK / 2));
@@ -149,7 +157,12 @@ static __global__ void conv3d_implicit_gemm_f16(const half * __restrict__ input,
                 a_s[row][col / 2] = __halves2half2(lo, hi);
             }
         }
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+// Avoid hoisting the padded input addresses and predicates for an entire K tile.
+#pragma unroll 1
+#else
 #pragma unroll
+#endif
         for (int kb = 0; kb < BK; kb += nthreads / (BN / 2)) {
             const int k  = kb + load_row;
             const int ki = k0 + k;
@@ -183,7 +196,11 @@ static __global__ void conv3d_implicit_gemm_f16(const half * __restrict__ input,
                 }
             }
         } else {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+#else
 #pragma unroll 4
+#endif
             for (int k = 0; k < BK; ++k) {
                 float a[RM], b[RN];
 #pragma unroll
