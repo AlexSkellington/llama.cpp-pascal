@@ -299,6 +299,18 @@ static __device__ __forceinline__ float lp0077_sum_abs(const float4 v) {
     return (fabsf(v.x) + fabsf(v.y)) + (fabsf(v.z) + fabsf(v.w));
 }
 
+static __device__ __forceinline__ float lp0077_block_max(const float4 * v) {
+    return fmaxf(fmaxf(lp0077_amax(v[0]), lp0077_amax(v[1])),
+                 fmaxf(lp0077_amax(v[2]), lp0077_amax(v[3])));
+}
+
+static __device__ __forceinline__ bool lp0077_choose_sqrt(const float4 * v, float amax) {
+    // The squared quantization step of sqrt companding is proportional to 4*|x|/amax.
+    const float total = (lp0077_sum_abs(v[0]) + lp0077_sum_abs(v[1])) +
+                        (lp0077_sum_abs(v[2]) + lp0077_sum_abs(v[3]));
+    return amax > 0.25f * total;
+}
+
 static __device__ __forceinline__ int4 lp0077_pack_block(const float4 * v, float amax, int mode, float & h, float & f) {
     h = mode == 0 ? __fmul_rn(amax, 1.0f/127.0f) : amax;
     f = lp0077_factor(h, mode);
@@ -313,14 +325,9 @@ static __device__ __forceinline__ void lp0077_pack_chunk(
     static_assert(!adaptive || block16);
     if constexpr (block16) {
         static_assert(!wide);
-        const float amax = fmaxf(fmaxf(lp0077_amax(v[0]), lp0077_amax(v[1])),
-                                 fmaxf(lp0077_amax(v[2]), lp0077_amax(v[3])));
+        const float amax = lp0077_block_max(v);
         if constexpr (adaptive) {
-            // The squared quantization step of sqrt companding is proportional to 4*|x|/amax.
-            // Compare the mean absolute value with amax/4 to select a rule for the whole packet.
-            const float total = (lp0077_sum_abs(v[0]) + lp0077_sum_abs(v[1])) +
-                                (lp0077_sum_abs(v[2]) + lp0077_sum_abs(v[3]));
-            if (amax > 0.25f * total) {
+            if (lp0077_choose_sqrt(v, amax)) {
                 q = lp0077_pack_block(v, amax, 1, h, f);
                 f = __uint_as_float(__float_as_uint(f) | 0x80000000u);
             } else {
@@ -517,16 +524,28 @@ static __global__ void lp0077_allreduce_quantized(
 template <bool wide, bool block16, bool compact>
 using lp0091_scale = std::conditional_t<compact, uint16_t, lp0077_scale<wide, block16>>;
 
-static __device__ __forceinline__ uint16_t lp0091_scale16(float scale) {
-    // Round the magnitude and restore the sign tag. No reduced-precision arithmetic is used.
-    const uint32_t bits = __float_as_uint(scale);
-    const uint32_t mag = bits & 0x7fffffffu;
-    const uint32_t rounded = mag + 0x7fffu + ((mag >> 16) & 1u);
-    return uint16_t(((bits & 0x80000000u) | rounded) >> 16);
+static __device__ __forceinline__ float lp0091_scale16_peak(uint16_t bits) {
+    return __half2float(__ushort_as_half(bits & 0x7fffu));
 }
 
 static __device__ __forceinline__ float lp0091_expand_scale16(uint16_t bits) {
-    return __uint_as_float(uint32_t(bits) << 16);
+    const uint32_t tag = uint32_t(bits & 0x8000u) << 16;
+    const float peak = lp0091_scale16_peak(bits);
+    const float factor = tag ? lp0077_factor(peak, 1) : __fmul_rn(peak, 1.0f/127.0f);
+    return __uint_as_float(__float_as_uint(factor) | tag);
+}
+
+template <bool adaptive>
+static __device__ __forceinline__ int4 lp0091_pack_scale16(const float4 * v, uint16_t & scale) {
+    const float amax = lp0077_block_max(v);
+    const bool square = !adaptive || lp0077_choose_sqrt(v, amax);
+    // E5M10 stores the block peak. Both codec stages derive their FP32 scale from
+    // the rounded peak; its sign bit travels as the linear/square-root tag.
+    scale = __half_as_ushort(__float2half_rn(fminf(amax, 65504.0f)));
+    const float peak = lp0091_scale16_peak(scale);
+    scale |= square ? 0x8000u : 0u;
+    float h, f;
+    return square ? lp0077_pack_block(v, peak, 1, h, f) : lp0077_pack_block(v, peak, 0, h, f);
 }
 
 // local patch 0091: copy-engine transport for 0077. Chunk c = 16 elements; 32-element group g = c/2 (one fp16 scale).
@@ -543,20 +562,24 @@ static __global__ void lp0091_quant(const float * __restrict__ data, lp0077_pack
         for (int k = 0; k < 4; ++k) {
             v[k] = d4[4*c + k];
         }
-        float h, f;
-        lp0077_packet<wide> q;
-        lp0077_pack_chunk<wide, block16, adaptive>(v, mode, h, f, q);
-        sq[c] = q;
         if constexpr (compact) {
-            static_assert(adaptive && block16 && !wide);
-            sd[c] = lp0091_scale16(f);
-        } else if constexpr (block16) {
-            sd[c] = f;
-        } else if ((lane & 1) == 0) {
-            if constexpr (wide) {
-                sd[c/2] = h;
-            } else {
-                sd[c/2] = __float2half(h);  // h is fp16-exact
+            static_assert(block16 && !wide);
+            uint16_t scale;
+            sq[c] = lp0091_pack_scale16<adaptive>(v, scale);
+            sd[c] = scale;
+        } else {
+            float h, f;
+            lp0077_packet<wide> q;
+            lp0077_pack_chunk<wide, block16, adaptive>(v, mode, h, f, q);
+            sq[c] = q;
+            if constexpr (block16) {
+                sd[c] = f;
+            } else if ((lane & 1) == 0) {
+                if constexpr (wide) {
+                    sd[c/2] = h;
+                } else {
+                    sd[c/2] = __float2half(h);  // h is fp16-exact
+                }
             }
         }
     }
@@ -588,7 +611,7 @@ static __global__ void lp0091_combine(float * __restrict__ data, const lp0077_pa
                 return lp0077_peer_scale<wide, block16>(rd + c/(block16 ? 1 : 2), mode);
             }
         }();
-        lp0077_combine_chunk<wide, 1, adaptive>(w4 + 4*c, sq[c], f, (const int4 *) (rq + c), fp, mode, peer_first);
+        lp0077_combine_chunk<wide, 1, adaptive || compact>(w4 + 4*c, sq[c], f, (const int4 *) (rq + c), fp, mode, peer_first);
     }
 }
 
@@ -648,9 +671,9 @@ static void lp0091_init(alexct_p2p_ar * c) {
     const bool unified = c->mode == pascal_ar_mode::int8 || c->mode == pascal_ar_mode::int16;
     const char * packed = getenv("GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY");
     const char * scale16 = getenv("GGML_CUDA_PASCAL_ALLREDUCE_SCALE16");
-    c->lp0091_packed = unified && packed && atoi(packed) != 0;
-    c->lp0091_scale16 = c->mode == pascal_ar_mode::int8 && c->lp0077_mode == lp0077_adaptive_mode &&
-        scale16 && atoi(scale16) != 0;
+    c->lp0091_packed = unified && (!packed || atoi(packed) != 0);
+    c->lp0091_scale16 = c->mode == pascal_ar_mode::int8 && scale16 && atoi(scale16) != 0 &&
+        (c->lp0077_mode == -1 || c->lp0077_mode == 1 || c->lp0077_mode == lp0077_adaptive_mode);
     const size_t payload = lp0077_payload_bytes(c->lp0077_max, c->lp0077_int16);
     const size_t scales = lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16, c->mode == pascal_ar_mode::int8) /
         (c->lp0091_scale16 ? 2 : 1);
@@ -668,7 +691,7 @@ static void lp0091_init(alexct_p2p_ar * c) {
     }
     c->lp0091_on = true;
     GGML_LOG_WARN("LP0091: quantized all-reduce over copy engines (%s DMA, %s scales)\n",
-        c->lp0091_packed ? "packed" : "separate", c->lp0091_scale16 ? "16-bit FP32 bits" : "standard");
+        c->lp0091_packed ? "packed" : "separate", c->lp0091_scale16 ? "tagged E5M10 peak" : "standard");
 }
 
 template <bool wide, bool block16 = false, bool adaptive = false, bool compact = false>
@@ -774,7 +797,7 @@ static int lp0077_eff_mode(const alexct_p2p_ar * c) {
     if (lp0077_moe_seen.load(std::memory_order_relaxed)) {
         return c->mode == pascal_ar_mode::int8 ? 1 : LP0077_MODE_MOE;
     }
-    return LP0077_MODE_DENSE;
+    return c->mode == pascal_ar_mode::int8 ? lp0077_adaptive_mode : LP0077_MODE_DENSE;
 }
 
 #include "p2p-allreduce-mode.cuh"
@@ -810,7 +833,11 @@ void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
         }
         if (c->mode == pascal_ar_mode::int8) {
             if (c->lp0091_scale16) {
-                pascal_allreduce_copy_quantized<false, true, true, true>(c, tensors, ne, mode);
+                if (mode == lp0077_adaptive_mode) {
+                    pascal_allreduce_copy_quantized<false, true, true, true>(c, tensors, ne, mode);
+                } else {
+                    pascal_allreduce_copy_quantized<false, true, false, true>(c, tensors, ne, mode);
+                }
             } else if (mode == lp0077_adaptive_mode) {
                 pascal_allreduce_copy_quantized<false, true, true>(c, tensors, ne, mode);
             } else {

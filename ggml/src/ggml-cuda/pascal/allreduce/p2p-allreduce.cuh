@@ -65,7 +65,7 @@ struct alexct_p2p_ar {
     // local patch 0091: copy-engine transport for 0077 (send = local quantized copy, recv = written by the peer's DMA)
     bool                        lp0091_on     = false;
     bool                        lp0091_packed = false;   // payload and scales share each owned send/recv allocation
-    bool                        lp0091_scale16 = false;  // integer-rounded FP32 scale bits for adaptive INT8 copy
+    bool                        lp0091_scale16 = false;  // tagged E5M10 block peak for INT8 copy
     // local patch 0165: always reduce in FP32 (no BF16 squeeze, no 0077 int8): the tensor-split vision projector
     bool                        lp165_exact   = false;
     int8_t *                    lp0091_sq[2]  = {nullptr, nullptr};
