@@ -2180,6 +2180,7 @@ static const char * lp_fattn_decode_qk_mode() {
         if (value && *value) {
             if (strcmp(value, "off") == 0) { return "off"; }
             if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
+            if (strcmp(value, "dp2a") == 0) { return "dp2a"; }
             GGML_LOG_WARN("Pascal FlashAttention: invalid decode Q.K mode; using legacy selection\n");
         }
         return "legacy";
@@ -2443,7 +2444,7 @@ static bool lp31_decode_shape(const ggml_tensor * Q, const ggml_tensor * K) {
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
     const char * mode = lp_fattn_decode_qk_mode();
     const bool enabled = strcmp(mode, "legacy") == 0 ? on31 && lp27_enabled() :
-        strcmp(mode, "dp4a") == 0 && PASCAL_ON("0031", true);
+        (strcmp(mode, "dp4a") == 0 || strcmp(mode, "dp2a") == 0) && PASCAL_ON("0031", true);
     return enabled && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
 }
 

@@ -5,6 +5,7 @@
 #include "../common-all.cuh"
 
 // one predicate for the kernel choice, the allocator and the launcher: true = K and V are read as they are, no F16 copies
+bool ggml_cuda_fattn_dp2a_qk_eligible(const ggml_tensor * dst, int cc);
 bool ggml_cuda_fattn_dp2a_pv_eligible(const ggml_tensor * dst, int cc);
 
 // runs the operator and returns true if it is eligible
