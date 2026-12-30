@@ -34,11 +34,11 @@ struct alexct_p2p_ar {
     cudaEvent_t                 fp32_copied[2] = {nullptr, nullptr};
     cudaEvent_t                 fp32_consumed[2] = {nullptr, nullptr};
 
-    static constexpr int        int8_copy_chunks = 2;
-    cudaStream_t                int8_copy_stream[2] = {nullptr, nullptr};
-    cudaEvent_t                 int8_encoded[2][int8_copy_chunks] = {};
-    cudaEvent_t                 int8_copied[2][int8_copy_chunks] = {};
-    bool                        int8_pipeline_ready = false;
+    static constexpr int        copy_chunks = 2;
+    cudaStream_t                copy_stream[2] = {nullptr, nullptr};
+    cudaEvent_t                 copy_input_ready[2][copy_chunks] = {};
+    cudaEvent_t                 copy_complete[2][copy_chunks] = {};
+    bool                        copy_pipeline_ready = false;
 
     std::vector<ggml_backend_t> backends;   // copies of the comm context's, taken before lp0029_init
     std::vector<int>            dev_ids;

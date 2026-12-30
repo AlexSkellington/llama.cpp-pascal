@@ -667,7 +667,9 @@ void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
             PASCAL_FIRED("0091");
         }
         if (c->mode == pascal_ar_mode::int8) {
-            pascal_allreduce_copy_int8(c, tensors, ne, lp0077_eff_mode(c));
+            pascal_allreduce_copy_quantized<false, true>(c, tensors, ne, lp0077_eff_mode(c));
+        } else if (c->mode == pascal_ar_mode::int16) {
+            pascal_allreduce_copy_quantized<true, false>(c, tensors, ne, 0);
         } else if (c->lp0077_int16) {
             lp0091_allreduce<true>(c, tensors, ne, 0);
         } else {
