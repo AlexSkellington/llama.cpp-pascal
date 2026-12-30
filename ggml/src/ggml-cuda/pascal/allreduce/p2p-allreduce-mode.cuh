@@ -223,10 +223,10 @@ bool pascal_allreduce_copy_fp32(alexct_p2p_ar * c, ggml_tensor ** tensors, int64
     return true;
 }
 
-template <bool wide, bool block16>
+template <bool wide, bool block16, bool adaptive = false, bool compact = false>
 static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** tensors, int64_t ne, int mode) {
     if (!c->copy_pipeline_ready || ne < pascal_copy_pipeline_min) {
-        lp0091_allreduce<wide, block16>(c, tensors, ne, mode);
+        lp0091_allreduce<wide, block16, adaptive, compact>(c, tensors, ne, mode);
         return;
     }
     cudaStream_t compute[2];
@@ -244,18 +244,17 @@ static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** te
     const int64_t length[] = {cut, ne - cut};
     constexpr int threads = 256;
     using packet = lp0077_packet<wide>;
-    using scale = lp0077_scale<wide, block16>;
+    const bool packed = c->lp0091_packed;
     for (int k = 0; k < alexct_p2p_ar::copy_chunks; ++k) {
         const int64_t packets = length[k]/16;
-        const size_t payload_offset = lp0077_payload_bytes(offset[k], wide);
-        const size_t scale_offset = lp0077_scale_bytes(offset[k], wide, block16);
+        const lp0091_copy_span<wide, block16, compact> span(offset[k], length[k]);
         const int blocks = int(std::min<int64_t>((packets + threads - 1)/threads, 1024));
         for (int r = 0; r < 2; ++r) {
             ggml_cuda_set_device(c->dev_ids[r]);
-            auto * payload = reinterpret_cast<packet *>(c->lp0091_sq[r] + payload_offset);
-            auto * scales = reinterpret_cast<scale *>(static_cast<char *>(c->lp0091_sd[r]) + scale_offset);
+            auto * payload = reinterpret_cast<packet *>(span.payload(c->lp0091_sq[r], packed));
+            auto * scales = span.scales(c->lp0091_sq[r], c->lp0091_sd[r], packed);
             auto * data = static_cast<const float *>(tensors[r]->data) + offset[k];
-            lp0091_quant<wide, block16><<<blocks, threads, 0, compute[r]>>>(data, payload, scales, packets, mode);
+            lp0091_quant<wide, block16, adaptive, compact><<<blocks, threads, 0, compute[r]>>>(data, payload, scales, packets, mode);
             CUDA_CHECK(cudaGetLastError());
             CUDA_CHECK(cudaEventRecord(c->copy_input_ready[r][k], compute[r]));
 
@@ -265,29 +264,25 @@ static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** te
             // The receive allocation is shared with the unchunked path. Both paths
             // publish completion to the same event before a later call can reuse it.
             CUDA_CHECK(cudaStreamWaitEvent(dma, c->lp0091_ev_done[peer], 0));
-            CUDA_CHECK(cudaMemcpyPeerAsync(c->lp0091_rq[peer] + payload_offset, c->dev_ids[peer],
-                payload, c->dev_ids[r], lp0077_payload_bytes(length[k], wide), dma));
-            CUDA_CHECK(cudaMemcpyPeerAsync(static_cast<char *>(c->lp0091_rd[peer]) + scale_offset, c->dev_ids[peer],
-                scales, c->dev_ids[r], lp0077_scale_bytes(length[k], wide, block16), dma));
+            span.copy_peer(c, r, dma);
             CUDA_CHECK(cudaEventRecord(c->copy_complete[r][k], dma));
         }
     }
 
     for (int k = 0; k < alexct_p2p_ar::copy_chunks; ++k) {
         const int64_t packets = length[k]/16;
-        const size_t payload_offset = lp0077_payload_bytes(offset[k], wide);
-        const size_t scale_offset = lp0077_scale_bytes(offset[k], wide, block16);
+        const lp0091_copy_span<wide, block16, compact> span(offset[k], length[k]);
         const int blocks = int(std::min<int64_t>((packets + threads - 1)/threads, 1024));
         for (int r = 0; r < 2; ++r) {
             ggml_cuda_set_device(c->dev_ids[r]);
             CUDA_CHECK(cudaStreamWaitEvent(compute[r], c->copy_complete[r][k], 0));
             CUDA_CHECK(cudaStreamWaitEvent(compute[r], c->copy_complete[1 - r][k], 0));
-            lp0091_combine<wide, block16><<<blocks, threads, 0, compute[r]>>>(
+            lp0091_combine<wide, block16, adaptive, compact><<<blocks, threads, 0, compute[r]>>>(
                 static_cast<float *>(tensors[r]->data) + offset[k],
-                reinterpret_cast<const packet *>(c->lp0091_sq[r] + payload_offset),
-                reinterpret_cast<const scale *>(static_cast<const char *>(c->lp0091_sd[r]) + scale_offset),
-                reinterpret_cast<const packet *>(c->lp0091_rq[r] + payload_offset),
-                reinterpret_cast<const scale *>(static_cast<const char *>(c->lp0091_rd[r]) + scale_offset), packets, mode);
+                reinterpret_cast<const packet *>(span.payload(c->lp0091_sq[r], packed)),
+                span.scales(c->lp0091_sq[r], c->lp0091_sd[r], packed),
+                reinterpret_cast<const packet *>(span.payload(c->lp0091_rq[r], packed)),
+                span.scales(c->lp0091_rq[r], c->lp0091_rd[r], packed), packets, mode, r != 0);
             CUDA_CHECK(cudaGetLastError());
         }
     }

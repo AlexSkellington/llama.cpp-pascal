@@ -116,7 +116,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:589"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:720"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -129,7 +129,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:609"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:740"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -142,7 +142,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:608"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:739"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -150,12 +150,12 @@
   {
    "name": "GGML_CUDA_LP0077_MODE",
    "kind": "env",
-   "default": "-1 = per arch (MoE 0 linear, dense 2 cube-root); 0/1/2 force",
+   "default": "-1 = existing per-model defaults",
    "category": "allreduce",
    "patch": "allreduce",
-   "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
+   "meaning": "0 linear, 1 square-root, 2 cube-root, or 3 adaptive linear/square-root for unified INT8 only. The explicit 3 uses a scale sign tag in the 16-value block.",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:612"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:743"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -181,7 +181,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:526"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:640"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -259,7 +259,33 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. Use the optional INT16 payload for SM 6.1 AllReduce: over the copy engines, or direct with GGML_CUDA_LP0091=0.",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:599"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:730"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Coalesce payload and scales into one peer copy per chunk for unified INT8 or INT16 copy.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:649"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_ALLREDUCE_SCALE16",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Use a 16-bit integer-rounded FP32 scale representation for adaptive INT8 copy.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:650"
    ],
    "origin": "pascal",
    "source": "code"

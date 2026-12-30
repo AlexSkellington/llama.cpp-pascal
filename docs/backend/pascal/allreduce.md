@@ -113,6 +113,97 @@ captures, and a forced NCCL fallback. Record the transport, register and
 local memory use, KLD, prefill, and draft acceptance before changing
 production defaults.
 
+## Adaptive INT8 and packed-copy qualification
+
+All three switches are opt-in and independently reversible.
+
+| Setting | Effect |
+|---|---|
+| `GGML_CUDA_LP0077_MODE=3` | Unified INT8 direct or copy. Use linear quantization unless the peak exceeds four times the block's mean absolute value. Use square-root companding for those blocks. Store the rule in the FP32 scale's sign bit. |
+| `GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=1` | Unified INT8 and INT16 copy. Submit payload and scales as one contiguous peer copy per chunk, including below the pipeline crossover. |
+| `GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=1` | Adaptive INT8 copy only. Round each FP32 scale to its upper 16 bits with integer round-to-nearest-even and preserve the mode tag. Widen via bit operations before FP32 reconstruction. |
+
+The adaptive mode uses a separate kernel specialization without cube-root
+companding. Each rank decodes both terms using the scale tags and adds
+the reconstructed values in rank order. With FP32 scales the payload
+remains 20 bytes per 16 values, whether copied together or separately.
+The optional scale representation sends 18 bytes and can increase error.
+It has no effect on direct INT8 or INT16. Packed DMA uses the existing
+staging capacity, and both copy layouts keep the same receive-completion
+events for sequential and pipelined calls.
+
+Run with stock clocks and matching device order on both GPU pairs.
+Use the same binary for switch A/B and pin `3b61fd361` as an additional
+untoggled build reference. The pairs below cover both activation shapes,
+both ranks active, either inactive rank, and the pipeline crossover:
+
+```sh
+sizes=131072,262144,1048576,2097152,4194304
+for transport in direct copy; do
+    for mode in -1 3; do
+        for profile in dense moe; do
+            GGML_CUDA_PASCAL_ALLREDUCE=int8:$transport GGML_CUDA_LP0077_MODE=$mode \
+                GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=0 GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=0 \
+                test-backend-allreduce test -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes" \
+                --pascal-check int8 --activation "$profile"
+        done
+        GGML_CUDA_PASCAL_ALLREDUCE=int8:$transport GGML_CUDA_LP0077_MODE=$mode \
+            GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=0 GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=0 \
+            test-backend-allreduce perf -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes"
+    done
+done
+
+# Hold the adaptive codec fixed while measuring one DMA versus two and scale width.
+for packed in 0 1; do
+    for scale16 in 0 1; do
+        for profile in dense moe; do
+            GGML_CUDA_PASCAL_ALLREDUCE=int8:copy GGML_CUDA_LP0077_MODE=3 \
+                GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=$packed GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=$scale16 \
+                test-backend-allreduce test -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes" \
+                --pascal-check int8 --activation "$profile"
+        done
+        GGML_CUDA_PASCAL_ALLREDUCE=int8:copy GGML_CUDA_LP0077_MODE=3 \
+            GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=$packed GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=$scale16 \
+            test-backend-allreduce perf -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes"
+    done
+done
+
+# Isolate packed DMA from all format changes.
+for mode in int8 int16; do
+    for packed in 0 1; do
+        for profile in dense moe; do
+            GGML_CUDA_PASCAL_ALLREDUCE=$mode:copy GGML_CUDA_LP0077_MODE=-1 \
+                GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=$packed GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=0 \
+                test-backend-allreduce test -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes" \
+                --pascal-check "$mode" --activation "$profile"
+        done
+        GGML_CUDA_PASCAL_ALLREDUCE=$mode:copy GGML_CUDA_LP0077_MODE=-1 \
+            GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY=$packed GGML_CUDA_PASCAL_ALLREDUCE_SCALE16=0 \
+            test-backend-allreduce perf -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes"
+    done
+done
+```
+
+The INT8 test's pass criterion includes finite outputs and bit-identical
+ranks. Compare the reported NMSE and maximum absolute error separately.
+The previous handoff reports dense NMSE of 4.98e-05 and MoE NMSE of
+9.76e-07. Reproduce both at the matched case and require an improvement
+for both profiles before promoting adaptive mode.
+Compare compact scale with adaptive FP32 at the same DMA setting and
+retain it only if it clears the quality and throughput gates. For packed
+DMA alone, compare the output fingerprint against the same input case
+with separate copies, and check that the trace shows one copy per chunk.
+Compare direct versus copy fingerprints for adaptive FP32 scales as well. Also check alternating sizes, a non-even
+partition such as 262,656 elements, and CUDA Graph capture and replay. Run
+the SM 6.1 instruction audit on all new specializations.
+
+The throughput fixture repeatedly reduces zeros. Its “bus” column uses
+logical FP32 tensor bytes and does not measure transferred wire bytes.
+Use it to compare reduction time to the reported 14.93 GB/s result.
+For physical PCIe throughput, take transfer size and time from a separate
+trace. Run paired dense and MoE model prefill, KLD, and MTP checks because
+the synthetic throughput fixture does not exercise real activation mixes.
+
 ## INT16 qualification
 
 `GGML_CUDA_LP0077_INT16=1` sends INT16 over the copy engines (0091). `GGML_CUDA_LP0091=0` forces direct peer

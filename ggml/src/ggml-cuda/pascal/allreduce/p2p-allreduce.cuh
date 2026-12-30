@@ -56,7 +56,7 @@ struct alexct_p2p_ar {
     bool                        lp0077_dense  = false;  // enabled for dense models
     bool                        lp0077_int16  = false;
     int                         lp0077_blocks = 20;
-    int                         lp0077_mode   = 0;      // 0 linear, 1 sqrt companding, 2 cube-root companding
+    int                         lp0077_mode   = 0;      // 0 linear, 1 sqrt, 2 cube-root, 3 adaptive linear/sqrt (unified INT8)
     int64_t                     lp0077_max    = 0;
     int8_t *                    lp0077_qs[2]   = {nullptr, nullptr};
     void *                      lp0077_d[2]    = {nullptr, nullptr};
@@ -64,6 +64,8 @@ struct alexct_p2p_ar {
     unsigned int *              lp0077_cnt[2]  = {nullptr, nullptr};
     // local patch 0091: copy-engine transport for 0077 (send = local quantized copy, recv = written by the peer's DMA)
     bool                        lp0091_on     = false;
+    bool                        lp0091_packed = false;   // payload and scales share each owned send/recv allocation
+    bool                        lp0091_scale16 = false;  // integer-rounded FP32 scale bits for adaptive INT8 copy
     // local patch 0165: always reduce in FP32 (no BF16 squeeze, no 0077 int8): the tensor-split vision projector
     bool                        lp165_exact   = false;
     int8_t *                    lp0091_sq[2]  = {nullptr, nullptr};
