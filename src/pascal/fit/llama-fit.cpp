@@ -1,5 +1,6 @@
 // Decode slots, lane reserve and KV-unified floor (local patches 0087, 0187, 0198, KV-UNIFIED-SIZING), Alex_C.T Pascal fork, D5 category "fit".
 // Moved verbatim from src/llama-context.cpp; see docs/backend/pascal/fit.md.
+#include "ggml-pascal-host-modes.h"
 #include <set>
 #include "llama-context.h"
 #include "pascal/fit/llama-decode-reserve.h" // local patch 0187f
@@ -107,7 +108,7 @@ void llama_context::lp87_reserve() {
     static const size_t keep   = [] { const char * e = getenv("LLAMA_LP0187_KEEP_MIB"); return (size_t) (e ? std::max(0, atoi(e)) : 768) * 1024 * 1024; }();
     const auto gt = ctx_type_to_graph_type(cparams.ctx_type);
 
-    const bool active = !(off || lane_active != 0 || lp85_slots() <= 0 || !lp85_main() || !memory || cparams.training ||
+    const bool active = ggml_pascal_fit_decode_on() && !(off || lane_active != 0 || lp85_slots() <= 0 || !lp85_main() || !memory || cparams.training ||
             (gt != LLM_GRAPH_TYPE_DEFAULT && gt != LLM_GRAPH_TYPE_DECODER));
 
     // a later reserve on the same scheduler (sampler, adapter or thread change: sched_new() kept the pool) keeps the
@@ -183,9 +184,10 @@ void llama_context::lp87_reserve() {
     // set of compute buffers sized for the largest of them. Not with pipeline parallelism: its input copies are guarded
     // by per-scheduler events. LLAMA_LP0188=0 gives every slot its own buffers (0187).
     static const bool lp88_on = [] { const char * e = getenv("LLAMA_LP0188"); return PASCAL_ON("0188", !(e && atoi(e) == 0)); }();
-    const bool share = lp88_on && !sched_params_cur.parallel;
+    const bool share = ggml_pascal_meta_memory_on() && lp88_on && !sched_params_cur.parallel;
     if (share) {
         PASCAL_FIRED("0188");
+        PASCAL_FIRED_MODE("meta-memory", "auto");
     }
     const size_t n_be = backend_ptrs.size();
     ggml_gallocr_ptr arena(share ? ggml_gallocr_new_n(backend_buft.data(), (int) n_be) : nullptr);
@@ -355,6 +357,7 @@ void llama_context::lp87_reserve() {
 
     lp87_on = true;
     PASCAL_FIRED("0187");
+    PASCAL_FIRED_MODE("fit-decode", "auto");
     lp87_kv = kv_short ? kv_slots : 0;
     if (lp87_kv > 0) {
         LLAMA_LOG_WARN("%s: 0198: decode slots are sized for a KV length of %u of %u\n", __func__, lp87_kv, cparams.n_ctx_seq);

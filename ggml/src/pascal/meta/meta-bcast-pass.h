@@ -17,7 +17,7 @@
 static bool ggml_backend_meta_bcast_pass_enabled() {
     static const bool on = [] {
         const char * e = getenv("LLAMA_META_BCAST_PASS");
-        return PASCAL_ON("0234", e != nullptr && atoi(e) != 0);
+        return ggml_pascal_meta_transfer_on() && PASCAL_ON("0234", e != nullptr && atoi(e) != 0);
     }();
     return on;
 }
@@ -37,6 +37,7 @@ static void ggml_backend_meta_graph_optimize(ggml_backend_t backend, struct ggml
         return;
     }
     PASCAL_FIRED("0234");
+    PASCAL_FIRED_MODE("meta-transfer", "auto");
     const int64_t t_start_us = ggml_time_us();
 
     ggml_backend_meta_bcast_pass pass;

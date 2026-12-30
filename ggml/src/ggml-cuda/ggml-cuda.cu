@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "ggml-cuda.h"
 #include "ggml-impl.h"
 #include "ggml-backend-impl.h"
@@ -217,11 +218,15 @@ static bool ggml_cuda_fusion_disabled() {
 static int ggml_cuda_dispatch_trace_begin(int device) {
     static const int budget = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e ? std::max(0, atoi(e)) : 0; }();
     static std::atomic<int> evals[GGML_CUDA_MAX_DEVICES];
-    if (budget == 0 || device < 0 || device >= GGML_CUDA_MAX_DEVICES) {
+    if (budget == 0 || device < 0 || device >= GGML_CUDA_MAX_DEVICES || !ggml_pascal_diag_tracing_on()) {
         return -1;
     }
     const int k = evals[device].fetch_add(1, std::memory_order_relaxed);
-    return k < budget ? k : -1;
+    if (k < budget) {
+        PASCAL_FIRED_MODE("diag-tracing", "auto");
+        return k;
+    }
+    return -1;
 }
 
 static void ggml_cuda_dispatch_trace(int device, int ev, int i, const ggml_tensor * t, const char * act, int n = 0) {
@@ -240,7 +245,8 @@ static void ggml_cuda_dispatch_trace(int device, int ev, int i, const ggml_tenso
 
 [[maybe_unused]] static void ggml_cuda_dispatch_trace_ar(const char * path, ggml_tensor * const * tensors, int64_t ne) {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
-    if (on) {
+    if (on && ggml_pascal_diag_tracing_on()) {
+        PASCAL_FIRED_MODE("diag-tracing", "auto");
         fprintf(stderr, "DT-AR path=%s name=%s ne=%lld al0=%d al1=%d\n", path, tensors[0]->name, (long long) ne,
                 (int) ((uintptr_t) tensors[0]->data & 0xFF), (int) ((uintptr_t) tensors[1]->data & 0xFF));
     }
@@ -617,7 +623,7 @@ const ggml_cuda_device_info & ggml_cuda_info() {
 // GGML_CUDA_POOL_LOG=1: one line per growth of a pool (it never shrinks), to find what raises the high-water mark
 static bool ggml_cuda_pool_log() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
-    return on;
+    return ggml_pascal_diag_state_on() && on;
 }
 
 struct ggml_cuda_pool_leg : public ggml_cuda_pool {
@@ -732,6 +738,7 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
         {
             const bool pool_log = ggml_cuda_pool_log();
             if (pool_log) {
+                PASCAL_FIRED_MODE("diag-state", "auto");
                 GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (leg): new buffer of %.2f MiB for a request of %.2f MiB, %.2f MiB held\n",
                               device, look_ahead_size/1048576.0, size/1048576.0, pool_size/1048576.0);
             }
@@ -892,6 +899,7 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
 
             const bool pool_log = ggml_cuda_pool_log();
             if (pool_log) {
+                PASCAL_FIRED_MODE("diag-state", "auto");
                 GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (vmm): grew by %.2f MiB to %.2f MiB for a request of %.2f MiB (%.2f MiB in use)\n",
                               device, reserve_size/1048576.0, pool_size/1048576.0, size/1048576.0, pool_used/1048576.0);
             }
@@ -3198,10 +3206,12 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
         // local patch 0006: allow CUDA graphs on Pascal as well (upstream lowered the cut-off Ampere -> Volta in PR 25749 and
         // found no reason for it; Pascal launches every kernel from the CPU per token without it)
         const int cc_dev = ggml_cuda_info().devices[cuda_ctx->device].cc;
-        if (cc_dev >= GGML_CUDA_CC_PASCAL && cc_dev < GGML_CUDA_CC_VOLTA && PASCAL_ON("0006", true)) {
+        const bool allow_pascal = PASCAL_ON("0006", true) && ggml_pascal_meta_scheduling_on();
+        if (cc_dev >= GGML_CUDA_CC_PASCAL && cc_dev < GGML_CUDA_CC_VOLTA && allow_pascal) {
             PASCAL_FIRED("0006");
+            PASCAL_FIRED_MODE("meta-scheduling", "auto");
         }
-        if (cc_dev < (PASCAL_ON("0006", true) ? GGML_CUDA_CC_PASCAL : GGML_CUDA_CC_VOLTA)) {
+        if (cc_dev < (allow_pascal ? GGML_CUDA_CC_PASCAL : GGML_CUDA_CC_VOLTA)) {
             if (!graph->disable_due_to_gpu_arch && ggml_cuda_graph_debug_enabled()) {
                 GGML_LOG_DEBUG("%s: disabling CUDA graphs due to GPU architecture\n", __func__);
             }

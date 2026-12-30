@@ -251,7 +251,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3011"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3019"
    ],
    "origin": "pascal",
    "source": "ledger"

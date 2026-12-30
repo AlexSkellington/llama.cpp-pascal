@@ -12,8 +12,8 @@ From [registry/server.json](registry/server.json), written by `scripts/pascal/pa
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| server-cache | Server cache | Disk and prompt caches, checkpoint scheduling and state-copy optimization. | - | legacy | consolidated |
-| server-requests | Server requests | Prompt batching, input token policy, slot recovery and speculative warm-up. | - | legacy | consolidated |
+| server-cache | Server cache | Disk and prompt caches, checkpoint scheduling and state-copy optimization. | `LLAMA_PASCAL_SERVER_CACHE`, `LLAMA_PASCAL_OFF=server-cache` | yes | default-on |
+| server-requests | Server requests | Prompt batching, input token policy, slot recovery and speculative warm-up. | `LLAMA_PASCAL_SERVER_REQUESTS`, `LLAMA_PASCAL_OFF=server-requests` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -40,3 +40,12 @@ See the [category switch table](registry/server-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/server/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_SERVER_CACHE` (`off`, `auto`). Server disk prompt cache. The in-memory prompt cache remains available.
+- `LLAMA_PASCAL_SERVER_REQUESTS` (`off`, `auto`). Post-speculation warmup and prompt budget while another slot generates.
+
+Ordinary request processing and in-memory prompt reuse are available in both modes.

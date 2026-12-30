@@ -220,7 +220,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:543"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:549"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -233,7 +233,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:46"
+    "ggml/src/pascal/meta/meta-launch.h:47"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -246,7 +246,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:42"
+    "ggml/src/pascal/meta/meta-launch.h:43"
    ],
    "origin": "pascal",
    "source": "ledger"

@@ -6,8 +6,10 @@
    "name": "Fit planning",
    "category": "fit",
    "description": "Fit probes, context planning and rollback, saved plans and compute accounting.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_FIT_PLANNING"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0112",
@@ -26,15 +28,22 @@
     "LLAMA_KV_PLAN_CACHE",
     "LLAMA_KV_PLAN_CACHE_DIR",
     "LLAMA_KV_PLAN_DEPTH"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "fit-kv-pool",
    "name": "Fit kv pool",
    "category": "fit",
    "description": "Shared KV pool, fast slot release and context and speculative reservation policy.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_FIT_KV_POOL"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0014",
@@ -47,15 +56,22 @@
     "LLAMA_KV_PAGED",
     "LLAMA_KV_PAGED_MIN_RATIO",
     "--kv-pool-sched"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "fit-decode",
    "name": "Fit decode",
    "category": "fit",
    "description": "Reserved decode graphs, draft-shaped scheduling, padding and shared arenas.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_FIT_DECODE"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0085",
@@ -85,7 +101,12 @@
     "LLAMA_LP0187_STRICT",
     "LLAMA_LP0188",
     "LLAMA_LP0187_KV"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -270,7 +291,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:983"
+    "src/llama-context.cpp:984"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -283,7 +304,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:977"
+    "src/llama-context.cpp:978"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -296,7 +317,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1010"
+    "src/llama-context.cpp:1011"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -309,7 +330,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:987"
+    "src/llama-context.cpp:988"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -322,7 +343,7 @@
    "patch": "fit-decode",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:105"
+    "src/pascal/fit/llama-fit.cpp:106"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -335,7 +356,7 @@
    "patch": "fit-decode",
    "meaning": "decode slots: the reservation is fixed even with a fixed ctx-size, not limited by LLAMA_LP0187_MIB (D4)",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:254"
+    "src/pascal/fit/llama-fit.cpp:256"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -348,7 +369,7 @@
    "patch": "fit-decode",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:107"
+    "src/pascal/fit/llama-fit.cpp:108"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -361,7 +382,7 @@
    "patch": "fit-decode",
    "meaning": "LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:164"
+    "src/pascal/fit/llama-fit.cpp:165"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -374,7 +395,7 @@
    "patch": "fit-decode",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:211"
+    "src/pascal/fit/llama-fit.cpp:213"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -387,7 +408,7 @@
    "patch": "fit-decode",
    "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:106"
+    "src/pascal/fit/llama-fit.cpp:107"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -400,7 +421,7 @@
    "patch": "fit-decode",
    "meaning": "decode slots: fail the first reservation instead of warning when slots are left unreserved (D4)",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:341"
+    "src/pascal/fit/llama-fit.cpp:343"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -413,7 +434,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2558"
+    "src/llama-context.cpp:2560"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -430,6 +451,45 @@
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "LLAMA_PASCAL_FIT_DECODE",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "Reserved decode graph lanes. Off uses the ordinary scheduler.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:23"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_FIT_KV_POOL",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "fit",
+   "patch": "fit-kv-pool",
+   "meaning": "Optional slot expansion, pooled vision fitting, and queued shared-KV admission and swapping. KV allocation checks still apply.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:15"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_FIT_PLANNING",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "Measured context planning and saved-plan lookup. The standard fit and model-load fallback remain available.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:7"
+   ],
+   "origin": "pascal",
+   "source": "code"
   }
  ]
 }

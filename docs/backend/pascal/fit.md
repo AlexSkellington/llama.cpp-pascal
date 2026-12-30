@@ -16,9 +16,9 @@ From [registry/fit.json](registry/fit.json), written by `scripts/pascal/patches.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| fit-planning | Fit planning | Fit probes, context planning and rollback, saved plans and compute accounting. | - | legacy | consolidated |
-| fit-kv-pool | Fit kv pool | Shared KV pool, fast slot release and context and speculative reservation policy. | - | legacy | consolidated |
-| fit-decode | Fit decode | Reserved decode graphs, draft-shaped scheduling, padding and shared arenas. | - | legacy | consolidated |
+| fit-planning | Fit planning | Fit probes, context planning and rollback, saved plans and compute accounting. | `LLAMA_PASCAL_FIT_PLANNING`, `LLAMA_PASCAL_OFF=fit-planning` | yes | default-on |
+| fit-kv-pool | Fit kv pool | Shared KV pool, fast slot release and context and speculative reservation policy. | `LLAMA_PASCAL_FIT_KV_POOL`, `LLAMA_PASCAL_OFF=fit-kv-pool` | yes | default-on |
+| fit-decode | Fit decode | Reserved decode graphs, draft-shaped scheduling, padding and shared arenas. | `LLAMA_PASCAL_FIT_DECODE`, `LLAMA_PASCAL_OFF=fit-decode` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -135,3 +135,13 @@ Larger probes do not execute: a failed device allocation aborts under tensor spl
 
 Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
 Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_FIT_PLANNING` (`off`, `auto`). Measured context planning and saved-plan lookup. The standard fit and model-load fallback remain available.
+- `LLAMA_PASCAL_FIT_KV_POOL` (`off`, `auto`). Optional slot expansion, pooled vision fitting, and queued shared-KV admission and swapping. KV allocation checks still apply.
+- `LLAMA_PASCAL_FIT_DECODE` (`off`, `auto`). Reserved decode graph lanes. Off uses the ordinary scheduler.
+
+Requested context and the underlying allocation and reservation safeguards still apply.

@@ -114,8 +114,16 @@ From [registry/load.json](registry/load.json), written by `scripts/pascal/patche
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| load-model | Load model | Direct model reads from disk with staged device load controls. | - | legacy | consolidated |
+| load-model | Load model | Direct model reads from disk with staged device load controls. | `LLAMA_PASCAL_LOAD_MODEL`, `LLAMA_PASCAL_OFF=load-model` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
 - `load-model` owns `0215`
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_LOAD_MODEL` (`off`, `auto`). Optional staged direct disk reads. Off uses the standard loader.
+
+Auto retains the opt-in direct-load flag and its platform and model checks.
