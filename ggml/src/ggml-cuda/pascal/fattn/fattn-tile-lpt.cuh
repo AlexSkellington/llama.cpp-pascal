@@ -1143,7 +1143,7 @@ static __device__ __forceinline__ void lp123_issue(const void * __restrict__ K_h
 // local memory (device memory behind L1/L2); its shared-memory spilling starts with CUDA 13. So the values that are idle in the dot products
 // are kept in shared memory by hand: 4.3 KB per block, 26.6 KB in total (31.6 KB staged). Keep it under 32 KB: three blocks share 96 KB per SM.
 //   int4 [0] = K, V pointers  [1] = mask, live-tile flag pointers  [2] = sequence, head0, col_Q_0  [3] = KV end, number of flags
-//   then per warp {KQ_max of its 4 columns, warp index and mask row offset}, then per lane {KQ_sum of its 4 columns}
+//   then per warp {KQ_max of its 4 columns, warp index and mask row}, then per lane {KQ_sum of its 4 columns}
 static constexpr int alexct_st_warp = 4;
 static constexpr __host__ __device__ bool alexct_smem_state(bool kv_q8, int DV, int nbatch_fa, int cpw) {
     return !kv_q8 && DV == 256 && nbatch_fa == 32 && cpw == 4;
@@ -1300,29 +1300,10 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         }
     }
     __syncthreads();
-    // Preserve online FP32 scale application order while bounding the wide tile's live loads.
-    constexpr int k_block_unroll = DKQ == 256 && cpw >= 4 ? 2 : DKQ/32;
-#pragma unroll (k_block_unroll)
+#pragma unroll
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
-        if constexpr (DKQ == 256 && qst % 4 == 0) {
-#pragma unroll
-            for (int word = 0; word < 8; word += 4) {
-                const int k0 = packed_K[(block*8 + word + 0)*pitch + threadIdx.x];
-                const int k1 = packed_K[(block*8 + word + 1)*pitch + threadIdx.x];
-                const int k2 = packed_K[(block*8 + word + 2)*pitch + threadIdx.x];
-                const int k3 = packed_K[(block*8 + word + 3)*pitch + threadIdx.x];
-#pragma unroll
-                for (int col = 0; col < cpw; ++col) {
-                    const int jc = col + threadIdx.y*cpw;
-                    const int4 q = *reinterpret_cast<const int4 *>((const int *) Q_tmp + jc*qst + block*8 + word);
-                    sums[col] = ggml_cuda_dp4a(k0, q.x, sums[col]);
-                    sums[col] = ggml_cuda_dp4a(k1, q.y, sums[col]);
-                    sums[col] = ggml_cuda_dp4a(k2, q.z, sums[col]);
-                    sums[col] = ggml_cuda_dp4a(k3, q.w, sums[col]);
-                }
-            }
-        } else if constexpr (kv_q8 && qst % 2 == 0) {
+        if constexpr (kv_q8 && qst % 2 == 0) {
 #pragma unroll
             for (int word = 0; word < 8; word += 2) {
                 const int k0 = packed_K[(block*8 + word + 0)*pitch + threadIdx.x];
@@ -1374,21 +1355,21 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         }
     }
     const half * const maskp = alexct_ns ? (const half *) alexct_ptr(alexct_st, 2) : mask;
-    int mask_row = 0;
+    int warp_mask_row = 0;
     if constexpr (alexct_ns) {
         // All four columns of a warp share a mask row in the eight-head layout.
         const int4 * warp_state = alexct_st + alexct_st_warp + 2*threadIdx.y + 1;
-        mask_row = ((const volatile int *) warp_state)[1];
+        warp_mask_row = ((const volatile int *) warp_state)[1];
     }
     // Apply logit softcap + mask, update KQ_max:
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
-        if constexpr (!alexct_ns) {
-            // lp0024: the padded eight-head tile packs six real heads per query.
-            constexpr int ncols2_eff = fold_gqa ? 6 : ncols2;
-            const int j = fastmodulo(col_Q_0 + (jc0 + (threadIdx.y / np)*cpw)/ncols2_eff, ne01);
-            mask_row = j*stride_mask;
-        }
+        // The folded tile packs six real heads per query. Compute row
+        // offsets in 64 bits, including when a row is cached per warp.
+        constexpr int ncols2_eff = fold_gqa ? 6 : ncols2;
+        const int row = alexct_ns ? warp_mask_row :
+            fastmodulo(col_Q_0 + (jc0 + (threadIdx.y / np)*cpw)/ncols2_eff, ne01);
+        const half * row_mask = maskp ? maskp + int64_t(row)*stride_mask + k_VKQ_0 : nullptr;
 
 #pragma unroll
         for (int i_KQ_0 = 0; i_KQ_0 < nbatch_fa; i_KQ_0 += np*warp_size) {
@@ -1406,7 +1387,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 
             if (!oob_check || i_KQ < k_VKQ_sup) {
                 KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] += (ncols2 > 1 || maskp) ?
-                    slope*__half2float(maskp[mask_row + k_VKQ_0 + i_KQ]) : 0.0f;
+                    slope*__half2float(row_mask[i_KQ]) : 0.0f;
 
                 const float score = KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0];
                 KQ_max_new[jc0] = fmaxf(KQ_max_new[jc0], stage_values ? score : score + FATTN_KQ_MAX_OFFSET);
@@ -1517,16 +1498,15 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     // local patch 0050: DP4A P.V with P from registers and the pre-pass V8T tile
     if constexpr (lp50) {
         constexpr int nkg = nbatch_fa/4;                 // 8 groups of 4 keys
-        int4 * const V_tile = stage_values ? staged_V : (int4 *) KV_tmp;
-        int   * const V8T = (int *) V_tile;              // [nkg][DV]
-        float * const Vsd = (float *) V_tile + nkg*DV;    // [DV]
+        // Packed values are followed by DV scales in the same shared tile.
+        int * const V8T = (int *) (stage_values ? staged_V : (int4 *) KV_tmp);
         if constexpr (!stage_values) {
             const int4 * src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 1) : V_h2) + int64_t(k_VKQ_0/nbatch_fa)*(nkg*DV + DV));
 #pragma unroll
             for (int e0 = 0; e0 < (nkg*DV + DV)/4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
                 const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
                 if (e0 + nwarps*warp_size <= (nkg*DV + DV)/4 || e < (nkg*DV + DV)/4) {
-                    V_tile[e] = src[e];
+                    ((int4 *) V8T)[e] = src[e];
                 }
             }
         }
@@ -1557,7 +1537,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             PK[threadIdx.x/4] = make_int4(pk[0], pk[1], pk[2], pk[3]);
         }
         __syncthreads();
-        constexpr int pv_step = 1; // one pair of output dimensions per pass, keeping the 3-CTA prefill target
+        constexpr int pv_step = (DV/64)/2;
 #pragma unroll
         for (int p0 = 0; p0 < DV/64; p0 += pv_step) {
             int acc[pv_step][cpw][2];
@@ -1586,7 +1566,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             }
 #pragma unroll
             for (int i = 0; i < pv_step; ++i) {
-                const float2 sd = *(const float2 *) (Vsd + 64*(p0 + i) + 2*threadIdx.x);
+                const float2 sd = *(const float2 *) ((const float *) V8T + nkg*DV + 64*(p0 + i) + 2*threadIdx.x);
 #pragma unroll
                 for (int jc = 0; jc < cpw; ++jc) {
                     VKQ[jc*((DVp/2)/warp_size) + p0 + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
@@ -1624,7 +1604,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         }
 #pragma unroll
         for (int i = 0; i < DV/64; ++i) {
-            const float2 sd = *(const float2 *) (Vsd + 64*i + 2*threadIdx.x);
+            const float2 sd = *(const float2 *) ((const float *) V8T + nkg*DV + 64*i + 2*threadIdx.x);
 #pragma unroll
             for (int jc = 0; jc < cpw; ++jc) {
                 VKQ[jc*((DVp/2)/warp_size) + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
@@ -1735,8 +1715,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #endif
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, int kt = GGML_TYPE_Q8_0, int vt = -1> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2),
-                  !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) :
-                      (ncols2 == 8 || (DKQ == 256 && ncols1*ncols2 >= 32)) ? 2 : 3) // 0044 / 0130
+                  !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) : (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044 / 0130 (GQA-6 prefill tiles)
 static __global__ void lpdp4a_tile(
         const float2 * Q_f2,
         const char   * K_ptr,
@@ -1862,7 +1841,7 @@ static __global__ void lpdp4a_tile(
     __shared__ half  KQ[ncols * nbatch_fa];
     __align__(16) half2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #else
-    __align__(16) __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
+    __align__(8) __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
     __shared__ float KV_tmp[(DKQ/4+(lp111_aff(kt) ? 2 : 1)*DKQ/32)*(nbatch_fa+1)];       // 0111: + m' rows
     __align__(16) __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
@@ -1883,7 +1862,7 @@ static __global__ void lpdp4a_tile(
             *(float4 *) (alexct_st + alexct_st_warp + 2*threadIdx.y) = make_float4(-FLT_MAX/2.0f, -FLT_MAX/2.0f, -FLT_MAX/2.0f, -FLT_MAX/2.0f);
             static_assert(cpw == 4 && ncols2 == 8 && np == 1 && !fold_gqa);
             const int j = fastmodulo(col_Q_0 + (threadIdx.y*cpw)/ncols2, ne01);
-            alexct_st[alexct_st_warp + 2*threadIdx.y + 1] = make_int4(threadIdx.y, j*stride_mask, 0, 0);
+            alexct_st[alexct_st_warp + 2*threadIdx.y + 1] = make_int4(threadIdx.y, j, 0, 0);
         }
         *(float4 *) (alexct_st + alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x) = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
