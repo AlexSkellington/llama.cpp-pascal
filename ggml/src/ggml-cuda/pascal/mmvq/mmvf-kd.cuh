@@ -46,8 +46,8 @@ static __global__ void kd_mmvf_k2048(const T * __restrict__ x, const float * __r
                 const float2 tmpx = ((const float2 *) xr)[col2];
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
-                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
-                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                    mmvf_mad_f32(sumf[r][j], tmpx.x, tmpy[j].x);
+                    mmvf_mad_f32(sumf[r][j], tmpx.y, tmpy[j].y);
                 }
             } else if constexpr (std::is_same_v<T, half>) {
                 const float2 tmpx = __half22float2(((const half2 *) xr)[col2]);
@@ -134,8 +134,8 @@ static __global__ void kd_mmvf_gen(const T * __restrict__ x, const float * __res
                 const float2 tmpx = ((const float2 *) xr)[col2];
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
-                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
-                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                    mmvf_mad_f32(sumf[r][j], tmpx.x, tmpy[j].x);
+                    mmvf_mad_f32(sumf[r][j], tmpx.y, tmpy[j].y);
                 }
             } else if constexpr (std::is_same_v<T, half>) {
                 const float2 tmpx = __half22float2(((const half2 *) xr)[col2]);
@@ -374,8 +374,8 @@ static __global__ void kd_shexp_tail_k(const float * __restrict__ w, const float
         const float2 tmpx = ((const float2 *) w)[col2];
 #pragma unroll
         for (int j = 0; j < ncols_dst; ++j) {
-            ggml_cuda_mad(sumf[j], tmpx.x, tmpy[j].x);
-            ggml_cuda_mad(sumf[j], tmpx.y, tmpy[j].y);
+            mmvf_mad_f32(sumf[j], tmpx.x, tmpy[j].x);
+            mmvf_mad_f32(sumf[j], tmpx.y, tmpy[j].y);
         }
     }
 

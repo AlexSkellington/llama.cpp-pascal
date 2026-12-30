@@ -302,6 +302,7 @@ llama_build(test-fusion.cpp)
 llama_build(pascal/ple/test-cuda-host-mapped.cpp) # LLAMA_QWEN4_PLE_UVA: gather from mapped pinned host memory
 llama_build(pascal/fattn/test-fattn-v8t-masked.cpp) # local patch 0201: hidden keys never change the DP4A prefill output
 llama_build(pascal/fusion/test-exact-fusion.cpp) # sm_61: fused and single kernels compared bit for bit
+llama_build(pascal/gdn/test-exact-gdn-mmvf.cpp) # sm_61: 0049 chunked GDN and 0080/MMVF exactness
 # Alex_C.T 0223: decode mat-vec launch settings timed on one GPU, run by hand (not a ctest)
 llama_build(pascal/mmvq/decode-sweep.cpp)
 if (GGML_CUDA)

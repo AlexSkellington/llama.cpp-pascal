@@ -9,7 +9,7 @@
 
 static __global__ void __launch_bounds__(256)
 gdn49_prep(const float * q, const float * k, const float * v, const float * g, const float * beta,
-           float * W, float * U, float * QMg, float * cumg, int64_t H, int64_t n_main, int64_t nch,
+           float * W, float * U, float * QMg, float * cumg, float * suffixg, int64_t H, int64_t n_main, int64_t nch,
            int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
            int64_t sb1, int64_t sb2, int64_t sb3, const uint3 neqk1_magic, const uint3 rq3_magic) {
     constexpr int C = LP49_C, D = LP49_D, D4 = D/4 + 1;
@@ -17,6 +17,9 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
     __shared__ float4 Qs4[C][D4];
     __shared__ float  Vs[C][D + 1];
     __shared__ float  cum[C];
+#if defined(GGML_CUDA_SM61)
+    __shared__ float  decay[C];
+#endif
     __shared__ float  bet[C];
     __shared__ float  A[C][C + 1];
     __shared__ float  T[C][C + 1];
@@ -49,6 +52,27 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
         const int t = e / D, i = e % D;
         Vs[t][i] = t < Cn ? vb[(t0 + t)*sv2 + i] : 0.0f;
     }
+#if defined(GGML_CUDA_SM61)
+    if (tid < C) {
+        decay[tid] = tid < Cn ? expf(g[gbb + (t0 + tid)*sb2]) : 1.0f;
+        bet[tid] = tid < Cn ? beta[gbb + (t0 + tid)*sb2] : 0.0f;
+    }
+    __syncthreads();
+    if (tid < C) {
+        float before = 1.0f;
+        float after = 1.0f;
+        for (int i = 0; i <= tid; ++i) {
+            before = __fmul_rn(before, decay[i]);
+        }
+        for (int i = tid + 1; i < Cn; ++i) {
+            after = __fmul_rn(after, decay[i]);
+        }
+        cum[tid] = before;
+        cumg[base*C + tid] = before;
+        suffixg[base*C + tid] = after;
+    }
+    __syncthreads();
+#else
     if (tid < 32) {
         float lg = 0.0f, b = 0.0f;
         if (tid < Cn) {
@@ -69,6 +93,7 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
         }
     }
     __syncthreads();
+#endif
 
     // v6: one thread per (t, j): A[t][j] (j < t) and QM[t][j] (j <= t) from one pass over k_j
     {
@@ -78,15 +103,39 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
 #pragma unroll 8
             for (int w = 0; w < D/4; ++w) {
                 const float4 y = Ks4[j][w], x = Ks4[t][w], z = Qs4[t][w];
+#if defined(GGML_CUDA_SM61)
+                ak = __fmaf_rn(x.x, y.x, ak);
+                ak = __fmaf_rn(x.y, y.y, ak);
+                ak = __fmaf_rn(x.z, y.z, ak);
+                ak = __fmaf_rn(x.w, y.w, ak);
+                aq = __fmaf_rn(z.x, y.x, aq);
+                aq = __fmaf_rn(z.y, y.y, aq);
+                aq = __fmaf_rn(z.z, y.z, aq);
+                aq = __fmaf_rn(z.w, y.w, aq);
+#else
                 ak += x.x*y.x + x.y*y.y + x.z*y.z + x.w*y.w;
                 aq += z.x*y.x + z.y*y.y + z.z*y.z + z.w*y.w;
+#endif
             }
         }
+#if defined(GGML_CUDA_SM61)
+        // Form the interval directly. Subtracting log prefixes cancels nearby
+        // values and loses the interval entirely after an infinite log decay.
+        float dec = (t < Cn && j <= t) ? 1.0f : 0.0f;
+        for (int i = j + 1; i <= t && t < Cn; ++i) {
+            dec = __fmul_rn(dec, decay[i]);
+        }
+#else
         const float dec = (t < Cn && j <= t) ? expf(cum[t] - cum[j]) : 0.0f;
+#endif
         A[t][j] = j < t ? bet[t]*dec*ak : 0.0f;
         QMg[base*C*C + t*C + j] = dec*aq;
         if (tid < C) {
+#if defined(GGML_CUDA_SM61)
+            bg[tid] = __fmul_rn(bet[tid], cum[tid]);
+#else
             bg[tid] = bet[tid]*expf(cum[tid]);
+#endif
         }
     }
     __syncthreads();
@@ -141,7 +190,7 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
 template <bool keep_rs_t, int NC_T = LP49_NC>
 static __global__ void __launch_bounds__(NC_T*8, NC_T == LP49_NC ? 1 : 2)
 gdn49_scan(const float * q, const float * k, const float * v, const float * g, const float * beta,
-           const float * W, const float * U, const float * QMg, const float * cumg,
+           const float * W, const float * U, const float * QMg, const float * cumg, const float * suffixg,
            const float * curr_state, float * dst, float * state, int64_t H, int64_t n_tokens, int64_t n_main, int64_t nch,
            int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
            int64_t sb1, int64_t sb2, int64_t sb3, const uint3 neqk1_magic, const uint3 rq3_magic, float scale,
@@ -154,6 +203,9 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
     __shared__ float  Us[C][NC];
     __shared__ float  QMs[C][C + 1];
     __shared__ float  cum[C];
+#if defined(GGML_CUDA_SM61)
+    __shared__ float  suffix[C];
+#endif
     __shared__ float  Dl[C][NC + 1];
     __shared__ float  Os[C][NC + 1];
 
@@ -186,6 +238,9 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
     constexpr int NKQ = C*(D/4)/NT, NU = C*NC/NT;
     float4 pk[NKQ], pq[NKQ], pw[NKQ];
     float  pu[NU], pqm = 0.0f, pcum = 0.0f;
+#if defined(GGML_CUDA_SM61)
+    float psuffix = 0.0f;
+#endif
     auto fetch = [&](const int64_t ch) {
         const int64_t t0 = ch*C;
         const int Cn = (int) (n_main - t0 < C ? n_main - t0 : C);
@@ -212,6 +267,9 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
         }
         if (tid < C) {
             pcum = cumg[base*C + tid];
+#if defined(GGML_CUDA_SM61)
+            psuffix = suffixg[base*C + tid];
+#endif
         }
     };
     if (nch > 0) {
@@ -239,6 +297,9 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
         }
         if (tid < C) {
             cum[tid] = pcum;
+#if defined(GGML_CUDA_SM61)
+            suffix[tid] = psuffix;
+#endif
         }
         __syncthreads();
         if (ch + 1 < nch) {
@@ -291,7 +352,11 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
                 if (!b2) {
                     Dl[t][cl] = t < Cn ? Us[t][cl] - r3[i] : 0.0f;
                 } else {
+#if defined(GGML_CUDA_SM61)
+                    Os[t][cl] = __fmul_rn(cum[t], r3[i]);
+#else
                     Os[t][cl] = expf(cum[t])*r3[i];
+#endif
                 }
             }
         }
@@ -309,7 +374,11 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
         }
         {
             const float cend = cum[Cn - 1];
+#if defined(GGML_CUDA_SM61)
+            const float gl = cend;
+#else
             const float gl = expf(cend);
+#endif
 #pragma unroll
             for (int r = 0; r < 16; ++r) {
                 s[r] *= gl;
@@ -317,7 +386,11 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
             float dj[C];
 #pragma unroll
             for (int j = 0; j < C; ++j) {
+#if defined(GGML_CUDA_SM61)
+                dj[j] = j < Cn ? __fmul_rn(suffix[j], Dl[j][cl]) : 0.0f;
+#else
                 dj[j] = j < Cn ? expf(cend - cum[j])*Dl[j][cl] : 0.0f;
+#endif
             }
 #pragma unroll
             for (int j = 0; j < C; ++j) {
@@ -330,6 +403,63 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
         }
     }
 
+#if defined(GGML_CUDA_SM61)
+    if constexpr (keep_rs_t) {
+        if (n_main < n_tokens) {
+            // The chunk scan loads groups of four contiguous state rows per lane.
+            // The unchunked kernel assigns row r*8 + lane instead. Reuse the W
+            // scratch to transpose each warp segment before the sequential tail.
+            __syncthreads();
+            static_assert(NC*33 <= C*D4*4);
+            float * slice = reinterpret_cast<float *>(Ws4) + cl*33;
+#pragma unroll
+            for (int r = 0; r < 4; ++r) {
+#pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    slice[4*rg + j] = s[4*r + j];
+                }
+                __syncwarp();
+#pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    s[4*r + j] = slice[8*j + rg];
+                }
+                __syncwarp();
+            }
+        }
+
+        for (int64_t tt = n_main; tt < n_tokens; ++tt) {
+            const float * kt = kb + tt*sq2;
+            const float * qt = qb + tt*sq2;
+            const float gv = expf(g[gbb + tt*sb2]);
+            const float bv = beta[gbb + tt*sb2];
+            const float vv = v[sequence*sv3 + tt*sv2 + h_idx*sv1 + c];
+            float kv = 0.0f;
+#pragma unroll
+            for (int r = 0; r < 16; ++r) {
+                kv += s[r] * kt[8*r + rg];
+            }
+            const float delta = gdn_scalar_delta(vv, gv, warp_reduce_sum<8>(kv), bv);
+            float at = 0.0f;
+#pragma unroll
+            for (int r = 0; r < 16; ++r) {
+                s[r] = gdn_scalar_update(s[r], gv, kt[8*r + rg], delta);
+                at += s[r] * qt[8*r + rg];
+            }
+            at = warp_reduce_sum<8, true>(at);
+            if (rg == 0) {
+                attn[tt*D*H + c] = at*scale;
+            }
+            const int64_t slot = n_tokens - 1 - tt;
+            if (slot >= 0 && slot < K) {
+                float * cs = state + slot*state_slot_stride + int64_t(c)*D;
+#pragma unroll
+                for (int r = 0; r < 16; ++r) {
+                    cs[8*r + rg] = s[r];
+                }
+            }
+        }
+    }
+#else
     // sequential tail (rollback snapshots of the last K tokens)
     for (int64_t tt = n_main; tt < n_tokens; ++tt) {
         const float4 * k4 = (const float4 *) (kb + tt*sq2);
@@ -372,6 +502,7 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
             }
         }
     }
+#endif
 
     if constexpr (!keep_rs_t) {
         float4 * cs = (float4 *) (state + (int64_t) c*D);
@@ -420,8 +551,12 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     ggml_cuda_pool_alloc<float> U(ctx.pool(), nbase*LP49_C*LP49_D);
     ggml_cuda_pool_alloc<float> QM(ctx.pool(), nbase*LP49_C*LP49_C);
     ggml_cuda_pool_alloc<float> cum(ctx.pool(), nbase*LP49_C);
+    ggml_cuda_pool_alloc<float> suffix(ctx.pool());
+    if (ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A) {
+        suffix.alloc(nbase*LP49_C);
+    }
     if (nch > 0) {
-        gdn49_prep<<<dim3(nch, H, n_seqs), 256, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(),
+        gdn49_prep<<<dim3(nch, H, n_seqs), 256, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), suffix.get(),
             H, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic);
         CUDA_CHECK(cudaGetLastError());
     }
@@ -431,11 +566,11 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     if (ktp_nc == 32 && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610) {
         const dim3 grid32(H, n_seqs, LP49_D / 32);
         if (keep_rs) {
-            gdn49_scan<true, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), s_d, dst_d,
+            gdn49_scan<true, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), suffix.get(), s_d, dst_d,
                 state_d, H, n_tokens, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale,
                 state_slot_stride, K);
         } else {
-            gdn49_scan<false, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), s_d, dst_d,
+            gdn49_scan<false, 32><<<grid32, 32*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), suffix.get(), s_d, dst_d,
                 state_d, H, n_tokens, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale,
                 state_slot_stride, K);
         }
@@ -444,11 +579,11 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     }
     const dim3 grid(H, n_seqs, LP49_D / LP49_NC);
     if (keep_rs) {
-        gdn49_scan<true><<<grid, LP49_NC*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), s_d, dst_d,
+        gdn49_scan<true><<<grid, LP49_NC*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), suffix.get(), s_d, dst_d,
             state_d, H, n_tokens, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale,
             state_slot_stride, K);
     } else {
-        gdn49_scan<false><<<grid, LP49_NC*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), s_d, dst_d,
+        gdn49_scan<false><<<grid, LP49_NC*8, 0, stream>>>(q_d, k_d, v_d, g_d, b_d, W.get(), U.get(), QM.get(), cum.get(), suffix.get(), s_d, dst_d,
             state_d, H, n_tokens, n_main, nch, sq1, sq2, sq3, sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale,
             state_slot_stride, K);
     }

@@ -46,6 +46,15 @@ static __device__ __forceinline__ float gdn_rms_norm_scale(const float * row, co
 
 // T: type of q, k and v
 // prologue: q and k are the raw rows, beta the logits and g the alpha of the gate (see ggml_cuda_gated_delta_net_prologue)
+// These two steps are also used by the sequential tail of the chunked scan.
+static __device__ __forceinline__ float gdn_scalar_delta(float value, float decay, float dot, float beta) {
+    return (value - decay * dot) * beta;
+}
+
+static __device__ __forceinline__ float gdn_scalar_update(float state, float decay, float key, float delta) {
+    return decay * state + key * delta;
+}
+
 template <typename T, int S_v, bool KDA, bool keep_rs_t, bool replay = false, int cols_per_warp = gdn_cols_per_warp, bool prologue = false>
 __global__ void __launch_bounds__((ggml_cuda_get_physical_warp_size() < S_v ? ggml_cuda_get_physical_warp_size() : S_v) * 4, 2)
 gated_delta_net_cuda(const T *     q,
@@ -238,14 +247,14 @@ gated_delta_net_cuda(const T *     q,
             float kv_col = warp_reduce_sum<lanes_per_col>(kv_shard);
 
             // delta[col] = (v[col] - g * kv[col]) * beta
-            float delta_col = (ggml_cuda_cast<float>(v_t[col]) - g_val * kv_col) * beta_val;
+            float delta_col = gdn_scalar_delta(ggml_cuda_cast<float>(v_t[col]), g_val, kv_col, beta_val);
 
             // fused: S[i][col] = g * S[i][col] + k[i] * delta[col]
             // attn[col] = (S^T @ q)[col] = sum_i S[i][col] * q[i]
             float attn_partial = 0.0f;
 #pragma unroll
             for (int r = 0; r < rows_per_lane; r++) {
-                s_shard[r]  = g_val * s_shard[r] + k_reg[r] * delta_col;
+                s_shard[r]  = gdn_scalar_update(s_shard[r], g_val, k_reg[r], delta_col);
                 attn_partial += s_shard[r] * q_reg[r];
             }
 
