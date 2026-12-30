@@ -10,7 +10,7 @@ From [registry/indexer.json](registry/indexer.json), written by `scripts/pascal/
 |---|---|---|---|---|---|
 | indexer-score | pascal-indexer-score | QSA and Lightning Indexer score execution, vector and row kernels, and prefix bypass. | `GGML_CUDA_PASCAL_INDEXER_SCORE`, `GGML_CUDA_INDEXER_DP2A`, `GGML_CUDA_LP174`, `LLAMA_PASCAL_OFF=indexer-score` | yes | default-on |
 | indexer-cache | pascal-indexer-cache | Precision selection for the separate sparse attention indexer key cache. | `LLAMA_PASCAL_INDEXER_CACHE`, `LLAMA_IDX_KV_TYPE`, `LLAMA_PASCAL_OFF=indexer-cache` | yes | default-on |
-| indexer-storage | Indexer storage | Sparse row and mask management, pooled storage, placement and chunk scheduling. | - | legacy | consolidated |
+| indexer-storage | Indexer storage | Sparse row and mask management, pooled storage, placement and chunk scheduling. | `GGML_CUDA_PASCAL_INDEXER_STORAGE`, `LLAMA_PASCAL_OFF=indexer-storage` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -91,3 +91,11 @@ for mode in 0 1 1 0 0 1; do
         -p 'hsk=128,nh=4,kv=(4096|65536),nb=1,ns=1,nm=1,type_K=(q8_0|iq4_nl)'
 done
 ```
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_INDEXER_STORAGE` (`off`, `auto`, `compact`). Compact pooled keys, shared generation marks and indexer-cache placement. compact requests compact storage when eligible.
+
+Compact requests the existing compact-store allocation when its shape and capacity checks pass. Off uses the existing mirrored and per-context storage fallbacks. Sparse attention execution remains independent.

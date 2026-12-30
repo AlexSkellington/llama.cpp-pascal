@@ -38,8 +38,8 @@ From [registry/fattn.json](registry/fattn.json), written by `scripts/pascal/patc
 | fattn-prefill | pascal-flash-attention-prefill | Native attention prefill, staging and packed K/V pre-passes. | `GGML_CUDA_PASCAL_FATTN_PREFILL`, `GGML_CUDA_LP0027`, `LLAMA_PASCAL_OFF=fattn-prefill` | yes | default-on |
 | fattn-decode-qk | pascal-flash-attention-decode-scores | Pascal decode and verification Q.K tile selection, including short tiles. | `GGML_CUDA_PASCAL_FATTN_DECODE_QK`, `GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV`, `GGML_CUDA_LP0031`, `LLAMA_PASCAL_OFF=fattn-decode-qk` | yes | default-on |
 | fattn-decode-pv | pascal-flash-attention-decode-values | Pascal decode and verification P.V precision and fallback selection. | `GGML_CUDA_PASCAL_FATTN_DECODE_PV`, `GGML_CUDA_FATTN_DP2A_PV`, `LLAMA_PASCAL_OFF=fattn-decode-pv` | yes | default-on |
-| fattn-fp32-tile | Fattn fp32 tile | Floating-point and fused-cache attention tiles, including folded heads and vector readers. | - | legacy | consolidated |
-| fattn-guards | Fattn guards | Attention dispatch guards, shared mask scans and cache conversion safety. | - | legacy | consolidated |
+| fattn-fp32-tile | Fattn fp32 tile | Floating-point and fused-cache attention tiles, including folded heads and vector readers. | `GGML_CUDA_PASCAL_FATTN_FP32_TILE`, `LLAMA_PASCAL_OFF=fattn-fp32-tile` | yes | default-on |
+| fattn-guards | Fattn guards | Attention dispatch guards, shared mask scans and cache conversion safety. | `GGML_CUDA_PASCAL_FATTN_GUARDS`, `LLAMA_PASCAL_OFF=fattn-guards` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -127,3 +127,12 @@ nvcc -arch=sm_61 -std=c++17 -O3 -use_fast_math -extended-lambda \
     tests/pascal/fattn/fattn-dp2a-pv.cu -o test-fattn-dp2a-pv
 ./test-fattn-dp2a-pv 262144
 ```
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_FATTN_FP32_TILE` (`off`, `auto`). Fused packed-cache and head-folded floating-point tiles.
+- `GGML_CUDA_PASCAL_FATTN_GUARDS` (`off`, `auto`). Prefer the fork's quantized-cache dispatch over upstream quantized tiles. Capacity guards remain in effect.
+
+Off for the FP32-tile group bypasses its fused cache readers. Off for the guards group lets the upstream quantized route qualify under its usual rules. Required mask scans and vision memory safeguards still run when needed.

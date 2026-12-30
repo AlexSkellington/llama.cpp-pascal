@@ -15,7 +15,7 @@ From [registry/ubatch.json](registry/ubatch.json), written by `scripts/pascal/pa
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| ubatch-policy | Ubatch policy | Automatic microbatch sizing, shared-pool budget and measured throughput tables. | - | legacy | consolidated |
+| ubatch-policy | Ubatch policy | Automatic microbatch sizing, shared-pool budget and measured throughput tables. | `GGML_CUDA_PASCAL_UBATCH`, `LLAMA_PASCAL_OFF=ubatch-policy` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -38,3 +38,11 @@ See the [category switch table](registry/ubatch-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/ubatch/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_UBATCH` (`off`, `auto`). Adaptive microbatch fitting and measured caps; off keeps existing reservation bounds.
+
+Off leaves the reserved microbatch and existing capacity limits in effect. It bypasses the adaptive fit table and measured speed table.

@@ -248,7 +248,7 @@
    "patch": "mmvq-float",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1188"
+    "ggml/src/ggml-cuda/mmvf.cu:1198"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -313,7 +313,7 @@
    "patch": "mmvq-float",
    "meaning": "BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1030"
+    "ggml/src/ggml-cuda/mmvf.cu:1040"
    ],
    "origin": "pascal",
    "source": "ledger"

@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include <cstdlib>
 #include "llama-memory-hybrid-idx.h"
 #include "ggml-pascal.h"
@@ -143,6 +144,9 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
     pc_bufs(no_alloc) {
     if (pc_on) {
         idx_pooled_compact_alloc(); // each store goes on its layer's cache buffer type
+        if (!no_alloc) {
+            PASCAL_FIRED_MODE("indexer-storage", "compact");
+        }
     }
 }
 
@@ -151,7 +155,12 @@ llama_memory_hybrid_idx::llama_memory_hybrid_idx(
 static constexpr uint32_t IDX_POOLED_SPARE = 64;
 
 static bool idx_pooled_compact_env() {
-    static const bool on = [] { const char * e = getenv("LLAMA_IDX_POOLED_COMPACT"); return PASCAL_ON("IDX-POOLED-COMPACT", e != nullptr && atoi(e) != 0); }();
+    static const bool on = [] {
+        const char * mode = ggml_pascal_indexer_storage_mode();
+        const char * e = getenv("LLAMA_IDX_POOLED_COMPACT");
+        return ggml_pascal_mode_on(mode) &&
+            PASCAL_ON("IDX-POOLED-COMPACT", std::strcmp(mode, "compact") == 0 || (e != nullptr && atoi(e) != 0));
+    }();
     return on;
 }
 
@@ -984,9 +993,10 @@ void llama_memory_hybrid_idx_context::kpool_build_state(const llama_ubatch & uba
     // (a context builds once per ubatch; its is_new entries of earlier builds carry older generations, so stay unmarked)
     static const bool lp171 = [] { const char * e = getenv("LLAMA_LP171"); return PASCAL_ON("0171", e == nullptr || atoi(e) != 0); }();
     std::vector<uint32_t> * rgp = nullptr;
-    if (lp171) {
+    if (lp171 && ggml_pascal_mode_on(ggml_pascal_indexer_storage_mode())) {
         auto & mk = mem->kpool_marks();
         PASCAL_FIRED("0171");
+        PASCAL_FIRED_MODE("indexer-storage", "auto");
         if (++mk.generation == 0) {
             std::fill(mk.rep_gen.begin(), mk.rep_gen.end(), 0);
             std::fill(st.is_new.begin(),  st.is_new.end(),  0);

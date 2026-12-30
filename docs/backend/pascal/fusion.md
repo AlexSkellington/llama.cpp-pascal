@@ -12,9 +12,9 @@ From [registry/fusion.json](registry/fusion.json), written by `scripts/pascal/pa
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| fusion-normalize | Fusion normalize | Attention and recurrent norm, gate and activation fusions with exact rounding. | - | legacy | consolidated |
-| fusion-matvec | Fusion matvec | Fused launch and activation reuse for model projections and paired expert work. | - | legacy | consolidated |
-| fusion-ops | Fusion ops | Fused layout, elementwise, bias, cache-write, and short convolution operations. | - | legacy | consolidated |
+| fusion-normalize | Fusion normalize | Attention and recurrent norm, gate and activation fusions with exact rounding. | `GGML_CUDA_PASCAL_FUSION_NORMALIZE`, `LLAMA_PASCAL_OFF=fusion-normalize` | yes | default-on |
+| fusion-matvec | Fusion matvec | Fused launch and activation reuse for model projections and paired expert work. | `GGML_CUDA_PASCAL_FUSION_MATVEC`, `LLAMA_PASCAL_OFF=fusion-matvec` | yes | default-on |
+| fusion-ops | Fusion ops | Fused layout, elementwise, bias, cache-write, and short convolution operations. | `GGML_CUDA_PASCAL_FUSION_OPS`, `LLAMA_PASCAL_OFF=fusion-ops` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -100,3 +100,13 @@ These groups were equal before and are not changed: RMS_NORM with MUL or SCALE; 
 cmake --build build --target test-exact-fusion
 ./build/bin/test-exact-fusion
 ```
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_FUSION_NORMALIZE` (`off`, `auto`). Norm, gate and activation fusion dispatch.
+- `GGML_CUDA_PASCAL_FUSION_MATVEC` (`off`, `auto`). Shared activations, paired projections and fused shared-expert matvec.
+- `GGML_CUDA_PASCAL_FUSION_OPS` (`off`, `auto`). View-sum, depth-mix/short-convolution and IQ4_NL cache-write fusions.
+
+The three switches control the listed Pascal matchers independently. Legacy matcher flags, allocation checks, and ordinary operation fallbacks still apply.

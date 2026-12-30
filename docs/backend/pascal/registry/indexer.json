@@ -65,8 +65,10 @@
    "name": "Indexer storage",
    "category": "indexer",
    "description": "Sparse row and mask management, pooled storage, placement and chunk scheduling.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_CUDA_PASCAL_INDEXER_STORAGE"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0171",
@@ -91,7 +93,13 @@
     "LLAMA_IDX_POOLED_COMPACT",
     "LLAMA_QWEN4_IDX_UNMIRROR",
     "LLAMA_SPLIT_LADDER"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto",
+    "compact"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -116,7 +124,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:975"
+    "ggml/src/ggml-cuda/fattn-common.cuh:976"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -129,7 +137,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:759"
+    "ggml/src/ggml-cuda/fattn-common.cuh:760"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -161,6 +169,19 @@
    "source": "code"
   },
   {
+   "name": "GGML_CUDA_PASCAL_INDEXER_STORAGE",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "Compact pooled keys, shared generation marks and indexer-cache placement. compact requests compact storage when eligible.",
+   "read_at": [
+    "ggml/include/ggml-pascal-modes.h:102"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
    "name": "LLAMA_IDX_KV_TYPE",
    "kind": "env",
    "default": "off",
@@ -168,7 +189,7 @@
    "patch": "indexer-cache",
    "meaning": "Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1.",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:98"
+    "src/llama-memory-hybrid-idx.cpp:99"
    ],
    "origin": "pascal",
    "source": "code"
@@ -181,7 +202,7 @@
    "patch": "indexer-storage",
    "meaning": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:154"
+    "src/llama-memory-hybrid-idx.cpp:160"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -194,7 +215,7 @@
    "patch": "indexer-storage",
    "meaning": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:985"
+    "src/llama-memory-hybrid-idx.cpp:994"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -235,7 +256,7 @@
    "patch": "indexer-cache",
    "meaning": "off inherits main K; iq4_nl and q8_0 select the Qwen4 indexer K type on the eligible SM 6.1 route.",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:88"
+    "src/llama-memory-hybrid-idx.cpp:89"
    ],
    "origin": "pascal",
    "source": "code"
