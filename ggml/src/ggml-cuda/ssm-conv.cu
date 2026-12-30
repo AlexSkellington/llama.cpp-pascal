@@ -40,6 +40,32 @@ static __global__ void ssm_conv(const T * src0_ptr, const float * src1_ptr,
 
     float b = bias != nullptr ? bias[bidy * split_d_inner + tid] : 0.0f;
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    if (n_t <= 0) {
+        return;
+    }
+
+    // Keep the rolling window in scalar registers. The tap order stays j = 0..d_conv-1.
+#pragma unroll
+    for (size_t j = 0; j + 1 < d_conv; ++j) {
+        x[j] = ggml_cuda_cast<float>(x_block[tid * stride_x + j]);
+    }
+
+    for (int64_t i = 0; i < n_t; ++i) {
+        x[d_conv - 1] = ggml_cuda_cast<float>(x_block[tid * stride_x + i + d_conv - 1]);
+        float sumf = 0.0f;
+#pragma unroll
+        for (size_t j = 0; j < d_conv; ++j) {
+            sumf += x[j] * w[j];
+        }
+        sumf += b;
+        y_block[i * stride_y + tid] = ggml_cuda_cast<T>(apply_silu ? ggml_cuda_op_silu_single(sumf) : sumf);
+#pragma unroll
+        for (size_t j = 0; j + 1 < d_conv; ++j) {
+            x[j] = x[j + 1];
+        }
+    }
+#else
     for (int64_t i = 0; i < n_t; i++) {
         float sumf = 0.0f;
 
@@ -58,6 +84,7 @@ static __global__ void ssm_conv(const T * src0_ptr, const float * src1_ptr,
         sumf += b;
         y_block[i * stride_y + tid] = ggml_cuda_cast<T>(apply_silu ? ggml_cuda_op_silu_single(sumf) : sumf);
     }
+#endif
 }
 
 template <typename T, bool apply_silu, size_t split_d_inner, size_t d_conv, int64_t split_n_t>
