@@ -541,7 +541,7 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     constexpr ggml_cuda_mmq_load_tiles_t load_tiles = ggml_cuda_mmq_get_load_tiles<type, J, fallback, prec_src1, has_fusion>();
     constexpr ggml_cuda_mmq_vec_dot_t    vec_dot    = ggml_cuda_mmq_get_vec_dot<type, J, fallback, prec_src1>();
 
-    extern __shared__ __align__(8) int data_mul_mat_q[];
+    extern __shared__ int data_mul_mat_q[];
     int * tile_y = data_mul_mat_q + J;
     int * tile_x = tile_y + GGML_PAD(J*MMQ_TILE_Y_K, nwarps*warp_size);
 
@@ -561,44 +561,16 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
 
     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
 
-#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
-    constexpr bool vector_tail = fallback && (J == 32 || J == 56 || J == 64) &&
-            (type == GGML_TYPE_TQ1_0 || type == GGML_TYPE_TQ2_0 || type == GGML_TYPE_MXFP4 ||
-             type == GGML_TYPE_NVFP4 || type == GGML_TYPE_Q4_1);
-#else
-    constexpr bool vector_tail = false;
-#endif
-    const auto load_y = [&](const int * from) {
-        constexpr int count = J*MMQ_TILE_Y_K;
-        constexpr int threads = nwarps*warp_size;
-        const int tid = threadIdx.y*warp_size + threadIdx.x;
-        // The affected fallback shapes are supported with the same scalar
-        // LDS layout. J72/J80 keep their original fully unrolled loads.
-        if constexpr (vector_tail) {
-            static_assert(count % 2 == 0);
-            if ((uintptr_t(from) & 7u) == 0) {
-#pragma unroll
-                for (int i0 = 0; i0 < count/2; i0 += threads) {
-                    const int i = i0 + tid;
-                    if (i0 + threads <= count/2 || i < count/2) {
-                        reinterpret_cast<int2 *>(tile_y)[i] = reinterpret_cast<const int2 *>(from)[i];
-                    }
-                }
-                return;
-            }
-        }
-#pragma unroll
-        for (int l0 = 0; l0 < count; l0 += threads) {
-            const int l = l0 + tid;
-            tile_y[l] = from[l];
-        }
-    };
-
     for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
         load_tiles(x, x_gate, tile_x, offset_x + kb0, tile_x_i_max, stride_row_x);
         {
             const int * by0 = y + ncols_y * (kb0 * qk / ne_block) * sz;
-            load_y(by0);
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
+                int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+
+                tile_y[l] = by0[l];
+            }
         }
 
         __syncthreads();
@@ -609,7 +581,12 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
 
         {
             const int * by0 = y + ncols_y * ((kb0 * qk / ne_block) * sz + sz);
-            load_y(by0);
+#pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += nwarps * warp_size) {
+                int l = l0 + threadIdx.y*warp_size + threadIdx.x;
+
+                tile_y[l] = by0[l];
+            }
         }
 
         __syncthreads();
