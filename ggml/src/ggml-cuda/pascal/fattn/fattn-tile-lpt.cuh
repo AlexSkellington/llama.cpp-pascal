@@ -1302,7 +1302,6 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #pragma unroll
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
-#pragma unroll
         if constexpr (kv_q8 && qst % 2 == 0) {
 #pragma unroll
             for (int word = 0; word < 8; word += 2) {
@@ -1317,6 +1316,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
                 }
             }
         } else {
+#pragma unroll
             for (int word=0; word<8; ++word) {
                 const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
 #pragma unroll
