@@ -1715,8 +1715,27 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
     // For F16/BF16 tensors and for small F32 tensors, simply reduce them in their own type.
     // The following heuristic for how "small" a tensor should be is based on RTX 4090s connected via 16x PCIe 4.0.
     const bool small = (n_ranks <= 2 && ne < 32768) || (n_ranks == 3 && ne < 131072) || (n_ranks >= 4 && ne < 262144);
-    if (comm_ctx->p2p.lp165_exact ||   // local patch 0165
-            type != GGML_TYPE_F32 || small) {
+    if (!small && !comm_ctx->p2p.lp165_exact && comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne <= comm_ctx->p2p.lp0077_max && ne % 512 == 0 &&
+            tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
+            ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
+        const auto & ar = comm_ctx->p2p;
+        const char * path = ar.lp0077_int16 ? "lp0077-int16" : "lp0077-int8";
+        if (ar.mode == pascal_ar_mode::int8) {
+            path = ar.lp0091_on ? "pascal-int8-block16-copy" : "pascal-int8-block16-direct";
+        }
+        ggml_cuda_dispatch_trace_ar(path, tensors, ne);
+        lp0077_allreduce(&comm_ctx->p2p, tensors, ne);
+        return true;
+    }
+
+    const bool exact = comm_ctx->p2p.lp165_exact || comm_ctx->p2p.mode == pascal_ar_mode::fp32 || small;
+    const bool direct_fp32 = exact && n_backends == 2 && pascal_allreduce_direct_fp32(&comm_ctx->p2p, ne, small);
+    if (comm_ctx->p2p.fp32_copy_ready && !direct_fp32 && pascal_allreduce_copy_fp32(&comm_ctx->p2p, tensors, ne)) {
+        ggml_cuda_dispatch_trace_ar("pascal-copy-fp32", tensors, ne);
+        return true;
+    }
+    if (exact ||
+            comm_ctx->p2p.mode == pascal_ar_mode::int8 || comm_ctx->p2p.mode == pascal_ar_mode::int16) {
         for (size_t i = 0; i < n_backends; ++i) {
             if ((tensors[i]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
                 ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) comm_ctx->backends[i]->context;
@@ -1724,11 +1743,13 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
                 CUDA_CHECK(cudaMemsetAsync(tensors[i]->data, 0, ggml_nbytes(tensors[i]), cuda_ctx->stream()));
             }
         }
-        if (comm_ctx->p2p.lp0029_ready && n_backends == 2 && ne <= comm_ctx->p2p.lp0029_max &&
-                tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32) {   // local patch 0029
+        if (direct_fp32) {
             ggml_cuda_dispatch_trace_ar("lp0029-fp32", tensors, ne);
             lp0029_allreduce(&comm_ctx->p2p, tensors, ne);
             return true;
+        }
+        if (comm_ctx->p2p.mode != pascal_ar_mode::legacy && comm_ctx->p2p.mode != pascal_ar_mode::off) {
+            PASCAL_SKIPPED("allreduce", "NCCL FP32 fallback");
         }
         ggml_cuda_dispatch_trace_ar("nccl-fp32", tensors, ne);
         NCCL_CHECK(ncclGroupStart());
@@ -1737,14 +1758,6 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
             NCCL_CHECK(ncclAllReduce(tensors[i]->data, tensors[i]->data, ne, nccl_type, ncclSum, comm_ctx->comms[i], cuda_ctx->stream()));
         }
         NCCL_CHECK(ncclGroupEnd());
-        return true;
-    }
-
-    if (comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne <= comm_ctx->p2p.lp0077_max && ne % 512 == 0 &&
-            tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
-            ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
-        ggml_cuda_dispatch_trace_ar(comm_ctx->p2p.lp0077_int16 ? "lp0077-int16" : "lp0077-int8", tensors, ne);
-        lp0077_allreduce(&comm_ctx->p2p, tensors, ne);
         return true;
     }
     ggml_cuda_dispatch_trace_ar("nccl-bf16", tensors, ne);
@@ -1907,9 +1920,7 @@ static void ggml_backend_cuda_comm_init_nccl(ggml_backend_cuda_comm_context * re
         ret->try_allreduce = ggml_backend_cuda_comm_try_allreduce_nccl;
         ret->p2p.backends = ret->backends;   // local patch 0029/0077/0091: pascal/allreduce
         ret->p2p.dev_ids  = ret->dev_ids;
-        lp0029_init(&ret->p2p);   // local patch 0029
-        lp0077_init(&ret->p2p);   // local patch 0077
-        lp0091_init(&ret->p2p);   // local patch 0091
+        pascal_allreduce_init(&ret->p2p);
         return;
     }
 

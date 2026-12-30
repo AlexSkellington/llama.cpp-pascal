@@ -22,7 +22,24 @@
 #endif
 extern std::atomic<int> lp0077_moe_seen;   // set by ggml-cuda.cu when the model has expert weights / MUL_MAT_ID
 
+enum class pascal_ar_mode { legacy, off, fp32, int8, int16 };
+enum class pascal_ar_transport { automatic, direct, copy };
+
 struct alexct_p2p_ar {
+    pascal_ar_mode              mode = pascal_ar_mode::legacy;
+    pascal_ar_transport         transport = pascal_ar_transport::automatic;
+
+    bool                        fp32_copy_ready = false;
+    float *                     fp32_recv[2] = {nullptr, nullptr};
+    cudaEvent_t                 fp32_copied[2] = {nullptr, nullptr};
+    cudaEvent_t                 fp32_consumed[2] = {nullptr, nullptr};
+
+    static constexpr int        int8_copy_chunks = 2;
+    cudaStream_t                int8_copy_stream[2] = {nullptr, nullptr};
+    cudaEvent_t                 int8_encoded[2][int8_copy_chunks] = {};
+    cudaEvent_t                 int8_copied[2][int8_copy_chunks] = {};
+    bool                        int8_pipeline_ready = false;
+
     std::vector<ggml_backend_t> backends;   // copies of the comm context's, taken before lp0029_init
     std::vector<int>            dev_ids;
 
@@ -60,9 +77,9 @@ struct alexct_p2p_ar {
 };
 
 void lp0199_check();
-void lp0029_init(alexct_p2p_ar * c);
-void lp0077_init(alexct_p2p_ar * c);
-void lp0091_init(alexct_p2p_ar * c);
+void pascal_allreduce_init(alexct_p2p_ar * c);
+bool pascal_allreduce_direct_fp32(const alexct_p2p_ar * c, int64_t ne, bool small);
+bool pascal_allreduce_copy_fp32(alexct_p2p_ar * c, struct ggml_tensor ** tensors, int64_t ne);
 bool lp0077_arch_on(const alexct_p2p_ar * c);
 void lp0029_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne);
 void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne);
