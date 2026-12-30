@@ -1,0 +1,95 @@
+{
+ "category": "gdn",
+ "patches": [
+  {
+   "id": "gdn-kernels",
+   "name": "Gdn kernels",
+   "category": "gdn",
+   "description": "Gated delta network prefill, convolution and replay kernels with state preservation.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0049",
+    "0119",
+    "0122",
+    "0222",
+    "upstream-33868"
+   ],
+   "legacy_controls": [
+    "GGML_CUDA_LP0049",
+    "LLAMA_CONV_REPLAY_TIME_MAJOR",
+    "GGML_CUDA_LP0122",
+    "build: -DPASCAL_BUILD_OFF_0222",
+    "GGML_CUDA_GDN_FUSE"
+   ]
+  }
+ ],
+ "switches": [
+  {
+   "name": "GGML_CUDA_GDN_FUSE",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "gdn",
+   "patch": "gdn-kernels",
+   "meaning": "GDN conv-state / conv-history / prologue fusions (port, opt-in)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-graph.cuh:7"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_KTP_GDN_NC",
+   "kind": "env",
+   "default": "64",
+   "category": "gdn",
+   "patch": "gdn-kernels",
+   "meaning": "kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:430"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "GGML_CUDA_LP0049",
+   "kind": "env",
+   "default": "on",
+   "category": "gdn",
+   "patch": "gdn-kernels",
+   "meaning": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:393"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0122",
+   "kind": "env",
+   "default": "on",
+   "category": "gdn",
+   "patch": "gdn-kernels",
+   "meaning": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
+   "read_at": [
+    "ggml/src/ggml-cuda/gated_delta_net.cu:648"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_CONV_REPLAY_TIME_MAJOR",
+   "kind": "env",
+   "default": "on (=0 upstream layout)",
+   "category": "gdn",
+   "patch": "gdn-kernels",
+   "meaning": "build the rs-replay conv input time-major (one strided concat, no transpose copy)",
+   "read_at": [
+    "src/models/delta-net-base.cpp:187"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  }
+ ]
+}

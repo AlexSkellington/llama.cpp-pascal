@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Pascal switch registry check (Alex_C.T fork, D5).
 
-The legacy switch table and category registry list every environment switch and build macro this fork adds on
+The category registry lists every environment switch and build macro this fork adds on
 top of upstream (name, kind, default, category, patch, meaning, read_at). This script keeps it honest:
 
   python3 scripts/pascal/switches.py            check: every fork-only switch the code reads is in the table,
@@ -106,7 +106,9 @@ def generated_docs(registry):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", help="upstream ref (default: merge-base HEAD upstream/master)")
-    ap.add_argument("--update", action="store_true")
+    actions = ap.add_mutually_exclusive_group()
+    actions.add_argument("--update", action="store_true")
+    actions.add_argument("--check", action="store_true", help="check the switch table (default)")
     ap.add_argument("--list", nargs="?", const="", metavar="CATEGORY")
     a = ap.parse_args()
     registry = Registry()
@@ -147,8 +149,8 @@ def main():
                 sys.stdout.write(f"{path.name} differs from the registry: run with --update\n")
                 bad += 1
     if a.update:
-        table["generated_from"]["tree"] = "pascal " + git("rev-parse", "--short=9", "HEAD").strip()
-        table["generated_from"]["upstream_base"] = base[:9]
+        registry.legacy_switches["generated_from"]["tree"] = "pascal " + git("rev-parse", "--short=9", "HEAD").strip()
+        registry.legacy_switches["generated_from"]["upstream_base"] = base[:9]
         registry.save()
         sys.stdout.write(f"read_at refreshed for {len(rows)} rows (base {base[:9]})" + "\n")
         bad = sum(1 for n in fork if n not in by_name) + sum(1 for r in rows if r["kind"] == "env" and r["name"] not in fork)

@@ -9,36 +9,23 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/spec
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/spec.json](registry/spec.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0045 | small-vocabulary-draft-head | reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out | `LLAMA_MTP_DRAFT_VOCAB`, `LLAMA_PASCAL_OFF=0045` | yes | default-on |
-| 0058 |  | remember logits rows already holding the -inf draft pattern (no refill per step) | - | - | part of 0045 |
-| 0126 | one-sync-per-draft-batch | one synchronize for the MTP nextn rows of a prompt batch (nosync getter) | `LLAMA_PASCAL_OFF=0126` | yes | default-on |
-| 0137 | gpu-draft-chain | MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device) | `LLAMA_LP137`, `LLAMA_MTP_STEP_TIMING`, `LLAMA_PASCAL_OFF=0137` | yes | default-on |
-| 0137b | gpu-draft-state | stage B on-device pick/feed/results state (lp137b) | - | - | part of 0137 |
-| 0137c |  | model side: a chained draft step reads its token row + hidden state from device tensors | - | - | part of 0137 |
-| 0138 | shorter-drafts-at-long-context | context-dependent MTP draft length cap | `LLAMA_DRAFT_NMAX_LONG`, `LLAMA_DRAFT_NMAX_LONG_CTX`, `LLAMA_PASCAL_ON=0138` | yes | opt-in |
-| 0155 | draft-features-from-buckets | DFlash/DSpark drafts gather target features from a row-bucketed view | `LLAMA_LP155`, `LLAMA_PASCAL_OFF=0155` | yes | default-on |
-| 0159 |  | 0137 for qwen4exp: draft-vocab rows + n_embd_out-wide hidden state on the devices | - | - | part of 0137 |
-| 0160 | split-separate-draft | with -sm tensor a separate draft is split over the target devices; fallback to one card | `LLAMA_DRAFT_PIN`, `LLAMA_PASCAL_OFF=0160` | yes | default-on |
-| 0161 |  | stage B only on a tensor-split draft (refuse a single-device draft before any chained decode) | - | - | part of 0137 |
-| 0200 | wait-for-draft-catch-up | a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces) | `LLAMA_SPEC_SYNC_DFT`, `LLAMA_SPEC_TEST_NODRAFT`, `LLAMA_PASCAL_OFF=0200` | yes | default-on |
-| DRAFT-NMAX-LONG |  | LLAMA_DRAFT_NMAX_LONG / _CTX | - | - | part of 0138 |
-| DRAFT-PIN |  | LLAMA_DRAFT_PIN=1 keeps upstream's pinned single-device draft | `LLAMA_DRAFT_PIN` | - | part of 0160 |
-| MTP-CTX-FIT | draft-context-fits-window | LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window | `LLAMA_MTP_DRAFT_CTX_FIT`, `LLAMA_PASCAL_OFF=MTP-CTX-FIT` | yes | default-on |
-| MTP-KV-WINDOW | draft-context-window | MTP draft KV window (keep last N positions per sequence in the draft context). Prompt text older than the window costs nothing: the target does not extract hidden rows for such ubatches and the draft does not wait for them. | `LLAMA_MTP_DRAFT_KV_WINDOW`, `LLAMA_PASCAL_ON=MTP-KV-WINDOW` | yes | opt-in |
-| MTP-OPT | draft-step-timing | LLAMA_MTP_STEP_TIMING=1 prints the time of each phase of the draft steps | `LLAMA_MTP_STEP_TIMING` | - | part of 0137 |
-| SPEC-N-ADAPT | adaptive-draft-length | Adaptive MTP draft length (--spec-draft-n-adapt): longer drafts while they are accepted, shorter ones when they are not. When several chats draft at once, all use the base length. | `--spec-draft-n-adapt`, `LLAMA_SPEC_N_ADAPT`, `LLAMA_SPEC_N_ADAPT_GP`, `LLAMA_SPEC_N_ADAPT_TRACE`, `LLAMA_PASCAL_OFF=SPEC-N-ADAPT` | yes | opt-in |
-| SPEC-SELECT | choose-ngram-or-model-draft | --spec-select: per-step choice between n-gram and model drafts | `--spec-select`, `LLAMA_PASCAL_OFF=SPEC-SELECT` | yes | opt-in |
-| UP-31750 | cache-only-draft-catch-up | KV-only MTP catch-up including Qwen4 sparse index updates (build_attn_kv_store) | `LLAMA_PASCAL_OFF=UP-31750` | yes | default-on |
-| UP-33767 | no-draft-pipeline-parallelism | opt-in: no pipeline parallelism for the MTP draft context | `LLAMA_MTP_DRAFT_NO_PP`, `LLAMA_PASCAL_ON=UP-33767` | yes | opt-in |
-| 0231 | spec-goodput-self-calibrate | Self-calibrating, concurrency-aware goodput draft-length controller (--spec-draft-n-adapt-goodput): replaces the hardcoded 0.40 draft-cost prior with live measured draft_us ratio + verify margin, stores direct drift-scaled per-length round times t_len[L] to capture non-linear MMVQ->MMQ cliffs without context-depth staleness, adds self-scaled switch-cost prior + warm reset() + step-by-1 unmeasured exploration guard to cut CUDA-graph recapture thrashing by 68-92%, and adds per-concurrency shared-batch timing buckets for multi-chat. Validated on 2x GP102 and 2x GP104 across Qwen3.6/3.8/4 (+3.0% to +15.6% 1-chat, up to +18.5% 4-chat, 3/3 vision PASS). | `LLAMA_SPEC_N_ADAPT_SELF`, `LLAMA_PASCAL_OFF=0231`, `LLAMA_PASCAL_OFF=0231` | yes | default-on |
+| spec-model | Spec model | Draft model placement, vocabulary, context window and architecture-specific features. | - | legacy | consolidated |
+| spec-execution | Spec execution | GPU draft chaining, draft state reuse, synchronization and cache-only catch-up. | - | legacy | consolidated |
+| spec-policy | Spec policy | Context-sensitive draft depth, adaptive goodput control, and n-gram/model selection. | - | legacy | consolidated |
+
+Historical IDs and legacy probe aliases
+
+- `spec-model` owns `0045`, `0058`, `0155`, `0160`, `0161`, `DRAFT-PIN`, `MTP-CTX-FIT`, `MTP-KV-WINDOW`, `UP-33767`
+- `spec-execution` owns `0126`, `0137`, `0137b`, `0137c`, `0159`, `0200`, `MTP-OPT`, `UP-31750`
+- `spec-policy` owns `0138`, `DRAFT-NMAX-LONG`, `SPEC-N-ADAPT`, `SPEC-SELECT`, `0231`
 
 ## Switches
 
-Full rows in [switches.md](switches.md#spec).
+See the [category switch table](registry/spec-switches.md).
 
 - `LLAMA_ARG_SPEC_DRAFT_N_ADAPT` (as --spec-draft-n-adapt): env form of --spec-draft-n-adapt: draft-mtp: choose the draft length of each round from the past rounds of the
 - `LLAMA_ARG_SPEC_DRAFT_N_ADAPT_GOODPUT` (as --spec-draft-n-adapt-goodput): env form of --spec-draft-n-adapt-goodput: the goodput rule of the adaptive draft length, see below

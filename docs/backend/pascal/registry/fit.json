@@ -1,0 +1,435 @@
+{
+ "category": "fit",
+ "patches": [
+  {
+   "id": "fit-planning",
+   "name": "Fit planning",
+   "category": "fit",
+   "description": "Fit probes, context planning and rollback, saved plans and compute accounting.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0112",
+    "0167",
+    "0187e-fit",
+    "0202",
+    "0203",
+    "0205",
+    "0206",
+    "0213",
+    "FIT-LAZY"
+   ],
+   "legacy_controls": [
+    "LLAMA_LP167",
+    "LLAMA_LP0187E_LOG",
+    "LLAMA_KV_PLAN_CACHE",
+    "LLAMA_KV_PLAN_CACHE_DIR",
+    "LLAMA_KV_PLAN_DEPTH"
+   ]
+  },
+  {
+   "id": "fit-kv-pool",
+   "name": "Fit kv pool",
+   "category": "fit",
+   "description": "Shared KV pool, fast slot release and context and speculative reservation policy.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0014",
+    "0113",
+    "KV-PAGED",
+    "KV-POOL-SCHED",
+    "KV-POOL-SPEC-RESERVE"
+   ],
+   "legacy_controls": [
+    "LLAMA_KV_PAGED",
+    "LLAMA_KV_PAGED_MIN_RATIO",
+    "--kv-pool-sched"
+   ]
+  },
+  {
+   "id": "fit-decode",
+   "name": "Fit decode",
+   "category": "fit",
+   "description": "Reserved decode graphs, draft-shaped scheduling, padding and shared arenas.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0085",
+    "0184",
+    "0184b",
+    "0185",
+    "0185c",
+    "0187",
+    "0187b",
+    "0187c",
+    "0187d",
+    "0188-fit",
+    "0198"
+   ],
+   "legacy_controls": [
+    "LLAMA_LP0085",
+    "LLAMA_LP0085_MAIN",
+    "LLAMA_LP0085_MTP_SLOTS",
+    "LLAMA_LP0085_SLOTS",
+    "LLAMA_LP137_KEYMOD",
+    "LLAMA_KV_PAD_DECODE",
+    "LLAMA_LP0187",
+    "LLAMA_LP0187_FIXED",
+    "LLAMA_LP0187_KEEP_MIB",
+    "LLAMA_LP0187_LOG",
+    "LLAMA_LP0187_MIB",
+    "LLAMA_LP0187_STRICT",
+    "LLAMA_LP0188",
+    "LLAMA_LP0187_KV"
+   ]
+  }
+ ],
+ "switches": [
+  {
+   "name": "LLAMA_ARG_FIT_LAZY",
+   "kind": "CLI env alias",
+   "default": "as --fit-lazy",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "env form of --fit-lazy / --no-fit-lazy: with the measured KV planner (-c 0, --fit on, tensor split or --fit-util), also count the compute buffers that are...",
+   "read_at": [
+    "common/arg.cpp:3022"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_FIT_SLOTS",
+   "kind": "CLI env alias",
+   "default": "as --fit-slots",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "env form of --fit-slots: local patch 0113: with the measured KV planner (-c 0, --fit on, tensor split or --fit-util), add slots while every slot keeps >= 90% of...",
+   "read_at": [
+    "common/arg.cpp:3010"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_FIT_UTIL",
+   "kind": "CLI env alias",
+   "default": "as --fit-util",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "env form of --fit-util: local patch 0112: with -c 0 and --fit on, size the context so this process uses at most F (0..1] of each GPU's total memory (vLLM...",
+   "read_at": [
+    "common/arg.cpp:3002"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_KV_POOL_SCHED",
+   "kind": "CLI env alias",
+   "default": "as --kv-pool-sched",
+   "category": "fit",
+   "patch": "fit-kv-pool",
+   "meaning": "env form of --kv-pool-sched / --no-kv-pool-sched: with --kv-unified, schedule the shared KV pool like vLLM: any slot may use the whole pool (up to the trained...",
+   "read_at": [
+    "common/arg.cpp:1744"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_KV_POOL_WATERMARK",
+   "kind": "CLI env alias",
+   "default": "as --kv-pool-watermark",
+   "category": "fit",
+   "patch": "fit-kv-pool",
+   "meaning": "env form of --kv-pool-watermark: with --kv-pool-sched, fraction of the KV pool kept free when a request is admitted or a swapped-out slot is resumed, so running...",
+   "read_at": [
+    "common/arg.cpp:1755"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_KV_PAD_DECODE",
+   "kind": "env",
+   "default": "0 = off",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds)",
+   "read_at": [
+    "src/llama-kv-cache.cpp:1330"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_KV_PAGED",
+   "kind": "env",
+   "default": "off",
+   "category": "fit",
+   "patch": "fit-kv-pool",
+   "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
+   "read_at": [
+    "ggml/src/ggml-cuda/lightning-indexer.cu:776",
+    "src/llama-kv-cache.cpp:1342"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_KV_PAGED_MIN_RATIO",
+   "kind": "env",
+   "default": "2",
+   "category": "fit",
+   "patch": "fit-kv-pool",
+   "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
+   "read_at": [
+    "src/models/qwen4exp.cpp:1358"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_CACHE",
+   "kind": "env",
+   "default": "on",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "local patch 0203: reuse a stored kv-plan result (fast model switching; one verification probe instead of the probe contexts); 0 = off",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:37"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_CACHE_DIR",
+   "kind": "env",
+   "default": "<llama.cpp cache dir>/kv-plan",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:42",
+    "common/pascal/fit/common-kv-plan.h:493"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_CACHE_VERIFY",
+   "kind": "env",
+   "default": "off",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:532"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_KV_PLAN_DEPTH",
+   "kind": "env",
+   "default": "on",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "local patch 0205: the kv-plan measures the kernels' run-time scratch at the adaptive ubatch's operating point and counts it; 0 = off",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:90",
+    "common/pascal/fit/common-kv-plan.h:90",
+    "common/pascal/fit/common-kv-plan.h:317"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_KV_POOL_REFINE",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "fit",
+   "patch": "fit-kv-pool",
+   "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:711"
+   ],
+   "origin": "#69",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_LP0085",
+   "kind": "env",
+   "default": "on (=0 no slots)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
+   "read_at": [
+    "src/llama-context.cpp:983"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0085_MAIN",
+   "kind": "env",
+   "default": "0 (1 = 2..4 tok, 2 = 1..8 tok)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
+   "read_at": [
+    "src/llama-context.cpp:977"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0085_MTP_SLOTS",
+   "kind": "env",
+   "default": "0 = lp85_slots()",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
+   "read_at": [
+    "src/llama-context.cpp:1010"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0085_SLOTS",
+   "kind": "env",
+   "default": "8 (16 with MAIN>=2)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
+   "read_at": [
+    "src/llama-context.cpp:987"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0187",
+   "kind": "env",
+   "default": "on when MAIN set (=0 lazy slots)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:105"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0187_FIXED",
+   "kind": "env",
+   "default": "on (=0 restores the budget rule)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "decode slots: the reservation is fixed even with a fixed ctx-size, not limited by LLAMA_LP0187_MIB (D4)",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:254"
+   ],
+   "origin": "#69",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_LP0187_KEEP_MIB",
+   "kind": "env",
+   "default": "768",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:107"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0187_KV",
+   "kind": "env",
+   "default": "0 (off)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:164"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0187_LOG",
+   "kind": "env",
+   "default": "0 (diag MiB)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:211"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0187_MIB",
+   "kind": "env",
+   "default": "384",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:106"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP0187_STRICT",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "decode slots: fail the first reservation instead of warning when slots are left unreserved (D4)",
+   "read_at": [
+    "src/pascal/fit/llama-fit.cpp:341"
+   ],
+   "origin": "#69",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_LP137_KEYMOD",
+   "kind": "env",
+   "default": "2",
+   "category": "fit",
+   "patch": "fit-decode",
+   "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
+   "read_at": [
+    "src/llama-context.cpp:2558"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP167",
+   "kind": "env",
+   "default": "on",
+   "category": "fit",
+   "patch": "fit-planning",
+   "meaning": "kv-plan loads a separate draft model for its probes; speculative init takes it over",
+   "read_at": [
+    "common/pascal/fit/common-kv-plan.h:262"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  }
+ ]
+}

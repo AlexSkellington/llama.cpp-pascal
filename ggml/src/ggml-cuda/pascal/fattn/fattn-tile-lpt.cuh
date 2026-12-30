@@ -2153,6 +2153,64 @@ static bool lp27_enabled() {
     return enabled;
 }
 
+static bool lp_fattn_prefill_dp4a(int cc) {
+    if (cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    static const char * mode = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_PREFILL");
+        if (value && *value) {
+            if (strcmp(value, "off") == 0) { return "off"; }
+            if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
+            GGML_LOG_WARN("Pascal FlashAttention: invalid prefill mode; using legacy selection\n");
+        }
+        return "legacy";
+    }();
+    static const char * selected = PASCAL_MODE("fattn-prefill", mode);
+    if (strcmp(selected, "legacy") == 0) {
+        return lp27_enabled();
+    }
+    return strcmp(selected, "dp4a") == 0 && PASCAL_ON("0027", true);
+}
+
+static const char * lp_fattn_decode_qk_mode() {
+    static const char * mode = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_DECODE_QK");
+        if (value && *value) {
+            if (strcmp(value, "off") == 0) { return "off"; }
+            if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
+            GGML_LOG_WARN("Pascal FlashAttention: invalid decode Q.K mode; using legacy selection\n");
+        }
+        return "legacy";
+    }();
+    static const char * selected = PASCAL_MODE("fattn-decode-qk", mode);
+    return selected;
+}
+
+static const char * lp_fattn_decode_pv_mode() {
+    static const char * mode = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_DECODE_PV");
+        if (value && *value) {
+            if (strcmp(value, "off") == 0) { return "off"; }
+            if (strcmp(value, "fp32") == 0) { return "fp32"; }
+            if (strcmp(value, "dp2a") == 0) { return PASCAL_ON("0256", true) ? "dp2a" : "fp32"; }
+            GGML_LOG_WARN("Pascal FlashAttention: invalid decode P.V mode; using legacy selection\n");
+        }
+        const char * legacy = getenv("GGML_CUDA_FATTN_DP2A_PV");
+        return PASCAL_ON("0256", legacy && atoi(legacy) != 0) ? "dp2a" : "fp32";
+    }();
+    static const char * selected = PASCAL_MODE("fattn-decode-pv", mode);
+    return selected;
+}
+
+// The regular packed-cache decode tiles use DP4A for Q.K and FP32 for P.V.
+static void lp_fattn_fired_decode_tile() {
+    PASCAL_FIRED_MODE("fattn-decode-qk", "dp4a");
+    if (strcmp(lp_fattn_decode_pv_mode(), "off") != 0) {
+        PASCAL_FIRED_MODE("fattn-decode-pv", "fp32");
+    }
+}
+
 // The 0050/0073/0111 pre-pass tiles are head-major and the kernels take their head stride (ntiles*kti ints) as int32
 // and multiply it by the KV head index in int32; past this bound (about 1.07M KV rows with 8 KV heads) that overflows.
 static bool lp8t_head_stride_ok(const ggml_tensor * dst) {
@@ -2175,7 +2233,7 @@ static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
     float bias, softcap;
     memcpy(&bias, (const float *) dst->op_params + 1, sizeof(float));
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
-    return lp27_enabled() && cc == 610 &&
+    return lp_fattn_prefill_dp4a(cc) &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 &&
         Q->ne[1] >= 128 && K->ne[1] >= 1 && // Alex_C.T 12-20: no 1024-row floor (F16 below it)
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
@@ -2256,11 +2314,14 @@ static void ggml_cuda_fattn_pascal_q8_short(ggml_backend_cuda_context & ctx, ggm
 // PR#30 / PR#31: the cache length the short tiles start at, read once
 inline int64_t Alex_C_T_short_tile_min_kv() {
     static const int64_t min_kv = [] {
-        const char * value = getenv("GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV");
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV");
+        if (!value || !*value) {
+            value = getenv("GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV");
+        }
         bool valid = true;
         const int64_t rows = Alex_C_T_short_tile_min_kv_parse(value, &valid);
         if (!valid) {
-            GGML_LOG_WARN("GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV=%s is not 32 to 8192 in steps of 32, using %lld\n",
+            GGML_LOG_WARN("Pascal FlashAttention short-tile cutoff %s is not 32 to 8192 in steps of 32, using %lld\n",
                 value, (long long) rows);
         }
         return rows;
@@ -2377,14 +2438,16 @@ static bool lp31_decode_shape(const ggml_tensor * Q, const ggml_tensor * K) {
     static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return PASCAL_ON("0031", !(e && atoi(e) == 0)); }();
     static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
-    return on31 && lp27_enabled() && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
+    const char * mode = lp_fattn_decode_qk_mode();
+    const bool enabled = strcmp(mode, "legacy") == 0 ? on31 && lp27_enabled() :
+        strcmp(mode, "dp4a") == 0 && PASCAL_ON("0031", true);
+    return enabled && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
 }
 
 static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
-    return lp31_decode_shape(Q, K) &&
-        lp111_common(dst, cc);
+    return lp111_common(dst, cc) && lp31_decode_shape(Q, K);
 }
 // local patch 0162: 0031's DP4A decode / MTP-verify route (q8_0 K, q8_0 or q4_0 V, < 128 query tokens), as one predicate
 // for the launcher and the allocator: that route reads the quantized cache, so no F16 conversion is reserved for it.
@@ -2397,7 +2460,7 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
     float bias, softcap;
     memcpy(&bias, (const float *) dst->op_params + 1, sizeof(float));
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
-    return lp31_decode_shape(Q, K) && cc == GGML_CUDA_CC_DP4A &&
+    return cc == GGML_CUDA_CC_DP4A && lp31_decode_shape(Q, K) &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 && softcap == 0.0f &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) && !alias && bias == 0.0f && !dst->src[4];
@@ -2405,7 +2468,7 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
 // prefill: 0027 kernel on the 0073 K8T / 0050 V8T pre-pass tiles
 static bool lp111_prefill_eligible(const ggml_tensor * dst, const int cc) {
 #if LP73_ON
-    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1 && lp111_common(dst, cc) && // Alex_C.T 12-20: was >= 1024
+    return lp_fattn_prefill_dp4a(cc) && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1 && lp111_common(dst, cc) && // Alex_C.T 12-20: was >= 1024
         lp8t_head_stride_ok(dst);
 #else
     GGML_UNUSED(dst); GGML_UNUSED(cc);
@@ -2545,6 +2608,7 @@ static void lp111_launch_decode_v(ggml_backend_cuda_context & ctx, ggml_tensor *
 static void lp111_launch_decode_any(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int ncols2, const bool fold) {
     static thread_local unsigned logged = 0;
     PASCAL_FIRED("0111");
+    lp_fattn_fired_decode_tile();
     if (lp27_trace() && logged++ < 4) {
         GGML_LOG_WARN("LP0111_DP4A_DECODE q=%lld kv=%lld ncols2=%d fold=%d K=%s V=%s\n", (long long) dst->src[0]->ne[1],
             (long long) dst->src[1]->ne[1], ncols2, int(fold), ggml_type_name(dst->src[1]->type), ggml_type_name(dst->src[2]->type));
@@ -2818,6 +2882,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         const ggml_tensor * V = dst->src[2];
         if (lp27_prefill_eligible(dst, cc)) {
             PASCAL_FIRED("0027");
+            PASCAL_FIRED_MODE("fattn-prefill", "dp4a");
             static thread_local unsigned logged=0;
             if (lp27_trace() && logged++<4) GGML_LOG_WARN("LP_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=q8_0 V=%s Q=block32int8 softmax=f32\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2,ggml_type_name(V->type));
             { // local patch 0050: V re-quantized per (32-key tile, dim) and transposed once per call; P.V runs in DP4A
@@ -2872,6 +2937,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 #if LP73_ON
         if (lp111_prefill_eligible(dst, cc)) { // local patch 0111: low-bit K/V through the same pre-pass tiles
             PASCAL_FIRED("0111");
+            PASCAL_FIRED_MODE("fattn-prefill", "dp4a");
             static thread_local unsigned logged111 = 0;
             if (lp27_trace() && logged111++ < 4) {
                 GGML_LOG_WARN("LP0111_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=%s V=%s\n", id, (long long) Q->ne[1],
@@ -2936,6 +3002,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         // local patch 0031: DP4A Q.K for decode / MTP verify; V through the fused q8 loader, no F16 copies needed.
         if (lp31_decode_eligible(dst, cc)) { // local patch 0162: same predicate as the allocator
             PASCAL_FIRED("0031");
+            lp_fattn_fired_decode_tile();
             static thread_local unsigned logged31=0;
             if (lp27_trace() && logged31++<4) GGML_LOG_WARN("LP0031_DP4A_DECODE gpu=%d q=%lld kv=%lld group=%d\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
             if constexpr (ncols2 == 8) {
@@ -3082,8 +3149,9 @@ static void lpt_launch_fattn_tile_switch_ncols2(ggml_backend_cuda_context & ctx,
             const bool alias67 = V67->view_src && (V67->view_src == K || (V67->view_src == K->view_src && V67->view_offs == K->view_offs));
             const long long gate67 = Q->ne[1] >= 4 ? 2048LL : 4096LL;   // 0031's decode gate
             // lp0024_eligible already holds cc 610, nq <= 3, q8_0 K, lp71 V, alignment, max_bias 0 and no sinks
-            if (on67 && K->ne[1] >= gate67 && !alias67) {
+            if (on67 && K->ne[1] >= gate67 && !alias67 && strcmp(lp_fattn_decode_qk_mode(), "off") != 0) {
                 PASCAL_FIRED("0067");
+                lp_fattn_fired_decode_tile();
                 static thread_local unsigned logged67 = 0;
                 if (lp27_trace() && logged67++ < 4) {
                     GGML_LOG_WARN("LP0067_DP4A_GQA6 q=%lld kv=%lld\n", (long long) Q->ne[1], (long long) K->ne[1]);
