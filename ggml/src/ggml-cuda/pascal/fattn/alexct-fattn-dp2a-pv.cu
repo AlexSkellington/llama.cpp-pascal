@@ -18,7 +18,7 @@ static bool alexct_pv_fold(const ggml_tensor * dst) {
 }
 
 bool ggml_cuda_fattn_dp2a_pv_eligible(const ggml_tensor * dst, const int cc) {
-    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_pv_mode(), "dp2a") != 0) {
+    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_qk_mode(), "off") == 0 || strcmp(lp_fattn_decode_pv_mode(), "dp2a") != 0) {
         return false;
     }
     const ggml_tensor * Q = dst->src[0], * K = dst->src[1], * V = dst->src[2], * mask = dst->src[3];
