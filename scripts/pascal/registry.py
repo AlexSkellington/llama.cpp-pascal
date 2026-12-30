@@ -97,7 +97,7 @@ def main():
     args = parser.parse_args()
     if args.combined:
         registry = Registry()
-        print(json.dumps({"patches": registry.patches, "switches": registry.switches}, ensure_ascii=False, indent=1))
+        sys.stdout.write(str(json.dumps({"patches": registry.patches, "switches": registry.switches}, ensure_ascii=False, indent=1)) + "\n")
         return 0
     failed = False
     for name in ("patches", "switches"):
@@ -112,4 +112,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-
