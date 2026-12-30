@@ -440,7 +440,7 @@
    "patch": "lab-mmq-pack",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:2999"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3010"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -671,45 +671,6 @@
    "source": "ledger"
   },
   {
-   "name": "GGML_CUDA_LP0029",
-   "kind": "env",
-   "default": "on (=0 off)",
-   "category": "allreduce",
-   "patch": "0029",
-   "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:156"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0029_BLOCKS",
-   "kind": "env",
-   "default": "8",
-   "category": "allreduce",
-   "patch": "0029",
-   "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:168"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0029_MAX",
-   "kind": "env",
-   "default": "32768 elements",
-   "category": "allreduce",
-   "patch": "0029",
-   "meaning": "one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:167"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "GGML_CUDA_LP0031",
    "kind": "env",
    "default": "on",
@@ -802,58 +763,6 @@
    "source": "ledger"
   },
   {
-   "name": "GGML_CUDA_LP0077",
-   "kind": "env",
-   "default": "unset = LP0077_DEFAULT_MOE(1)/DENSE(1); '1' both, 'moe', 'dense', anything else off",
-   "category": "allreduce",
-   "patch": "0077",
-   "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:567"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0077_BLOCKS",
-   "kind": "env",
-   "default": "20",
-   "category": "allreduce",
-   "patch": "0077",
-   "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:578"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0077_MAX",
-   "kind": "env",
-   "default": "6291456 elements",
-   "category": "allreduce",
-   "patch": "0077",
-   "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:577"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0077_MODE",
-   "kind": "env",
-   "default": "-1 = per arch (MoE 0 linear, dense 2 cube-root); 0/1/2 force",
-   "category": "allreduce",
-   "patch": "0077, 0077b",
-   "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:581"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "GGML_CUDA_LP0079",
    "kind": "env",
    "default": "on",
@@ -875,32 +784,6 @@
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
     "ggml/src/ggml-cuda/mmvf.cu:1182"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0081",
-   "kind": "env",
-   "default": "on (=0 scalar)",
-   "category": "allreduce",
-   "patch": "0081",
-   "meaning": "16-byte (float4) P2P payload in the 0029 kernel",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:199"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0091",
-   "kind": "env",
-   "default": "off (=1 on; needs 0077 ready)",
-   "category": "allreduce",
-   "patch": "0091",
-   "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:506"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1046,32 +929,6 @@
    "meaning": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:750"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0199",
-   "kind": "env",
-   "default": "on (=0 unlimited wait)",
-   "category": "allreduce",
-   "patch": "0199",
-   "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:33"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_CUDA_LP0199_TEST",
-   "kind": "env",
-   "default": "0 (test hook: drop rank 1 kernel of the N-th all-reduce)",
-   "category": "allreduce",
-   "patch": "0199",
-   "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:58"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -1405,19 +1262,6 @@
    "source": "ledger"
   },
   {
-   "name": "GGML_CUDA_SCHED",
-   "kind": "env",
-   "default": "unset = driver auto; spin|yield|block; other non-empty = cudaDeviceScheduleAuto",
-   "category": "allreduce",
-   "patch": "0182",
-   "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
-   "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:542"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "GGML_CUDA_TILE_FUSED_Q8",
    "kind": "env",
    "default": "on",
@@ -1522,19 +1366,6 @@
    "source": "ledger"
   },
   {
-   "name": "GGML_META_LP170_PURE_US",
-   "kind": "env",
-   "default": "50",
-   "category": "allreduce",
-   "patch": "0182",
-   "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
-   "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:46"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
    "name": "GGML_META_LP170_SPIN_US",
    "kind": "env",
    "default": "3000",
@@ -1543,19 +1374,6 @@
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
     "ggml/src/pascal/meta/meta-launch.h:31"
-   ],
-   "origin": "pascal",
-   "source": "ledger"
-  },
-  {
-   "name": "GGML_META_LP170_YIELD",
-   "kind": "env",
-   "default": "on",
-   "category": "allreduce",
-   "patch": "0182",
-   "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
-   "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:42"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -3509,19 +3327,6 @@
    "meaning": "Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1.",
    "read_at": [
     "src/llama-memory-hybrid-idx.cpp:86"
-   ],
-   "origin": "pascal",
-   "source": "code"
-  },
-  {
-   "name": "GGML_CUDA_LP0077_INT16",
-   "kind": "env",
-   "default": "off",
-   "category": "allreduce",
-   "patch": "0250",
-   "meaning": "Use the optional INT16 payload for SM 6.1 AllReduce: over the copy engines, or direct with GGML_CUDA_LP0091=0.",
-   "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:573"
    ],
    "origin": "pascal",
    "source": "code"

@@ -1,6 +1,7 @@
 // Direct-P2P all-reduce for two GPUs (local patches 0029, 0077, 0077b, 0081, 0091, 0165, 0199), Alex_C.T Pascal fork,
 // D5 category "allreduce". Moved verbatim from ggml-cuda.cu; see docs/backend/pascal/allreduce.md.
 #include "p2p-allreduce.cuh"
+#include <string_view>
 
 #include "ggml-backend-impl.h"
 
@@ -151,10 +152,10 @@ static __global__ void lp0029_allreduce_f32(
     }
 }
 
-void lp0029_init(alexct_p2p_ar * c) {
+static void lp0029_init(alexct_p2p_ar * c) {
     lp0199_init();   // local patch 0199
     const char * on = getenv("GGML_CUDA_LP0029");
-    if (!PASCAL_ON("0029", !(on && atoi(on) == 0)) || c->dev_ids.size() != 2) {
+    if (c->dev_ids.size() != 2 || (c->mode == pascal_ar_mode::legacy && !PASCAL_ON("0029", !(on && atoi(on) == 0)))) {
         return;
     }
     const int d0 = c->dev_ids[0], d1 = c->dev_ids[1];
@@ -207,7 +208,11 @@ void lp0029_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
         ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
         ggml_cuda_set_device(cuda_ctx->device);
         if (lp0199_skip(r)) { continue; }
-        PASCAL_FIRED("0029");
+        if (c->mode == pascal_ar_mode::legacy) {
+            PASCAL_FIRED("0029");
+        } else if (r == 0) {
+            PASCAL_FIRED_MODE("allreduce", "fp32");
+        }
         lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
             (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
             c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
@@ -279,8 +284,8 @@ struct alignas(16) lp0077_q16_packet {
 template <bool wide>
 using lp0077_packet = std::conditional_t<wide, lp0077_q16_packet, int4>;
 
-template <bool wide>
-using lp0077_scale = std::conditional_t<wide, float, half>;
+template <bool wide, bool block16 = false>
+using lp0077_scale = std::conditional_t<wide || block16, float, half>;
 
 static __device__ __forceinline__ int lp0077_q16_pack(float x, float y, float inv) {
     const int qx = max(-32767, min(32767, __float2int_rn(__fmul_rn(x, inv))));
@@ -288,10 +293,19 @@ static __device__ __forceinline__ int lp0077_q16_pack(float x, float y, float in
     return int(uint32_t(uint16_t(qx)) | (uint32_t(uint16_t(qy)) << 16));
 }
 
-template <bool wide>
+template <bool wide, bool block16 = false>
 static __device__ __forceinline__ void lp0077_pack_chunk(
         const float4 * v, int mode, float & h, float & f, lp0077_packet<wide> & q) {
-    if constexpr (!wide) {
+    if constexpr (block16) {
+        static_assert(!wide);
+        const float amax = fmaxf(fmaxf(lp0077_amax(v[0]), lp0077_amax(v[1])),
+                                 fmaxf(lp0077_amax(v[2]), lp0077_amax(v[3])));
+        h = mode == 0 ? __fmul_rn(amax, 1.0f/127.0f) : amax;
+        f = lp0077_factor(h, mode);
+        const float inv = h > 0.0f ? __fdividef(1.0f, h) : 0.0f;
+        q = make_int4(lp0077_pack(v[0], inv, mode), lp0077_pack(v[1], inv, mode),
+                      lp0077_pack(v[2], inv, mode), lp0077_pack(v[3], inv, mode));
+    } else if constexpr (!wide) {
         lp0077_quant(v, mode, h, f, q);
     } else {
         float m = fmaxf(fmaxf(lp0077_amax(v[0]), lp0077_amax(v[1])), fmaxf(lp0077_amax(v[2]), lp0077_amax(v[3])));
@@ -336,10 +350,10 @@ static __device__ __forceinline__ void lp0077_combine_chunk(
     }
 }
 
-template <bool wide>
-static __device__ __forceinline__ float lp0077_peer_scale(const lp0077_scale<wide> * src, int mode) {
+template <bool wide, bool block16 = false>
+static __device__ __forceinline__ float lp0077_peer_scale(const lp0077_scale<wide, block16> * src, int mode) {
     // Never read peer writes through the non-coherent read-only cache.
-    if constexpr (wide) {
+    if constexpr (wide || block16) {
         return __ldcg(src);
     } else {
         return lp0077_factor(__half2float(__ushort_as_half(__ldcg((const unsigned short *) src))), mode);
@@ -355,7 +369,7 @@ static __device__ __forceinline__ int64_t lp0077_slot(const int64_t c, const int
     return wide ? 2*c - lane : c;
 }
 
-template <bool wide>
+template <bool wide, bool block16 = false>
 static __global__ void lp0077_allreduce_quantized(
         float * __restrict__ data, int8_t * __restrict__ peer_qs, void * __restrict__ peer_d, unsigned int * __restrict__ peer_flag,
         const int8_t * __restrict__ my_qs, const void * __restrict__ my_d, const unsigned int * __restrict__ my_flag,
@@ -375,9 +389,10 @@ static __global__ void lp0077_allreduce_quantized(
     const float4 * d4  = (const float4 *) data;
     const int lane     = threadIdx.x & 31;
     int4 * pq = (int4 *) ((lp0077_packet<wide> *) peer_qs + slot/16);
-    auto * pd = (int4 *) ((lp0077_scale<wide> *) peer_d + slot/32);
-    constexpr int scales_per_store = 16 / sizeof(lp0077_scale<wide>);
-    constexpr int scale_stores_per_warp = 16 / scales_per_store;
+    constexpr int chunks_per_scale = block16 ? 1 : 2;
+    auto * pd = (int4 *) ((lp0077_scale<wide, block16> *) peer_d + slot/(16*chunks_per_scale));
+    constexpr int scales_per_store = 16 / sizeof(lp0077_scale<wide, block16>);
+    constexpr int scale_stores_per_warp = 32 / (chunks_per_scale*scales_per_store);
     for (int64_t cb = c0; cb < c1; cb += blockDim.x) {
         const int64_t c = cb + threadIdx.x;
         const bool act = c < c1;                                         // whole warps are active or inactive
@@ -388,13 +403,14 @@ static __global__ void lp0077_allreduce_quantized(
         }
         float h, f;
         lp0077_packet<wide> q;
-        lp0077_pack_chunk<wide>(v, mode, h, f, q);
+        lp0077_pack_chunk<wide, block16>(v, mode, h, f, q);
         int4 sc;
-        if constexpr (wide) {
-            const int bits = __float_as_int(h);
+        if constexpr (wide || block16) {
+            const int bits = __float_as_int(block16 ? f : h);
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                ((int *) &sc)[j] = __shfl_sync(0xffffffffu, bits, ((lane & 3) << 3) + 2*j);
+                const int source = ((lane % scale_stores_per_warp)*4 + j)*chunks_per_scale;
+                ((int *) &sc)[j] = __shfl_sync(0xffffffffu, bits, source);
             }
         } else {
             const int hb = (int) __half_as_ushort(__float2half(h));
@@ -414,7 +430,7 @@ static __global__ void lp0077_allreduce_quantized(
                 pq[i] = q;
             }
             if (lane < scale_stores_per_warp) {
-                pd[(c - lane)/(2*scales_per_store) + lane] = sc;
+                pd[(c - lane)/(chunks_per_scale*scales_per_store) + lane] = sc;
             }
         }
     }
@@ -427,7 +443,7 @@ static __global__ void lp0077_allreduce_quantized(
     }
     __syncthreads();
     const int4 * mq = (const int4 *) ((const lp0077_packet<wide> *) my_qs + slot/16);
-    const auto * md = (const lp0077_scale<wide> *) my_d + slot/32;
+    const auto * md = (const lp0077_scale<wide, block16> *) my_d + slot/(16*chunks_per_scale);
     float4 * w4 = (float4 *) data;
     for (int64_t cb = c0; cb < c1; cb += blockDim.x) {
         const int64_t c = cb + threadIdx.x;
@@ -439,18 +455,18 @@ static __global__ void lp0077_allreduce_quantized(
         }
         float h, f;
         lp0077_packet<wide> q;
-        lp0077_pack_chunk<wide>(v, mode, h, f, q);                                    // own value exactly as sent
+        lp0077_pack_chunk<wide, block16>(v, mode, h, f, q);                                    // own value exactly as sent
         if (act) {
-            const float fp = lp0077_peer_scale<wide>(md + c/2, mode);
+            const float fp = lp0077_peer_scale<wide, block16>(md + c/chunks_per_scale, mode);
             lp0077_combine_chunk<wide, 32>(w4 + 4*c, q, f, mq + lp0077_slot<wide>(c, lane), fp, mode);
         }
     }
 }
 
 // local patch 0091: copy-engine transport for 0077. Chunk c = 16 elements; 32-element group g = c/2 (one fp16 scale).
-template <bool wide>
+template <bool wide, bool block16 = false>
 static __global__ void lp0091_quant(const float * __restrict__ data, lp0077_packet<wide> * __restrict__ sq,
-                                    lp0077_scale<wide> * __restrict__ sd,
+                                    lp0077_scale<wide, block16> * __restrict__ sd,
                                     const int64_t nc, const int mode) {
     const float4 * d4 = (const float4 *) data;
     const int lane = threadIdx.x & 31;
@@ -463,9 +479,11 @@ static __global__ void lp0091_quant(const float * __restrict__ data, lp0077_pack
         }
         float h, f;
         lp0077_packet<wide> q;
-        lp0077_pack_chunk<wide>(v, mode, h, f, q);
+        lp0077_pack_chunk<wide, block16>(v, mode, h, f, q);
         sq[c] = q;
-        if ((lane & 1) == 0) {
+        if constexpr (block16) {
+            sd[c] = f;
+        } else if ((lane & 1) == 0) {
             if constexpr (wide) {
                 sd[c/2] = h;
             } else {
@@ -475,21 +493,23 @@ static __global__ void lp0091_quant(const float * __restrict__ data, lp0077_pack
     }
 }
 
-template <bool wide>
+template <bool wide, bool block16 = false>
 static __global__ void lp0091_combine(float * __restrict__ data, const lp0077_packet<wide> * __restrict__ sq,
-                                      const lp0077_scale<wide> * __restrict__ sd,
+                                      const lp0077_scale<wide, block16> * __restrict__ sd,
                                       const lp0077_packet<wide> * __restrict__ rq,
-                                      const lp0077_scale<wide> * __restrict__ rd, const int64_t nc, const int mode) {
+                                      const lp0077_scale<wide, block16> * __restrict__ rd, const int64_t nc, const int mode) {
     float4 * w4 = (float4 *) data;
     for (int64_t c = (int64_t) blockIdx.x * blockDim.x + threadIdx.x; c < nc; c += (int64_t) gridDim.x * blockDim.x) {
         const float f = [&] {
-            if constexpr (wide) {
+            if constexpr (block16) {
+                return sd[c];
+            } else if constexpr (wide) {
                 return sd[c/2];
             } else {
                 return lp0077_factor(__half2float(sd[c/2]), mode);
             }
         }();
-        const float fp = lp0077_peer_scale<wide>(rd + c/2, mode);
+        const float fp = lp0077_peer_scale<wide, block16>(rd + c/(block16 ? 1 : 2), mode);
         lp0077_combine_chunk<wide>(w4 + 4*c, sq[c], f, (const int4 *) (rq + c), fp, mode);
     }
 }
@@ -498,23 +518,25 @@ static size_t lp0077_payload_bytes(int64_t n, bool wide) {
     return size_t(n) * (wide ? sizeof(int16_t) : sizeof(int8_t));
 }
 
-static size_t lp0077_scale_bytes(int64_t n, bool wide) {
-    return size_t(n/32) * (wide ? sizeof(float) : sizeof(half));
+static size_t lp0077_scale_bytes(int64_t n, bool wide, bool block16 = false) {
+    return size_t(n/(block16 ? 16 : 32)) * ((wide || block16) ? sizeof(float) : sizeof(half));
 }
 
-void lp0091_init(alexct_p2p_ar * c) {
+static void lp0091_init(alexct_p2p_ar * c) {
     const char * on = getenv("GGML_CUDA_LP0091");
     // INT16 goes over the copy engines unless GGML_CUDA_LP0091=0 forces the direct writes; INT8 stays direct unless asked
-    const bool copy = on ? atoi(on) != 0 : c->lp0077_int16;
-    if (!c->lp0077_ready || !PASCAL_ON("0091", copy)) {
+    const bool legacy_copy = on ? atoi(on) != 0 : c->lp0077_int16;
+    const bool copy = c->mode == pascal_ar_mode::legacy ? PASCAL_ON("0091", legacy_copy) :
+        c->transport == pascal_ar_transport::copy || (c->transport == pascal_ar_transport::automatic && c->lp0077_int16);
+    if (!c->lp0077_ready || !copy) {
         return;
     }
     for (int r = 0; r < 2; ++r) {
         ggml_cuda_set_device(c->dev_ids[r]);
         CUDA_CHECK(cudaMalloc(&c->lp0091_sq[r], lp0077_payload_bytes(c->lp0077_max, c->lp0077_int16)));
-        CUDA_CHECK(cudaMalloc(&c->lp0091_sd[r], lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16)));
+        CUDA_CHECK(cudaMalloc(&c->lp0091_sd[r], lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16, c->mode == pascal_ar_mode::int8)));
         CUDA_CHECK(cudaMalloc(&c->lp0091_rq[r], lp0077_payload_bytes(c->lp0077_max, c->lp0077_int16)));
-        CUDA_CHECK(cudaMalloc(&c->lp0091_rd[r], lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16)));
+        CUDA_CHECK(cudaMalloc(&c->lp0091_rd[r], lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16, c->mode == pascal_ar_mode::int8)));
         CUDA_CHECK(cudaEventCreateWithFlags(&c->lp0091_ev_copy[r], cudaEventDisableTiming));
         CUDA_CHECK(cudaEventCreateWithFlags(&c->lp0091_ev_done[r], cudaEventDisableTiming));
     }
@@ -522,7 +544,7 @@ void lp0091_init(alexct_p2p_ar * c) {
     GGML_LOG_WARN("LP0091: 0077 quantized all-reduce over the copy engines (cudaMemcpyPeerAsync)\n");
 }
 
-template <bool wide>
+template <bool wide, bool block16 = false>
 static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne, const int mode) {
     const int64_t nc = ne / 16;
     const int nb = (int) std::min<int64_t>((nc + 255) / 256, 1024);
@@ -534,8 +556,8 @@ static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, c
         if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
             CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), st[r]));
         }
-        lp0091_quant<wide><<<nb, 256, 0, st[r]>>>((const float *) tensors[r]->data,
-            (lp0077_packet<wide> *) c->lp0091_sq[r], (lp0077_scale<wide> *) c->lp0091_sd[r], nc, mode);
+        lp0091_quant<wide, block16><<<nb, 256, 0, st[r]>>>((const float *) tensors[r]->data,
+            (lp0077_packet<wide> *) c->lp0091_sq[r], (lp0077_scale<wide, block16> *) c->lp0091_sd[r], nc, mode);
         CUDA_CHECK(cudaGetLastError());
     }
     for (int r = 0; r < 2; ++r) {
@@ -543,15 +565,15 @@ static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, c
         // the peer's previous combine must have read its receive buffer before r overwrites it
         CUDA_CHECK(cudaStreamWaitEvent(st[r], c->lp0091_ev_done[1 - r], 0));
         CUDA_CHECK(cudaMemcpyPeerAsync(c->lp0091_rq[1 - r], c->dev_ids[1 - r], c->lp0091_sq[r], c->dev_ids[r], lp0077_payload_bytes(ne, wide), st[r]));
-        CUDA_CHECK(cudaMemcpyPeerAsync(c->lp0091_rd[1 - r], c->dev_ids[1 - r], c->lp0091_sd[r], c->dev_ids[r], lp0077_scale_bytes(ne, wide), st[r]));
+        CUDA_CHECK(cudaMemcpyPeerAsync(c->lp0091_rd[1 - r], c->dev_ids[1 - r], c->lp0091_sd[r], c->dev_ids[r], lp0077_scale_bytes(ne, wide, block16), st[r]));
         CUDA_CHECK(cudaEventRecord(c->lp0091_ev_copy[r], st[r]));
     }
     for (int r = 0; r < 2; ++r) {
         ggml_cuda_set_device(c->dev_ids[r]);
         CUDA_CHECK(cudaStreamWaitEvent(st[r], c->lp0091_ev_copy[1 - r], 0));
-        lp0091_combine<wide><<<nb, 256, 0, st[r]>>>((float *) tensors[r]->data,
-            (const lp0077_packet<wide> *) c->lp0091_sq[r], (const lp0077_scale<wide> *) c->lp0091_sd[r],
-            (const lp0077_packet<wide> *) c->lp0091_rq[r], (const lp0077_scale<wide> *) c->lp0091_rd[r], nc, mode);
+        lp0091_combine<wide, block16><<<nb, 256, 0, st[r]>>>((float *) tensors[r]->data,
+            (const lp0077_packet<wide> *) c->lp0091_sq[r], (const lp0077_scale<wide, block16> *) c->lp0091_sd[r],
+            (const lp0077_packet<wide> *) c->lp0091_rq[r], (const lp0077_scale<wide, block16> *) c->lp0091_rd[r], nc, mode);
         CUDA_CHECK(cudaGetLastError());
         CUDA_CHECK(cudaEventRecord(c->lp0091_ev_done[r], st[r]));
     }
@@ -561,19 +583,28 @@ bool lp0077_arch_on(const alexct_p2p_ar * c) {
     return lp0077_moe_seen.load(std::memory_order_relaxed) ? c->lp0077_moe : c->lp0077_dense;
 }
 
-void lp0077_init(alexct_p2p_ar * c) {
+static void lp0077_init(alexct_p2p_ar * c) {
     // GGML_CUDA_LP0077: 0 = off, 1 = every model, moe = MoE models only, dense = dense models only.
     // Built-in default = the architectures that passed the lab's KLD + speed gate.
     const char * on = getenv("GGML_CUDA_LP0077");
     c->lp0077_moe   = on ? (strcmp(on, "1") == 0 || strcmp(on, "moe") == 0)   : LP0077_DEFAULT_MOE;
     c->lp0077_dense = on ? (strcmp(on, "1") == 0 || strcmp(on, "dense") == 0) : LP0077_DEFAULT_DENSE;
-    if (!c->lp0029_ready || !(c->lp0077_moe || c->lp0077_dense) || !PASCAL_ON("0077", true)) {
+    if (!c->lp0029_ready) {
         return;
     }
-    const char * int16 = getenv("GGML_CUDA_LP0077_INT16");
-    c->lp0077_int16 = ggml_cuda_info().devices[c->dev_ids[0]].cc == GGML_CUDA_CC_DP4A &&
-                     ggml_cuda_info().devices[c->dev_ids[1]].cc == GGML_CUDA_CC_DP4A &&
-                     PASCAL_ON("0250", int16 && atoi(int16) != 0);
+    if (c->mode == pascal_ar_mode::legacy) {
+        if (!(c->lp0077_moe || c->lp0077_dense) || !PASCAL_ON("0077", true)) {
+            return;
+        }
+        const char * int16 = getenv("GGML_CUDA_LP0077_INT16");
+        c->lp0077_int16 = ggml_cuda_info().devices[c->dev_ids[0]].cc == GGML_CUDA_CC_DP4A &&
+                         ggml_cuda_info().devices[c->dev_ids[1]].cc == GGML_CUDA_CC_DP4A &&
+                         PASCAL_ON("0250", int16 && atoi(int16) != 0);
+    } else {
+        c->lp0077_moe = true;
+        c->lp0077_dense = true;
+        c->lp0077_int16 = c->mode == pascal_ar_mode::int16;
+    }
     const char * mx = getenv("GGML_CUDA_LP0077_MAX");
     const char * nb = getenv("GGML_CUDA_LP0077_BLOCKS");
     c->lp0077_max    = mx ? atoll(mx) : 6291456;
@@ -590,7 +621,7 @@ void lp0077_init(alexct_p2p_ar * c) {
     for (int r = 0; r < 2; ++r) {
         ggml_cuda_set_device(c->dev_ids[r]);
         CUDA_CHECK(cudaMalloc(&c->lp0077_qs[r],   2 * lp0077_payload_bytes(c->lp0077_max, c->lp0077_int16)));
-        CUDA_CHECK(cudaMalloc(&c->lp0077_d[r],    2 * lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16)));
+        CUDA_CHECK(cudaMalloc(&c->lp0077_d[r],    2 * lp0077_scale_bytes(c->lp0077_max, c->lp0077_int16, c->mode == pascal_ar_mode::int8)));
         CUDA_CHECK(cudaMalloc(&c->lp0077_flag[r], LP0077_MAX_BLOCKS * sizeof(unsigned int)));
         CUDA_CHECK(cudaMalloc(&c->lp0077_cnt[r],  LP0077_MAX_BLOCKS * sizeof(unsigned int)));
         CUDA_CHECK(cudaMemset(c->lp0077_flag[r], 0, LP0077_MAX_BLOCKS * sizeof(unsigned int)));
@@ -598,19 +629,32 @@ void lp0077_init(alexct_p2p_ar * c) {
         CUDA_CHECK(cudaDeviceSynchronize());
     }
     c->lp0077_ready = true;
-    GGML_LOG_WARN("LP0077: direct-P2P int8 all-reduce for FP32 tensors <= %lld elements (%d blocks, mode %d, moe %d, dense %d)\n",
-                  (long long) c->lp0077_max, c->lp0077_blocks, c->lp0077_mode, (int) c->lp0077_moe, (int) c->lp0077_dense);
+    GGML_LOG_WARN("LP0077: %s payload for FP32 tensors <= %lld elements (%d blocks, mode %d, moe %d, dense %d)\n",
+                  c->lp0077_int16 ? "int16" : "int8", (long long) c->lp0077_max, c->lp0077_blocks,
+                  c->lp0077_mode, (int) c->lp0077_moe, (int) c->lp0077_dense);
 }
 
 // 0077b: the explicit mode, else the MoE or dense default picked by the first MoE node seen
 static int lp0077_eff_mode(const alexct_p2p_ar * c) {
-    return c->lp0077_mode >= 0 ? c->lp0077_mode : (lp0077_moe_seen.load(std::memory_order_relaxed) ? LP0077_MODE_MOE : LP0077_MODE_DENSE);
+    if (c->lp0077_mode >= 0) {
+        return c->lp0077_mode;
+    }
+    if (lp0077_moe_seen.load(std::memory_order_relaxed)) {
+        return c->mode == pascal_ar_mode::int8 ? 1 : LP0077_MODE_MOE;
+    }
+    return LP0077_MODE_DENSE;
 }
 
+#include "p2p-allreduce-mode.cuh"
+
 void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne) {
-    PASCAL_FIRED("0077");
-    if (c->lp0077_int16) {
-        PASCAL_FIRED("0250");
+    if (c->mode == pascal_ar_mode::legacy) {
+        PASCAL_FIRED("0077");
+        if (c->lp0077_int16) {
+            PASCAL_FIRED("0250");
+        }
+    } else {
+        PASCAL_FIRED_MODE("allreduce", c->lp0077_int16 ? "int16" : "int8");
     }
     static std::atomic<int> logged{0};
     if (logged.exchange(1) == 0) {
@@ -619,8 +663,12 @@ void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
                       lp0077_eff_mode(c));
     }
     if (c->lp0091_on) {   // local patch 0091
-        PASCAL_FIRED("0091");
-        if (c->lp0077_int16) {
+        if (c->mode == pascal_ar_mode::legacy) {
+            PASCAL_FIRED("0091");
+        }
+        if (c->mode == pascal_ar_mode::int8) {
+            pascal_allreduce_copy_int8(c, tensors, ne, lp0077_eff_mode(c));
+        } else if (c->lp0077_int16) {
             lp0091_allreduce<true>(c, tensors, ne, 0);
         } else {
             lp0091_allreduce<false>(c, tensors, ne, lp0077_eff_mode(c));
@@ -639,6 +687,11 @@ void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
                 (float *) tensors[r]->data, c->lp0077_qs[1 - r], c->lp0077_d[1 - r], c->lp0077_flag[1 - r],
                 c->lp0077_qs[r], c->lp0077_d[r], c->lp0077_flag[r], c->lp0077_cnt[r], ne, c->lp0077_max,
                 0, lp0199_err);
+        } else if (c->mode == pascal_ar_mode::int8) {
+            lp0077_allreduce_quantized<false, true><<<c->lp0077_blocks, 256, 0, cuda_ctx->stream()>>>(
+                (float *) tensors[r]->data, c->lp0077_qs[1 - r], c->lp0077_d[1 - r], c->lp0077_flag[1 - r],
+                c->lp0077_qs[r], c->lp0077_d[r], c->lp0077_flag[r], c->lp0077_cnt[r], ne, c->lp0077_max,
+                lp0077_eff_mode(c), lp0199_err);
         } else {
             lp0077_allreduce_quantized<false><<<c->lp0077_blocks, 256, 0, cuda_ctx->stream()>>>(
                 (float *) tensors[r]->data, c->lp0077_qs[1 - r], c->lp0077_d[1 - r], c->lp0077_flag[1 - r],
@@ -660,7 +713,11 @@ bool lp0029_rank(alexct_p2p_ar * c, struct ggml_tensor ** tensors, int rank, con
         CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
     }
     if (lp0199_skip(r)) { return true; }
-    PASCAL_FIRED("0029");
+    if (c->mode == pascal_ar_mode::legacy) {
+        PASCAL_FIRED("0029");
+    } else if (r == 0) {
+        PASCAL_FIRED_MODE("allreduce", "fp32");
+    }
     lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
         (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
         c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
@@ -669,6 +726,7 @@ bool lp0029_rank(alexct_p2p_ar * c, struct ggml_tensor ** tensors, int rank, con
 }
 
 alexct_p2p_ar::~alexct_p2p_ar() {   // the fork part of ~ggml_backend_cuda_comm_context(), same loops
+        pascal_allreduce_free_transports(this);
         for (int r = 0; r < 2; ++r) {   // local patch 0091
             if (lp0091_sq[r] || lp0091_ev_copy[r]) {
                 ggml_cuda_set_device(dev_ids[r]);
