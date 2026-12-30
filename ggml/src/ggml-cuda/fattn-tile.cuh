@@ -453,6 +453,30 @@ static constexpr bool ggml_cuda_flash_attn_ext_tile_may_use_sparse(
 bool ggml_cuda_flash_attn_ext_tile_shall_use_sparse(const int cc, const ggml_tensor * dst, const int DKQ, const int DV);
 #endif // GGML_USE_HIP
 
+// Fragment loads for the Pascal FP32 path. Loading through a vector type into named registers keeps the
+// fragments out of local memory, which a copy into an address-taken array does not always do.
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(FAST_FP16_AVAILABLE)
+template <int N>
+static __device__ __forceinline__ void fattn_tile_load_regs(float (&dst)[N], const float * src) {
+    if constexpr (N == 4) {
+        const float4 t = *(const float4 *) src;
+        dst[0] = t.x;
+        dst[1] = t.y;
+        dst[2] = t.z;
+        dst[3] = t.w;
+    } else if constexpr (N == 2) {
+        const float2 t = *(const float2 *) src;
+        dst[0] = t.x;
+        dst[1] = t.y;
+    } else {
+#pragma unroll
+        for (int i = 0; i < N; ++i) {
+            dst[i] = src[i];
+        }
+    }
+}
+#endif
+
 // Function that performs a single iteration in for the KQ matrix multiplication:
 template <int warp_size, int nwarps, int ncols1, int ncols2, int DKQ, int nbatch_fa, int nbatch_K,
     bool use_logit_softcap, bool oob_check, bool bias_indexed, bool use_sparse, typename T_vec_dot, typename T_K>
@@ -495,13 +519,13 @@ static __device__ __forceinline__ void flash_attn_tile_iter_KQ(
 #pragma unroll
         for (int i0 = 0; i0 < nbatch_fa; i0 += np*warp_size) {
             const int i = i0 + (threadIdx.y % np)*warp_size + threadIdx.x;
-            __align__(16) float k_frag[cpy_ne];
-            ggml_cuda_memcpy_1<cpy_nb>(k_frag, &KV_tmp[i*(nbatch_K + cpy_ne) + k_KQ_1]);
+            float k_frag[cpy_ne];
+            fattn_tile_load_regs(k_frag, &KV_tmp[i*(nbatch_K + cpy_ne) + k_KQ_1]);
 #pragma unroll
             for (int j0 = 0; j0 < cpw; ++j0) {
                 const int j = j0 + (threadIdx.y / np)*cpw;
-                __align__(16) float q_frag[cpy_ne];
-                ggml_cuda_memcpy_1<cpy_nb>(q_frag, &Q_tmp[j*DKQ + k_KQ_0 + k_KQ_1]);
+                float q_frag[cpy_ne];
+                fattn_tile_load_regs(q_frag, &Q_tmp[j*DKQ + k_KQ_0 + k_KQ_1]);
                 float & acc = KQ_acc[i0/(np*warp_size)*cpw + j0];
 #pragma unroll
                 for (int k = 0; k < cpy_ne; ++k) {
@@ -725,9 +749,22 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
         for (int i0 = 0; i0 < nbatch_fa; i0 += np*warp_size) {
             const int i = i0 + (threadIdx.y % np)*warp_size + threadIdx.x;
 
-            ggml_cuda_memcpy_1<sizeof(tmp[0])>(
-                KQ + (jc0/KQ_cs + (threadIdx.y / np)*(cpw/KQ_cs))*(nbatch_fa*KQ_cs) + i*KQ_cs,
-                tmp[i0/(np*warp_size)]);
+            auto * out = KQ + (jc0/KQ_cs + (threadIdx.y / np)*(cpw/KQ_cs))*(nbatch_fa*KQ_cs) + i*KQ_cs;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(FAST_FP16_AVAILABLE)
+            // Store from scalar registers so the probability fragment never
+            // needs an address in per-thread memory.
+            constexpr int rows_per_warp = np*warp_size;
+            if constexpr (KQ_cs == 2) {
+                *(float2 *) out = make_float2(tmp[i0/rows_per_warp][0], tmp[i0/rows_per_warp][1]);
+            } else {
+#pragma unroll
+                for (int j = 0; j < KQ_cs; ++j) {
+                    out[j] = tmp[i0/rows_per_warp][j];
+                }
+            }
+#else
+            ggml_cuda_memcpy_1<sizeof(tmp[0])>(out, tmp[i0/(np*warp_size)]);
+#endif
         }
     }
 
@@ -791,8 +828,8 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
             // Consume a float2 fragment before fetching the next dimensions.
 #pragma unroll
             for (int i0 = 0; i0 < DVp; i0 += warp_size*cpy_ne_D) {
-                __align__(16) float2 v_frag[cpy_ne_D/2];
-                ggml_cuda_memcpy_1<cpy_ne_D*4>(v_frag, KV_tmp + vrow*DV + i0 + threadIdx.x*cpy_ne_D);
+                float v_frag[cpy_ne_D];
+                fattn_tile_load_regs(v_frag, KV_tmp + vrow*DV + i0 + threadIdx.x*cpy_ne_D);
 #pragma unroll
                 for (int v = 0; v < cpy_ne_D/2; ++v) {
 #pragma unroll
@@ -800,8 +837,8 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
                         const int q_chunk = j/KQ_cs + (threadIdx.y / np)*(cpw/KQ_cs);
                         const float p = KQ[(q_chunk*nbatch_fa + qrow)*KQ_cs + j%KQ_cs];
                         float2 & acc = VKQ[j*((DVp/2)/warp_size) + i0/(2*warp_size) + v];
-                        acc.x += v_frag[v].x*p;
-                        acc.y += v_frag[v].y*p;
+                        acc.x += v_frag[2*v]*p;
+                        acc.y += v_frag[2*v + 1]*p;
                     }
                 }
             }
@@ -990,9 +1027,9 @@ static __global__ void flash_attn_tile(
     __shared__ half  KQ[ncols * nbatch_fa];
     __align__(16) half2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #else
-    __shared__ float Q_tmp[ncols * DKQ];
-    __shared__ float KV_tmp[nbatch_fa * (nbatch_K + cpy_ne) + DVp-DV];
-    __shared__ float KQ[ncols * nbatch_fa];
+    __align__(16) __shared__ float Q_tmp[ncols * DKQ];
+    __align__(16) __shared__ float KV_tmp[nbatch_fa * (nbatch_K + cpy_ne) + DVp-DV];
+    __align__(16) __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #endif // FAST_FP16_AVAILABLE
 

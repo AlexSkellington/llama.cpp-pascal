@@ -82,6 +82,13 @@ static __global__ void conv3d_implicit_gemm_f16(const half * __restrict__ input,
                                                 const int           split_k,
                                                 const bool          aligned_weights) {
     using namespace ggml_cuda_mma;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    // The host only selects the tensor-core variant where the device has the instructions, so Pascal never runs it.
+    if constexpr (use_mma) {
+        NO_DEVICE_CODE;
+        return;
+    }
+#endif
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
     constexpr int nthreads  = 4 * warp_size;
     constexpr int BM = 64, BN = 64, BK = 64;
