@@ -306,7 +306,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             if (indices || k0 + nrows > k_max) {
                 if (threadIdx.y == 0) {
                     const int row = k0 + threadIdx.x;
-                    row_map[threadIdx.x] = row < k_max ? (indices ? indices[row] : threadIdx.x) : -1;
+                    row_map[threadIdx.x] = row < k_max ? (indices ? indices[row] : int(threadIdx.x)) : -1;
                 }
                 __syncthreads();
                 tile_rows = row_map;

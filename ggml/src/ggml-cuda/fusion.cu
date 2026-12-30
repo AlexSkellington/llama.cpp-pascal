@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include "common-arch.cuh"
 #include "common-context.cuh"
 #include "fusion.cuh"
@@ -1549,40 +1550,79 @@ static bool Alex_C_T_fuse_norm_rope(ggml_backend_cuda_context & ctx, ggml_tensor
 
 // try and fuse nodes and return the number of nodes to skip
 int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, int i, std::vector<bool> & nodes_fused) {
-    if (const int n = fuse_strided_gate(cuda_ctx, cgraph, i)) {
-        return n;
+    const bool sm61 = ggml_cuda_info().devices[cuda_ctx->device].cc == GGML_CUDA_CC_DP4A;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode())) {
+        if (const int n = fuse_strided_gate(cuda_ctx, cgraph, i)) {
+            if (sm61) {
+                PASCAL_FIRED_MODE("fusion-normalize", "auto");
+            }
+            return n;
+        }
     }
-    if (const int n = fuse_view_sum(cuda_ctx, cgraph, i)) {
-        return n;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_ops_mode())) {
+        if (const int n = fuse_view_sum(cuda_ctx, cgraph, i)) {
+            if (sm61) {
+                PASCAL_FIRED_MODE("fusion-ops", "auto");
+            }
+            return n;
+        }
     }
-    if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
-        return n;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_ops_mode())) {
+        if (int n = ggml_cuda_try_fuse_inkling2(cuda_ctx, cgraph, i)) {
+            if (sm61) {
+                PASCAL_FIRED_MODE("fusion-ops", "auto");
+            }
+            return n;
+        }
     }
 
     // local patch 0190 (sm_61, on; GGML_CUDA_LP0190=0 off): hc combine + next mixer norm + Q8_1 + MMVQ
-    if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
-        PASCAL_FIRED("0190");
-        return n;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_hc_mode())) {
+        if (const int n = lp0190_fuse_hc_post_norm_q8(cuda_ctx, cgraph, i)) {
+            PASCAL_FIRED("0190");
+            if (sm61) {
+                PASCAL_FIRED_MODE("hc-execution", "auto");
+            }
+            return n;
+        }
     }
     // local patch 0191 (sm_61, on; GGML_CUDA_LP0191=0 off): HC_PRE also writes the Q8_1 activation for its MMVQ consumers
-    if (lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
+    if ((!sm61 || ggml_pascal_mode_on(ggml_pascal_hc_mode())) && lp0191_fuse_hc_pre_q8(cuda_ctx, cgraph, i, nodes_fused)) {
         PASCAL_FIRED("0191");
+        if (sm61) {
+            PASCAL_FIRED_MODE("hc-execution", "auto");
+        }
         return 0;
     }
     // local patch 0193 (sm_61, GGML_CUDA_LP0193=1): linear-attention gate chain in one launch
-    if (const int n = lp0193_fuse_gdn_gate(cuda_ctx, cgraph, i)) {
-        return n;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode())) {
+        if (const int n = lp0193_fuse_gdn_gate(cuda_ctx, cgraph, i)) {
+            if (sm61) {
+                PASCAL_FIRED_MODE("fusion-normalize", "auto");
+            }
+            return n;
+        }
     }
 
     // local patch kd-fuse (sm_61): returns the nodes to skip, or marks nodes_fused[i] (consumer computed early)
     if (const int n = kd_try_fuse(cuda_ctx, cgraph, i, nodes_fused)) {
         return n;
     }
-    if (const int n = ktp_fuse_norm_q8mmq(cuda_ctx, cgraph, i)) {
-        return n;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode())) {
+        if (const int n = ktp_fuse_norm_q8mmq(cuda_ctx, cgraph, i)) {
+            if (sm61) {
+                PASCAL_FIRED_MODE("fusion-normalize", "auto");
+            }
+            return n;
+        }
     }
-    if (const int n = ktp_fuse_hc_pre(cuda_ctx, cgraph, i)) {
-        return n;
+    if (!sm61 || ggml_pascal_mode_on(ggml_pascal_hc_mode())) {
+        if (const int n = ktp_fuse_hc_pre(cuda_ctx, cgraph, i)) {
+            if (sm61) {
+                PASCAL_FIRED_MODE("hc-execution", "auto");
+            }
+            return n;
+        }
     }
     if (nodes_fused[i]) {
         return 0;
@@ -1614,15 +1654,16 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         }
     }
 
-    if (PASCAL_ON("0017", true) && node->op == GGML_OP_UNARY) {
+    if ((!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode())) && PASCAL_ON("0017", true) && node->op == GGML_OP_UNARY) {
         if (const int n = lp0017_fuse_shexp(cuda_ctx, cgraph, i)) {
             PASCAL_FIRED("0017");
+            if (sm61) { PASCAL_FIRED_MODE("fusion-normalize", "auto"); }
             return n;
         }
     }
 
     // local patch 0017: residual ADD -> RMS_NORM -> MUL(weight) in one kernel; the ADD result stays materialised
-    if (PASCAL_ON("0017", true) && node->op == GGML_OP_ADD && i + 2 < cgraph->n_nodes &&
+    if ((!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode())) && PASCAL_ON("0017", true) && node->op == GGML_OP_ADD && i + 2 < cgraph->n_nodes &&
             cgraph->nodes[i + 1]->op == GGML_OP_RMS_NORM && cgraph->nodes[i + 2]->op == GGML_OP_MUL) {
         const int     idx[]  = { i, i + 1, i + 2 };
         const ggml_op ops[]  = { GGML_OP_ADD, GGML_OP_RMS_NORM, GGML_OP_MUL };
@@ -1632,6 +1673,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
         if (ggml_can_fuse_subgraph_ext(cgraph, idx, 3, ops, outs, 2)) {
             if (lp0017_add_rms_norm_mul(*cuda_ctx, node, cgraph->nodes[i + 1], cgraph->nodes[i + 2], lp0191_hold(cuda_ctx, cgraph, i + 2))) {
                 PASCAL_FIRED("0017");
+                if (sm61) { PASCAL_FIRED_MODE("fusion-normalize", "auto"); }
                 return 2;
             }
             lp0191_reset();
@@ -2097,7 +2139,7 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
     // local patch 0023 v3: early kill switch keeps disabled A/B legs on the original matcher path.
     static const bool lp0023_enabled=PASCAL_ON("0023", kd_env_on("GGML_CUDA_LP0023"));
     // Cross only operations that have no remaining GPU work.
-    if (lp0023_enabled && node->op==GGML_OP_RMS_NORM && i+3<cgraph->n_nodes &&
+    if ((!sm61 || ggml_pascal_mode_on(ggml_pascal_fusion_normalize_mode())) && lp0023_enabled && node->op==GGML_OP_RMS_NORM && i+3<cgraph->n_nodes &&
         cgraph->nodes[i+1]->op==GGML_OP_MUL && cuda_ctx->stream_context().concurrent_events.empty()) {
         int j=i+2;
         while (j<std::min(cgraph->n_nodes,i+10) &&
@@ -2123,11 +2165,13 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
                     if (lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],gout,q.get())) {
                         kd_mul_mat_vec_q_prequant(*cuda_ctx,mm,q.get());
                         PASCAL_FIRED("0023");
+                        if (sm61) { PASCAL_FIRED_MODE("fusion-normalize", "auto"); }
                         return k-i;
                     }
                 }
                 if (lp0023_gdn_gated_norm(*cuda_ctx,node,cgraph->nodes[i+1],cgraph->nodes[j],gout)) {
                     PASCAL_FIRED("0023");
+                    if (sm61) { PASCAL_FIRED_MODE("fusion-normalize", "auto"); }
                     return j+1-i;
                 }
             }

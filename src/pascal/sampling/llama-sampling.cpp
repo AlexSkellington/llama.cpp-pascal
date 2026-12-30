@@ -1,5 +1,6 @@
 // Device sampling on the llama side (local patches 0045, 0058, 0066, 0135, 0140, 0164), Alex_C.T Pascal fork,
 // D5 category "sampling". Moved verbatim from src/llama-context.cpp; see docs/backend/pascal/sampling.md.
+#include "ggml-pascal-modes.h"
 #include <set>
 #include "llama-context.h"
 #include "pascal/fit/llama-decode-reserve.h" // local patch 0187f
@@ -104,7 +105,7 @@ bool lp135_enabled() {
 
 bool lp66_enabled() {
     static const bool on = [] { const char * e = getenv("LLAMA_LP66"); return PASCAL_ON("0066", !(e && atoi(e) == 0)); }();
-    return on;
+    return on && ggml_pascal_mode_on(ggml_pascal_sampling_selection_mode());
 }
 
 static constexpr int LP66_K = 64;
@@ -320,7 +321,7 @@ int32_t llama_context::lp66_topk_ith(int32_t i, int32_t k, const int32_t ** ids,
 // ---- local patch 0140: sampling on the devices (tensor split), vLLM-parity placement -----------------------------------
 static bool lp140_enabled() {
     static const bool on = [] { const char * e = getenv("LLAMA_LP140"); return PASCAL_ON("0140", !(e && atoi(e) == 0)); }();
-    return on;
+    return on && ggml_pascal_mode_on(ggml_pascal_sampling_device_mode());
 }
 
 static bool lp140_draft_enabled() {

@@ -3,11 +3,13 @@
  "patches": [
   {
    "id": "mmq-tiles",
-   "name": "Mmq tiles",
+   "name": "pascal-mmq-tiles",
    "category": "mmq",
    "description": "Pascal dense and MoE matmul tile dimensions, launch shapes, and expert row scheduling.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_CUDA_PASCAL_MMQ_TILES"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0013",
@@ -34,15 +36,23 @@
     "GGML_CUDA_PF_MOE_JWIDE",
     "build: -DPASCAL_BUILD_OFF_q4i128",
     "GGML_CUDA_MMQ_ROW_INNERMOST"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto",
+    "jwide"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "mmq-lowbit",
-   "name": "Mmq lowbit",
+   "name": "pascal-mmq-lowbit",
    "category": "mmq",
    "description": "Pascal DP4A matmul kernels for low-bit K and IQ formats, including packing and row loaders.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_CUDA_PASCAL_MMQ_LOWBIT"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0211",
@@ -58,15 +68,23 @@
     "build: -DPASCAL_BUILD_OFF_0228",
     "build: -DPASCAL_BUILD_OFF_0229",
     "GGML_CUDA_PASCAL_IQ4_WIDE"
-   ]
+   ],
+   "modes": [
+    "off",
+    "dp4a",
+    "wide"
+   ],
+   "default_mode": "dp4a"
   },
   {
    "id": "mmq-arithmetic",
-   "name": "Mmq arithmetic",
+   "name": "pascal-mmq-arithmetic",
    "category": "mmq",
    "description": "Prefill activation preparation, floating-point arithmetic, and INT16-by-INT8 matrix paths.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_CUDA_PASCAL_MMQ_ARITHMETIC"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0221",
@@ -81,7 +99,16 @@
     "GGML_CUDA_LAB_MMQ_PACK_TRACE",
     "GGML_CUDA_DP2A_W4A16",
     "GGML_CUDA_FFMA_PASCAL"
-   ]
+   ],
+   "modes": [
+    "off",
+    "fp32",
+    "dp2a",
+    "dp2a-w4a16",
+    "dp2a-w8a16",
+    "pack"
+   ],
+   "default_mode": "fp32"
   }
  ],
  "switches": [
@@ -93,7 +120,7 @@
    "patch": "mmq-tiles",
    "meaning": "Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:30"
+    "ggml/src/ggml-cuda/mmq.cu:32"
    ],
    "origin": "pascal",
    "source": "code"
@@ -106,7 +133,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "Alex_C.T DP2A prefill matmul: Q8_0 weights x int16 activations (W8A16)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:441"
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:442"
    ],
    "origin": "pascal",
    "source": "code"
@@ -119,7 +146,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "register prefetch of the next weight stage in the Alex_C.T DP2A prefill matmul (0221)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:433"
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:434"
    ],
    "origin": "pascal",
    "source": "code"
@@ -132,7 +159,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "Alex_C.T DP2A W4A16 prefill matmul (Q4_0/Q4_K/IQ4_XS x int16) and native F16 A16 activation routing (0232)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:450"
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-dp2a.cu:459"
    ],
    "origin": "pascal",
    "source": "code"
@@ -145,7 +172,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "Pascal Tier-3 FP32/FFMA fused matmul (generalized kd-mmvf N=1..8/K%512==0 + zero-dequant F16/BF16/F32 FFMA N=9..160) (0233)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-ffma.cu:416",
+    "ggml/src/ggml-cuda/pascal/mmq/alex-c-t-ffma.cu:417",
     "ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:187"
    ],
    "origin": "pascal",
@@ -159,7 +186,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:545"
+    "ggml/src/ggml-cuda/mmq.cu:551"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -172,7 +199,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:546"
+    "ggml/src/ggml-cuda/mmq.cu:552"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -185,7 +212,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:544"
+    "ggml/src/ggml-cuda/mmq.cu:550"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -211,7 +238,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/quantize.cu:874"
+    "ggml/src/ggml-cuda/quantize.cu:875"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -224,7 +251,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3010"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3011"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -237,7 +264,7 @@
    "patch": "mmq-tiles",
    "meaning": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:529"
+    "ggml/src/ggml-cuda/mmq.cu:534"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -250,7 +277,7 @@
    "patch": "mmq-tiles",
    "meaning": "Row-innermost MoE MMQ grid order (PascalForge P1)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:22"
+    "ggml/src/ggml-cuda/mmq.cu:23"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -263,10 +290,49 @@
    "patch": "mmq-lowbit",
    "meaning": "opt-in: wider IQ4_XS to F16/F32 dequantization on sm_61 (Strata-derived, MIT notice kept)",
    "read_at": [
-    "ggml/src/ggml-cuda/convert.cu:449"
+    "ggml/src/ggml-cuda/convert.cu:450"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_MMQ_ARITHMETIC",
+   "kind": "env",
+   "default": "unset (legacy; fp32)",
+   "category": "mmq",
+   "patch": "mmq-arithmetic",
+   "meaning": "Unified Pascal MMQ arithmetic policy: off disables FFMA/DP2A/pack, fp32 runs Tier-3 FFMA + native F16 DP2A, dp2a/dp2a-w4a16/dp2a-w8a16 enable INT16xINT8 prefill, pack enables shared Q8_1 packing.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/mmq-mode.cuh:53"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_MMQ_LOWBIT",
+   "kind": "env",
+   "default": "unset (legacy; dp4a)",
+   "category": "mmq",
+   "patch": "mmq-lowbit",
+   "meaning": "Unified Pascal low-bit MMQ policy: off disables 0211/0212/wide overrides, dp4a uses DP4A low-bit MMQ, wide also opts into wide IQ4_XS dequantization.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/mmq-mode.cuh:33"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_MMQ_TILES",
+   "kind": "env",
+   "default": "unset (legacy; auto)",
+   "category": "mmq",
+   "patch": "mmq-tiles",
+   "meaning": "Unified Pascal MMQ tile and grid policy: off disables tile/split/pair overrides, auto uses default sm_61 tiles, jwide widens MoE J target 1.5x.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/mmq/mmq-mode.cuh:13"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "GGML_CUDA_PF_MOE_JWIDE",
@@ -276,7 +342,7 @@
    "patch": "mmq-tiles",
    "meaning": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:585"
+    "ggml/src/ggml-cuda/mmq.cu:593"
    ],
    "origin": "pascal",
    "source": "ledger"

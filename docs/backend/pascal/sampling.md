@@ -15,8 +15,8 @@ From [registry/sampling.json](registry/sampling.json), written by `scripts/pasca
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| sampling-selection | Sampling selection | CPU prefilters, top-k candidate lists, token bans and constrained selection. | - | legacy | consolidated |
-| sampling-device | Sampling device | GPU sampling, speculative verification, deferred logits, and single-device routing. | - | legacy | consolidated |
+| sampling-selection | Sampling selection | CPU prefilters, top-k candidate lists, token bans and constrained selection. | `GGML_CUDA_PASCAL_SAMPLING_SELECTION`, `LLAMA_PASCAL_OFF=sampling-selection` | yes | default-on |
+| sampling-device | Sampling device | GPU sampling, speculative verification, deferred logits, and single-device routing. | `GGML_CUDA_PASCAL_SAMPLING_DEVICE`, `LLAMA_PASCAL_OFF=sampling-device` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -39,3 +39,12 @@ See the [category switch table](registry/sampling-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/sampling/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_SAMPLING_SELECTION` (`off`, `auto`). GPU top-k lists and host top-k shortcut; the normal samplers stay available.
+- `GGML_CUDA_PASCAL_SAMPLING_DEVICE` (`off`, `auto`). Device-resident sampling and speculative verification; off uses the host chain.
+
+The device path accumulates normalization in compensated FP32, while the host chain sums sequentially. No rounding policy changes in this migration. Compare output probabilities at matching retained token IDs and sampler settings before tuning arithmetic.

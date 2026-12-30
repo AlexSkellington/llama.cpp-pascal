@@ -1137,6 +1137,7 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
     const bool rows_innermost = args.ids_dst != nullptr;
     if (rows_innermost) {
         PASCAL_FIRED("row-innermost");
+        PASCAL_FIRED_MODE("mmq-tiles", "auto");
     }
 #else
     // On Pascal (sm_61, 2 MiB L2), running row tiles innermost for MoE keeps each expert's y tile hot in L2.
@@ -1187,6 +1188,7 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
         Alex_C_T_split_blocks(ntiles_dst, k_chunks, nsm, config.occupancy) : 0;
     if (Alex_C_T_blocks > 0) {
         PASCAL_FIRED("0210");
+        PASCAL_FIRED_MODE("mmq-tiles", "auto");
     } else if (Alex_C_T_split) {
         PASCAL_SKIPPED("0210", !Alex_C_T_split_enabled() ? "switched off" : args.ids_dst ? "expert launch" : "tiles already fill the card");
     }

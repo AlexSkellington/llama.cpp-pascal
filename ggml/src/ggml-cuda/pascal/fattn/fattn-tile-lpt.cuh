@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 // lab Pascal tile flash-attention kernels (lpt_*: fused q8 / low-bit KV, DP4A prefill and decode, GQA-6 fold).
 // Alex_C.T Pascal fork, D5 category "fattn". Fragment of ggml-cuda/fattn-tile.cuh: included there at its old position (it
 // uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fattn.md.
@@ -2262,7 +2263,8 @@ static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc)
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
-    return enabled && Q->ne[1] <= max_tokens && GGML_CUDA_CC_IS_NVIDIA(cc) && !fast_fp16_available(cc) &&
+    return enabled && (cc != GGML_CUDA_CC_DP4A || ggml_pascal_mode_on(ggml_pascal_fattn_fp32_tile_mode())) &&
+        Q->ne[1] <= max_tokens && GGML_CUDA_CC_IS_NVIDIA(cc) && !fast_fp16_available(cc) &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->ne[0] == V->ne[0] && (K->ne[0] == 128 || K->ne[0] == 256 || (K->ne[0] == 512 && d512)) && // LP0051: + 512
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V);
@@ -2369,6 +2371,7 @@ template <int ncols>
 static void lp0024_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int cc) {
     static_assert(ncols == 8 || ncols == 16 || ncols == 32, "invalid lp0024 tile");
     PASCAL_FIRED("0024");
+    PASCAL_FIRED_MODE("fattn-fp32-tile", "auto");
     constexpr int warp_size = 32;
     const int nwarps = ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc) / warp_size;
     const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc);
@@ -3025,6 +3028,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     }
 
     if (fused_q8) {
+        if (cc == GGML_CUDA_CC_DP4A) { PASCAL_FIRED_MODE("fattn-fp32-tile", "auto"); }
         if constexpr (DKQ == 512) { PASCAL_FIRED("0051"); } else { PASCAL_FIRED("fused-q8"); }
     }
 

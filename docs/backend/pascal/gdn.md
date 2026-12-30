@@ -8,7 +8,7 @@ From [registry/gdn.json](registry/gdn.json), written by `scripts/pascal/patches.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| gdn-kernels | Gdn kernels | Gated delta network prefill, convolution and replay kernels with state preservation. | - | legacy | consolidated |
+| gdn-kernels | Gdn kernels | Gated delta network prefill, convolution and replay kernels with state preservation. | `GGML_CUDA_PASCAL_GDN`, `LLAMA_PASCAL_OFF=gdn-kernels` | yes | default-on |
 
 Historical IDs and legacy probe aliases
 
@@ -27,3 +27,11 @@ See the [category switch table](registry/gdn-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/gdn/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `GGML_CUDA_PASCAL_GDN` (`off`, `auto`, `nc32`). off bypasses the chunked scan and replay optimization; nc32 requests 32 state columns per scan block.
+
+Use nc32 to request the existing 32-column scan when the chunked path qualifies. The normal per-model and per-batch eligibility rules still apply.

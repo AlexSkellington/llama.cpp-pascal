@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include "gated_delta_net.cuh"
 #include "gated-delta-net-mma.cuh"
 #include "ggml-cuda/common-context.cuh"
@@ -654,12 +655,14 @@ static void ggml_cuda_op_gated_delta_net_t(
             GDN_LAUNCH(true, false, false);
         }
     } else {
+        const int cc = ggml_cuda_info().devices[ctx.device].cc;
         static const bool lp0122 = PASCAL_ON("0122", kd_env_on("GGML_CUDA_LP0122"));
         if (keep_rs) {
             GDN_LAUNCH(false, true, false);
-        } else if (src_pend && lp0122 && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {
+        } else if (src_pend && lp0122 && (cc != GGML_CUDA_CC_DP4A || ggml_pascal_mode_on(ggml_pascal_gdn_mode())) && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {
             // local patch 0122: replay into the state output, then the 85-register plain kernel in place
             PASCAL_FIRED("0122");
+            if (cc == GGML_CUDA_CC_DP4A) { PASCAL_FIRED_MODE("gdn-kernels", "auto"); }
             gdn_replay_args rep_only = rep;
             rep_only.keep = true;
             GDN_LAUNCH_N(false, false, true, 0, rep_only);

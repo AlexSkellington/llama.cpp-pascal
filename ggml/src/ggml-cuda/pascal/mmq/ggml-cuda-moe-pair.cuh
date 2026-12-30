@@ -22,7 +22,7 @@ void lp0191_check(const ggml_cgraph * g, int i); // local patch 0191 (fusion.cu)
 void lp0191_reset();
 
 static bool ktp_moe_pair_ok(ggml_backend_cuda_context & ctx, const ggml_tensor * a, const ggml_tensor * b) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_KTP_MOE_PAIR"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char * e = getenv("GGML_CUDA_KTP_MOE_PAIR"); return pascal_mmq_tiles_enabled() && !(e && e[0] == '0'); }();
     const int cc = ggml_cuda_info().devices[ctx.device].cc;
     if (!on || cc != 610 || b->op != GGML_OP_MUL_MAT_ID || !(b->flags & GGML_TENSOR_FLAG_COMPUTE)) {
         return false;

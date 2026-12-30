@@ -79,7 +79,8 @@ static void ggml_cuda_flash_attn_ext_tile_switch_head_size(ggml_backend_cuda_con
 // The kernel reads K and V as they are if it is compiled for their types and Q has few columns per KV head,
 // otherwise they are converted to FP16 on the host.
 // Quantized data is read in whole blocks. Sparse attention is only implemented for FP16 data.
-bool ggml_cuda_flash_attn_ext_tile_can_use_quant(const int cc, const ggml_tensor * dst) {
+bool ggml_cuda_flash_attn_ext_tile_can_use_quant(const int cc, const ggml_tensor * dst, bool * used_guard) {
+    GGML_UNUSED(used_guard);
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
 
@@ -94,8 +95,9 @@ bool ggml_cuda_flash_attn_ext_tile_can_use_quant(const int cc, const ggml_tensor
 #else
 #if !defined(GGML_USE_MUSA)
     // 0238: on sm_61 the kernels for quantized K/V were not timed, the fork's own ones (0111, 0162) or the FP16 copy stay in use
-    if (cc == GGML_CUDA_CC_DP4A && PASCAL_ON("0238", true)) {
+    if (cc == GGML_CUDA_CC_DP4A && ggml_pascal_mode_on(ggml_pascal_fattn_guards_mode()) && PASCAL_ON("0238", true)) {
         PASCAL_FIRED("0238");
+        if (used_guard) { *used_guard = true; }
         return false;
     }
 #endif // !defined(GGML_USE_MUSA)
@@ -150,7 +152,8 @@ void ggml_cuda_flash_attn_ext_tile(ggml_backend_cuda_context & ctx, ggml_tensor 
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
 
-    if (ggml_cuda_flash_attn_ext_tile_can_use_quant(ggml_cuda_info().devices[ctx.device].cc, dst)) {
+    bool used_guard = false;
+    if (ggml_cuda_flash_attn_ext_tile_can_use_quant(ggml_cuda_info().devices[ctx.device].cc, dst, &used_guard)) {
         if constexpr (GGML_CUDA_FA_Q4_0_Q4_0) {
             if (K->type == GGML_TYPE_Q4_0 && V->type == GGML_TYPE_Q4_0) {
                 ggml_cuda_flash_attn_ext_tile_switch_head_size<GGML_TYPE_Q4_0, GGML_TYPE_Q4_0>(ctx, dst);
@@ -172,6 +175,9 @@ void ggml_cuda_flash_attn_ext_tile(ggml_backend_cuda_context & ctx, ggml_tensor 
         }
     }
 
+    if (used_guard) {
+        PASCAL_FIRED_MODE("fattn-guards", "auto");
+    }
     // Fallback: convert K and V to F16.
     ggml_cuda_flash_attn_ext_tile_switch_head_size<GGML_TYPE_F16, GGML_TYPE_F16>(ctx, dst);
 }

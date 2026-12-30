@@ -4,6 +4,7 @@
 #include "common-arch.cuh"
 #include "common-context.cuh"
 #include "mmq-config.cuh"
+#include "pascal/mmq/mmq-mode.cuh"
 #include "quantize.cuh"
 #include "mmid.cuh"
 #include "ggml-cuda.h"
@@ -20,14 +21,17 @@
 bool ggml_cuda_mmq_row_innermost_enabled() {
     static const bool on = [] {
         const char * e = getenv("GGML_CUDA_MMQ_ROW_INNERMOST");
-        return PASCAL_ON("row-innermost", e == nullptr || atoi(e) != 0);
+        return pascal_mmq_tiles_enabled() && PASCAL_ON("row-innermost", e == nullptr || atoi(e) != 0);
     }();
     return on;
 }
 
 // Alex_C.T 0210: split small launches over all SMs, on by default; GGML_CUDA_ALEX_C_T_SPLIT=0 keeps one block per tile.
 bool Alex_C_T_split_enabled() {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_ALEX_C_T_SPLIT"); return PASCAL_ON("0210", true) && !(e && e[0] == '0'); }();
+    static const bool on = [] {
+        const char * e = getenv("GGML_CUDA_ALEX_C_T_SPLIT");
+        return pascal_mmq_tiles_enabled() && PASCAL_ON("0210", true) && !(e && e[0] == '0');
+    }();
     return on;
 }
 
@@ -520,19 +524,21 @@ static bool lab_mmq_mul_mat_q(
     const bool fallback = small_tiles || ggml_cuda_mmq_needs_fallback(ne01);
     if (small_tiles) {
         PASCAL_FIRED("0211-rows");
+        PASCAL_FIRED_MODE("mmq-lowbit", "dp4a");
     }
 
     // With fusion dst is the GLU output or the scale node, not a MUL_MAT; the src1 precision requested by the fused MUL_MATs is in the fusion args.
     ggml_prec prec_src1 = ggml_cuda_mmq_get_prec_src1(src0->type, fusion ? fusion->prec_src1 : ggml_prec_get_src(dst, 1), cc);
     // local patch 0068: MoE K-quant tiles on Pascal DP4A take the 128-thread launch bounds (GGML_CUDA_LP0068=0 disables).
     {
-        static const bool lp0068 = [] { const char * e = getenv("GGML_CUDA_LP0068"); return PASCAL_ON("0068", true) && !(e && e[0] == '0'); }();
+        static const bool lp0068 = [] { const char * e = getenv("GGML_CUDA_LP0068"); return pascal_mmq_tiles_enabled() && PASCAL_ON("0068", true) && !(e && e[0] == '0'); }();
         if (lp0068 && ids && prec_src1 == GGML_PREC_Q8 && GGML_CUDA_CC_IS_NVIDIA(cc) &&
                 ggml_cuda_highest_compiled_arch(cc) >= GGML_CUDA_CC_DP4A && ggml_cuda_highest_compiled_arch(cc) < GGML_CUDA_CC_VOLTA &&
                 (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K || src0->type == GGML_TYPE_Q6_K ||
                  src0->type == GGML_TYPE_IQ4_XS)) { // + IQ4_XS: local patch 0070
             prec_src1 = GGML_PREC_Q8_LPMOE;
             PASCAL_FIRED("0068");
+            PASCAL_FIRED_MODE("mmq-tiles", "auto");
         }
     }
     // local patch kt-prefill (sm_61 only): tile shapes for Qwen4 dense prefill matmuls, bit-identical (see ktp_dense_config).
@@ -541,13 +547,14 @@ static bool lab_mmq_mul_mat_q(
     //   GGML_CUDA_KTP_MMQ_Q6=0: Q6_K with K <= 256 keeps J up to 128.
     bool ktp_q6_jcap = false;
     if (!ids && prec_src1 == GGML_PREC_Q8 && cc == 610) {
-        static const bool ktp_q8 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q8"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
-        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
-        static const bool ktp_q6 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q6"); return PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
+        static const bool ktp_q8 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q8"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
+        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
+        static const bool ktp_q6 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q6"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
         if ((ktp_q8 && src0->type == GGML_TYPE_Q8_0 && fallback) ||
             (ktp_q5 && src0->type == GGML_TYPE_Q5_K && ne01 >= 4096)) {
             prec_src1 = GGML_PREC_Q8_KTP;
             PASCAL_FIRED("kt-prefill");
+            PASCAL_FIRED_MODE("mmq-tiles", "auto");
         }
         ktp_q6_jcap = ktp_q6 && src0->type == GGML_TYPE_Q6_K && ne00 <= 256;
     }
@@ -582,10 +589,15 @@ static bool lab_mmq_mul_mat_q(
             // twice. On sm_61 with deep rows (K >= 1408) widen the target ~1.5x. Tile width only: the Pascal DP4A configs of
             // the affected types have no stream-k, so every output is still summed by one thread in the same k order.
             // The 0013 MoE cap (J <= 64) still applies, so prefill ubatches of 2048 with 8 of 256 experts are unchanged.
-            static const bool pf_moe_jwide = [] { const char * e = getenv("GGML_CUDA_PF_MOE_JWIDE"); return PASCAL_ON("pf-moe-jwide", e && atoi(e) != 0); }();
+            static const bool pf_moe_jwide = [] {
+                const char * e = getenv("GGML_CUDA_PF_MOE_JWIDE");
+                const char * mode = pascal_mmq_tiles_mode(e && atoi(e) != 0);
+                return strcmp(mode, "jwide") == 0 && PASCAL_ON("pf-moe-jwide", true);
+            }();
             if (pf_moe_jwide && cc == GGML_CUDA_CC_DP4A && ne02 >= 32 && ne00 >= 1408 && ncols_opt >= 8) {
                 ncols_opt = std::min<int64_t>(ne12, (ncols_opt*3 + 1) / 2);
                 PASCAL_FIRED("pf-moe-jwide");
+                PASCAL_FIRED_MODE("mmq-tiles", "jwide");
             }
             if (cc == GGML_CUDA_CC_BLACKWELL && !fallback && ncols_opt <= 16 &&
                     (src0->type == GGML_TYPE_Q4_K || src0->type == GGML_TYPE_Q5_K)) {
@@ -595,17 +607,19 @@ static bool lab_mmq_mul_mat_q(
 
         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr, ktp_q6_jcap);
 
-        if (J_best > 0 && !ids && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && !ktp_q6_jcap && PASCAL_ON("0214", true)) {
+        if (J_best > 0 && !ids && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && !ktp_q6_jcap && pascal_mmq_tiles_enabled() && PASCAL_ON("0214", true)) {
             const int J_new = Alex_C_T_tile_width(src0->type, ne00, ne01, ne11, fallback, cc, smpbo, ggml_cuda_info().devices[id].nsm, prec_src1, J_best, &nthreads_best);
             if (J_new != J_best) {
                 J_best = J_new;
                 PASCAL_FIRED("0214");
+                PASCAL_FIRED_MODE("mmq-tiles", "auto");
             }
         }
-        if (src0->type == GGML_TYPE_Q3_K && !ids && !fusion && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && PASCAL_ON("0212", true) &&
+        if (src0->type == GGML_TYPE_Q3_K && !ids && !fusion && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && pascal_mmq_lowbit_enabled() && PASCAL_ON("0212", true) &&
                 Alex_C_T_scaled_q3_K(J_best, Alex_C_T_tiles_per_sm(ggml_cuda_mmq_get_config(src0->type, J_best, fallback, cc, prec_src1), ne01, ne11, ggml_cuda_info().devices[id].nsm))) {
             prec_src1 = GGML_PREC_Q8_SCALED;
             PASCAL_FIRED("0212");
+            PASCAL_FIRED_MODE("mmq-lowbit", "dp4a");
         }
     }
     GGML_ASSERT(J_best > 0);
@@ -832,6 +846,7 @@ bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, 
     const bool hit = lab_mmq_mul_mat_q(ctx, second->src[0], x, nullptr, second, nullptr, false, &pack);
     if (hit) {
         PASCAL_FIRED("lab-mmq-pack");
+        PASCAL_FIRED_MODE("mmq-arithmetic", "pack");
     }
     static const bool trace = getenv("GGML_CUDA_LAB_MMQ_PACK_TRACE") != nullptr;
     if (trace) {
@@ -942,7 +957,7 @@ bool ggml_cuda_should_use_mmq(enum ggml_type type, int cc, int64_t ne11, int64_t
             mmq_supported = true;
             break;
         case GGML_TYPE_IQ1_M: // Alex_C.T 0211: tiles are only configured for Pascal DP4A
-            mmq_supported = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && PASCAL_ON("0211", true);
+            mmq_supported = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && pascal_mmq_lowbit_enabled() && PASCAL_ON("0211", true);
             break;
         case GGML_TYPE_TQ1_0:
         case GGML_TYPE_TQ2_0:

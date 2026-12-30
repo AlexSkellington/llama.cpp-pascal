@@ -6,8 +6,10 @@
    "name": "Gdn kernels",
    "category": "gdn",
    "description": "Gated delta network prefill, convolution and replay kernels with state preservation.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_CUDA_PASCAL_GDN"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0049",
@@ -22,7 +24,13 @@
     "GGML_CUDA_LP0122",
     "build: -DPASCAL_BUILD_OFF_0222",
     "GGML_CUDA_GDN_FUSE"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto",
+    "nc32"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -47,7 +55,7 @@
    "patch": "gdn-kernels",
    "meaning": "kt-prefill: state columns per block in the gated delta net kernel (32 = opt-in split, within 0.5 %)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:430"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:540"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -60,7 +68,7 @@
    "patch": "gdn-kernels",
    "meaning": "chunked gated-delta-net prefill scan for GPUs without the MMA path (>=256 tokens, D=128, grid fits <=2 waves)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:393"
+    "ggml/src/ggml-cuda/pascal/gdn/gdn-chunked.cuh:524"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -73,10 +81,23 @@
    "patch": "gdn-kernels",
    "meaning": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
    "read_at": [
-    "ggml/src/ggml-cuda/gated_delta_net.cu:648"
+    "ggml/src/ggml-cuda/gated_delta_net.cu:659"
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_GDN",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "gdn",
+   "patch": "gdn-kernels",
+   "meaning": "off bypasses the chunked scan and replay optimization; nc32 requests 32 state columns per scan block.",
+   "read_at": [
+    "ggml/include/ggml-pascal-modes.h:46"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "LLAMA_CONV_REPLAY_TIME_MAJOR",

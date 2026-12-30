@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include "sampling.h"
 #include "ggml-pascal.h"
 
@@ -188,7 +189,7 @@ struct common_sampler {
                 // local patch 0131: a leading -inf-only logit-bias keeps the shortcut (k + n_banned, then drop the banned ids)
                 const bool ban66 = strncmp(first66, "top-k", 5) != 0 && lp131_ok(vocab);
                 const int32_t kx66 = k66 + (ban66 ? (int32_t) lp131_ban.size() : 0);
-                if (prefilter_ok && params.mirostat == 0 && params.n_probs == 0 && k66 > 0 && kx66 < n_vocab &&
+                if (ggml_pascal_mode_on(ggml_pascal_sampling_selection_mode()) && prefilter_ok && params.mirostat == 0 && params.n_probs == 0 && k66 > 0 && kx66 < n_vocab &&
                         (strncmp(first66, "top-k", 5) == 0 || ban66)) {
                     const int32_t * ids66 = nullptr; const float * lg66 = nullptr;
                     const int32_t n66 = llama_get_logits_topk_ith(ctx, idx, kx66, &ids66, &lg66);
@@ -196,6 +197,7 @@ struct common_sampler {
                         PASCAL_FIRED("0066");
                     }
                     if (n66 >= kx66) {
+                        PASCAL_FIRED_MODE("sampling-selection", "auto");
                         cur.resize(n66);
                         for (int32_t i = 0; i < n66; i++) {
                             cur[i] = llama_token_data{ids66[i], lg66[i], 0.0f};
@@ -219,10 +221,11 @@ struct common_sampler {
             const char * first = llama_sampler_chain_n(chain) > 0 ? llama_sampler_name(llama_sampler_chain_get(chain, 0)) : "";
             const bool ban = strncmp(first, "top-k", 5) != 0 && lp131_ok(vocab);   // local patch 0131
             const int32_t kx = k + (ban ? (int32_t) lp131_ban.size() : 0);
-            const bool prefilter = prefilter_ok && PASCAL_ON("0005", true) && params.mirostat == 0 && params.n_probs == 0 &&
+            const bool prefilter = ggml_pascal_mode_on(ggml_pascal_sampling_selection_mode()) && prefilter_ok && PASCAL_ON("0005", true) && params.mirostat == 0 && params.n_probs == 0 &&
                                    k > 0 && kx < n_vocab && (strncmp(first, "top-k", 5) == 0 || ban);
             if (prefilter) {
                 PASCAL_FIRED("0005");
+                PASCAL_FIRED_MODE("sampling-selection", "auto");
                 if (ban) {
                     PASCAL_FIRED("0131");
                 }
@@ -741,6 +744,7 @@ llama_token common_sampler_sample(struct common_sampler * gsmpl, struct llama_co
 
     if (on_devices) {
         PASCAL_FIRED("0140");
+        PASCAL_FIRED_MODE("sampling-device", "auto");
         return id;
     }
 
@@ -931,6 +935,7 @@ std::vector<llama_token> common_sampler_sample_and_accept_n_rejection(struct com
                 for (int32_t k = db; k < da; ++k) { (void) uni(gsmpl->rng); }
                 d143 = da;
                 PASCAL_FIRED("0143");
+                PASCAL_FIRED_MODE("sampling-device", "auto");
                 if (dec == 1) {
                     common_sampler_accept(gsmpl, draft[i], true);
                     result.push_back(draft[i]);

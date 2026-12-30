@@ -1,5 +1,6 @@
 // Adaptive ubatch (local patch 0175 + UB-KV-BUDGET + UB-SPEED-TABLE), Alex_C.T Pascal fork, D5 category "ubatch".
 // Moved verbatim from src/llama-context.cpp; see docs/backend/pascal/ubatch.md.
+#include "ggml-pascal-modes.h"
 #include "llama-ubatch.h"
 
 #include "../../llama-context.h"
@@ -53,7 +54,7 @@ uint32_t llama_ub_for_kv(uint32_t n_ubatch, uint64_t n_kv, uint64_t budget) {
 std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & model) {
     std::vector<llama_ub_speed_row> rows;
     const char * path = getenv("LLAMA_UB_SPEED_TABLE");
-    if (!path || !*path || !PASCAL_ON("UB-SPEED-TABLE", true)) {
+    if (!path || !*path || !ggml_pascal_mode_on(ggml_pascal_ubatch_mode()) || !PASCAL_ON("UB-SPEED-TABLE", true)) {
         return rows;
     }
     PASCAL_FIRED("UB-SPEED-TABLE");
@@ -116,6 +117,9 @@ std::vector<llama_ub_speed_row> llama_ub_speed_load(const llama_model & model) {
     }
     LLAMA_LOG_INFO("%s: LLAMA_UB_SPEED_TABLE: %zu rows for '%s' (model: %s, GPUs: %s)\n", __func__, rows.size(),
             chosen.empty() ? "no match" : chosen.c_str(), mkey.c_str(), gpus.c_str());
+    if (!rows.empty()) {
+        PASCAL_FIRED_MODE("ubatch-policy", "auto");
+    }
     return rows;
 }
 
@@ -142,7 +146,7 @@ void llama_context::ub_table_build() {
         return;
     }
     static const bool off = [] { const char * e = getenv("LLAMA_UB_ADAPT"); return !PASCAL_ON("0175", !(e != nullptr && atoi(e) == 0)); }();
-    if (off) {
+    if (off || !ggml_pascal_mode_on(ggml_pascal_ubatch_mode())) {
         LLAMA_LOG_INFO("%s: adaptive ubatch disabled (LLAMA_UB_ADAPT=0), ubatch %u\n", __func__, res);
         return;
     }
@@ -262,6 +266,9 @@ void llama_context::ub_table_build() {
                 attempt == 0 ? "rebuilding adaptive ubatch tables" : "adaptive ubatch off");
     }
 
+    if (!ub_table.empty() || !ub_table1.empty()) {
+        PASCAL_FIRED_MODE("ubatch-policy", "auto");
+    }
     LLAMA_LOG_WARN("%s: adaptive ubatch (0175): reserve %u at n_ctx %u, ubatch@max-n_kv:%s%s%s (%d graphs, %.1f ms)\n",
             __func__, res, cparams.n_ctx, ub_table.empty() ? " none" : desc.c_str(),
             ub_table1.empty() ? "" : "; one sequence:", ub_table1.empty() ? "" : desc1.c_str(), n_meas, (ggml_time_us() - t0)/1000.0);

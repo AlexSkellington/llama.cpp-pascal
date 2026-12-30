@@ -5,7 +5,7 @@
 
 static bool lp140_on() {
     static const bool on = [] { const char * e = getenv("LLAMA_LP140"); return PASCAL_ON("0140", !(e && atoi(e) == 0)); }();
-    return on;
+    return on && ggml_pascal_mode_on(ggml_pascal_sampling_device_mode());
 }
 
 static bool lp140_check_on() {
