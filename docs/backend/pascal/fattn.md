@@ -36,7 +36,7 @@ From [registry/fattn.json](registry/fattn.json), written by `scripts/pascal/patc
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
 | fattn-prefill | pascal-flash-attention-prefill | Native attention prefill, staging and packed K/V pre-passes. | `GGML_CUDA_PASCAL_FATTN_PREFILL`, `GGML_CUDA_LP0027`, `LLAMA_PASCAL_OFF=fattn-prefill` | yes | default-on |
-| fattn-decode-qk | pascal-flash-attention-decode-scores | Pascal decode and verification Q.K tile selection, including short tiles. | `GGML_CUDA_PASCAL_FATTN_DECODE_QK`, `GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV`, `GGML_CUDA_LP0031`, `LLAMA_PASCAL_OFF=fattn-decode-qk` | yes | default-on |
+| fattn-decode-qk | pascal-flash-attention-decode-scores | Pascal decode and verification Q.K tile selection with DP4A or INT16-by-INT8 DP2A. | `GGML_CUDA_PASCAL_FATTN_DECODE_QK`, `GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV`, `GGML_CUDA_LP0031`, `LLAMA_PASCAL_OFF=fattn-decode-qk` | yes | default-on |
 | fattn-decode-pv | pascal-flash-attention-decode-values | Pascal decode and verification P.V precision and fallback selection. | `GGML_CUDA_PASCAL_FATTN_DECODE_PV`, `GGML_CUDA_FATTN_DP2A_PV`, `LLAMA_PASCAL_OFF=fattn-decode-pv` | yes | default-on |
 | fattn-fp32-tile | Fattn fp32 tile | Floating-point and fused-cache attention tiles, including folded heads and vector readers. | - | legacy | consolidated |
 | fattn-guards | Fattn guards | Attention dispatch guards, shared mask scans and cache conversion safety. | - | legacy | consolidated |
@@ -56,7 +56,7 @@ See the [category switch table](registry/fattn-switches.md).
 | Switch | Modes | Unset |
 |---|---|---|
 | `GGML_CUDA_PASCAL_FATTN_DECODE_PV` | `off`, `fp32`, `dp2a` | Existing value path, or DP2A via `GGML_CUDA_FATTN_DP2A_PV=1` |
-| `GGML_CUDA_PASCAL_FATTN_DECODE_QK` | `off`, `dp4a` | Existing decode gates, including the legacy LP0027 dependency |
+| `GGML_CUDA_PASCAL_FATTN_DECODE_QK` | `off`, `dp4a`, `dp2a` | Existing decode gates, including the legacy LP0027 dependency |
 | `GGML_CUDA_PASCAL_FATTN_PREFILL` | `off`, `dp4a` | Existing prefill gates |
 | `GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV` | Cache rows from 32 to 8192, in steps of 32 | `GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV`, then the existing default |
 
@@ -80,6 +80,53 @@ all four IQ4_NL/Q8_0 K/V combinations, and both captured and uncaptured
 execution. Include sparse masks, unsupported head sizes, and memory reservation
 when a native path is disabled. Record KLD and output agreement independently
 from throughput.
+
+## INT16 decode query qualification
+
+`GGML_CUDA_PASCAL_FATTN_DECODE_QK=dp2a` quantizes each 32-element query
+block to INT16 on SM 6.1. It reads IQ4_NL or Q8_0 keys in place. It covers
+D=128 or 256 and one to eight queries, including compact K/V row lists.
+For sparse masks with an advertised row limit, the existing live-tile
+scan can omit masked blocks. The value switch independently allows
+FP32 accumulation or DP2A. The default query mode, fallback shapes,
+and prefill dispatch remain on their existing paths.
+
+Compare `dp4a` and `dp2a` with the same P.V setting on the stock-clock
+P5000 and P6000 pairs. Each fixture compares the first head against
+an FP32 reference using dequantized K/V, checks that the entire result
+is finite, and prints the actual mode probes. Its `op_us` includes
+launch and synchronization. Use a separate Nsight Systems CUDA trace
+to measure the attention kernel and split-K combine durations.
+
+```sh
+for qk in dp4a dp2a; do
+    for kind in iq4_nl q8_0; do
+        for d in 128 256; do
+            for q in 1 2 3 4 5 8; do
+                for kv in 1024 16384 65536 262144; do
+                    GGML_CUDA_PASCAL_FATTN_DECODE_QK=$qk \
+                        GGML_CUDA_PASCAL_FATTN_DECODE_PV=dp2a \
+                        test-fattn-dp2a-qk CUDA0 $kind $d $q $kv dense
+                done
+            done
+        done
+    done
+done
+
+for layout in rows mask; do
+    for pv in fp32 dp2a; do
+        GGML_CUDA_PASCAL_FATTN_DECODE_QK=dp2a \
+            GGML_CUDA_PASCAL_FATTN_DECODE_PV=$pv \
+            test-fattn-dp2a-qk CUDA0 iq4_nl 128 3 16384 $layout
+    done
+done
+```
+
+The sparse DP4A reference can select an existing vector or generic tile.
+Record the actual route rather than attributing every fallback to DP4A.
+Include Qwen4 sparse long-context KLD and MTP acceptance, shared-cache
+allocation, and paired prefill checks before selecting a default.
+
 
 ## Status
 

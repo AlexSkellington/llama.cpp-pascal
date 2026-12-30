@@ -300,6 +300,7 @@ set_tests_properties(test-llama-context PROPERTIES
 
 llama_build(test-fusion.cpp)
 llama_build(pascal/ple/test-cuda-host-mapped.cpp) # LLAMA_QWEN4_PLE_UVA: gather from mapped pinned host memory
+llama_build(pascal/fattn/test-fattn-dp2a-qk.cpp)
 llama_build(pascal/fattn/test-fattn-v8t-masked.cpp) # local patch 0201: hidden keys never change the DP4A prefill output
 llama_build(pascal/fusion/test-exact-fusion.cpp) # sm_61: fused and single kernels compared bit for bit
 llama_build(pascal/gdn/test-exact-gdn-mmvf.cpp) # sm_61: 0049 chunked GDN and 0080/MMVF exactness

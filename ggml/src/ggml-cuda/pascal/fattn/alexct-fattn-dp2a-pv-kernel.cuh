@@ -2,8 +2,8 @@
 
 // Alex_C.T, 0256: decode / MTP verify flash attention for sm_61 with P.V on DP2A.
 //
-// Q.K and the softmax are those of the 0111 / 0031 decode tile (lpdp4a_tile): INT8 Q blocks, DP4A, FP32 softmax. KQ_max and KQ_sum
-// come out bit for bit the same. Only P.V differs. The FP32 tile expands V to FP32 (four stages of 8 rows, 8 KB each) and runs one
+// The default path uses the 0111 / 0031 INT8 Q blocks and FP32 softmax. When q16 is selected, Q.K uses
+// INT16 query blocks and DP2A. The value precision is selected independently. The FP32 tile expands V to FP32 (four stages of 8 rows, 8 KB each) and runs one
 // FMA per value. Here V stays INT8, transposed to groups of 4 keys per dimension (all 32 rows in the same 8 KB, one stage), and
 //
 //   P[key]*d[key][block] = p16[key][block] * s[block],   s = p_max * d_max[block] / 32760,   p16 INT16
@@ -51,8 +51,9 @@ static __device__ __forceinline__ int alexct_pv_dot8(const int4 & p, const int v
 }
 
 // K tile: words transposed to [word][row] with one FP32 scale per (block, row), as in lpdp4a_tile
-template <int kt, int D, int nthr, int pitch>
-static __device__ __forceinline__ void alexct_pv_load_K(const char * __restrict__ K, const int nb1, int * __restrict__ K_tile) {
+template <int kt, int D, int nthr, int pitch, bool mapped>
+static __device__ __forceinline__ void alexct_pv_load_K(const char * __restrict__ K, const int nb1,
+        int * __restrict__ K_tile, const int * rows) {
     constexpr int words   = D/4;
     constexpr int wpi     = kt == GGML_TYPE_Q8_0 ? 1 : 2; // words per item: a 32-bit load holds one of Q8_0 or two of a nibble type
     constexpr int per_row = words/wpi;
@@ -60,10 +61,19 @@ static __device__ __forceinline__ void alexct_pv_load_K(const char * __restrict_
     constexpr int step    = nthr/per_row;
     static_assert(nthr % per_row == 0 && ALEXCT_PV_ROWS % step == 0, "bad K tile split");
     const int tid = threadIdx.y*32 + threadIdx.x, item = tid%per_row, block = item/wpb, j = item%wpb;
-    const char * blk = K + uint32_t(tid/per_row*nb1 + block*lp111_bsz(kt));
-    int * dst = K_tile + tid/per_row;
+    const int r0 = tid/per_row;
+    const char * blk = K + uint32_t(r0*nb1 + block*lp111_bsz(kt));
+    int * dst = K_tile + r0;
 #pragma unroll
     for (int row = 0; row < ALEXCT_PV_ROWS; row += step) {
+        bool valid = true;
+        if constexpr (mapped) {
+            if (rows) {
+                const int key = rows[r0 + row];
+                valid = key >= 0;
+                blk = K + int64_t(max(key, 0))*nb1 + block*lp111_bsz(kt);
+            }
+        }
         if constexpr (kt == GGML_TYPE_Q8_0) {
             dst[(block*8 + j)*pitch + row] = lp111_word<kt>(blk, j);
         } else {
@@ -72,16 +82,17 @@ static __device__ __forceinline__ void alexct_pv_load_K(const char * __restrict_
             dst[(block*8 + j + 4)*pitch + row] = w.y;
         }
         if (j == 0) {
-            ((float *) dst)[(words + block)*pitch + row] = lp111_dm<kt>(blk).x;
+            ((float *) dst)[(words + block)*pitch + row] = valid ? lp111_dm<kt>(blk).x : 0.0f;
         }
         blk += uint32_t(step*nb1);
     }
 }
 
 // V tile: an item is 4 rows x 4 bytes of one block: 16 (Q8_0) or 32 (IQ4_NL) values. V_scale is [row][block].
-template <int vt, int D, int nthr>
+template <int vt, int D, int nthr, bool mapped>
 static __device__ __forceinline__ void alexct_pv_load_V(
-        const char * __restrict__ V, const int nb1, int4 * __restrict__ V_tile, float * __restrict__ V_scale) {
+        const char * __restrict__ V, const int nb1, int4 * __restrict__ V_tile, float * __restrict__ V_scale,
+        const int * rows) {
     constexpr int nblk   = D/32;
     constexpr int per_b  = vt == GGML_TYPE_Q8_0 ? 8 : 4; // items per block
     constexpr int per_g  = nblk*per_b;                   // items per group of 4 rows
@@ -100,9 +111,17 @@ static __device__ __forceinline__ void alexct_pv_load_V(
         uint32_t x[4];
 #pragma unroll
         for (int r = 0; r < 4; ++r) {
+            bool valid = true;
+            if constexpr (mapped) {
+                if (rows) {
+                    const int key = rows[4*(g0 + g) + r];
+                    valid = key >= 0;
+                    blk = V + int64_t(max(key, 0))*nb1 + b*lp111_bsz(vt);
+                }
+            }
             x[r] = lp111_ld32(blk + lp111_qs_off(vt) + 4*j);
             if (j == 0) {
-                scale[(4*g + r)*nblk] = lp111_dm<vt>(blk).x;
+                scale[(4*g + r)*nblk] = valid ? lp111_dm<vt>(blk).x : 0.0f;
             }
             blk += uint32_t(nb1);
         }
@@ -124,7 +143,7 @@ static __device__ __forceinline__ void alexct_pv_load_V(
 
 // ncols1 x ncols2 query columns per block, 32 keys per tile. fold: 6 heads of one K/V head share the 8 columns of ncols2 (0067).
 // Arguments: fattn_kernel_t, byte strides (launch_fattn with T_K_stride = T_V_stride = char).
-template <int kt, int vt, int D, int ncols1, int ncols2, bool fold>
+template <int kt, int vt, int D, int ncols1, int ncols2, bool fold, bool q16 = false, bool pv16 = true>
 __launch_bounds__(32*alexct_pv_nwarps(ncols1*ncols2), ncols1*ncols2 <= 8 ? 4 : 2)
 static __global__ void alexct_fattn_dp2a_pv(
         const float2 * Q_f2,
@@ -133,7 +152,7 @@ static __global__ void alexct_fattn_dp2a_pv(
         const half   * mask_ptr,
         const float  * sinks_ptr,
         const int    * KV_max_ptr,
-        const int    * KV_rows_ptr, // 0172 live-tile flags or nullptr
+        const int    * KV_rows_ptr, // compact indices, 0172 live-tile flags, or nullptr
         float        * dst_ptr,
         float2       * dst_meta_ptr,
         const float scale,
@@ -160,7 +179,8 @@ static __global__ void alexct_fattn_dp2a_pv(
     constexpr int words  = D/4;
     constexpr int nblk   = D/32;
     constexpr int dpl    = D/32;             // output dims per lane
-    constexpr int qst    = words + nblk;     // Q column: INT8 words + scales
+    constexpr int qwords = q16 ? D/2 : words;
+    constexpr int qst    = qwords + nblk;   // packed query words + scales
     constexpr int pitch  = nrows + 1;        // K tile row, padded against bank conflicts
     constexpr int ncols2_eff = fold ? 6 : ncols2;
     constexpr int ncols1_eff = fold ? ncols/6 : ncols1;
@@ -177,14 +197,17 @@ static __global__ void alexct_fattn_dp2a_pv(
     const float * Q = (const float *) (Q_f2 + int64_t(s03)*sequence + int64_t(s02)*head0);
     const char  * K = K_ptr + nb13*sequence + int64_t(nb12)*head_kv;
     const char  * V = V_ptr + nb23*sequence + int64_t(nb22)*head_kv;
-    const half  * mask = mask_ptr + s33*(sequence%ne33);
+    const half  * mask = mask_ptr ? mask_ptr + s33*(sequence%ne33) : nullptr;
+    // launch_fattn zeroes both sequence strides only for explicit shared-cache rows.
+    const bool indexed_rows = q16 && KV_rows_ptr && nb13 == 0 && nb23 == 0;
+    const int * indices = indexed_rows ? KV_rows_ptr + int64_t(sequence)*ne11 : nullptr;
 
     // INT16 P: [column][4 groups of 8 keys][block] int4 (8 keys), in the place of the K tile once Q.K is done. One int4 of padding per
     // group keeps the writes (lane = key, one block) and the reads (lane = dims, one group) free of bank conflicts.
     constexpr int k_ints = (words + nblk)*pitch;
     constexpr int p_grp  = nblk + 1;            // int4 per group
     constexpr int p_col  = nrows/8*p_grp;       // int4 per column
-    constexpr int p_ints = ncols*p_col*4;
+    constexpr int p_ints = pv16 ? ncols*p_col*4 : ncols*nrows;
     __shared__ int   Q_tmp[ncols*qst];
     __align__(16) __shared__ int KP_tile[k_ints > p_ints ? k_ints : p_ints];
     __shared__ int4  V_tile[nrows/4*(D/4)];
@@ -195,6 +218,7 @@ static __global__ void alexct_fattn_dp2a_pv(
     // The wide tiles read their pointers from shared memory once per tile, or they would spill to local memory.
     constexpr bool ptr_shared = cpw > 2;
     __shared__ int4 ptrs[2]; // K, V, mask
+    __shared__ int  row_map[q16 ? nrows : 1];
     __shared__ int  q_row[ncols]; // mask row of each column
     if (ptr_shared && threadIdx.x == 0 && threadIdx.y == 0) {
         ((const void **) ptrs)[0] = K;
@@ -230,17 +254,30 @@ static __global__ void alexct_fattn_dp2a_pv(
         for (int b = 0; b < nblk; ++b) {
             const float val  = used ? q[b*32 + threadIdx.x]*scale : 0.0f;
             const float amax = warp_reduce_max<32>(fabsf(val));
-            const float d    = amax/127.0f;
-            const int   qi   = d > 0.0f ? max(-127, min(127, int(roundf(val/d)))) : 0;
-            const uint32_t q0 = uint32_t(qi) & 255u;
-            const uint32_t q1 = __shfl_sync(0xffffffffu, q0, (threadIdx.x & ~3) + 1);
-            const uint32_t q2 = __shfl_sync(0xffffffffu, q0, (threadIdx.x & ~3) + 2);
-            const uint32_t q3 = __shfl_sync(0xffffffffu, q0, (threadIdx.x & ~3) + 3);
-            if (threadIdx.x%4 == 0) {
-                Q_tmp[jc*qst + b*8 + threadIdx.x/4] = int(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
-            }
-            if (threadIdx.x == 0) {
-                ((float *) Q_tmp)[jc*qst + words + b] = d;
+            if constexpr (q16) {
+                const float d = amax*(1.0f/32767.0f);
+                const int qi = d > 0.0f ? max(-32767, min(32767, __float2int_rn(val/d))) : 0;
+                const uint32_t low = uint16_t(qi);
+                const uint32_t high = __shfl_xor_sync(0xffffffffu, low, 1);
+                if ((threadIdx.x & 1) == 0) {
+                    Q_tmp[jc*qst + b*16 + threadIdx.x/2] = int(low | (high << 16));
+                }
+                if (threadIdx.x == 0) {
+                    ((float *) Q_tmp)[jc*qst + qwords + b] = d;
+                }
+            } else {
+                const float d    = amax/127.0f;
+                const int   qi   = d > 0.0f ? max(-127, min(127, int(roundf(val/d)))) : 0;
+                const uint32_t q0 = uint32_t(qi) & 255u;
+                const uint32_t q1 = __shfl_sync(0xffffffffu, q0, (threadIdx.x & ~3) + 1);
+                const uint32_t q2 = __shfl_sync(0xffffffffu, q0, (threadIdx.x & ~3) + 2);
+                const uint32_t q3 = __shfl_sync(0xffffffffu, q0, (threadIdx.x & ~3) + 3);
+                if (threadIdx.x%4 == 0) {
+                    Q_tmp[jc*qst + b*8 + threadIdx.x/4] = int(q0 | (q1 << 8) | (q2 << 16) | (q3 << 24));
+                }
+                if (threadIdx.x == 0) {
+                    ((float *) Q_tmp)[jc*qst + qwords + b] = d;
+                }
             }
         }
     }
@@ -248,7 +285,7 @@ static __global__ void alexct_fattn_dp2a_pv(
 
     const int k_max = KV_max_ptr ? KV_max_ptr[sequence*gridDim.x + blockIdx.x] : ne11;
     const int n32   = (ne11 + 31)/32;
-    const uint8_t * live = KV_rows_ptr && !fold ? (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*n32 : nullptr;
+    const uint8_t * live = KV_rows_ptr && !fold && !indexed_rows ? (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*n32 : nullptr;
     auto next_tile = [&](int k) -> int { // 0172: skip the tiles without a visible key
         if (live != nullptr) {
             while (k < k_max && live[k/32] == 0) {
@@ -264,19 +301,33 @@ static __global__ void alexct_fattn_dp2a_pv(
             K_t = (const char *) ((const volatile unsigned long long *) ptrs)[0];
             V_t = (const char *) ((const volatile unsigned long long *) ptrs)[1];
         }
-        alexct_pv_load_K<kt, D, nthr, pitch>(K_t + int64_t(k0)*nb11, nb11, KP_tile);
-        alexct_pv_load_V<vt, D, nthr>       (V_t + int64_t(k0)*nb21, nb21, V_tile, V_scale);
+        const int * tile_rows = nullptr;
+        if constexpr (q16) {
+            if (indices || k0 + nrows > k_max) {
+                if (threadIdx.y == 0) {
+                    const int row = k0 + threadIdx.x;
+                    row_map[threadIdx.x] = row < k_max ? (indices ? indices[row] : threadIdx.x) : -1;
+                }
+                __syncthreads();
+                tile_rows = row_map;
+            }
+        }
+        const int base = indexed_rows ? 0 : k0;
+        alexct_pv_load_K<kt, D, nthr, pitch, q16>(K_t + int64_t(base)*nb11, nb11, KP_tile, tile_rows);
+        alexct_pv_load_V<vt, D, nthr, q16>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
         __syncthreads();
 
-        // largest |d| of each V block in this tile, one or two blocks per warp
+        if constexpr (pv16) {
+            // largest |d| of each V block in this tile, one or two blocks per warp
 #pragma unroll
-        for (int b0 = 0; b0 < nblk; b0 += nwarps) {
-            const int b = b0 + threadIdx.y;
-            if (nwarps <= nblk || b < nblk) {
-                const float m = warp_reduce_max<32>(fabsf(V_scale[threadIdx.x*nblk + b]));
-                if (threadIdx.x == 0) {
-                    V_max[b] = m;
-                    V_inv[b] = m > 0.0f ? ALEXCT_PV_QMAX/m : 0.0f;
+            for (int b0 = 0; b0 < nblk; b0 += nwarps) {
+                const int b = b0 + threadIdx.y;
+                if (nwarps <= nblk || b < nblk) {
+                    const float m = warp_reduce_max<32>(fabsf(V_scale[threadIdx.x*nblk + b]));
+                    if (threadIdx.x == 0) {
+                        V_max[b] = m;
+                        V_inv[b] = m > 0.0f ? ALEXCT_PV_QMAX/m : 0.0f;
+                    }
                 }
             }
         }
@@ -292,13 +343,19 @@ static __global__ void alexct_fattn_dp2a_pv(
                 const int k = KP_tile[(b*8 + w)*pitch + threadIdx.x];
 #pragma unroll
                 for (int jc = 0; jc < cpw; ++jc) {
-                    sum[jc] = ggml_cuda_dp4a(k, Q_tmp[(jc + threadIdx.y*cpw)*qst + b*8 + w], sum[jc]);
+                    const int qbase = (jc + threadIdx.y*cpw)*qst;
+                    if constexpr (q16) {
+                        sum[jc] = __dp2a_lo(Q_tmp[qbase + b*16 + 2*w], k, sum[jc]);
+                        sum[jc] = __dp2a_hi(Q_tmp[qbase + b*16 + 2*w + 1], k, sum[jc]);
+                    } else {
+                        sum[jc] = ggml_cuda_dp4a(k, Q_tmp[qbase + b*8 + w], sum[jc]);
+                    }
                 }
             }
             const float dk = ((const float *) KP_tile)[(words + b)*pitch + threadIdx.x];
 #pragma unroll
             for (int jc = 0; jc < cpw; ++jc) {
-                KQ[jc] += float(sum[jc])*(dk*((const float *) Q_tmp)[(jc + threadIdx.y*cpw)*qst + words + b]);
+                KQ[jc] += float(sum[jc])*(dk*((const float *) Q_tmp)[(jc + threadIdx.y*cpw)*qst + qwords + b]);
             }
         }
 
@@ -309,80 +366,137 @@ static __global__ void alexct_fattn_dp2a_pv(
 #pragma unroll
         for (int jc = 0; jc < cpw; ++jc) {
             if (jc == 0 || !one_q) {
-                m = __half2float(__ldg(mask_t + int64_t(((const volatile int *) q_row)[jc + threadIdx.y*cpw])*s31 + k0 + threadIdx.x));
+                const int query = ((const volatile int *) q_row)[jc + threadIdx.y*cpw];
+                if constexpr (q16) {
+                    m = mask_t && k0 + threadIdx.x < k_max ?
+                        __half2float(__ldg(mask_t + int64_t(query)*s31 + k0 + threadIdx.x)) : 0.0f;
+                } else {
+                    m = __half2float(__ldg(mask_t + int64_t(query)*s31 + k0 + threadIdx.x));
+                }
             }
-            KQ[jc] += m;
+            float key_bias = m;
+            if constexpr (q16) {
+                if (tile_rows && tile_rows[threadIdx.x] < 0) {
+                    key_bias = -INFINITY;
+                } else if (bias.bias_idxs) {
+                    const int col = jc + threadIdx.y*cpw;
+                    key_bias = bias.for_head(int64_t(sequence)*ne01.z, head0 + col%ncols2_eff)
+                                   .add(m, q_row[col], k0 + threadIdx.x);
+                }
+            }
+            KQ[jc] += key_bias;
 
             const float tile_max = warp_reduce_max<32>(KQ[jc]);
             const float max_new  = fmaxf(KQ_max[jc], tile_max + FATTN_KQ_MAX_OFFSET);
             const float rescale  = expf(KQ_max[jc] - max_new);
             KQ_max[jc] = max_new;
-            KQ_sum[jc] = KQ_sum[jc]*rescale + expf(KQ[jc] - max_new);
+            const float weight = expf(KQ[jc] - max_new);
+            KQ_sum[jc] = KQ_sum[jc]*rescale + weight;
 #pragma unroll
             for (int i = 0; i < dpl; ++i) {
                 out[jc][i] *= rescale;
             }
-            ps[jc] = expf(tile_max - max_new);
-            pn[jc] = expf(KQ[jc] - (tile_max >= -FLT_MAX ? tile_max : 0.0f)); // all keys masked: 0
+            if constexpr (pv16) {
+                ps[jc] = expf(tile_max - max_new);
+                pn[jc] = expf(KQ[jc] - (tile_max >= -FLT_MAX ? tile_max : 0.0f)); // all keys masked: 0
+            } else {
+                pn[jc] = weight;
+            }
         }
         __syncthreads(); // V_inv is there, the K tile is free
 
-        // INT16 P*d
-        int16_t * p16 = (int16_t *) KP_tile + (threadIdx.y*cpw*p_col + threadIdx.x/8*p_grp)*8 + threadIdx.x%8;
+        if constexpr (pv16) {
+            // INT16 P*d
+            int16_t * p16 = (int16_t *) KP_tile + (threadIdx.y*cpw*p_col + threadIdx.x/8*p_grp)*8 + threadIdx.x%8;
 #pragma unroll
-        for (int b = 0; b < nblk; ++b) {
-            const float dn = V_scale[threadIdx.x*nblk + b]*V_inv[b];
-#pragma unroll
-            for (int jc = 0; jc < cpw; ++jc) {
-                // adding 1.5*2^23 rounds to the nearest integer and leaves it in the low bits: no conversion (quarter rate)
-                const float r = __fmaf_rn(pn[jc], dn, 12582912.0f);
-                p16[(jc*p_col + b)*8] = int16_t(__float_as_int(r));
-            }
-        }
-        __syncthreads();
-
-        // lane = dims dpl*lane + 0..dpl-1, all in one block. The wide tiles take the dims in two passes: one pass would hold
-        // cpw*dpl sums beside as many outputs, more than the 128 registers.
-        const int   block = threadIdx.x*dpl/32;
-        const float dmax  = V_max[block]*(1.0f/ALEXCT_PV_QMAX);
-        constexpr int dpp = cpw > 2 ? 4 : dpl; // dims per pass
-#pragma unroll
-        for (int d0 = 0; d0 < dpl; d0 += dpp) {
-            int acc[cpw][dpp];
-#pragma unroll
-            for (int jc = 0; jc < cpw; ++jc) {
-#pragma unroll
-                for (int i = 0; i < dpp; ++i) {
-                    acc[jc][i] = 0;
-                }
-            }
-#pragma unroll
-            for (int g = 0; g < nrows/8; ++g) {
-                int4 p[cpw];
+            for (int b = 0; b < nblk; ++b) {
+                const float dn = V_scale[threadIdx.x*nblk + b]*V_inv[b];
 #pragma unroll
                 for (int jc = 0; jc < cpw; ++jc) {
-                    p[jc] = ((const int4 *) KP_tile)[threadIdx.y*cpw*p_col + block + jc*p_col + g*p_grp];
+                    // adding 1.5*2^23 rounds to the nearest integer and leaves it in the low bits: no conversion (quarter rate)
+                    const float r = __fmaf_rn(pn[jc], dn, 12582912.0f);
+                    p16[(jc*p_col + b)*8] = int16_t(__float_as_int(r));
+                }
+            }
+            __syncthreads();
+    
+            // lane = dims dpl*lane + 0..dpl-1, all in one block. The wide tiles take the dims in two passes: one pass would hold
+            // cpw*dpl sums beside as many outputs, more than the 128 registers.
+            const int   block = threadIdx.x*dpl/32;
+            const float dmax  = V_max[block]*(1.0f/ALEXCT_PV_QMAX);
+            constexpr int dpp = cpw > 2 ? 4 : dpl; // dims per pass
+#pragma unroll
+            for (int d0 = 0; d0 < dpl; d0 += dpp) {
+                int acc[cpw][dpp];
+#pragma unroll
+                for (int jc = 0; jc < cpw; ++jc) {
+#pragma unroll
+                    for (int i = 0; i < dpp; ++i) {
+                        acc[jc][i] = 0;
+                    }
                 }
 #pragma unroll
-                for (int i0 = 0; i0 < dpp; i0 += 4) {
-                    const int  at = alexct_pv_v_index<D>(threadIdx.x*(dpl/4) + (d0 + i0)/4);
-                    const int4 v0 = V_tile[(2*g + 0)*(D/4) + at];
-                    const int4 v1 = V_tile[(2*g + 1)*(D/4) + at];
+                for (int g = 0; g < nrows/8; ++g) {
+                    int4 p[cpw];
 #pragma unroll
                     for (int jc = 0; jc < cpw; ++jc) {
-                        acc[jc][i0 + 0] = alexct_pv_dot8(p[jc], v0.x, v1.x, acc[jc][i0 + 0]);
-                        acc[jc][i0 + 1] = alexct_pv_dot8(p[jc], v0.y, v1.y, acc[jc][i0 + 1]);
-                        acc[jc][i0 + 2] = alexct_pv_dot8(p[jc], v0.z, v1.z, acc[jc][i0 + 2]);
-                        acc[jc][i0 + 3] = alexct_pv_dot8(p[jc], v0.w, v1.w, acc[jc][i0 + 3]);
+                        p[jc] = ((const int4 *) KP_tile)[threadIdx.y*cpw*p_col + block + jc*p_col + g*p_grp];
+                    }
+#pragma unroll
+                    for (int i0 = 0; i0 < dpp; i0 += 4) {
+                        const int  at = alexct_pv_v_index<D>(threadIdx.x*(dpl/4) + (d0 + i0)/4);
+                        const int4 v0 = V_tile[(2*g + 0)*(D/4) + at];
+                        const int4 v1 = V_tile[(2*g + 1)*(D/4) + at];
+#pragma unroll
+                        for (int jc = 0; jc < cpw; ++jc) {
+                            acc[jc][i0 + 0] = alexct_pv_dot8(p[jc], v0.x, v1.x, acc[jc][i0 + 0]);
+                            acc[jc][i0 + 1] = alexct_pv_dot8(p[jc], v0.y, v1.y, acc[jc][i0 + 1]);
+                            acc[jc][i0 + 2] = alexct_pv_dot8(p[jc], v0.z, v1.z, acc[jc][i0 + 2]);
+                            acc[jc][i0 + 3] = alexct_pv_dot8(p[jc], v0.w, v1.w, acc[jc][i0 + 3]);
+                        }
+                    }
+                }
+#pragma unroll
+                for (int jc = 0; jc < cpw; ++jc) {
+                    const float s = ps[jc]*dmax;
+#pragma unroll
+                    for (int i = 0; i < dpp; ++i) {
+                        out[jc][d0 + i] += s*float(acc[jc][i]);
                     }
                 }
             }
+        } else {
+            float * probabilities = reinterpret_cast<float *>(KP_tile);
 #pragma unroll
             for (int jc = 0; jc < cpw; ++jc) {
-                const float s = ps[jc]*dmax;
+                probabilities[(threadIdx.y*cpw + jc)*nrows + threadIdx.x] = pn[jc];
+            }
+            __syncthreads();
+            const int block = threadIdx.x*dpl/32;
 #pragma unroll
-                for (int i = 0; i < dpp; ++i) {
-                    out[jc][d0 + i] += s*float(acc[jc][i]);
+            for (int group = 0; group < nrows/4; ++group) {
+                float d[4];
+#pragma unroll
+                for (int row = 0; row < 4; ++row) {
+                    d[row] = V_scale[(4*group + row)*nblk + block];
+                }
+#pragma unroll
+                for (int i0 = 0; i0 < dpl; i0 += 4) {
+                    const int idx = alexct_pv_v_index<D>(threadIdx.x*(dpl/4) + i0/4);
+                    const int4 src = V_tile[group*(D/4) + idx];
+                    const int words_v[4] = {src.x, src.y, src.z, src.w};
+#pragma unroll
+                    for (int row = 0; row < 4; ++row) {
+#pragma unroll
+                        for (int i = 0; i < 4; ++i) {
+                            const float val = __fmul_rn(d[row], float(int8_t(uint32_t(words_v[i]) >> (8*row))));
+#pragma unroll
+                            for (int jc = 0; jc < cpw; ++jc) {
+                                const float prob = probabilities[(threadIdx.y*cpw + jc)*nrows + 4*group + row];
+                                out[jc][i0 + i] = __fmaf_rn(prob, val, out[jc][i0 + i]);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -397,7 +511,7 @@ static __global__ void alexct_fattn_dp2a_pv(
         if ((fold && e.x + jc0 >= ncols_used) || e.w + j >= int(ne01.z)) {
             return;
         }
-        const float s    = gridDim.y == 1 ? 1.0f/sum : 1.0f;
+        const float s    = gridDim.y == 1 ? (q16 && sum == 0.0f ? 0.0f : 1.0f/sum) : 1.0f;
         const int   jdst = ((e.y*int(ne01.z) + e.w + j)*ne02 + e.z + c)*gridDim.y + blockIdx.y;
         float * dst = dst_ptr + int64_t(jdst)*D + threadIdx.x*dpl;
 #pragma unroll
