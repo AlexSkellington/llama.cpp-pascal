@@ -768,11 +768,12 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         }
         // local patch 0174: IQ4_NL rows (decode / draft verify over the qwen4exp k-pool), one key per thread, bit-exact
         // 0174c: from 1024 pools (4k tokens) up; below that the vec kernel's warp per key fills the GPU better
+        const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
         if (strcmp(score_mode, "off") != 0 && lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
-                nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0) {
-            const int nth = 128;
+                nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0 &&
+                lp174_row_bytes + smem <= ggml_cuda_info().devices[ctx.device].smpb) {
+            const int nth = lp174_threads;
             PASCAL_FIRED("0174");
-            const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
             // LLAMA_KV_PAGED=1 (llama's opt-in for a shared pool) also skips the pools a token's mask hides; bit-exact
             static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return PASCAL_ON("KV-PAGED", e && atoi(e) != 0); }();
             const bool row8 = nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0;

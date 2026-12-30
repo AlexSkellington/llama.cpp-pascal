@@ -151,7 +151,7 @@
    "patch": "indexer-score",
    "meaning": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28"
+    "ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:40"
    ],
    "origin": "pascal",
    "source": "ledger"

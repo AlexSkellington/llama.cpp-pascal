@@ -5,7 +5,7 @@ From [fusion.json](fusion.json).
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
 | `GGML_CUDA_FUSE_STRIDED_GATE` | env | on (=0 off) | fusion-normalize | CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate) | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:959` | #70 | code (read by eye) |
-| `GGML_CUDA_FUSE_VIEW_SUM` | env | on (=0 off) | fusion-ops | CONT -> ADD chain over row-strided slices (-> SCALE) in one launch | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:1023` | #70 | code (read by eye) |
+| `GGML_CUDA_FUSE_VIEW_SUM` | env | on (=0 off) | fusion-ops | CONT -> ADD chain over row-strided slices (-> SCALE) in one launch | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:1026` | #70 | code (read by eye) |
 | `GGML_CUDA_INKLING_SHORT_CONV_IN_PLACE` | env | on (only the exact string '0' disables) | fusion-ops | Inkling short-conv fusion allowed with in-place one-token history on sm_61 | `ggml/src/ggml-cuda/inkling2.cu:1357` | pascal | ledger |
 | `GGML_CUDA_KD_BCAST` | env | on (=0 off) | fusion-ops | sm_61 broadcast binary-op kernel (kd) | `ggml/src/ggml-cuda/binbcast.cu:360` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_FUSE_GLU` | env | on (=0 off) | fusion-normalize | kd graph fusion: GLU step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:448` | pascal | code (read by eye) |

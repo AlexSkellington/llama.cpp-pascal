@@ -61,12 +61,15 @@
 // portable choice.
 // ---------------------------------------------------------------------------
 
+#if !(defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA))
+// Pascal excludes the kernel that polls these (its wait needs nanosleep), so they would be unreferenced there.
 static __device__ __forceinline__ void ggml_cuda_ar_signal_set(int * p, int token) {
     *(volatile int *)p = token;
 }
 static __device__ __forceinline__ int ggml_cuda_ar_signal_get(const int * p) {
     return *(const volatile int *)p;
 }
+#endif
 
 // Byte spacing between adjacent arrival ints.  64 bytes (one cache line)
 // ensures each GPU/block's arrival slot lives on its own line, preventing
@@ -118,6 +121,12 @@ static __global__ void ggml_cuda_ar_kernel(
         int *                       arrival_mine,
         int *                       arrival_other,
         int                         token) {
+
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+    // The host excludes this transport on Pascal; its wait needs nanosleep.
+    GGML_UNUSED_VARS(sendbuf, recvbuf, host_mine, host_other, count, arrival_mine, arrival_other, token);
+    NO_DEVICE_CODE;
+#else
 
     // Vector unit for the wire type, sized to the arch's widest single-instruction
     // copy (16 B on Volta+).  Each phase-1 iter writes one vector to host memory;
@@ -201,6 +210,7 @@ static __global__ void ggml_cuda_ar_kernel(
                 ggml_cuda_cast<float>(host_other[tail + tid]));
         }
     }
+#endif
 }
 
 // Combined load-convert-add kernel.  The peer's contribution arrives as T_src

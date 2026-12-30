@@ -1932,7 +1932,15 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
     constexpr int threads_per_row         = QK_K / 16;
     constexpr int nrows                   = warp_size / threads_per_row;
     constexpr int scale_entries_per_block = QK_K / QK8_1;
-    constexpr int pow3[5]                 = {1, 3, 9, 27, 81};
+    const auto pow3 = [](const int k) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+        // Keep the runtime lookup in registers. The first four powers fit in one word.
+        return k == 4 ? 81 : int((0x1b090301u >> (8*(k & 3))) & 0xffu);
+#else
+        constexpr int powers[5] = {1, 3, 9, 27, 81};
+        return powers[k];
+#endif
+    };
 
     static_assert(MMQ_ITER_K == QK_K, "TQ MMQ assumes one block per iteration");
     static_assert(threads_per_row <= warp_size, "TQ MMQ needs at least one row per warp");
@@ -1958,7 +1966,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
 
         if (kqsx < 10) {
-            const int p3  = pow3[kqsx / 2];
+            const int p3  = pow3(kqsx / 2);
             const int kqs = 4 * (kqsx % 2);
 
 #pragma unroll
@@ -1966,7 +1974,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
                 row[j] = __vsub4(ggml_cuda_tq1_0_digits4(get_int_b2(bxi->qs, kqs + j), p3), 0x01010101);
             }
         } else if (kqsx < 15) {
-            const int p3 = pow3[kqsx - 10];
+            const int p3 = pow3(kqsx - 10);
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
@@ -1977,7 +1985,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(qh4, pow3[j]), 0x01010101);
+                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(qh4, pow3(j)), 0x01010101);
             }
         }
     }
