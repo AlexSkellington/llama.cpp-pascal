@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ggml-pascal-host-modes.h"
 #include <algorithm>
 #include <cstdlib>
 #include <vector>
@@ -16,7 +17,7 @@ static inline bool lp0230_on() {
         const char * e = std::getenv("LLAMA_SERVER_POST_SPEC_WARMUP");
         return PASCAL_ON("0230", !(e && std::atoi(e) == 0));
     }();
-    return on;
+    return ggml_pascal_server_requests_on() && on;
 }
 
 static inline void lp0230_run_warmup(
@@ -32,6 +33,7 @@ static inline void lp0230_run_warmup(
     }
 
     PASCAL_FIRED("0230");
+    PASCAL_FIRED_MODE("server-requests", "auto");
 
     const int64_t t0 = ggml_time_us();
 

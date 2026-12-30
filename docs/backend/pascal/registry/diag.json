@@ -6,8 +6,10 @@
    "name": "Diag tracing",
    "category": "diag",
    "description": "Execution traces, CUDA Graph and launch reporting, and per-step timing and sweeps.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_PASCAL_DIAG_TRACING"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0181",
@@ -31,15 +33,22 @@
     "GGML_CUDA_KERNEL_REPORT",
     "GGML_CUDA_LP0024_TRACE",
     "GGML_CUDA_LP0027_TRACE"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "diag-state",
    "name": "Diag state",
    "category": "diag",
    "description": "Registry controls, buffer and allocator diagnostics, and checkpoint/state diagnostics.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_PASCAL_DIAG_STATE"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "GGML_CUDA_POOL_LOG",
@@ -48,7 +57,12 @@
    ],
    "legacy_controls": [
     "GGML_CUDA_POOL_LOG"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -60,7 +74,7 @@
    "patch": "diag-tracing",
    "meaning": "Alex_C.T step timer: per device and graph size the step time, GPU time, host enqueue time and idle rest; =2 adds GPU time per op and shape",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:31"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:32"
    ],
    "origin": "pascal",
    "source": "code"
@@ -73,7 +87,7 @@
    "patch": "diag-tracing",
    "meaning": "computes per device between two lines of the Alex_C.T step timer (0218)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:217"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:218"
    ],
    "origin": "pascal",
    "source": "code"
@@ -86,7 +100,7 @@
    "patch": "diag-tracing",
    "meaning": "op mode of the Alex_C.T step timer (0218): hold the stream until a compute is enqueued, so op times leave out the host's launch gaps",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:242"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:243"
    ],
    "origin": "pascal",
    "source": "code"
@@ -99,7 +113,7 @@
    "patch": "diag-tracing",
    "meaning": "longest hold per compute in op mode of the Alex_C.T step timer (0218); a compute that waits for its own stream times out and its op times are left out",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:289"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:291"
    ],
    "origin": "pascal",
    "source": "code"
@@ -112,7 +126,7 @@
    "patch": "diag-tracing",
    "meaning": "ops printed per line of the Alex_C.T op timer (0218, =2)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:143"
+    "ggml/src/ggml-cuda/pascal/diag/alex-c-t-optime.cuh:144"
    ],
    "origin": "pascal",
    "source": "code"
@@ -125,10 +139,10 @@
    "patch": "meta-transfer",
    "meaning": "N > 0: print how every node of the first N graph evaluations was run on each GPU (tests/pascal/tools/dispatch_diff.py compares two runs)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3775",
+    "ggml/src/ggml-backend-meta.cpp:3780",
     "ggml/src/ggml-cuda/common.cuh:302",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:218",
-    "ggml/src/ggml-cuda/ggml-cuda.cu:242"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:219",
+    "ggml/src/ggml-cuda/ggml-cuda.cu:247"
    ],
    "origin": "pascal",
    "source": "code"
@@ -248,7 +262,7 @@
    "patch": "diag-state",
    "meaning": "log every CUDA pool growth (vmm and legacy pools)",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:619"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:625"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -267,6 +281,32 @@
    "source": "code"
   },
   {
+   "name": "GGML_PASCAL_DIAG_STATE",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "diag",
+   "patch": "diag-state",
+   "meaning": "CUDA allocator pool growth logging. The patch report is available in both modes.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:111"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_PASCAL_DIAG_TRACING",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "diag",
+   "patch": "diag-tracing",
+   "meaning": "CUDA dispatch tracing and operator timing. Off suppresses these traces.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:103"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
    "name": "LLAMA_BUF_GROW_LOG",
    "kind": "env",
    "default": "off (=1 on)",
@@ -274,7 +314,7 @@
    "patch": "diag-state",
    "meaning": "log each compute buffer growth after load (main, decode slot or lazy slot)",
    "read_at": [
-    "src/llama-context.cpp:2788"
+    "src/llama-context.cpp:2790"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -300,7 +340,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4890"
+    "src/llama-context.cpp:4892"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -313,7 +353,7 @@
    "patch": "diag-tracing",
    "meaning": "LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild",
    "read_at": [
-    "src/llama-context.cpp:2663"
+    "src/llama-context.cpp:2665"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -326,7 +366,7 @@
    "patch": "meta-memory",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4423"
+    "src/llama-context.cpp:4425"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -366,7 +406,7 @@
    "patch": "sampling-device",
    "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
    "read_at": [
-    "src/llama-context.cpp:45"
+    "src/llama-context.cpp:46"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -419,8 +459,8 @@
    "patch": "diag-state",
    "meaning": "Comma-separated patch ids to turn off, for example 0210,0211 (ids: patches.json)",
    "read_at": [
-    "ggml/src/pascal/diag/patch-registry.cpp:60",
-    "ggml/src/pascal/diag/patch-registry.cpp:75"
+    "ggml/src/pascal/diag/patch-registry.cpp:61",
+    "ggml/src/pascal/diag/patch-registry.cpp:76"
    ],
    "origin": "pascal",
    "source": "code"
@@ -433,7 +473,7 @@
    "patch": "diag-state",
    "meaning": "Comma-separated ids of opt-in patches to turn on",
    "read_at": [
-    "ggml/src/pascal/diag/patch-registry.cpp:60"
+    "ggml/src/pascal/diag/patch-registry.cpp:61"
    ],
    "origin": "pascal",
    "source": "code"
@@ -446,7 +486,7 @@
    "patch": "diag-state",
    "meaning": "1 = print which patches fired, and how often, when the process ends",
    "read_at": [
-    "ggml/src/pascal/diag/patch-registry.cpp:46"
+    "ggml/src/pascal/diag/patch-registry.cpp:47"
    ],
    "origin": "pascal",
    "source": "code"

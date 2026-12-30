@@ -125,6 +125,7 @@
             lp137_state = common_lp137_level() != 0 && !chain_heads && !is_mem_shared && llama_mtp_chain_init(this->params.ctx_dft) ? 1 : 0;
             if (lp137_state == 1) {
                 PASCAL_FIRED("0137");
+                PASCAL_FIRED_MODE("spec-execution", "auto");
             }
         }
         return lp137_state == 1;

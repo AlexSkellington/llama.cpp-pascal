@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "ggml-pascal-modes.h"
 #include "llama-model.h"
 #include "ggml-pascal.h"
@@ -508,7 +509,7 @@ static const std::vector<lp180_rule> & lp180_split_force() {
 
 std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t n_devs) {
     const char * e = getenv("LLAMA_SPLIT_TENSOR_AUTO");
-    if (n_devs < 2 || !PASCAL_ON("P6000-SPLIT", !(e && atoi(e) == 0))) {
+    if (n_devs < 2 || !ggml_pascal_meta_placement_on() || !PASCAL_ON("P6000-SPLIT", !(e && atoi(e) == 0))) {
         return {};
     }
     std::vector<float> w(n_devs);
@@ -531,6 +532,7 @@ std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t
     LLAMA_LOG_INFO("%s: GPUs of unequal memory, -sm tensor splits by total memory (%s); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides\n",
         __func__, desc.c_str());
     PASCAL_FIRED("P6000-SPLIT");
+    PASCAL_FIRED_MODE("meta-placement", "auto");
     return w;
 }
 

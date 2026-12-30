@@ -6,8 +6,10 @@
    "name": "Spec model",
    "category": "spec",
    "description": "Draft model placement, vocabulary, context window and architecture-specific features.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_SPEC_MODEL"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0045",
@@ -27,15 +29,22 @@
     "LLAMA_MTP_DRAFT_CTX_FIT",
     "LLAMA_MTP_DRAFT_KV_WINDOW",
     "LLAMA_MTP_DRAFT_NO_PP"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "spec-execution",
    "name": "Spec execution",
    "category": "spec",
    "description": "GPU draft chaining, draft state reuse, synchronization and cache-only catch-up.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_SPEC_EXECUTION"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0126",
@@ -52,15 +61,22 @@
     "LLAMA_MTP_STEP_TIMING",
     "LLAMA_SPEC_SYNC_DFT",
     "LLAMA_SPEC_TEST_NODRAFT"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "spec-policy",
    "name": "Spec policy",
    "category": "spec",
    "description": "Context-sensitive draft depth, adaptive goodput control, and n-gram/model selection.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "LLAMA_PASCAL_SPEC_POLICY"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0138",
@@ -79,7 +95,12 @@
     "--spec-select",
     "LLAMA_SPEC_N_ADAPT_SELF",
     "LLAMA_PASCAL_OFF=0231"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -154,7 +175,7 @@
    "patch": "spec-policy",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2160"
+    "common/speculative.cpp:2161"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -167,7 +188,7 @@
    "patch": "spec-policy",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2163"
+    "common/speculative.cpp:2164"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -180,7 +201,7 @@
    "patch": "spec-model",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:3726"
+    "common/speculative.cpp:3729"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -193,7 +214,7 @@
    "patch": "spec-execution",
    "meaning": "MTP draft chain on the devices (stage A: draft-vocab embedding table; stage B: chained steps sampled on device)",
    "read_at": [
-    "common/speculative.cpp:32"
+    "common/speculative.cpp:33"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -220,7 +241,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:368",
-    "common/speculative.cpp:3849"
+    "common/speculative.cpp:3852"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -234,8 +255,8 @@
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:366",
-    "common/speculative.cpp:2252",
-    "common/speculative.cpp:3848"
+    "common/speculative.cpp:2253",
+    "common/speculative.cpp:3851"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -248,7 +269,7 @@
    "patch": "spec-model",
    "meaning": "opt-in: no pipeline parallelism for the MTP draft context",
    "read_at": [
-    "src/llama-context.cpp:192"
+    "src/llama-context.cpp:193"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -269,6 +290,45 @@
    "source": "ledger"
   },
   {
+   "name": "LLAMA_PASCAL_SPEC_EXECUTION",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "spec",
+   "patch": "spec-execution",
+   "meaning": "Device draft table and chained MTP steps. The ordinary MTP path remains available.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:71"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_SPEC_MODEL",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "spec",
+   "patch": "spec-model",
+   "meaning": "Optional draft-only KV window setup and trimming.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:63"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_SPEC_POLICY",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "spec",
+   "patch": "spec-policy",
+   "meaning": "Adaptive speculative depth and backend selection.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:79"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
    "name": "LLAMA_SPEC_N_ADAPT",
    "kind": "env",
    "default": "default weights 0.10,0.88,0.92,0.94,0.60,0.72",
@@ -276,7 +336,7 @@
    "patch": "spec-policy",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:2934"
+    "common/speculative.cpp:2937"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -289,7 +349,7 @@
    "patch": "spec-policy",
    "meaning": "--spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time",
    "read_at": [
-    "common/speculative.cpp:2241"
+    "common/speculative.cpp:2242"
    ],
    "origin": "pascal",
    "source": "code"
@@ -302,7 +362,7 @@
    "patch": "spec-policy",
    "meaning": "enable self-calibrating draft cost, direct drift-scaled per-length timing, and concurrency-aware shared-batch timing in --spec-draft-n-adapt-goodput (0 = legacy)",
    "read_at": [
-    "common/speculative.cpp:2236"
+    "common/speculative.cpp:2237"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -315,7 +375,7 @@
    "patch": "spec-policy",
    "meaning": "--spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length)",
    "read_at": [
-    "common/speculative.cpp:2234"
+    "common/speculative.cpp:2235"
    ],
    "origin": "pascal",
    "source": "code"
@@ -328,7 +388,7 @@
    "patch": "spec-execution",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:5321"
+    "tools/server/server-context.cpp:5323"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -341,7 +401,7 @@
    "patch": "spec-execution",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4427"
+    "tools/server/server-context.cpp:4428"
    ],
    "origin": "pascal",
    "source": "ledger"

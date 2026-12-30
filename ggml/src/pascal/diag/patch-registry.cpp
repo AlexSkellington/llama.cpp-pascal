@@ -1,5 +1,6 @@
 // Alex_C.T Pascal fork, category "diag": the patch registry, see ggml-pascal.h.
 #include "ggml-pascal.h"
+#include "ggml-pascal-host-modes.h"
 
 #include <atomic>
 #include <cstdio>
@@ -120,6 +121,24 @@ static void append_counts(std::string & out, const std::map<std::string, uint64_
 }
 
 size_t ggml_pascal_patch_report(char * buf, size_t size) {
+    // Include host mode selections even when the workload never qualified for their paths.
+    ggml_pascal_fit_planning_on();
+    ggml_pascal_fit_kv_pool_on();
+    ggml_pascal_fit_decode_on();
+    ggml_pascal_meta_placement_on();
+    ggml_pascal_meta_scheduling_on();
+    ggml_pascal_meta_memory_on();
+    ggml_pascal_meta_transfer_on();
+    ggml_pascal_spec_model_on();
+    ggml_pascal_spec_execution_on();
+    ggml_pascal_spec_policy_on();
+    ggml_pascal_server_cache_on();
+    ggml_pascal_server_requests_on();
+    ggml_pascal_diag_tracing_on();
+    ggml_pascal_diag_state_on();
+    ggml_pascal_load_model_on();
+    ggml_pascal_mtmd_projector_on();
+
     std::lock_guard<std::mutex> lock(registry_mutex());
     std::string out = "{";
     for (const auto & it : registry()) {

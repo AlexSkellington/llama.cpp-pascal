@@ -6,8 +6,10 @@
    "name": "Meta placement",
    "category": "meta",
    "description": "Device and expert placement, shape-aware tensor splits, and full-width draft inputs.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_PASCAL_META_PLACEMENT"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0150",
@@ -27,15 +29,22 @@
     "LLAMA_SPLIT_FORCE",
     "LLAMA_SPLIT_REPORT",
     "LLAMA_SPLIT_TENSOR_AUTO"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "meta-scheduling",
    "name": "Meta scheduling",
    "category": "meta",
    "description": "CUDA Graph selection and device workers for parallel launch and prompt overlap.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_PASCAL_META_SCHEDULING"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0006",
@@ -52,15 +61,22 @@
     "GGML_META_LP170_SPIN_US",
     "GGML_META_LP170_QUEUE",
     "GGML_META_LP170_MAX_NE"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "meta-memory",
    "name": "Meta memory",
    "category": "meta",
    "description": "Split-state caches, graph planning, allocation guards and shared compute arenas.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_PASCAL_META_MEMORY"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0004",
@@ -77,15 +93,22 @@
     "GGML_META_PLAN_BY_GRAPH",
     "LLAMA_LP0187E_LOG",
     "LLAMA_LP0188"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   },
   {
    "id": "meta-transfer",
    "name": "Meta transfer",
    "category": "meta",
    "description": "Meta-backend staging, host table reads, peer broadcast and draft reads.",
-   "switch": [],
-   "state": "consolidated",
+   "switch": [
+    "GGML_PASCAL_META_TRANSFER"
+   ],
+   "state": "default-on",
    "review": "KEEP",
    "legacy_probes": [
     "0120",
@@ -104,7 +127,12 @@
     "LLAMA_QWEN4_PLE_UVA",
     "LLAMA_PLE_UVA",
     "LLAMA_META_BCAST_PASS"
-   ]
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
   }
  ],
  "switches": [
@@ -117,7 +145,7 @@
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
     "ggml/src/ggml-backend.cpp:1543",
-    "src/llama-model.cpp:2311"
+    "src/llama-model.cpp:2313"
    ],
    "origin": "pascal",
    "source": "code"
@@ -130,7 +158,7 @@
    "patch": "meta-transfer",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/pascal/meta/meta-input-staging.h:80"
+    "ggml/src/pascal/meta/meta-input-staging.h:81"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -143,7 +171,7 @@
    "patch": "meta-transfer",
    "meaning": "deferred upload of small MIRRORED compute-buffer inputs, staged on the host and uploaded at the next meta graph_compute",
    "read_at": [
-    "ggml/src/pascal/meta/meta-input-staging.h:95"
+    "ggml/src/pascal/meta/meta-input-staging.h:96"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -156,7 +184,7 @@
    "patch": "meta-scheduling",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:19"
+    "ggml/src/pascal/meta/meta-launch.h:20"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -169,7 +197,7 @@
    "patch": "meta-scheduling",
    "meaning": "launch threads only for decode-sized graphs (first AllReduce tensor <= GGML_META_LP170_MAX_NE)",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:27"
+    "ggml/src/pascal/meta/meta-launch.h:28"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -195,7 +223,7 @@
    "patch": "meta-scheduling",
    "meaning": "concurrent per-device graph launch: worker threads launch devices 1.. while main thread launches device 0",
    "read_at": [
-    "ggml/src/pascal/meta/meta-launch.h:31"
+    "ggml/src/pascal/meta/meta-launch.h:32"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -208,10 +236,62 @@
    "patch": "meta-memory",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3004"
+    "ggml/src/ggml-backend-meta.cpp:3005"
    ],
    "origin": "pascal",
    "source": "ledger"
+  },
+  {
+   "name": "GGML_PASCAL_META_MEMORY",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "meta",
+   "patch": "meta-memory",
+   "meaning": "Shared decode compute arenas and reuse of a plan after rebuilding the same graph.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:47"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_PASCAL_META_PLACEMENT",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "meta",
+   "patch": "meta-placement",
+   "meaning": "Pascal split size adjustment for P6000 configurations. Off uses the normal placement policy.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:31"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_PASCAL_META_SCHEDULING",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "meta",
+   "patch": "meta-scheduling",
+   "meaning": "Pascal CUDA graph selection and concurrent meta graph launch.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:39"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_PASCAL_META_TRANSFER",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "meta",
+   "patch": "meta-transfer",
+   "meaning": "Deferred input staging and the peer broadcast pass. Off uses ordinary transfers.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:55"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "LLAMA_ARG_SPLIT_OVERLAP",
@@ -234,7 +314,7 @@
    "patch": "meta-memory",
    "meaning": "shared compute arena: schedulers whose graphs never overlap borrow one set of compute buffers (ggml-alloc/sched part)",
    "read_at": [
-    "src/pascal/fit/llama-fit.cpp:185"
+    "src/pascal/fit/llama-fit.cpp:186"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -247,7 +327,7 @@
    "patch": "meta-placement",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1278"
+    "src/llama-model.cpp:1280"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -260,7 +340,7 @@
    "patch": "meta-placement",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:927"
+    "src/llama-model.cpp:929"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -287,7 +367,7 @@
    "patch": "meta-transfer",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2300"
+    "src/llama-model.cpp:2302"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -300,7 +380,7 @@
    "patch": "meta-transfer",
    "meaning": "=1 with LLAMA_PLE_UVA: a pinned copy of the PLE table instead of registering its file mapping in place",
    "read_at": [
-    "src/llama-model.cpp:2318"
+    "src/llama-model.cpp:2320"
    ],
    "origin": "pascal",
    "source": "code"
@@ -313,7 +393,7 @@
    "patch": "meta-transfer",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2300"
+    "src/llama-model.cpp:2302"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -326,7 +406,7 @@
    "patch": "meta-placement",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:549"
+    "src/llama-model.cpp:551"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -339,7 +419,7 @@
    "patch": "meta-placement",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:468"
+    "src/llama-model.cpp:469"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -365,8 +445,8 @@
    "patch": "meta-placement",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1333",
-    "src/llama-model.cpp:1423"
+    "src/llama-model.cpp:1335",
+    "src/llama-model.cpp:1425"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -379,7 +459,7 @@
    "patch": "meta-placement",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:549"
+    "src/llama-model.cpp:551"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -392,7 +472,7 @@
    "patch": "meta-placement",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:510"
+    "src/llama-model.cpp:511"
    ],
    "origin": "#67",
    "source": "code (read by eye)"

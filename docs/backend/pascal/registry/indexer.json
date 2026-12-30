@@ -228,7 +228,7 @@
    "patch": "indexer-score",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2569",
+    "src/llama-context.cpp:2571",
     "src/models/qwen4exp.cpp:1209"
    ],
    "origin": "pascal",
@@ -242,7 +242,7 @@
    "patch": "indexer-score",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2569",
+    "src/llama-context.cpp:2571",
     "src/models/qwen4exp.cpp:1211"
    ],
    "origin": "pascal",

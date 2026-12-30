@@ -822,6 +822,7 @@ static void common_kv_plan_slots(common_params & params, llama_model * model, ll
         common_kv_plan(p, model, c, nullptr);
         if (c.n_ctx != 0 && double(c.n_ctx) / s_try >= min_frac * n_train) {
             PASCAL_FIRED("0113");
+            PASCAL_FIRED_MODE("fit-kv-pool", "auto");
             params.n_parallel    = p.n_parallel;
             params.n_ctx         = p.n_ctx;
             params.n_outputs_max = p.n_outputs_max;
