@@ -207,6 +207,9 @@ static __global__ void alexct_fattn_dp2a_pv(
     // launch_fattn zeroes both sequence strides only for explicit shared-cache rows.
     const bool indexed_rows = mapped && KV_rows_ptr && nb13 == 0 && nb23 == 0;
     const int * indices = indexed_rows ? KV_rows_ptr + int64_t(sequence)*ne11 : nullptr;
+    const int n32 = (ne11 + 31)/32;
+    const uint8_t * live = KV_rows_ptr && !fold && !indexed_rows ?
+        (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*n32 : nullptr;
 
     // INT16 P: [column][4 groups of 8 keys][block] int4 (8 keys), in the place of the K tile once Q.K is done. One int4 of padding per
     // group keeps the writes (lane = key, one block) and the reads (lane = dims, one group) free of bank conflicts.
@@ -220,19 +223,22 @@ static __global__ void alexct_fattn_dp2a_pv(
     __shared__ int4  V_tile[nrows/4*(D/4)];
     __align__(16) __shared__ float V_scale[nrows*nblk];
     __align__(16) __shared__ float V_max[nblk]; // max |d| per block of the tile
-    __align__(16) __shared__ float V_inv[nblk]; // quantization range / V_max
-    constexpr bool stage_p_scale = pv_quant && mapped && D == 256 && cpw > 2;
-    __shared__ float P_scale[stage_p_scale ? columns : 1];
+    __align__(16) __shared__ float V_inv[nblk]; // ALEXCT_PV_QMAX / V_max
 
     // The wide tiles read their pointers from shared memory once per tile, or they would spill to local memory.
     constexpr bool ptr_shared = cpw > 2;
-    __shared__ int4 ptrs[2]; // K, V, mask
+    constexpr bool row_ptr_shared = ptr_shared && mapped && D == 256;
+    __shared__ int4 ptrs[2]; // K, V, mask, optional compact rows or live flags
     __shared__ int  row_map[mapped ? nrows : 1];
     __shared__ int  q_row[columns]; // mask row of each column
     if (ptr_shared && threadIdx.x == 0 && threadIdx.y == 0) {
         ((const void **) ptrs)[0] = K;
         ((const void **) ptrs)[1] = V;
         ((const void **) ptrs)[2] = mask;
+        if constexpr (row_ptr_shared) {
+            // Compact rows and live-tile flags are mutually exclusive.
+            ((const void **) ptrs)[3] = indexed_rows ? (const void *) indices : live;
+        }
     }
 
     // what only the end of the kernel needs, kept out of the registers of the main loop
@@ -293,11 +299,13 @@ static __global__ void alexct_fattn_dp2a_pv(
     __syncthreads();
 
     const int k_max = KV_max_ptr ? KV_max_ptr[sequence*gridDim.x + blockIdx.x] : ne11;
-    const int n32   = (ne11 + 31)/32;
-    const uint8_t * live = KV_rows_ptr && !fold && !indexed_rows ? (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*n32 : nullptr;
     auto next_tile = [&](int k) -> int { // 0172: skip the tiles without a visible key
-        if (live != nullptr) {
-            while (k < k_max && live[k/32] == 0) {
+        const uint8_t * flags = live;
+        if constexpr (row_ptr_shared) {
+            flags = !fold && !indexed_rows ? (const uint8_t *) ((const volatile unsigned long long *) ptrs)[3] : nullptr;
+        }
+        if (flags != nullptr) {
+            while (k < k_max && flags[k/32] == 0) {
                 k += gridDim.y*nrows;
             }
         }
@@ -310,28 +318,31 @@ static __global__ void alexct_fattn_dp2a_pv(
             K_t = (const char *) ((const volatile unsigned long long *) ptrs)[0];
             V_t = (const char *) ((const volatile unsigned long long *) ptrs)[1];
         }
-        const int * tile_rows = nullptr;
-        if constexpr (mapped) {
-            if (indices || k0 + nrows > k_max) {
-                int row_index = -1;
-                if (threadIdx.y == 0) {
-                    const int row = k0 + threadIdx.x;
-                    row_index = row < k_max ? (indices ? indices[row] : int(threadIdx.x)) : -1;
-                    row_map[threadIdx.x] = row_index;
+        const bool remap_rows = mapped && (indexed_rows || k0 + nrows > k_max);
+        if (remap_rows) {
+            int row_index = -1;
+            if (threadIdx.y == 0) {
+                const int row = k0 + threadIdx.x;
+                if (row < k_max) {
+                    const int * index_rows = indices;
+                    if constexpr (row_ptr_shared) {
+                        index_rows = indexed_rows ? (const int *) ((const volatile unsigned long long *) ptrs)[3] : nullptr;
+                    }
+                    row_index = indexed_rows ? index_rows[row] : int(threadIdx.x);
                 }
-                // Completely padded compact tiles do not need either weight load.
-                if (!__syncthreads_or(row_index >= 0)) {
-                    continue;
-                }
-                tile_rows = row_map;
+                row_map[threadIdx.x] = row_index;
+            }
+            // Completely padded compact tiles do not need either weight load.
+            if (!__syncthreads_or(row_index >= 0)) {
+                continue;
             }
         }
         const int base = indexed_rows ? 0 : k0;
         if constexpr (mapped) {
-            if (tile_rows) {
-                alexct_pv_load_K<kt, D, nthr, pitch, true>(K_t + int64_t(base)*nb11, nb11, KP_tile, tile_rows);
+            if (remap_rows) {
+                alexct_pv_load_K<kt, D, nthr, pitch, true>(K_t + int64_t(base)*nb11, nb11, KP_tile, row_map);
                 if constexpr (!q16 || pv_quant) {
-                    alexct_pv_load_V<vt, D, nthr, true>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
+                    alexct_pv_load_V<vt, D, nthr, true>(V_t + int64_t(base)*nb21, nb21, V_tile, V_scale, row_map);
                 }
             } else {
                 alexct_pv_load_K<kt, D, nthr, pitch, false>(K_t + int64_t(base)*nb11, nb11, KP_tile, nullptr);
@@ -412,7 +423,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
             float key_bias = m;
             if constexpr (mapped) {
-                if (tile_rows && tile_rows[threadIdx.x] < 0) {
+                if (remap_rows && row_map[threadIdx.x] < 0) {
                     key_bias = -INFINITY;
                 } else if (bias.bias_idxs) {
                     const int col = jc + threadIdx.y*cpw;
@@ -433,15 +444,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                 out[jc][i] *= rescale;
             }
             if constexpr (pv_quant) {
-                if constexpr (stage_p_scale) {
-                    // The two maxima are warp-wide. One copy becomes visible
-                    // at the existing barrier between scoring and values.
-                    if (threadIdx.x == 0) {
-                        P_scale[threadIdx.y*cpw + jc] = expf(tile_max - max_new);
-                    }
-                } else {
-                    ps[jc] = expf(tile_max - max_new);
-                }
+                ps[jc] = expf(tile_max - max_new);
                 pn[jc] = expf(KQ[jc] - (tile_max >= -FLT_MAX ? tile_max : 0.0f)); // all keys masked: 0
             } else {
                 pn[jc] = weight;
@@ -451,8 +454,8 @@ static __global__ void alexct_fattn_dp2a_pv(
         // warps start scoring before issuing V loads, then join at the P handoff.
         if constexpr (q16 && !pv_quant) {
             const char * values = ptr_shared ? (const char *) ((const volatile unsigned long long *) ptrs)[1] : V;
-            if (tile_rows) {
-                alexct_pv_load_V<vt, D, nthr, true>(values + int64_t(base)*nb21, nb21, V_tile, V_scale, tile_rows);
+            if (remap_rows) {
+                alexct_pv_load_V<vt, D, nthr, true>(values + int64_t(base)*nb21, nb21, V_tile, V_scale, row_map);
             } else {
                 alexct_pv_load_V<vt, D, nthr, false>(values + int64_t(base)*nb21, nb21, V_tile, V_scale, nullptr);
             }
@@ -518,7 +521,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                     }
 #pragma unroll
                     for (int jc = 0; jc < pass_cols; ++jc) {
-                        const float s = (stage_p_scale ? P_scale[threadIdx.y*cpw + first + jc] : ps[first + jc])*dmax;
+                        const float s = ps[first + jc]*dmax;
 #pragma unroll
                         for (int i = 0; i < dpp; ++i) {
                             out[first + jc][d0 + i] += s*float(acc[jc][i]);
@@ -542,7 +545,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             // A warp packs four keys without changing the order of the V tile.
             constexpr int groups = nrows/4;
             constexpr int p_stride = nblk*groups;
-            constexpr int cols_per_pass = !stage_p_scale && cpw >= 4 ? 2 : 1;
+            constexpr int cols_per_pass = cpw >= 4 ? 2 : 1;
             const int column = threadIdx.y*cpw;
             const int key = threadIdx.x;
             const int start = key & ~3;
@@ -594,7 +597,7 @@ static __global__ void alexct_fattn_dp2a_pv(
                     }
 #pragma unroll
                     for (int jc = 0; jc < count; ++jc) {
-                        const float s = (stage_p_scale ? P_scale[threadIdx.y*cpw + start_col + jc] : ps[start_col + jc])*v_scale;
+                        const float s = ps[start_col + jc]*v_scale;
 #pragma unroll
                         for (int i = 0; i < 4; ++i) {
                             out[start_col + jc][d0 + i] += s*float(lo[jc][i] + 256*hi[jc][i]);
@@ -608,9 +611,6 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
             if constexpr (2*cols_per_pass < cpw) {
                 accumulate(std::integral_constant<int, 2*cols_per_pass>{});
-            }
-            if constexpr (3*cols_per_pass < cpw) {
-                accumulate(std::integral_constant<int, 3*cols_per_pass>{});
             }
         } else {
             float * probabilities = reinterpret_cast<float *>(KP_tile);
