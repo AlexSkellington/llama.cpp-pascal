@@ -410,6 +410,15 @@ static ar_result test_allreduce(
         info += buf;
     }
     const bool require_identical = int16 || !precision.empty();
+    if (require_identical) {
+        // Compare the same output across separate processes and transport settings.
+        uint64_t digest = UINT64_C(14695981039346656037);
+        for (const uint8_t byte : raw0) {
+            digest = (digest ^ byte) * UINT64_C(1099511628211);
+        }
+        snprintf(buf, sizeof(buf), " output=%016" PRIx64, digest);
+        info += buf;
+    }
     const bool ok = n_bad == 0 && (require_identical ? n_differ == 0 : nmse_max <= max_nmse(type));
     if (!ok) {
         snprintf(buf, sizeof(buf), " bad=%" PRId64 " nonfinite=%" PRId64, n_bad, n_nonfinite);
