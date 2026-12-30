@@ -5,14 +5,15 @@ The legacy patch table and per-category registry describe the patches of this fo
 a switch and a probe (PASCAL_FIRED in the code, see ggml/include/ggml-pascal.h):
 
   python3 scripts/pascal/patches.py            check the table against the code; exit 1 on a problem
-  python3 scripts/pascal/patches.py --update   rewrite the patch tables in the category pages from patches.json
+  python3 scripts/pascal/patches.py --update   rewrite the patch tables in the category pages from the category registry
   python3 scripts/pascal/patches.py --todo     list what each older patch still lacks
 
 A patch inside a GPU kernel cannot be switched while the server runs: its switch is "build: -D<macro>" (pass it with
 -DCMAKE_CUDA_FLAGS=-D<macro>) and PASCAL_FIRED counts the launches of that kernel. "no_switch" says why a row has none. Every other active patch has to use PASCAL_ON, so LLAMA_PASCAL_OFF reaches it.
 
 "todo" in a row names the parts an older patch still lacks. The number of open parts may only go down (max_todo), so a
-new patch has to be complete.
+new patch has to be complete. Consolidated entries group legacy IDs without
+introducing a new runtime control. The original probes are still validated by name.
 
 The check also refuses agent names in the files of this fork: they are signed by their owner only.
 """
@@ -50,6 +51,7 @@ def lacks(p, on, fired):
 
 def rows(patches, on, fired):
     out = HEAD
+    legacy = []
     for p in patches:
         sw = [f"`{s}`" for s in p["switch"]]
         if p["id"] in on:
@@ -58,8 +60,15 @@ def rows(patches, on, fired):
         if p.get("no_switch"):
             sw.append("none, " + p["no_switch"])
         state = f"part of {p['part_of']}" if p.get("part_of") else p["state"]
-        cells = (p["id"], p["name"], p["description"], ", ".join(sw) or "-", "yes" if p["id"] in fired else "-", state)
+        aliases = p.get("legacy_probes", ())
+        probe = "yes" if p["id"] in fired else "legacy" if fired.intersection(aliases) else "-"
+        cells = (p["id"], p["name"], p["description"], ", ".join(sw) or "-", probe, state)
+        if aliases:
+            ids = ", ".join(f"`{alias}`" for alias in aliases)
+            legacy.append(f"- `{p['id']}` owns {ids}\n")
         out += "| " + " | ".join(str(c).replace("|", "\\|") for c in cells) + " |\n"
+    if legacy:
+        out += "\nHistorical IDs and legacy probe aliases\n\n" + "".join(legacy)
     return out
 
 
@@ -80,7 +89,7 @@ def main():
     bad += [f"{i}: missing mode selection or mode-specific probe" for i in sorted(mode_ids - (mode & mode_fired))]
     bad += [f"{i}: mode probe has no modes in the registry" for i in sorted((mode | mode_fired) - mode_ids)]
     for p in patches:
-        for s in p["switch"]:
+        for s in p["switch"] + p.get("legacy_controls", []):
             macro = re.match(r"build: -D(\w+)", s)
             if macro and subprocess.run(["git", "-C", str(ROOT), "grep", "-qw", macro[1], "--", *CODE]).returncode:
                 bad.append(f"{p['id']}: build switch {macro[1]} is not in the code")
@@ -109,7 +118,7 @@ def main():
         if update:
             page.write_text(new, encoding="utf-8")
         elif new != old:
-            bad.append(f"{page.name} differs from patches.json: run with --update")
+            bad.append(f"{page.name} differs from the Pascal registry: run with --update")
     if update:
         registry.legacy_patches["max_todo"] = min(table["max_todo"], count)
         registry.save()

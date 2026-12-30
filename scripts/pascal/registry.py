@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Load the incremental Pascal registry and expose its combined view.
+"""Load the Pascal category registry and expose its combined view.
 
-Category files own their records. The legacy tables remain the source for
-categories that have not moved. --combined writes a JSON view to stdout.
+Category files own patch entries and switches. The root tables keep metadata
+and the compatibility shape of the combined view. --combined writes a JSON view to stdout.
 --update and --check use the existing code and documentation validators.
 """
 import argparse
@@ -63,9 +63,13 @@ class Registry:
         known = set(patch_ids)
         for category, module in self.modules.items():
             for switch in module["switches"]:
-                if switch["patch"] not in known:
-                    raise ValueError(f"{category}.json: unknown patch {switch['patch']}")
+                refs = {ref.strip() for ref in switch["patch"].split(",")}
+                unknown = refs - known
+                if unknown:
+                    raise ValueError(f"{category}.json: unknown patch {', '.join(sorted(unknown))}")
             for patch in module["patches"]:
+                if patch["state"] == "consolidated" and not patch.get("legacy_probes"):
+                    raise ValueError(f"{category}.json: missing historical IDs for {patch['id']}")
                 self.validate_modes(category, patch)
 
     @staticmethod

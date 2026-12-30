@@ -12,6 +12,10 @@ From [registry/allreduce.json](registry/allreduce.json), written by `scripts/pas
 | 0182 | spin-then-yield-wait | spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag | `GGML_CUDA_SCHED`, `GGML_META_LP170_PURE_US`, `GGML_META_LP170_YIELD`, `LLAMA_PASCAL_OFF=0182` | yes | default-on |
 | 0199 | all-reduce-timeout | in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize | `GGML_CUDA_LP0199`, `GGML_CUDA_LP0199_TEST`, `LLAMA_PASCAL_OFF=0199` | yes | default-on |
 
+Historical IDs and legacy probe aliases
+
+- `allreduce` owns `0029`, `0077`, `0077b`, `0081`, `0091`, `0165`, `0250`
+
 ## Switches
 
 See the [category switch table](registry/allreduce-switches.md).

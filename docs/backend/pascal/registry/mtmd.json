@@ -1,0 +1,50 @@
+{
+ "category": "mtmd",
+ "patches": [
+  {
+   "id": "mtmd-projector",
+   "name": "Mtmd projector",
+   "category": "mtmd",
+   "description": "Device-split multimodal projector and its exact communication policy.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0163",
+    "0165-mtmd"
+   ],
+   "legacy_controls": [
+    "LLAMA_MMPROJ_SPLIT",
+    "MTMD_LP165"
+   ]
+  }
+ ],
+ "switches": [
+  {
+   "name": "LLAMA_MMPROJ_SPLIT",
+   "kind": "env",
+   "default": "1 (0 off, 2 any type)",
+   "category": "mtmd",
+   "patch": "mtmd-projector",
+   "meaning": "tensor-split projector with -sm tensor",
+   "read_at": [
+    "tools/mtmd/mtmd-model.cpp:50"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "MTMD_LP165",
+   "kind": "env",
+   "default": "on",
+   "category": "mtmd",
+   "patch": "allreduce",
+   "meaning": "mtmd side: split projector all-reduces in exact FP32",
+   "read_at": [
+    "tools/mtmd/mtmd-subcontext.cpp:101"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  }
+ ]
+}

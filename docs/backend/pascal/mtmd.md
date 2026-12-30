@@ -8,16 +8,19 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/mtmd
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/mtmd.json](registry/mtmd.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0163 | split-vision-projector | tensor-split projector with -sm tensor | `LLAMA_MMPROJ_SPLIT`, `LLAMA_PASCAL_OFF=0163` | yes | default-on |
-| 0165-mtmd |  | mtmd side: split projector all-reduces in exact FP32 | `MTMD_LP165` | - | part of 0163 |
+| mtmd-projector | Mtmd projector | Device-split multimodal projector and its exact communication policy. | - | legacy | consolidated |
+
+Historical IDs and legacy probe aliases
+
+- `mtmd-projector` owns `0163`, `0165-mtmd`
 
 ## Switches
 
-Full rows in [switches.md](switches.md#mtmd).
+See the [category switch table](registry/mtmd-switches.md).
 
 - `LLAMA_MMPROJ_SPLIT` (1 (0 off, 2 any type)): tensor-split projector with -sm tensor
 - `MTMD_LP165` (on): mtmd side: split projector all-reduces in exact FP32

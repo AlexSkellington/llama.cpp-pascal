@@ -8,24 +8,21 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/serv
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/server.json](registry/server.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0059 | prompt-cache-on-disk | disk tier for the server prompt cache | `LLAMA_PASCAL_ON=0059` | yes | opt-in |
-| 0092 | pinned-background-state-copies | pinned staging buffer for host-side sequence state reads and writes, THP-aligned checkpoint vectors. Saving a restore point does not stop the devices: the copies to pinned memory are queued behind the last ubatch, the next graph waits for them on the device, and a thread copies them into the restore point. Whoever reads, resizes or frees the restore point waits for it. Falls back to the direct save if a part of the state is not on the devices, there is no pinned stage or the copy stays on the device. | `LLAMA_STATE_PINNED`, `LLAMA_CKPT_CHECK`, `GGML_CUDA_STATE_READ_NOWAIT`, `LLAMA_PASCAL_OFF=0092` | yes | default-on |
-| 0093 | skip-repeated-checkpoints | skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end | `LLAMA_CKPT_SKIP_RESTORED`, `LLAMA_CKPT_USER_MIN_GAP`, `LLAMA_PASCAL_OFF=0093` | yes | default-on |
-| 0121 | fewer-prompt-checkpoints | drop the 4 + n_ubatch checkpoint (now only under -sm tensor) | `LLAMA_CKPT_DEEP`, `LLAMA_PASCAL_OFF=0121` | yes | default-on |
-| 0124 | batched-state-copies | deferred per-device stream syncs for batched host state copies (CUDA side); state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `LLAMA_CKPT_TIMING`, `LLAMA_STATE_DEFER`, `LLAMA_STATE_MEMCPY_THREADS`, `LLAMA_PASCAL_OFF=0124` | yes | default-on |
-| 0136 | prompt-budget-while-writing | prompt-token budget while another slot generates | `LLAMA_GEN_PROMPT_BUDGET`, `LLAMA_PASCAL_ON=0136` | yes | opt-in |
-| 0230 | server-post-spec-warmup | Defer llama-server target warmup until after common_speculative_init() so scheduler reserve, adaptive ubatch table build, prefill/decode/verify CUDA kernels, and MTP/draft context warmup run on the final post-spec graph instead of stalling request 1 (eliminates 1.3-2.1 s cold first-request latency on speculative models; identical greedy outputs). | `LLAMA_SERVER_POST_SPEC_WARMUP`, `LLAMA_PASCAL_OFF=0230`, `LLAMA_PASCAL_OFF=0230` | yes | default-on |
-| NO-CHAT-INPUT-SPECIAL | special-tokens-in-chat-input | --chat-input-special / --no-chat-input-special | `LLAMA_PASCAL_OFF=NO-CHAT-INPUT-SPECIAL` | yes | default-on |
-| STATE-CKPT-FLAGS | checkpoint-switch-family | LLAMA_STATE_* and LLAMA_CKPT_* switch family (0092/0093/0121/0124) | - | - | part of 0124 |
-| UP-33777 | clear-failed-slots | clear the prompt of slots aborted by a failed decode | - | - | in upstream |
+| server-cache | Server cache | Disk and prompt caches, checkpoint scheduling and state-copy optimization. | - | legacy | consolidated |
+| server-requests | Server requests | Prompt batching, input token policy, slot recovery and speculative warm-up. | - | legacy | consolidated |
+
+Historical IDs and legacy probe aliases
+
+- `server-cache` owns `0059`, `0092`, `0093`, `0121`, `0124`, `STATE-CKPT-FLAGS`
+- `server-requests` owns `0136`, `0230`, `NO-CHAT-INPUT-SPECIAL`, `UP-33777`
 
 ## Switches
 
-Full rows in [switches.md](switches.md#server).
+See the [category switch table](registry/server-switches.md).
 
 - `LLAMA_ARG_CACHE_DISK_IDLE` (as --cache-disk-idle): env form of --cache-disk-idle: save slot states to the on-disk prompt cache after this many idle seconds
 - `LLAMA_ARG_CACHE_DISK_MIB` (as --cache-disk-mib): env form of --cache-disk-mib: size budget in MiB of the whole on-disk prompt cache directory, shared by every 

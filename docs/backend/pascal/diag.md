@@ -4,23 +4,21 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/diag
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/diag.json](registry/diag.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0181 |  | GGML_CUDA_GRAPH_DEBUG names every brand-new CUDA graph | - | - | diagnostic-only |
-| 0183 |  | LLAMA_GRAPH_REUSE_DEBUG names every graph rebuild | `LLAMA_GRAPH_REUSE_DEBUG` | - | diagnostic-only |
-| 0218 | step-and-op-timer | Alex_C.T: GGML_CUDA_ALEX_C_T_OPTIME=1 logs per device and graph size the time of one step, the GPU time inside it, the host enqueue time and the idle rest, with CUDA graphs left on, and the GPU timeline split into computes, all-reduces (with the wait for the other device) and the gaps between them; =2 also logs the GPU time per op and shape, with CUDA graphs off and the stream held until each compute is enqueued, so launch gaps stay out. Events are read once done, so it adds no synchronization. For comparing decode on cards with different SM counts and clocks (P5000 against P6000). | `GGML_CUDA_ALEX_C_T_OPTIME`, `GGML_CUDA_ALEX_C_T_OPTIME_EVERY`, `GGML_CUDA_ALEX_C_T_OPTIME_TOP`, `GGML_CUDA_ALEX_C_T_OPTIME_HOLD`, `GGML_CUDA_ALEX_C_T_OPTIME_HOLD_MS`, `LLAMA_PASCAL_OFF=0218` | yes | diagnostic-only |
-| 0223 | decode-sweep | Alex_C.T: tests/pascal/mmvq/decode-sweep times the decode mat-vec kernels (MUL_MAT and MUL_MAT_ID at 1 to 4 tokens) on one GPU for every launch setting that the run-time switches of kd-moe, kt, kd-kt, pf-rpb, 0166, 0145 and kd-mmvf can choose, each in its own child process, with CUDA graphs and distinct weight copies so launch gaps and L2 stay out. It reports the current setting's median and spread, the fastest setting with the same output bits (a setting with other bits is listed, never picked), and the read bandwidth against a device copy and per SM, so a P6000 (30 SMs) and a P5000 (20 SMs) can be compared. Shapes from --defaults (the launch tables' comments), --gguf FILE --split N, or the command line. A standalone binary; nothing in the server or the kernels changes. | - | - | diagnostic-only |
-| DISPATCH-TRACE |  | GGML_CUDA_DISPATCH_TRACE: per-node dispatch, fusion, in-place and all-reduce path log, DT-UNPACK notes, dispatch_diff.py | - | - | diagnostic-only |
-| GGML_CUDA_LAUNCH_COUNT | launch-count-and-kernel-report | kernel-launch counter per graph compute (CUDA + per meta compute); GGML_CUDA_KERNEL_REPORT=FILE lists the kernel behind every part of a model and the parts on the processor, rule_check.py --ran names what computes outside DP4A, DP2A, FP32 and INT32 | `GGML_CUDA_LAUNCH_COUNT`, `GGML_CUDA_LAUNCH_COUNT_EVERY`, `GGML_CUDA_KERNEL_REPORT` | - | diagnostic-only |
-| GGML_CUDA_POOL_LOG |  | log every CUDA pool growth (vmm and legacy pools) | `GGML_CUDA_POOL_LOG` | - | diagnostic-only |
-| GGML_META_DEBUG |  | meta debug: split-state dump (upstream) + per-compute plan hit/miss log (fork) | - | - | diagnostic-only |
-| fa-trace-flags |  | GGML_CUDA_LP0027_TRACE / GGML_CUDA_LP0024_TRACE route tracing | `GGML_CUDA_LP0024_TRACE`, `GGML_CUDA_LP0027_TRACE` | - | diagnostic-only |
+| diag-tracing | Diag tracing | Execution traces, CUDA Graph and launch reporting, and per-step timing and sweeps. | - | legacy | consolidated |
+| diag-state | Diag state | Registry controls, buffer and allocator diagnostics, and checkpoint/state diagnostics. | - | - | consolidated |
+
+Historical IDs and legacy probe aliases
+
+- `diag-tracing` owns `0181`, `0183`, `0218`, `0223`, `DISPATCH-TRACE`, `GGML_CUDA_LAUNCH_COUNT`, `fa-trace-flags`, `chat-tool-injection`
+- `diag-state` owns `GGML_CUDA_POOL_LOG`, `GGML_META_DEBUG`, `0245`
 
 ## Switches
 
-Full rows in [switches.md](switches.md#diag).
+See the [category switch table](registry/diag-switches.md).
 
 - `GGML_CUDA_LAB_MMQ_PACK_TRACE` (unset): GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack
 - `GGML_CUDA_LAUNCH_COUNT` (off): kernel-launch counter per graph compute (CUDA + per meta compute)

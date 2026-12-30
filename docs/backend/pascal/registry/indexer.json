@@ -1,0 +1,296 @@
+{
+ "category": "indexer",
+ "patches": [
+  {
+   "id": "indexer-score",
+   "name": "pascal-indexer-score",
+   "category": "indexer",
+   "description": "QSA and Lightning Indexer score execution, vector and row kernels, and prefix bypass.",
+   "switch": [
+    "GGML_CUDA_PASCAL_INDEXER_SCORE",
+    "GGML_CUDA_INDEXER_DP2A",
+    "GGML_CUDA_LP174"
+   ],
+   "modes": [
+    "off",
+    "fp32",
+    "dp2a"
+   ],
+   "default_mode": "fp32",
+   "state": "default-on",
+   "review": "NEW",
+   "legacy_probes": [
+    "0173",
+    "0174",
+    "0174b",
+    "0174c",
+    "0252",
+    "QSA-PREFIX-BYPASS"
+   ],
+   "legacy_controls": [
+    "LLAMA_LP173",
+    "LLAMA_LP173_MTP",
+    "LLAMA_LP173_DEP",
+    "GGML_CUDA_LP174",
+    "GGML_CUDA_INDEXER_DP2A",
+    "LLAMA_QSA_PREFIX_BYPASS"
+   ]
+  },
+  {
+   "id": "indexer-cache",
+   "name": "pascal-indexer-cache",
+   "category": "indexer",
+   "description": "Precision selection for the separate sparse attention indexer key cache.",
+   "switch": [
+    "LLAMA_PASCAL_INDEXER_CACHE",
+    "LLAMA_IDX_KV_TYPE"
+   ],
+   "modes": [
+    "off",
+    "iq4_nl",
+    "q8_0"
+   ],
+   "default_mode": "iq4_nl",
+   "state": "default-on",
+   "review": "NEW",
+   "legacy_probes": [
+    "0253"
+   ],
+   "legacy_controls": [
+    "LLAMA_IDX_KV_TYPE"
+   ]
+  },
+  {
+   "id": "indexer-storage",
+   "name": "Indexer storage",
+   "category": "indexer",
+   "description": "Sparse row and mask management, pooled storage, placement and chunk scheduling.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0171",
+    "0171b",
+    "0172",
+    "0172-live-tiles",
+    "0172b",
+    "0176",
+    "0176b",
+    "0176c",
+    "0176d",
+    "0186",
+    "IDX-POOLED-COMPACT",
+    "QWEN4-IDX-UNMIRROR"
+   ],
+   "legacy_controls": [
+    "LLAMA_LP171",
+    "GGML_CUDA_LP172",
+    "LLAMA_QSA_CHUNK",
+    "LLAMA_QSA_CHUNK_KV",
+    "GGML_CUDA_LP0186",
+    "LLAMA_IDX_POOLED_COMPACT",
+    "LLAMA_QWEN4_IDX_UNMIRROR",
+    "LLAMA_SPLIT_LADDER"
+   ]
+  }
+ ],
+ "switches": [
+  {
+   "name": "GGML_CUDA_INDEXER_DP2A",
+   "kind": "env",
+   "default": "off",
+   "category": "indexer",
+   "patch": "indexer-score",
+   "meaning": "Stage INT16 queries for the SM 6.1 short-batch indexer.",
+   "read_at": [
+    "ggml/src/ggml-cuda/lightning-indexer.cu:747"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_LP0186",
+   "kind": "env",
+   "default": "on",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
+   "read_at": [
+    "ggml/src/ggml-cuda/fattn-common.cuh:975"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP172",
+   "kind": "env",
+   "default": "on",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
+   "read_at": [
+    "ggml/src/ggml-cuda/fattn-common.cuh:759"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP174",
+   "kind": "env",
+   "default": "on (only exact leading '0' disables)",
+   "category": "indexer",
+   "patch": "indexer-score",
+   "meaning": "small-batch lightning indexer over IQ4_NL k-pool rows, one key per thread, bit-exact",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/indexer/indexer-iq4nl.cuh:28"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_INDEXER_SCORE",
+   "kind": "env",
+   "default": "unset (legacy; normally fp32)",
+   "category": "indexer",
+   "patch": "indexer-score",
+   "meaning": "off uses generic FP32, fp32 retains the tuned FP32 row kernel where eligible, dp2a opts into quantized query scoring.",
+   "read_at": [
+    "ggml/src/ggml-cuda/lightning-indexer.cu:738"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_IDX_KV_TYPE",
+   "kind": "env",
+   "default": "off",
+   "category": "indexer",
+   "patch": "indexer-cache",
+   "meaning": "Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1.",
+   "read_at": [
+    "src/llama-memory-hybrid-idx.cpp:98"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_IDX_POOLED_COMPACT",
+   "kind": "env",
+   "default": "off",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
+   "read_at": [
+    "src/llama-memory-hybrid-idx.cpp:154"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP171",
+   "kind": "env",
+   "default": "on",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
+   "read_at": [
+    "src/llama-memory-hybrid-idx.cpp:985"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP173",
+   "kind": "env",
+   "default": "on (first char '0' = off)",
+   "category": "indexer",
+   "patch": "indexer-score",
+   "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
+   "read_at": [
+    "src/llama-context.cpp:2569",
+    "src/models/qwen4exp.cpp:1209"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP173_MTP",
+   "kind": "env",
+   "default": "on (diag)",
+   "category": "indexer",
+   "patch": "indexer-score",
+   "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
+   "read_at": [
+    "src/llama-context.cpp:2569",
+    "src/models/qwen4exp.cpp:1211"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_PASCAL_INDEXER_CACHE",
+   "kind": "env",
+   "default": "unset (legacy; inherits main K)",
+   "category": "indexer",
+   "patch": "indexer-cache",
+   "meaning": "off inherits main K; iq4_nl and q8_0 select the Qwen4 indexer K type on the eligible SM 6.1 route.",
+   "read_at": [
+    "src/llama-memory-hybrid-idx.cpp:88"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_QSA_CHUNK",
+   "kind": "env",
+   "default": "0 = off (0176d)",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
+   "read_at": [
+    "src/models/qwen4exp.cpp:1684"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_QSA_CHUNK_KV",
+   "kind": "env",
+   "default": "32768",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
+   "read_at": [
+    "src/models/qwen4exp.cpp:1688"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_QSA_PREFIX_BYPASS",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "indexer",
+   "patch": "indexer-score",
+   "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
+   "read_at": [
+    "src/models/qwen4exp.cpp:830"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_QWEN4_IDX_UNMIRROR",
+   "kind": "env",
+   "default": "off",
+   "category": "indexer",
+   "patch": "indexer-storage",
+   "meaning": "old name: =1 is LLAMA_SPLIT_LADDER=layer, =0 is =mirror (still works, warns)",
+   "read_at": [
+    "src/pascal/meta/llama-split-ladder.h:17"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  }
+ ]
+}
