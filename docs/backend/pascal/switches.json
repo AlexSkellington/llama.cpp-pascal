@@ -809,7 +809,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:445"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:567"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -822,7 +822,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:452"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:578"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -835,7 +835,7 @@
    "patch": "0077",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:451"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:577"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -848,7 +848,7 @@
    "patch": "0077, 0077b",
    "meaning": "direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:455"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:581"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -900,7 +900,7 @@
    "patch": "0091",
    "meaning": "copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:389"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:506"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -2776,7 +2776,8 @@
    "patch": "",
    "meaning": "Comma-separated patch ids to turn off, for example 0210,0211 (ids: patches.json)",
    "read_at": [
-    "ggml/src/pascal/diag/patch-registry.cpp:58"
+    "ggml/src/pascal/diag/patch-registry.cpp:60",
+    "ggml/src/pascal/diag/patch-registry.cpp:75"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2789,7 +2790,7 @@
    "patch": "",
    "meaning": "Comma-separated ids of opt-in patches to turn on",
    "read_at": [
-    "ggml/src/pascal/diag/patch-registry.cpp:58"
+    "ggml/src/pascal/diag/patch-registry.cpp:60"
    ],
    "origin": "pascal",
    "source": "code"
@@ -2802,7 +2803,7 @@
    "patch": "",
    "meaning": "1 = print which patches fired, and how often, when the process ends",
    "read_at": [
-    "ggml/src/pascal/diag/patch-registry.cpp:44"
+    "ggml/src/pascal/diag/patch-registry.cpp:46"
    ],
    "origin": "pascal",
    "source": "code"

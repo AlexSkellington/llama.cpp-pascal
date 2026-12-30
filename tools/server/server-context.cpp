@@ -6564,8 +6564,15 @@ void server_routes::init_routes() {
 
     this->get_pascal_patches = [this](const server_http_req &) {
         auto res = create_response(true);
-        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 4096, '\0'); // spare room: the counts can grow in between
-        buf.resize(std::min(ggml_pascal_patch_report(&buf[0], buf.size()), buf.size() - 1));
+        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 1, '\0');
+        for (;;) {
+            const size_t len = ggml_pascal_patch_report(buf.data(), buf.size());
+            if (len < buf.size()) {
+                buf.resize(len);
+                break;
+            }
+            buf.resize(len + 1);
+        }
         res->ok(json::parse(buf));
         return res;
     };
