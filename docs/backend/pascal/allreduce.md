@@ -28,11 +28,13 @@ dispatcher and the existing environment controls.
 | `int16` | Peer copies for eligible large tensors | 32 values per FP32 scale |
 
 Append `:direct` or `:copy` to override the numerical mode’s transport.
-An explicit INT8 copy mode can pipeline two chunks for tensors from
-262,144 elements. Each rank encodes on its compute stream and copies on
-its DMA stream. Both paths share the same receive-completion events so a
-call can switch between the chunked and unchunked paths without reusing
-a buffer that the other rank still reads.
+The unified FP32, INT8, and INT16 copy modes can pipeline two chunks from
+262,144 elements. Quantized modes encode on the compute stream and copy on
+the DMA stream. FP32 uses two spans of its existing receive allocation and
+keeps the same rank-ordered addition. The compute stream joins each incoming
+and outgoing DMA before combining that chunk. Small calls and unavailable
+pipeline resources use the existing one-chunk transport. Both variants share
+receive-completion events. The legacy dispatcher keeps its original transport.
 
 The INT8 mode uses square-root companding for MoE and cube-root
 companding for dense. `GGML_CUDA_LP0077_MODE=0`, `1`, or `2` enables
@@ -79,6 +81,29 @@ for cfg in off fp32:auto fp32:copy int8:direct int8:copy int16:copy; do
         test-backend-allreduce perf -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes"
 done
 ```
+
+Compare the pre-pipeline build and this build on each stock-clock pair with
+identical devices, iteration counts, and activation profiles. For this draft,
+also include the crossover, odd FP32 tails, and mixed pipeline/sequential calls.
+
+```sh
+# Run this block for both the baseline and candidate binaries on each pair.
+for cfg in fp32:copy int16:copy; do
+    sizes=261632,262144,262656,1048576,1310720,4194304
+    [ "$cfg" != fp32:copy ] || sizes="$sizes,262143,262145,1048611"
+    for profile in dense moe; do
+        GGML_CUDA_PASCAL_ALLREDUCE="$cfg" test-backend-allreduce test \
+            -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes" \
+            --pascal-check "${cfg%:*}" --activation "$profile"
+    done
+    GGML_CUDA_PASCAL_ALLREDUCE="$cfg" test-backend-allreduce perf \
+        -d CUDA0,CUDA1 -n 2 -m nccl -t f32 -s "$sizes"
+done
+```
+
+Include the existing INT8 controls and captured graph replay in qualification.
+Compare FP32 outputs bit-for-bit and require identical rank outputs for INT16.
+Record both transfer and full-inference results before enabling promotion.
 
 For intermediate FP32 sizes, compare the existing direct reduction with
 NCCL FP32 fallback by using `fp32:direct` and varying
