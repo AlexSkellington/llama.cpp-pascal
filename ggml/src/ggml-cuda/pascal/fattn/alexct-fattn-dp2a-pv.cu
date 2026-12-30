@@ -1,5 +1,5 @@
 // Alex_C.T, 0256: launcher of the DP2A P.V decode tiles (kernel and notes: alexct-fattn-dp2a-pv-kernel.cuh)
-// GGML_CUDA_FATTN_DP2A_PV=1 turns them on. Off (default), the attention paths are those of today.
+// GGML_CUDA_PASCAL_FATTN_DECODE_PV=dp2a selects the quantized value path for eligible tiles.
 
 #include "../../fattn-tile.cuh"
 #include "alexct-fattn-dp2a-pv.cuh"
@@ -18,8 +18,7 @@ static bool alexct_pv_fold(const ggml_tensor * dst) {
 }
 
 bool ggml_cuda_fattn_dp2a_pv_eligible(const ggml_tensor * dst, const int cc) {
-    static const bool on = [] { const char * e = getenv("GGML_CUDA_FATTN_DP2A_PV"); return PASCAL_ON("0256", e && atoi(e) != 0); }();
-    if (!on || cc != GGML_CUDA_CC_DP4A) {
+    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_pv_mode(), "dp2a") != 0) {
         return false;
     }
     const ggml_tensor * Q = dst->src[0], * K = dst->src[1], * V = dst->src[2], * mask = dst->src[3];
@@ -74,12 +73,14 @@ bool ggml_cuda_fattn_dp2a_pv(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
     if (!ggml_cuda_fattn_dp2a_pv_eligible(dst, ggml_cuda_info().devices[ctx.device].cc)) {
         return false;
     }
-    PASCAL_FIRED("0256");
     if (dst->src[1]->type == GGML_TYPE_Q8_0) {
         alexct_pv_switch_V<GGML_TYPE_Q8_0>(ctx, dst);
     } else {
         alexct_pv_switch_V<GGML_TYPE_IQ4_NL>(ctx, dst);
     }
+    PASCAL_FIRED("0256");
+    PASCAL_FIRED_MODE("fattn-decode-pv", "dp2a");
+    PASCAL_FIRED_MODE("fattn-decode-qk", "dp4a");
     return true;
 }
 

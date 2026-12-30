@@ -63,8 +63,10 @@ class Registry:
         known = set(patch_ids)
         for category, module in self.modules.items():
             for switch in module["switches"]:
-                if switch["patch"] not in known:
-                    raise ValueError(f"{category}.json: unknown patch {switch['patch']}")
+                refs = {ref.strip() for ref in switch["patch"].split(",")}
+                unknown = refs - known
+                if unknown:
+                    raise ValueError(f"{category}.json: unknown patch {', '.join(sorted(unknown))}")
             for patch in module["patches"]:
                 self.validate_modes(category, patch)
 
