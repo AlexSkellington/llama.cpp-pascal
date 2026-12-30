@@ -18,7 +18,7 @@ From [patches.json](patches.json), written by `scripts/pascal/patches.py --updat
 | 0023b |  | sigmoid-gated variant of 0023 (Qwen4 GDN output norm), same kernel with op_sigmoid | `GGML_CUDA_LP0023_SIG` | - | part of 0023 |
 | 0023c |  | 0023 accepts a row-strided gate view | - | - | part of 0023 |
 | 0023d |  | 0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61) | `GGML_CUDA_LP0023_Q8` | - | part of 0023 |
-| 0025 | narrow-row-concat | CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback; the narrow rows, the general kernel, the row copies of one matrix, the transposed copy and the expert selection (softmax scores, up to 32 used experts, no bias or groups) use short code: each launch fetches its code again | `GGML_CUDA_LP0025`, `GGML_CUDA_LP0025_TRACE`, `LLAMA_PASCAL_OFF=0025` | yes | default-on |
+| 0025 | narrow-row-concat | CONCAT along dim 0: packed-row path for narrow rows (ne0<=32, ne1>=128), and a tiled kernel for two transposed sources, the conv input of recurrent layers as soon as drafting asks for token rollback; the narrow rows, the general kernel, the row copies of one matrix, the transposed copy and the expert selection (up to 32 used experts; the values and the order of every sum are those of the single kernels) use short code: each launch fetches its code again | `GGML_CUDA_LP0025`, `GGML_CUDA_LP0025_TRACE`, `LLAMA_PASCAL_OFF=0025` | yes | default-on |
 | 0144 | fuse-depth-mix | Inkling decode depth-mix split over the hidden dimension | `GGML_CUDA_LP144`, `LLAMA_PASCAL_OFF=0144` | yes | default-on |
 | 0146 | narrow-row-pad | PAD with narrow rows: one thread per dst element over the flattened dst | `GGML_CUDA_LP146`, `LLAMA_PASCAL_OFF=0146` | yes | default-on |
 | 0148 |  | 0018 groups also for single-column (decode) consumers | `GGML_CUDA_LP0148_N1` | - | part of 0018 |
@@ -77,4 +77,36 @@ kernels.
 nvcc -arch=sm_61 -std=c++17 -O3 --use_fast_math \
     tests/pascal/fusion/moe-wr-rounding.cu -o test-moe-wr-rounding
 ./test-moe-wr-rounding
+```
+
+## Fused kernels and their single kernels
+
+On SM 6.1 a fused kernel has to give bit for bit what its nodes give one by one: the single kernels are the reference. Otherwise the output depends on the memory layout, because the allocator decides whether a group can be fused. This is a property of the kernels, there is no switch for it. Other architectures keep the upstream kernels.
+
+A fused kernel can differ in three ways: the compiler joins a MUL and an ADD of two nodes to one FFMA (one rounding, the single kernels have two), a sum has another order, or a value between two nodes is not rounded to F16 or BF16.
+
+"Values" is the share of result values that differed from the single kernels with random inputs before the fix, in most cases in the last bit. "By layout": the graph took the fused or the single path depending on where the tensors lie.
+
+| group | difference before | values | by layout | now |
+|---|---|---|---|---|
+| expert outputs x weight, added per token | FFMA per expert | 48% | yes | fused, equal (`moe-wr-kd.cuh`) |
+| hc weights: MUL, ADD, SIGMOID, SCALE, also inside HC_PRE | FFMA of MUL and ADD | 5-13% | yes | fused, equal (`hc-weight-rounding.cuh`) |
+| expert choice, all score forms, up to 32 used experts | softmax and weight sums in another order, division as a product | 14-100% of the weights | yes | fused, equal (`topk-moe-kd.cuh`) |
+| expert choice with more than 32 used experts | as above | not measured | yes | single kernels |
+| RMS_NORM, MUL, ROPE (also with SET_ROWS or CPY), rows of up to 2048 values | another order of the sum of squares, FFMA of the product into the rotation | 14-39% | yes | fused, equal (`norm-rope-kd.cuh`) |
+| the same with longer rows, or a row length that is not a multiple of 4 | as above | not measured | yes | single kernels |
+| RMS_NORM, MUL, ADD | FFMA of MUL and ADD | 24-30% | no | fused, equal |
+| NORM, MUL and NORM, MUL, ADD | another block size for the sums, FFMA | 5-30% | no | fused, equal |
+| a norm with a weight or bias of one value | another order of the sum of squares | 16% | no | single kernels |
+| MUL, SIN, SQR, MUL, ADD (snake) | FFMA of the last MUL and ADD | 10-12% | no | fused, equal |
+| a group that starts with an F16 or BF16 node, except the expert sum | the value in between stayed in F32 | not measured | some | single kernels |
+| Inkling: depth mix, loop control, short conv, relative bias and table | the single path has MUL_MAT nodes, some of them in cuBLAS | not measured | some | unchanged, not equal |
+
+These groups were equal before and are not changed: RMS_NORM with MUL or SCALE; 0017 and 0023 with and without Q8_1; norm, SWIGLU, GEGLU or SCALE and SILU with the Q8_1 rows of the next matmul (kd-fuse, kt-prefill, 0018, 0190, 0191); the shared expert tail; SILU, SIGMOID or SOFTPLUS and MUL, also of a slice; sums of slices; four ADD or MUL in one kernel; ROPE with SET_ROWS or CPY; SCALE, TANH, SCALE; RELU, SQR; SSM_CONV (ADD) SILU; SIGMOID (SCALE) with HC_POST. Every use of `kd_opaque` is in this list: it already keeps the rounding of the MUL node.
+
+`test-exact-fusion` runs every group fused and one node at a time on each GPU and compares all bits. It has to end with `PASS` on SM 6.1.
+
+```sh
+cmake --build build --target test-exact-fusion
+./build/bin/test-exact-fusion
 ```

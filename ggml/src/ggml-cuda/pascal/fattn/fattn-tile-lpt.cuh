@@ -2253,6 +2253,21 @@ static void ggml_cuda_fattn_pascal_q8_short(ggml_backend_cuda_context & ctx, ggm
         false, false, false, false, warp_size);
 }
 
+// PR#30 / PR#31: the cache length the short tiles start at, read once
+inline int64_t Alex_C_T_short_tile_min_kv() {
+    static const int64_t min_kv = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV");
+        bool valid = true;
+        const int64_t rows = Alex_C_T_short_tile_min_kv_parse(value, &valid);
+        if (!valid) {
+            GGML_LOG_WARN("GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV=%s is not 32 to 8192 in steps of 32, using %lld\n",
+                value, (long long) rows);
+        }
+        return rows;
+    }();
+    return min_kv;
+}
+
 template <bool fold_gqa>
 static bool ggml_cuda_fattn_pascal_q8_try_short(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int cc) {
     const auto * q = dst->src[0];
@@ -2263,7 +2278,7 @@ static bool ggml_cuda_fattn_pascal_q8_try_short(ggml_backend_cuda_context & ctx,
         return PASCAL_ON("PR#30", !value || value[0] != '0');
     }();
     if (!enabled || cc != GGML_CUDA_CC_DP4A || k->type != GGML_TYPE_Q8_0 || v->type != GGML_TYPE_Q8_0 ||
-            k->ne[1] < 8192 || k->ne[1] % 32 != 0 || q->ne[1] < 1) {
+            !Alex_C_T_short_tile_rows_ok(k->ne[1], Alex_C_T_short_tile_min_kv()) || q->ne[1] < 1) {
         return false;
     }
     if (q->ne[1] == 1) {
@@ -2439,7 +2454,9 @@ void lp111_launch_decode(ggml_backend_cuda_context & ctx, ggml_tensor * dst, con
         return PASCAL_ON("PR#31", !value || value[0] != '0');
     }();
     // from 8192 cells on: faster below too, but the last digits of the result differ from the 4-query tile
-    if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) && K->ne[1] >= 8192 && K->ne[1] % 32 == 0) {
+    // (GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV sets an earlier start)
+    if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) &&
+            Alex_C_T_short_tile_rows_ok(K->ne[1], Alex_C_T_short_tile_min_kv())) {
         if (Q->ne[1] == 1) {
             PASCAL_FIRED("PR#30");
             if (fold) { lp111_short<kt, vt, 1, true>(ctx, dst); } else { lp111_short<kt, vt, 1, false>(ctx, dst); }
