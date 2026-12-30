@@ -50,18 +50,25 @@ static __device__ __forceinline__ float4 lp174_group(const uint32_t * wp, const 
     return r;
 }
 
-// lane g's partial of the vec kernel for every head
-static __device__ __forceinline__ void lp174_partial(const uint32_t * wp, const int g, const float4 * qt, float * pv) {
-    const float4 kv = lp174_group(wp, g);
-#pragma unroll
-    for (int h = 0; h < LP174_NHEAD; ++h) {
-        const float4 qv = qt[h*(LP174_D/4) + g];
-        float acc = 0.0f;
-        ggml_cuda_mad(acc, qv.x, kv.x);
-        ggml_cuda_mad(acc, qv.y, kv.y);
-        ggml_cuda_mad(acc, qv.z, kv.z);
-        ggml_cuda_mad(acc, qv.w, kv.w);
-        pv[h] = acc;
+// Keep two heads live at a time while replaying the same lane-0 butterfly.
+static __device__ __forceinline__ float lp174_dot4(const float4 q, const float4 k) {
+    float acc = 0.0f;
+    ggml_cuda_mad(acc, q.x, k.x);
+    ggml_cuda_mad(acc, q.y, k.y);
+    ggml_cuda_mad(acc, q.z, k.z);
+    ggml_cuda_mad(acc, q.w, k.w);
+    return acc;
+}
+
+template <int stride, int group>
+static __device__ __forceinline__ float2 lp174_butterfly(const uint32_t * wp, const float4 * qt) {
+    if constexpr (stride == LP174_D/4) {
+        const float4 k = lp174_group(wp, group);
+        return make_float2(lp174_dot4(qt[group], k), lp174_dot4(qt[LP174_D/4 + group], k));
+    } else {
+        const float2 lo = lp174_butterfly<2*stride, group>(wp, qt);
+        const float2 hi = lp174_butterfly<2*stride, group + stride>(wp, qt);
+        return make_float2(lo.x + hi.x, lo.y + hi.y);
     }
 }
 
@@ -133,49 +140,14 @@ static __global__ void lp174_indexer_rows_iq4nl(
             }
         }
         const float4 * qt = q_s + t*LP174_NHEAD*(LP174_D/4);
-        // butterfly of lane 0: D_i = p_i + p_i+16, s8_i = D_i + D_i+8, s4_i = s8_i + s8_i+4, s2_i = s4_i + s4_i+2, r = s2_0 + s2_1
-        float s2[2][LP174_NHEAD];
-#pragma unroll
-        for (int a = 0; a < 2; ++a) {
-            float s4[2][LP174_NHEAD];
-#pragma unroll
-            for (int b = 0; b < 2; ++b) {
-                float s8[2][LP174_NHEAD];
-#pragma unroll
-                for (int c = 0; c < 2; ++c) {
-                    float dd[2][LP174_NHEAD];
-#pragma unroll
-                    for (int e = 0; e < 2; ++e) {
-                        const int i = a + 2*b + 4*c + 8*e;
-                        float p0[LP174_NHEAD], p1[LP174_NHEAD];
-                        lp174_partial(wp, i,      qt, p0);
-                        lp174_partial(wp, i + 16, qt, p1);
-#pragma unroll
-                        for (int h = 0; h < LP174_NHEAD; ++h) {
-                            dd[e][h] = p0[h] + p1[h];
-                        }
-                    }
-#pragma unroll
-                    for (int h = 0; h < LP174_NHEAD; ++h) {
-                        s8[c][h] = dd[0][h] + dd[1][h];
-                    }
-                }
-#pragma unroll
-                for (int h = 0; h < LP174_NHEAD; ++h) {
-                    s4[b][h] = s8[0][h] + s8[1][h];
-                }
-            }
-#pragma unroll
-            for (int h = 0; h < LP174_NHEAD; ++h) {
-                s2[a][h] = s4[0][h] + s4[1][h];
-            }
-        }
         float score = 0.0f;
-#pragma unroll
-        for (int h = 0; h < LP174_NHEAD; ++h) {
-            float sum = s2[0][h] + s2[1][h];
-            sum = (sum > 0.0f) ? sum : 0.0f;
-            score += sum * w_s[t*LP174_NHEAD + h];
+#pragma unroll (1)
+        for (int h = 0; h < LP174_NHEAD; h += 2) {
+            const float2 dot = lp174_butterfly<1, 0>(wp, qt + h*(LP174_D/4));
+            const float sum0 = (dot.x > 0.0f) ? dot.x : 0.0f;
+            const float sum1 = (dot.y > 0.0f) ? dot.y : 0.0f;
+            score += sum0 * w_s[t*LP174_NHEAD + h];
+            score += sum1 * w_s[t*LP174_NHEAD + h + 1];
         }
         const half * m_base = (const half *) ((const char *) M + t*nbm1);
         float * dst_base = (float *) ((char *) dst + t*nb1);

@@ -520,7 +520,12 @@ static __device__ __forceinline__ void lpt_tile_iter(
 
     // KQ = K @ Q matrix multiplication:
     constexpr int nbatch_K_last = DKQ % nbatch_K;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int k_unroll = DKQ >= 128 && cpw > 1 ? 1 : DKQ/nbatch_K;
+#pragma unroll (k_unroll)
+#else
 #pragma unroll
+#endif
     for (int k_KQ_0 = 0; k_KQ_0 < DKQ - nbatch_K_last; k_KQ_0 += nbatch_K) {
         lpt_tile_iter_KQ<warp_size, nwarps, ncols1, ncols2, DKQ, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8>(
             Q_tmp, K_h2, KV_tmp, stride_K2, k_VKQ_0, k_VKQ_sup, k_KQ_0, KQ_acc);
@@ -633,7 +638,12 @@ static __device__ __forceinline__ void lpt_tile_iter(
     constexpr int nbatch_V = (DV % nbatch_K == 0 ? nbatch_K : nbatch_K*2/3) * nbatch_fa / DV; // Number of V columns that fit in SRAM for K.
     static_assert(nbatch_fa % nbatch_V == 0, "bad nbatch_V");
     static_assert(nbatch_V % np == 0, "bad nbatch_V");
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int v_unroll = DV >= 128 && cpw > 1 ? 1 : nbatch_fa/nbatch_V;
+#pragma unroll (v_unroll)
+#else
 #pragma unroll
+#endif
     for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
 #ifndef FAST_FP16_AVAILABLE
         if constexpr (kv_q8 && v_q4) { // local patch 0071

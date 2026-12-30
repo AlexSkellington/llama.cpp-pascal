@@ -449,7 +449,9 @@ static __global__ void alexct_fattn_dp2a_pv(
         if constexpr (pv16) {
             // INT16 P*d
             int16_t * p16 = (int16_t *) KP_tile + (threadIdx.y*cpw*p_col + threadIdx.x/8*p_grp)*8 + threadIdx.x%8;
-#pragma unroll
+            constexpr bool wide = D == 256 && cpw > 2;
+            constexpr int pack_unroll = wide ? (mapped ? 1 : 2) : nblk;
+#pragma unroll (pack_unroll)
             for (int b = 0; b < nblk; ++b) {
                 const float dn = V_scale[threadIdx.x*nblk + b]*V_inv[b];
 #pragma unroll
@@ -480,7 +482,8 @@ static __global__ void alexct_fattn_dp2a_pv(
                             acc[jc][i] = 0;
                         }
                     }
-#pragma unroll
+                    constexpr int group_unroll = wide ? (mapped ? 1 : 2) : nrows/8;
+#pragma unroll (group_unroll)
                     for (int g = 0; g < nrows/8; ++g) {
                         int4 p[pass_cols];
 #pragma unroll
