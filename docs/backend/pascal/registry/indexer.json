@@ -111,7 +111,7 @@
    "patch": "indexer-score",
    "meaning": "Stage INT16 queries for the SM 6.1 short-batch indexer.",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:747"
+    "ggml/src/ggml-cuda/lightning-indexer.cu:748"
    ],
    "origin": "pascal",
    "source": "code"
@@ -124,7 +124,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:976"
+    "ggml/src/ggml-cuda/fattn-common.cuh:977"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -137,7 +137,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:760"
+    "ggml/src/ggml-cuda/fattn-common.cuh:761"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -163,7 +163,7 @@
    "patch": "indexer-score",
    "meaning": "off uses generic FP32, fp32 retains the tuned FP32 row kernel where eligible, dp2a opts into quantized query scoring.",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:738"
+    "ggml/src/ggml-cuda/lightning-indexer.cu:739"
    ],
    "origin": "pascal",
    "source": "code"

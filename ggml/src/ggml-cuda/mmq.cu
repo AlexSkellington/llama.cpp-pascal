@@ -315,7 +315,7 @@ static bool Alex_C_T_scaled_q3_K(const int J, const int64_t n) {
 // Returns the tile width with the lowest time in that model, or J_now if none is clearly better. Constants fitted on a P5000.
 static int Alex_C_T_tile_width(
         const ggml_type type, const int64_t nk, const int64_t nrows, const int64_t ncols, const bool fallback, const int cc, const size_t smpbo, const int nsm,
-        const ggml_prec prec_src1, const int J_now, int * nthreads) {
+        const ggml_prec prec_src1, const int J_now, int * nthreads, const size_t l2_budget) {
     // formats proven on a P5000 only: Q5_0 lost up to 29 %, IQ2_XS and IQ3_S lose at some sizes
     bool k_quant = false;
     switch (type) {
@@ -356,7 +356,17 @@ static int Alex_C_T_tile_width(
         const int64_t full = (20 + c.J) * (10*n + (n % 2 ? 3 : 0));
         // 0210 splits the sum over K when there are few tiles: the same tile in less time
         const int time = split_time(c);
-        return time > 0 ? full * time / (5*((nk + c.K_vram - 1) / c.K_vram)) : full;
+        const int64_t rounds = time > 0 ? full*time/(5*((nk + c.K_vram - 1)/c.K_vram)) : full;
+        if (l2_budget == 0) {
+            return rounds;
+        }
+        const size_t weight_bytes = size_t(c.I)*ggml_row_size(type, nk);
+        const size_t act_bytes = size_t(std::min<int64_t>(ncols, c.J))*((size_t(nk) + QK8_1_MMQ - 1)/QK8_1_MMQ)*
+                sizeof(block_q8_1_mmq);
+        const size_t working_set = weight_bytes + act_bytes;
+        // Limit this bias so the measured wave model remains dominant.
+        const size_t overflow = working_set > l2_budget ? std::min(l2_budget, working_set - l2_budget) : 0;
+        return rounds + rounds*int64_t(12*overflow)/int64_t(100*l2_budget);
     };
     const ggml_cuda_mmq_config config_now = ggml_cuda_mmq_get_config(type, J_now, fallback, cc, prec_src1);
     const bool split_now  = split_time(config_now) > 0;
@@ -608,7 +618,8 @@ static bool lab_mmq_mul_mat_q(
         J_best = ggml_cuda_mmq_get_J_best(src0->type, ncols_opt, fallback, cc, smpbo, prec_src1, &nthreads_best, ids != nullptr, ktp_q6_jcap);
 
         if (J_best > 0 && !ids && ne12*ne13 == 1 && cc == GGML_CUDA_CC_DP4A && prec_src1 == GGML_PREC_Q8 && !ktp_q6_jcap && pascal_mmq_tiles_enabled() && PASCAL_ON("0214", true)) {
-            const int J_new = Alex_C_T_tile_width(src0->type, ne00, ne01, ne11, fallback, cc, smpbo, ggml_cuda_info().devices[id].nsm, prec_src1, J_best, &nthreads_best);
+            const int J_new = Alex_C_T_tile_width(src0->type, ne00, ne01, ne11, fallback, cc, smpbo, ggml_cuda_info().devices[id].nsm, prec_src1, J_best, &nthreads_best,
+                ggml_cuda_pascal_l2_budget(ggml_cuda_info().devices[id]));
             if (J_new != J_best) {
                 J_best = J_new;
                 PASCAL_FIRED("0214");

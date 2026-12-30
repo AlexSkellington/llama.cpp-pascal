@@ -3,6 +3,7 @@
 #include "common-reduce.cuh"
 #include "common-math.cuh"
 #include "lightning-indexer.cuh"
+#include "pascal/diag/pascal-l2-tuning.cuh"
 #include "fattn-vec-quant.cuh"
 #include "convert.cuh"
 #include "mma.cuh"
@@ -776,12 +777,19 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return PASCAL_ON("KV-PAGED", e && atoi(e) != 0); }();
             const bool row8 = nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0;
             const dim3 grid((n_kv + nth - 1)/nth);
-#define LP174_LAUNCH(R8, SM) lp174_indexer_rows_iq4nl<R8, SM><<<grid, nth, smem, ctx.stream()>>>( \
+            const size_t budget = ggml_cuda_pascal_l2_budget(ggml_cuda_info().devices[ctx.device]);
+            // Long linear scans do not revisit these keys; leave indirect and
+            // masked scans on cached loads, where reuse and sparsity can help.
+            const bool streaming = row8 && budget != 0 && !r_d && !skip_masked &&
+                    size_t(n_kv)*nbk2 > 2*budget;
+#define LP174_LAUNCH(R8, SM, STREAM) lp174_indexer_rows_iq4nl<R8, SM, STREAM><<<grid, nth, smem, ctx.stream()>>>( \
                     q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1)
-            if (row8) {
-                if (skip_masked) { LP174_LAUNCH(true, true); } else { LP174_LAUNCH(true, false); }
+            if (streaming) {
+                LP174_LAUNCH(true, false, true);
+            } else if (row8) {
+                if (skip_masked) { LP174_LAUNCH(true, true, false); } else { LP174_LAUNCH(true, false, false); }
             } else {
-                if (skip_masked) { LP174_LAUNCH(false, true); } else { LP174_LAUNCH(false, false); }
+                if (skip_masked) { LP174_LAUNCH(false, true, false); } else { LP174_LAUNCH(false, false, false); }
             }
 #undef LP174_LAUNCH
             CUDA_CHECK(cudaGetLastError());

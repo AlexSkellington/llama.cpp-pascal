@@ -186,7 +186,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:551"
+    "ggml/src/ggml-cuda/mmq.cu:561"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -199,7 +199,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:552"
+    "ggml/src/ggml-cuda/mmq.cu:562"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -212,7 +212,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:550"
+    "ggml/src/ggml-cuda/mmq.cu:560"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -251,7 +251,7 @@
    "patch": "mmq-arithmetic",
    "meaning": "GGML_CUDA_LAB_MMQ_PACK prefill matmul pairs sharing one Q8_1 pack",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:3019"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:3022"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -264,7 +264,7 @@
    "patch": "mmq-tiles",
    "meaning": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:534"
+    "ggml/src/ggml-cuda/mmq.cu:544"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -294,6 +294,19 @@
    ],
    "origin": "#70",
    "source": "code (read by eye)"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_L2_TUNING",
+   "kind": "env",
+   "default": "off",
+   "category": "mmq",
+   "patch": "mmq-tiles",
+   "meaning": "Opt into Pascal L2/SM-aware MMQ traversal, attention split limits, and streaming loads for aligned linear IQ4_NL indexer scans.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/diag/pascal-l2-tuning.cuh:13"
+   ],
+   "origin": "pascal",
+   "source": "code"
   },
   {
    "name": "GGML_CUDA_PASCAL_MMQ_ARITHMETIC",
@@ -342,7 +355,7 @@
    "patch": "mmq-tiles",
    "meaning": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:593"
+    "ggml/src/ggml-cuda/mmq.cu:603"
    ],
    "origin": "pascal",
    "source": "ledger"

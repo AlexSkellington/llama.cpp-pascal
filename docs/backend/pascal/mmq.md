@@ -45,3 +45,34 @@ See the [category switch table](registry/mmq-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/mmq/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+
+## Experimental L2 and SM tuning
+
+Set `GGML_CUDA_PASCAL_L2_TUNING=1` for A/B qualification. The planner uses
+the CUDA-reported L2 size and SM count, reserving half of L2 as a working
+budget. Baseline policies apply when unset, on non-Pascal, or on virtual
+shares of a card.
+
+- Dense MMQ applies a bounded footprint penalty to the existing
+  occupancy and tail-wave cost. MoE can group consecutive row tiles
+  within the estimated L2 budget. Row bands preserve the original
+  output ownership, including the tail band, empty expert tiles and
+  per-tile accumulation.
+- Packed-cache attention uses actual active blocks per SM to cap
+  the narrow long-context split search at one or two waves, depending
+  on whether the effective KV working set fits the budget.
+  Compare output tolerances at matched cache format and context:
+  a different split can change FP32 reduction order.
+- Aligned, unmasked sequential IQ4_NL indexer scans larger than L2
+  have a streaming-load variant. Indirect row lists retain caching.
+- MMVQ weights use format-specific packed loaders, including
+  potentially unaligned subwords. Apply cache qualifiers only once
+  the hot shapes and memory instructions are known. The collective
+  grids use vector/packet work size and peer transport rather than
+  the MMQ wave model. They are unmodified in this candidate.
+
+Record detected L2 and SM count, actual launches, cache-sector hit rates
+where counters are available, output differences, allocation size and
+matched throughput. Include one smaller Pascal GPU if available, as well
+as stock-clock P5000 and P6000. Report estimated bytes separately from
+measured physical traffic.

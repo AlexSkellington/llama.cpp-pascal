@@ -10,6 +10,7 @@
 
 #include "convert.cuh"
 #include "mmq-config.cuh"
+#include "pascal/diag/pascal-l2-tuning.cuh"
 #include "unary.cuh"
 
 #include <climits>
@@ -666,7 +667,7 @@ static __global__ void mul_mat_q(
         const uint3 blocks_per_ne00, const int nrows_x, const int ncols_dst, const int stride_row_x, const int ncols_y, const int stride_col_dst,
         const uint3 channel_ratio, const uint3 nchannels_y, const int stride_channel_x, const int stride_channel_y, const int stride_channel_dst,
         const uint3 sample_ratio, const uint3 nsamples_y, const int stride_sample_x, const int stride_sample_y, const int stride_sample_dst,
-        const uint3 ntj, const uint3 ntizw, const bool rows_innermost, const ggml_type type_dst) {
+        const uint3 ntj, const uint3 ntizw, const int row_order, const ggml_type type_dst) {
 
 #ifdef TURING_MMA_AVAILABLE
     constexpr bool fusion_available = true;
@@ -726,11 +727,24 @@ static __global__ void mul_mat_q(
         const int wt = tmp2.x;
         int       zt = tmp2.y;
 #if defined(GGML_USE_HIP) || (defined(__CUDA_ARCH__) && !defined(GGML_USE_MUSA) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A)
-        // Row tiles innermost for MoE, see launch_mul_mat_q (the host picks the grid order and passes it).
-        const int jt = rows_innermost ? blockIdx.y : blockIdx.x;
-        const int it = rows_innermost ? blockIdx.x : blockIdx.y;
+        // Column-first, row-first, or row bands with columns interleaved
+        // between bands. All orders visit the exact same output tiles.
+        int jt = row_order != 0 ? int(blockIdx.y) : int(blockIdx.x);
+        int it = row_order != 0 ? int(blockIdx.x) : int(blockIdx.y);
+#if !defined(GGML_USE_HIP)
+        if (row_order > 0) {
+            const uint32_t band_height = uint32_t(row_order);
+            const uint32_t linear = blockIdx.x + blockIdx.y*gridDim.x;
+            const uint32_t band_tiles = band_height*gridDim.y;
+            const uint32_t row_base = (linear/band_tiles)*band_height;
+            const uint32_t actual_height = min(band_height, nti - row_base);
+            const uint32_t within = linear % band_tiles;
+            it = int(row_base + within % actual_height);
+            jt = int(within / actual_height);
+        }
+#endif
 #else
-        GGML_UNUSED(rows_innermost);
+        GGML_UNUSED(row_order);
         const int jt = blockIdx.x;
         const int it = blockIdx.y;
 #endif // defined(GGML_USE_HIP)
@@ -1146,6 +1160,22 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
     const bool rows_innermost = GGML_CUDA_CC_IS_NVIDIA(cc) && ggml_cuda_mmq_row_innermost_enabled() &&
         ggml_cuda_highest_compiled_arch(cc) == GGML_CUDA_CC_DP4A && args.ids_dst != nullptr;
 #endif // defined(GGML_USE_HIP)
+    int row_order = rows_innermost ? -1 : 0;
+    const size_t budget = ggml_cuda_pascal_l2_budget(ggml_cuda_info().devices[id]);
+    if (budget && rows_innermost && args.ntj > 1 && !has_fusion && prec_src1 != GGML_PREC_Q4) {
+        const size_t activation = size_t(J)*((size_t(args.ncols_x) + QK8_1_MMQ - 1)/QK8_1_MMQ)*sizeof(block_q8_1_mmq);
+        const size_t weights = size_t(config.I)*ggml_row_size(type, args.ncols_x);
+        // Keep the y panel resident while walking the x rows. A partial
+        // band still launches the original grid and preserves empty MoE tiles.
+        if (activation < budget && weights > 0) {
+            const size_t band = std::min(size_t(nsm), (budget - activation)/weights);
+            if (band >= 2 && band < size_t(nti)) {
+                row_order = int(band);
+                GGML_LOG_DEBUG("%s: Pascal L2=%zu SMs=%d MMQ row band=%d J=%d\n", __func__,
+                        ggml_cuda_info().devices[id].l2_bytes, nsm, row_order, J);
+            }
+        }
+    }
     const dim3 block_nums_xy_tiling = rows_innermost ? dim3(nti, args.ntj, ntzw) : dim3(args.ntj, nti, ntzw);
 
     GGML_ASSERT(args.ids_dst || args.nchannels_y % args.nchannels_x == 0);
@@ -1168,7 +1198,7 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
              blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
              channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
              sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-             ntj_fd, make_uint3(0, 0, 0), rows_innermost, args.type_dst);
+             ntj_fd, make_uint3(0, 0, 0), row_order, args.type_dst);
         return;
     }
 
@@ -1212,7 +1242,7 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
                  blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
                  channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
                  sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-                 ntj_fd, make_uint3(0, 0, 0), rows_innermost, args.type_dst);
+                 ntj_fd, make_uint3(0, 0, 0), row_order, args.type_dst);
             return;
         }
     } else {
@@ -1274,7 +1304,7 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
          blocks_per_ne00_fd, args.nrows_x, args.ncols_dst, args.stride_row_x, args.ncols_y, args.nrows_dst,
          channel_ratio_fd, nchannels_y_fd, args.stride_channel_x, args.stride_channel_y, args.stride_channel_dst,
          sample_ratio_fd, nsamples_y_fd, args.stride_sample_x, args.stride_sample_y, args.stride_sample_dst,
-         ntj_fd, ntizw_fd, false, args.type_dst); // stream-k: the tile index comes from the work partition, not from the grid order
+         ntj_fd, ntizw_fd, 0, args.type_dst); // stream-k: the tile index comes from the work partition, not from the grid order
 
     if (!fixup_needed) {
         return;

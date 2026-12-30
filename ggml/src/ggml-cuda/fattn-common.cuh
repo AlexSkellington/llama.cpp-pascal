@@ -11,6 +11,7 @@
 #include "convert.cuh"
 #include "cp-async.cuh"
 #include "mma.cuh"
+#include "pascal/diag/pascal-l2-tuning.cuh"
 
 #include <cstdint>
 
@@ -1109,9 +1110,25 @@ void launch_fattn(
         // If ntiles_total % blocks_per_wave != 0 then some efficiency is lost due to tail effects.
         // Test whether parallel_blocks can be set to a higher value for better efficiency.
         const int blocks_per_wave = nsm * max_blocks_per_sm;
+        int split_limit = ntiles_KV;
+        const size_t l2_budget = ggml_cuda_pascal_l2_budget(ggml_cuda_info().devices[id]);
+        if (l2_budget && Q->ne[1] <= 8 && n_kv >= 16384 && ggml_is_quantized(K->type) && ggml_is_quantized(V->type) &&
+                !need_f16_K && !need_f16_V && ggml_pascal_mode_on(ggml_pascal_fattn_guards_mode())) {
+            const size_t cache_bytes = size_t(n_kv)*(nb11 + nb21)*size_t(K->ne[2]);
+            // One resident wave when the KV working set exceeds the budget.
+            // Leave a second wave available for reuse when the rows fit.
+            const int wave_target = (cache_bytes <= l2_budget ? 2 : 1)*blocks_per_wave;
+            const int wave_splits = int((int64_t(wave_target) + ntiles_dst - 1)/ntiles_dst);
+            split_limit = std::min(split_limit, std::max(parallel_blocks, wave_splits));
+            if (split_limit < ntiles_KV) {
+                PASCAL_FIRED_MODE("fattn-guards", "auto");
+                GGML_LOG_DEBUG("%s: Pascal L2=%zu SMs=%d attention split limit=%d KV=%lld\n", __func__,
+                        ggml_cuda_info().devices[id].l2_bytes, nsm, split_limit, static_cast<long long>(n_kv));
+            }
+        }
         int nwaves_best = 0;
         int efficiency_percent_best = 0;
-        for (int parallel_blocks_test = parallel_blocks; parallel_blocks_test <= ntiles_KV; ++parallel_blocks_test) {
+        for (int parallel_blocks_test = parallel_blocks; parallel_blocks_test <= split_limit; ++parallel_blocks_test) {
             const int nblocks_total = ntiles_dst * parallel_blocks_test;
             const int nwaves = (nblocks_total + blocks_per_wave - 1) / blocks_per_wave;
             const int efficiency_percent = 100 * nblocks_total / (nwaves*blocks_per_wave);
