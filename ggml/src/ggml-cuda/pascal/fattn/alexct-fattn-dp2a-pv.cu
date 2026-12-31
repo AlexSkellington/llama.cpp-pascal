@@ -17,8 +17,17 @@ static bool alexct_pv_fold(const ggml_tensor * dst) {
     return dst->src[0]->ne[0] == 256 && lp111_fold_shape(dst);
 }
 
+static bool alexct_pv_is_dp2a(const char * mode) {
+    return strcmp(mode, "dp2a") == 0 || strcmp(mode, "dp2a-decode") == 0;
+}
+
+static bool alexct_pv_prompt_fp32(const ggml_tensor * dst) {
+    static const bool decode_only = strcmp(lp_fattn_decode_pv_mode(), "dp2a-decode") == 0;
+    return decode_only && ggml_flash_attn_ext_is_prompt_only(dst);
+}
+
 bool ggml_cuda_fattn_packed_decode_eligible(const ggml_tensor * dst, const int cc) {
-    if (cc != GGML_CUDA_CC_DP4A) {
+    if (cc != GGML_CUDA_CC_DP4A || alexct_pv_prompt_fp32(dst)) {
         return false;
     }
     const char * qk = lp_fattn_decode_qk_mode();
@@ -58,7 +67,8 @@ bool ggml_cuda_fattn_packed_decode_eligible(const ggml_tensor * dst, const int c
 }
 
 bool ggml_cuda_fattn_dp2a_pv_eligible(const ggml_tensor * dst, const int cc) {
-    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_qk_mode(), "off") == 0 || strcmp(lp_fattn_decode_pv_mode(), "dp2a") != 0) {
+    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_qk_mode(), "off") == 0 ||
+            !alexct_pv_is_dp2a(lp_fattn_decode_pv_mode()) || alexct_pv_prompt_fp32(dst)) {
         return false;
     }
     const ggml_tensor * Q = dst->src[0], * K = dst->src[1], * V = dst->src[2], * mask = dst->src[3];
@@ -191,10 +201,10 @@ bool ggml_cuda_fattn_dp2a_pv(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
                 alexct_qk_dispatch<false, false, true>(ctx, dst);
             }
             PASCAL_FIRED_MODE("fattn-decode-pv", "dp4a");
-        } else if (strcmp(pv, "dp2a") == 0) {
+        } else if (alexct_pv_is_dp2a(pv)) {
             alexct_qk_dispatch<true, true, false>(ctx, dst);
             PASCAL_FIRED("0256");
-            PASCAL_FIRED_MODE("fattn-decode-pv", "dp2a");
+            PASCAL_FIRED_MODE("fattn-decode-pv", pv);
         } else {
             alexct_qk_dispatch<true, false, false>(ctx, dst);
             if (strcmp(pv, "off") != 0) {

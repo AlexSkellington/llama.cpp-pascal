@@ -129,3 +129,12 @@ inline bool ggml_pascal_mtmd_projector_on() {
     }();
     return on;
 }
+
+inline bool ggml_pascal_dp2a_decode_only_requested() {
+    static const bool requested = [] {
+        const char * pv = std::getenv("GGML_CUDA_PASCAL_FATTN_DECODE_PV");
+        const char * qk = std::getenv("GGML_CUDA_PASCAL_FATTN_DECODE_QK");
+        return pv && std::strcmp(pv, "dp2a-decode") == 0 && qk && std::strcmp(qk, "dp2a") == 0;
+    }();
+    return requested;
+}

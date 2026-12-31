@@ -2272,6 +2272,9 @@ static const char * lp_fattn_decode_pv_mode() {
             if (strcmp(value, "fp32") == 0) { return "fp32"; }
             if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
             if (strcmp(value, "dp2a") == 0) { return PASCAL_ON("0256", true) ? "dp2a" : "fp32"; }
+            if (strcmp(value, "dp2a-decode") == 0) {
+                return strcmp(lp_fattn_decode_qk_mode(), "dp2a") == 0 && PASCAL_ON("0256", true) ? "dp2a-decode" : "fp32";
+            }
             GGML_LOG_WARN("Pascal FlashAttention: invalid decode P.V mode; using legacy selection\n");
         }
         const char * legacy = getenv("GGML_CUDA_FATTN_DP2A_PV");

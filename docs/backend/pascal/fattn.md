@@ -55,7 +55,7 @@ See the [category switch table](registry/fattn-switches.md).
 
 | Switch | Modes | Unset |
 |---|---|---|
-| `GGML_CUDA_PASCAL_FATTN_DECODE_PV` | `off`, `fp32`, `dp2a`, `dp4a` | Existing value path, or DP2A via `GGML_CUDA_FATTN_DP2A_PV=1` |
+| `GGML_CUDA_PASCAL_FATTN_DECODE_PV` | `off`, `fp32`, `dp2a`, `dp2a-decode`, `dp4a` | Existing value path, or DP2A via `GGML_CUDA_FATTN_DP2A_PV=1` |
 | `GGML_CUDA_PASCAL_FATTN_DECODE_QK` | `off`, `dp4a`, `dp2a` | Existing decode gates, including the legacy LP0027 dependency |
 | `GGML_CUDA_PASCAL_FATTN_PREFILL` | `off`, `dp4a` | Existing prefill gates |
 | `GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV` | Cache rows from 32 to 8192, in steps of 32 | `GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV`, then the existing default |
@@ -215,6 +215,21 @@ shared memory and both error and time before considering a default change.
 For the legacy QK tile compare D=256, GQA2/4/6/8, aligned and partial KV, Q8_0
 and IQ4_NL. Include packed prefill independently from decode and verify the
 emitted shared-load width and the two- versus three-block configurations.
+
+### DP2A generation with FP32 prompt values
+
+Set `GGML_CUDA_PASCAL_FATTN_DECODE_QK=dp2a` and
+`GGML_CUDA_PASCAL_FATTN_DECODE_PV=dp2a-decode` to opt in on SM 6.1.
+On Qwen4 prompt-only server batches, QSA omits row lists and FlashAttention
+uses the regular Pascal prefill route (identical to leaving the decode
+switches unset). Generation and speculative verification keep row lists
+and DP2A. Mixed batches and clients without a prompt hint follow the
+ordinary DP2A mode.
+
+This mode can change generated text. Compare against both ordinary DP2A
+and the unset modes at matched stock clocks. Record which attention
+routes fire, and check incremental prompts, prompt tails and MTP
+verification as well as bulk prefill.
 
 ### What can change the output bits of an attention kernel
 
