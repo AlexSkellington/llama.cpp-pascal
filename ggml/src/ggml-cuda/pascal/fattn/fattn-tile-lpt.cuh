@@ -431,6 +431,17 @@ static __device__ __forceinline__ void lpt_tile_iter_KQ(
         __align__(16) float Q_k[cpw][cpy_ne];
 #endif // FAST_FP16_AVAILABLE
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA) && !defined(FAST_FP16_AVAILABLE)
+        // Split the scheduler's live load groups without rolling the dot
+        // loop or loading Q again for each key row.
+        if constexpr (ncols2 == 1 && DKQ <= 256 && nbatch_K >= 48) {
+            constexpr int group = nbatch_K >= 128 ? 32 : nbatch_K / 2;
+            if (k_KQ_1 != 0 && k_KQ_1 % group == 0) {
+                __syncwarp();
+            }
+        }
+#endif
+
 #pragma unroll
         for (int i_KQ_0 = 0; i_KQ_0 < nbatch_fa; i_KQ_0 += np*warp_size) {
             const int i_KQ = i_KQ_0 + (threadIdx.y % np)*warp_size + threadIdx.x;
@@ -712,6 +723,16 @@ static __device__ __forceinline__ void lpt_tile_iter(
 #pragma unroll
 #endif
         for (int k1 = 0; k1 < nbatch_V; k1 += np) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+            // Unrolled value rows keep the original accumulation chain.
+            // Bound the number of independent fragments scheduled together.
+            if constexpr (ncols2 == 1 && DV <= 256 && value_unroll >= 8) {
+                constexpr int group = value_unroll >= 32 ? 8 : value_unroll / 2;
+                if (k1 != 0 && (k1 / np) % group == 0) {
+                    __syncwarp();
+                }
+            }
+#endif
             __align__(16) float2 V_k[(DVp/2)/warp_size];
             __align__(16) float  KQ_k[cpw];
 
