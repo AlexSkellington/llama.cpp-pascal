@@ -1598,6 +1598,13 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         constexpr int pv_step = (DV/64)/2;
 #pragma unroll
         for (int p0 = 0; p0 < DV/64; p0 += pv_step) {
+#ifdef GGML_CUDA_SM61
+            // Each pass owns different output dimensions. Finish one
+            // before the scheduler opens the next accumulator group.
+            if (p0 != 0) {
+                ggml_cuda_syncwarp();
+            }
+#endif
             int acc[pv_step][cpw][2];
 #pragma unroll
             for (int i = 0; i < pv_step; ++i) {
@@ -1734,6 +1741,14 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #else
 #pragma unroll
         for (int k1 = 0; k1 < nbatch_V; k1 += np) {
+#ifdef GGML_CUDA_SM61
+            if constexpr (kv_q8 && ncols >= 24 && nbatch_V >= 8) {
+                // Bound overlap of the fully unrolled FP32 value rows.
+                if (k1 == nbatch_V/2) {
+                    ggml_cuda_syncwarp();
+                }
+            }
+#endif
             __align__(16) float2 V_k[(DVp/2)/warp_size];
             __align__(16) float  KQ_k[cpw];
 
