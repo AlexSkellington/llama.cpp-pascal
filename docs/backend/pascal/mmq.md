@@ -45,3 +45,4 @@ See the [category switch table](registry/mmq-switches.md).
 ## Status
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/mmq/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
+- Edge tiles (rows not a multiple of 128, or the small 64-row tiles): on SM 6.1 their loaders clamp only the source row and load up to 8 rows at a time where the registers are full (`ggml_cuda_mmq_x_part`), so the sums stay in registers. The full tiles keep their code. Not timed on a card yet.
