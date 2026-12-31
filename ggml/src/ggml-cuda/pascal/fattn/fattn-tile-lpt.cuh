@@ -1351,6 +1351,15 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     __syncthreads();
 #pragma unroll
     for (int block=0; block<DKQ/32; ++block) {
+#ifdef GGML_CUDA_SM61
+        if constexpr (kv_q8 && ncols >= 24 && !lp123) {
+            // Keep adjacent groups of packed K/Q loads from overlapping in the
+            // register file. Each group still uses the fully unrolled dot.
+            if (block == DKQ/64) {
+                ggml_cuda_syncwarp();
+            }
+        }
+#endif
         int sums[cpw]={0};
         if constexpr (kv_q8 && qst % 2 == 0) {
 #pragma unroll
