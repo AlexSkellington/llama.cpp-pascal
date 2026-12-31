@@ -628,6 +628,7 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_vmmq(
 }
 
 // contiguous v/x + u/y values
+template <bool defer_min = false>
 static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_mmq(
     const int * __restrict__ v, const int * __restrict__ u, const uint8_t * __restrict__ sc,
     const uint8_t * __restrict__ m, const half2 & dm4, const half2 * __restrict__ ds8) {
@@ -644,10 +645,20 @@ static __device__ __forceinline__ float vec_dot_q5_K_q8_1_impl_mmq(
             sumi_d = ggml_cuda_dp4a(v[i*QI8_1 + j], u[i*QI8_1 + j], sumi_d); // SIMD dot product
         }
 
-        const float2 ds8f = __half22float2(ds8[i]);
-
-        sumf_d += ds8f.x * ((mmq_kscale_t)sc[i] * MMQ_SUMI_TO_KS(sumi_d));
-        sumf_m += ds8f.y *   m[i]; // sum of q8_1 block * q4_K min val
+        if constexpr (defer_min) {
+            sumf_d += __low2float(ds8[i]) * ((mmq_kscale_t)sc[i] * MMQ_SUMI_TO_KS(sumi_d));
+        } else {
+            const float2 ds8f = __half22float2(ds8[i]);
+            sumf_d += ds8f.x * ((mmq_kscale_t)sc[i] * MMQ_SUMI_TO_KS(sumi_d));
+            sumf_m += ds8f.y *   m[i]; // sum of q8_1 block * q4_K min val
+        }
+    }
+    if constexpr (defer_min) {
+        // The affine terms have a separate accumulator and do not need the dot operands.
+#pragma unroll
+        for (int i = 0; i < QR5_K*VDR_Q5_K_Q8_1_MMQ/QI8_1; ++i) {
+            sumf_m += __high2float(ds8[i])*m[i];
+        }
     }
 
     const float2 dm4f = __half22float2(dm4);

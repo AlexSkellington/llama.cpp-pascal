@@ -109,6 +109,20 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     }
 }
 
+#ifdef GGML_CUDA_SM61
+template <int words>
+static __device__ __forceinline__ float ggml_cuda_mmq_dp4a_f32(const int * x, const int * y) {
+    // Every intermediate dot fits in the mantissa around 1.5*2^23.
+    static_assert(words > 0 && words <= 8);
+    int acc = 0x4b400000;
+#pragma unroll
+    for (int j = 0; j < words; ++j) {
+        acc = ggml_cuda_dp4a(x[j], y[j], acc);
+    }
+    return __fsub_rn(__int_as_float(acc), 12582912.0f);
+}
+#endif
+
 template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_vec_dot_q8_0_q8_1_dp4a(
         const int * __restrict__ x, const int * __restrict__ y, float * __restrict__ sum, const int k00) {
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
@@ -132,6 +146,22 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 #pragma unroll
             for (int i0 = 0; i0 < I; i0 += warp_size) {
                 const int i = i0 + threadIdx.x;
+
+#ifdef GGML_CUDA_SM61
+                constexpr bool q8_full = type == GGML_TYPE_Q8_0 && J == 80 &&
+                    (prec_src1 == GGML_PREC_Q8 || prec_src1 == GGML_PREC_Q8_KTP);
+                constexpr bool lowbit_full = prec_src1 == GGML_PREC_Q8 &&
+                    ((type == GGML_TYPE_IQ4_NL && J == 80) || (type == GGML_TYPE_MXFP4 && J == 64));
+                if constexpr (!fallback && (q8_full || lowbit_full)) {
+                    const int * y_row = y + j*MMQ_TILE_Y_K;
+                    const float dot = ggml_cuda_mmq_dp4a_f32<VDR_Q8_0_Q8_1_MMQ>(
+                        x_qs + i*(2*MMQ_TILE_NE_K + 1) + k0, y_row + 4 + k01);
+                    const float dx = x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + k0/QI8_0];
+                    const float dy = __int_as_float(y_row[k01/QI8_1]);
+                    sum[j0/nwarps*I/warp_size + i0/warp_size] += (dx*dy)*dot;
+                    continue;
+                }
+#endif
 
                 sum[j0/nwarps*I/warp_size + i0/warp_size] += vec_dot_q8_0_q8_1_impl<float, VDR_Q8_0_Q8_1_MMQ>
                     (&x_qs[i*(2*MMQ_TILE_NE_K + 1) + k0], &y_qs[j*MMQ_TILE_Y_K + k0 % MMQ_TILE_NE_K],
@@ -469,6 +499,22 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 #pragma unroll
             for (int i0 = 0; i0 < I; i0 += warp_size) {
                 const int i = i0 + threadIdx.x;
+
+#ifdef GGML_CUDA_SM61
+                if constexpr (!fallback && type == GGML_TYPE_NVFP4 && J == 64 && prec_src1 == GGML_PREC_Q8) {
+                    const int * x_vals = x_qs + i*(2*MMQ_TILE_NE_K + 1) + k0;
+                    const int * y_row = y + j*MMQ_TILE_Y_K;
+                    const float * dx = x_df + i*(2*MMQ_TILE_NE_K*2/QI8_0) + i/(QI8_0/4) + k0/(QI8_0/2);
+                    float scaled = 0.0f;
+#pragma unroll
+                    for (int p = 0; p < QI8_0; p += QI8_0/2) {
+                        const float dot = ggml_cuda_mmq_dp4a_f32<QI8_0/2>(x_vals + p, y_row + 4 + k01 + p);
+                        scaled += dx[p/(QI8_0/2)]*dot;
+                    }
+                    sum[j0/nwarps*I/warp_size + i0/warp_size] += __int_as_float(y_row[k01/QI8_1])*scaled;
+                    continue;
+                }
+#endif
 
                 sum[j0/nwarps*I/warp_size + i0/warp_size] += vec_dot_q8_0_16_q8_1_impl<QI8_0>(
                     &x_qs[i*(2*MMQ_TILE_NE_K + 1) + k0],
@@ -956,6 +1002,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int   * x_sc = (const int   *) x_dm + txs.dm;
     const int   * y_qs = (const int   *) y + 4;
     const half2 * y_ds = (const half2 *) y;
+#ifdef GGML_CUDA_SM61
+    constexpr bool defer_min = J == 128 && prec_src1 == GGML_PREC_Q8_KTP;
+#else
+    constexpr bool defer_min = false;
+#endif
 
 // #pragma unroll
     for (int k01 = 0; k01 < MMQ_TILE_NE_K; k01 += QR5_K*VDR_Q5_K_Q8_1_MMQ) {
@@ -971,7 +1022,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 
                 const uint8_t * sc = ((const uint8_t *) &x_sc[i * (MMQ_TILE_NE_K/8) + i/8 + k00/32]) + 2*(k01/16);
 
-                sum[j0/nwarps*I/warp_size + i0/warp_size] += vec_dot_q5_K_q8_1_impl_mmq(
+                sum[j0/nwarps*I/warp_size + i0/warp_size] += vec_dot_q5_K_q8_1_impl_mmq<defer_min>(
                     &x_qs[i*(QR5_K*MMQ_TILE_NE_K + 1) + k0], &y_qs[j*MMQ_TILE_Y_K + k01], sc, sc+8,
                     x_dm[i], &y_ds[j*MMQ_TILE_Y_K + k01/QI8_1]);
             }
