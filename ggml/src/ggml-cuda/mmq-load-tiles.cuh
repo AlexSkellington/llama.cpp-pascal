@@ -35,6 +35,20 @@ static __device__ __forceinline__ int ggml_cuda_mmq_x_src_row(int & i, const int
 #endif
 }
 
+#ifdef GGML_CUDA_SM61
+// Spread four consecutive bits into the low bit of each byte.
+static __device__ __forceinline__ uint32_t ggml_cuda_mmq_q5_high_bytes(const uint32_t h) {
+    return ((h & 0x0fu)*0x00204081u) & 0x01010101u;
+}
+
+// The inputs are in [0, 127]. Bit 7 prevents a borrow between bytes.
+template <uint32_t bias>
+static __device__ __forceinline__ int ggml_cuda_mmq_center_bytes(const uint32_t q) {
+    static_assert(bias <= 0x80u);
+    return int(((q | 0x80808080u) - 0x01010101u*bias) ^ 0x80808080u);
+}
+#endif
+
 // Source of weight tile row i; with has_fusion the up or gate row that the interleaved tile holds there.
 template <typename block_t, bool has_fusion>
 static __device__ __forceinline__ const block_t * ggml_cuda_mmq_x_row(
@@ -522,6 +536,15 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 
         const int ql = get_int_b4(bxi->qs, kqsx);
         const int qh = get_int_b4(bxi->qh, 0) >> (4 * kqsx);
+
+#ifdef GGML_CUDA_SM61
+        if constexpr (!fallback && (J == 72 || J == 80)) {
+            const int dst = i*(2*MMQ_TILE_NE_K + 1) + kbx*(2*QI5_1) + kqsx;
+            x_qs[dst] = (ql & 0x0F0F0F0F) | int(ggml_cuda_mmq_q5_high_bytes(qh) << 4);
+            x_qs[dst + QI5_1] = ((ql >> 4) & 0x0F0F0F0F) | int(ggml_cuda_mmq_q5_high_bytes(uint32_t(qh) >> 16) << 4);
+            continue;
+        }
+#endif
 
         int qs0 = (ql >>  0) & 0x0F0F0F0F;
         qs0    |= (qh <<  4) & 0x00000010; // 0 ->  4
@@ -1071,6 +1094,14 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
         x_qs[i*sram_stride + kq0] = __vsub4(ql0 | qh0, 0x20202020);
         x_qs[i*sram_stride + kq1] = __vsub4(ql1 | qh1, 0x20202020);
 #else
+#ifdef GGML_CUDA_SM61
+        if constexpr (!fallback && (J == 80 || J == 96 || J == 112 || J == 128) &&
+                (prec_src1 == GGML_PREC_Q8 || prec_src1 == GGML_PREC_Q8_KTPHC)) {
+            x_qs[i*(2*MMQ_TILE_NE_K + 1) + kq0] = ggml_cuda_mmq_center_bytes<32>(ql0 | qh0);
+            x_qs[i*(2*MMQ_TILE_NE_K + 1) + kq1] = ggml_cuda_mmq_center_bytes<32>(ql1 | qh1);
+            continue;
+        }
+#endif
         x_qs[i*(2*MMQ_TILE_NE_K + 1) + kq0] = __vsub4(ql0 | qh0, 0x20202020);
         x_qs[i*(2*MMQ_TILE_NE_K + 1) + kq1] = __vsub4(ql1 | qh1, 0x20202020);
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
@@ -1960,6 +1991,14 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
     constexpr int threads_per_row         = QK_K / 16;
     constexpr int nrows                   = warp_size / threads_per_row;
     constexpr int scale_entries_per_block = QK_K / QK8_1;
+    const auto center = [](const int digits) {
+#ifdef GGML_CUDA_SM61
+        if constexpr (!fallback && (J == 8 || J == 64)) {
+            return ggml_cuda_mmq_center_bytes<1>(digits);
+        }
+#endif
+        return __vsub4(digits, 0x01010101);
+    };
     const auto pow3 = [](const int k) {
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
         // Keep the runtime lookup in registers. The first four powers fit in one word.
@@ -2000,21 +2039,21 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(get_int_b2(bxi->qs, kqs + j), p3), 0x01010101);
+                row[j] = center(ggml_cuda_tq1_0_digits4(get_int_b2(bxi->qs, kqs + j), p3));
             }
         } else if (kqsx < 15) {
             const int p3 = pow3(kqsx - 10);
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(get_int_b2(bxi->qs, 8 + j), p3), 0x01010101);
+                row[j] = center(ggml_cuda_tq1_0_digits4(get_int_b2(bxi->qs, 8 + j), p3));
             }
         } else {
             const int qh4 = get_int_b2(bxi->qh, 0);
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(qh4, pow3(j)), 0x01010101);
+                row[j] = center(ggml_cuda_tq1_0_digits4(qh4, pow3(j)));
             }
         }
     }
@@ -2092,7 +2131,15 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
 
 #pragma unroll
         for (int j = 0; j < 4; ++j) {
-            row[j] = ggml_cuda_tq2_0_unpack4(get_int_b2(bxi->qs, woff + j), shift);
+            const uint32_t packed = get_int_b2(bxi->qs, woff + j);
+#ifdef GGML_CUDA_SM61
+            if constexpr (!fallback && J == 64) {
+                row[j] = ggml_cuda_mmq_center_bytes<1>((packed >> shift) & 0x03030303u);
+            } else
+#endif
+            {
+                row[j] = ggml_cuda_tq2_0_unpack4(packed, shift);
+            }
         }
     }
 

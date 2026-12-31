@@ -34,6 +34,17 @@ static __device__ __forceinline__ void Alex_C_T_load_tiles_q5_0(
         const int ql = get_int_b2(bxi->qs, kqsx);
         const int qh = get_int_b2(bxi->qh, 0) >> (4 * kqsx);
 
+#ifdef GGML_CUDA_SM61
+        if constexpr (!fallback && (J == 48 || J == 56 || J == 64 || J == 72 || J == 80)) {
+            const int dst = i*(2*MMQ_TILE_NE_K + 1) + kbx*(2*QI5_0) + kqsx;
+            const uint32_t sign0 = (ggml_cuda_mmq_q5_high_bytes(qh) ^ 0x01010101u)*0xf0u;
+            x_qs[dst] = (ql & 0x0F0F0F0F) | int(sign0);
+            const uint32_t sign1 = (ggml_cuda_mmq_q5_high_bytes(uint32_t(qh) >> 16) ^ 0x01010101u)*0xf0u;
+            x_qs[dst + QI5_0] = ((ql >> 4) & 0x0F0F0F0F) | int(sign1);
+            continue;
+        }
+#endif
+
         // If 5th bit == 0, sign-extend nibble with 0xF0 (q - 16); if 5th bit == 1, high nibble is 0x00 (q in [0..15]).
         const int h0  = ((qh & 0x00000003) << 7) | ((qh & 0x0000000C) << 21);
         const int h1  = ((qh >> 9) & 0x00000180) | ((qh << 5) & 0x01800000);
