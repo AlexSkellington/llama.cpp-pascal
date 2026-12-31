@@ -17,8 +17,17 @@ static bool alexct_pv_fold(const ggml_tensor * dst) {
     return dst->src[0]->ne[0] == 256 && lp111_fold_shape(dst);
 }
 
+static bool alexct_pv_is_dp2a(const char * mode) {
+    return strcmp(mode, "dp2a") == 0 || strcmp(mode, "dp2a-decode") == 0;
+}
+
+static bool alexct_pv_prompt_fp32(const ggml_tensor * dst) {
+    static const bool decode_only = strcmp(lp_fattn_decode_pv_mode(), "dp2a-decode") == 0;
+    return decode_only && ggml_flash_attn_ext_is_prompt_only(dst);
+}
+
 bool ggml_cuda_fattn_packed_decode_eligible(const ggml_tensor * dst, const int cc) {
-    if (cc != GGML_CUDA_CC_DP4A) {
+    if (cc != GGML_CUDA_CC_DP4A || (!dst->src[5] && alexct_pv_prompt_fp32(dst))) {
         return false;
     }
     const char * qk = lp_fattn_decode_qk_mode();
@@ -58,7 +67,8 @@ bool ggml_cuda_fattn_packed_decode_eligible(const ggml_tensor * dst, const int c
 }
 
 bool ggml_cuda_fattn_dp2a_pv_eligible(const ggml_tensor * dst, const int cc) {
-    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_qk_mode(), "off") == 0 || strcmp(lp_fattn_decode_pv_mode(), "dp2a") != 0) {
+    if (cc != GGML_CUDA_CC_DP4A || strcmp(lp_fattn_decode_qk_mode(), "off") == 0 ||
+            !alexct_pv_is_dp2a(lp_fattn_decode_pv_mode()) || alexct_pv_prompt_fp32(dst)) {
         return false;
     }
     const ggml_tensor * Q = dst->src[0], * K = dst->src[1], * V = dst->src[2], * mask = dst->src[3];
@@ -111,11 +121,11 @@ static void alexct_pv_switch_V(ggml_backend_cuda_context & ctx, ggml_tensor * ds
 
 template <int kt, int vt, int D, int heads, bool fold, bool q16, bool pv16, bool pv8>
 static void alexct_qk_launch_queries(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int queries) {
-    const bool need_map = dst->src[5] != nullptr || dst->src[3] == nullptr ||
-            dst->src[1]->ne[1] % ALEXCT_PV_ROWS != 0 || ggml_flash_attn_ext_bias_is_indexed(dst);
     const auto launch = [&](auto tag) {
         constexpr int qcols = decltype(tag)::value;
-        if constexpr (heads == 8) {
+        if constexpr (heads == 8 && (q16 || pv16 || pv8)) {
+            const bool need_map = dst->src[5] != nullptr || dst->src[3] == nullptr ||
+                dst->src[1]->ne[1] % ALEXCT_PV_ROWS != 0 || ggml_flash_attn_ext_bias_is_indexed(dst);
             if (!need_map) {
                 launch_fattn<D, qcols, heads, char, char, fold>(ctx, dst,
                     alexct_fattn_dp2a_pv<kt, vt, D, qcols, heads, fold, q16, pv16, pv8, false>,
@@ -144,7 +154,7 @@ static void alexct_qk_launch_shape(ggml_backend_cuda_context & ctx, ggml_tensor 
         alexct_qk_launch_queries<kt, vt, D, 8, false, q16, pv16, pv8>(ctx, dst, nq);
         return;
     }
-    if constexpr (D == 256) {
+    if constexpr (D == 256 && (q16 || pv16 || pv8)) {
         // Preserve the existing live-tile skip for sparse masks.
         if (alexct_pv_fold(dst) && !dst->src[5] && ggml_get_op_params_i32(dst, 4) == 0) {
             alexct_qk_launch_queries<kt, vt, D, 8, true, q16, pv16, pv8>(ctx, dst, nq == 4 ? 3 : nq);
@@ -191,10 +201,16 @@ bool ggml_cuda_fattn_dp2a_pv(ggml_backend_cuda_context & ctx, ggml_tensor * dst)
                 alexct_qk_dispatch<false, false, true>(ctx, dst);
             }
             PASCAL_FIRED_MODE("fattn-decode-pv", "dp4a");
-        } else if (strcmp(pv, "dp2a") == 0) {
+        } else if (alexct_pv_prompt_fp32(dst)) {
+            // Only the packed kernel can consume these row lists on Pascal.
+            // Keep the quantized K/V loads and select DP4A Q.K with FP32 P.V.
+            alexct_qk_dispatch<false, false, false>(ctx, dst);
+            lp_fattn_fired_decode_tile();
+            return true;
+        } else if (alexct_pv_is_dp2a(pv)) {
             alexct_qk_dispatch<true, true, false>(ctx, dst);
             PASCAL_FIRED("0256");
-            PASCAL_FIRED_MODE("fattn-decode-pv", "dp2a");
+            PASCAL_FIRED_MODE("fattn-decode-pv", pv);
         } else {
             alexct_qk_dispatch<true, false, false>(ctx, dst);
             if (strcmp(pv, "off") != 0) {

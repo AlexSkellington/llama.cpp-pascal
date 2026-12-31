@@ -56,6 +56,7 @@ bool llama_batch_allocr::init(
     this->n_embd       = batch_inp.n_embd > 0 ? batch_inp.n_embd : batch_inp.n_embd_inp;
     this->n_embd_state = batch_inp.n_embd_state;
     this->n_seq_max    = batch_inp.n_seq_max;
+    this->prompt_only  = batch_inp.prompt_only;
 
     const int32_t n_tok = (int32_t) batch_inp.tokens.size();
 
@@ -1107,6 +1108,7 @@ llama_ubatch llama_batch_allocr::ubatch_add(const std::vector<int32_t> & idxs, u
         /*.span_type    =*/ udata->span_type.empty() ? nullptr : udata->span_type.data(),
         /*.attn_scope   =*/ udata->attn_scope.empty() ? nullptr : udata->attn_scope.data(),
         /*.data         =*/ std::move(udata),
+        /*.prompt_only  =*/ prompt_only,
     };
 
     if (debug > 0) {
@@ -1327,6 +1329,7 @@ void llama_batch_ext::clear() {
     state .clear();
     span_types.clear();
     n_embd = 0;
+    prompt_only = false;
 }
 
 int32_t llama_batch_ext::add_token(llama_seq_id seq_id) {
@@ -1539,6 +1542,10 @@ void llama_batch_ext_free(llama_batch_ext * batch) {
 
 void llama_batch_ext_clear(llama_batch_ext * batch) {
     batch->clear();
+}
+
+void llama_batch_ext_set_prompt_only(llama_batch_ext * batch) {
+    batch->prompt_only = true;
 }
 
 int32_t llama_batch_ext_add(llama_batch_ext * batch, llama_seq_id seq_id) {
