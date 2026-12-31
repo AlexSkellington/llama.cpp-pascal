@@ -510,8 +510,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI5_1;
     const int kqsx = txi % QI5_1;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, !fallback && J >= 72>(I, nrows*nwarps, J >= 80 ? 1 : 2);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
         if (fallback) {
@@ -548,8 +551,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, !fallback && J >= 72>(I, nwarps * rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
         if (fallback) {
@@ -589,7 +595,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     const int kbx  = txi / QI8_0;
     const int kqsx = txi % QI8_0;
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nrows*nwarps, J >= 80 ? 4 : 8);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -613,7 +619,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
-    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
@@ -923,7 +929,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k || prec_src1 == GGML_PREC_Q8_LPMOE>(I, nrows*nwarps, J > 112 ? 4 : 8);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && (split_k || prec_src1 == GGML_PREC_Q8_LPMOE)) || (!fallback && J >= 128 && prec_src1 == GGML_PREC_Q8_LPMOE)>(I, nrows*nwarps, J > 112 ? 1 : 8);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -1005,8 +1011,11 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 4;
+    constexpr int part_sc = ggml_cuda_mmq_x_part<true, J >= 128 && prec_src1 == GGML_PREC_Q8_LPMOE>(I, nwarps*rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_sc)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_sc; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
         const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
@@ -1045,7 +1054,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps, J >= 64 ? 2 : 8);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nrows*nwarps, J >= 128 ? 1 : (J >= 64 ? 2 : 8));
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -1092,8 +1101,11 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 4;
+    constexpr int part_sc = ggml_cuda_mmq_x_part<true, !fallback && J >= 128>(I, nwarps*rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_sc)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_sc; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
         const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
@@ -1681,7 +1693,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI4_NL;
     const int kqsx = txi % QI4_NL;
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nrows*nwarps, J >= 80 ? 4 : 8);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -1709,7 +1721,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
-    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
@@ -1754,7 +1766,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI_MXFP4;
     const int kqsx = txi % QI_MXFP4;
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 64)>(I, nrows*nwarps, (!fallback && J >= 64) ? 1 : 8);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -1782,8 +1794,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, !fallback && J >= 64>(I, nwarps * rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
         const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
@@ -1863,8 +1878,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fu
     const int kbx = threadIdx.x % threads_per_row;
     const int row_in_warp = threadIdx.x / threads_per_row;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, !fallback && J >= 64>(I, rows_per_warp * nwarps, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += rows_per_warp * nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += rows_per_warp * nwarps) {
         int i = i0 + threadIdx.y * rows_per_warp + row_in_warp;
 
         if constexpr (fallback) {
@@ -1977,7 +1995,7 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
     const int kqsx       = threadIdx.x % threads_per_row;
     const int dst_offset = kqsx * (QI8_0 / 2);
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nrows*nwarps);
+    constexpr int part = ggml_cuda_mmq_x_part<true, split_k || J >= 64>(I, nrows*nwarps, (split_k && J < 64) ? 1 : (J >= 64 ? 4 : 8));
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -2021,7 +2039,7 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
 
     const int ksx = threadIdx.x % scale_entries_per_block;
 
-    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nwarps);
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, split_k || J >= 64>(I, nwarps, (split_k && J < 64) ? 1 : (J >= 64 ? 4 : 8));
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
@@ -2073,7 +2091,7 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
     const int shift = 2 * ((kqsx >> 1) & 3);
     const int woff  = 8 * (kqsx >> 3) + 4 * (kqsx & 1);
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nrows*nwarps);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || J >= 64>(I, nrows*nwarps, J >= 64 ? 4 : 8);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -2098,7 +2116,7 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
 
     const int ksx = threadIdx.x % scale_entries_per_block;
 
-    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nwarps);
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, (fallback && split_k) || J >= 64>(I, nwarps, J >= 64 ? 4 : 8);
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll

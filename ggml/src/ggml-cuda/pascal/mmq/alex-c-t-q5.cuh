@@ -23,7 +23,7 @@ static __device__ __forceinline__ void Alex_C_T_load_tiles_q5_0(
     const int kbx  = txi / QI5_0;
     const int kqsx = txi % QI5_0;
 
-    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows * nwarps);
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 48)>(I, nrows * nwarps, J >= 80 ? 1 : (J >= 64 ? 4 : 8));
 #pragma unroll 1
     for (int ip = 0; ip < I; ip += part)
 #pragma unroll
@@ -48,8 +48,11 @@ static __device__ __forceinline__ void Alex_C_T_load_tiles_q5_0(
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, !fallback && J >= 80>(I, nwarps * rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
         const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
         const block_q5_0 * bxi = (const block_q5_0 *) x + kbx0 + i_src*stride + kbxd;
