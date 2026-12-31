@@ -226,10 +226,10 @@ and, after many tokens, a greedy text:
   shared memory size that changes the occupancy changes the split. A minimum of
   two blocks for the 32-column `lpdp4a_tile` took it from 80 to 128 registers
   and from three blocks per SM to two.
-- **Loop shape under fast math.** In `a*b + c*d` the compiler picks which
-  product is fused by the shape of the surrounding loops. The DP2A value path
-  states its rounding with `__fmaf_rn` and `__fmul_rn`, so its loops can be
-  rescheduled without a change of the output.
+- **Loop shape under fast math.** In `a*b + c*d`, the compiler can choose
+  which product to fuse based on the surrounding loops. The mapped DP2A
+  tile uses the reference rescale and accumulation schedule. The unmapped
+  DP2A tile retains the explicit rounded multiply and FMA.
 
 `__syncwarp()` between two column passes adds no instruction on sm_61. It keeps
 ptxas from mixing the passes, which is what filled the 128 registers.
