@@ -379,7 +379,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             mapped && cpw == 2 && (ncols == 16 ? q16 : pv8 && !q16) ? nblk : 0;
 #pragma unroll (unroll_b)
         for (int b = 0; b < nblk; ++b) {
-            if (qk_fence > 0 && b % qk_fence == qk_fence/2) {
+            if constexpr (qk_fence > 0) if (b % qk_fence == qk_fence/2) {
                 alexct_pv_stage_fence();
             }
             int sum[cpw] = {0};
