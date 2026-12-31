@@ -220,17 +220,16 @@ emitted shared-load width and the two- versus three-block configurations.
 
 Set `GGML_CUDA_PASCAL_FATTN_DECODE_QK=dp2a` and
 `GGML_CUDA_PASCAL_FATTN_DECODE_PV=dp2a-decode` to opt in on SM 6.1.
-On Qwen4 prompt-only server batches, FlashAttention without a row list
-uses its regular route. Sparse attention with a row list keeps the packed
-quantized cache reader and uses DP4A for Q.K with FP32 P.V. Generation and
-speculative verification retain DP2A. Mixed batches and clients without
-a prompt hint follow the ordinary DP2A mode.
+On Qwen4 prompt-only server batches, QSA omits row lists and FlashAttention
+uses the regular Pascal prefill route (identical to leaving the decode
+switches unset). Generation and speculative verification keep row lists
+and DP2A. Mixed batches and clients without a prompt hint follow the
+ordinary DP2A mode.
 
 This mode can change generated text. Compare against both ordinary DP2A
 and the unset modes at matched stock clocks. Record which attention
 routes fire, and check incremental prompts, prompt tails and MTP
-verification as well as bulk prefill. The sparse prompt path retains
-its row lists, so its throughput may differ from the unset graph.
+verification as well as bulk prefill.
 
 ### What can change the output bits of an attention kernel
 
