@@ -215,3 +215,21 @@ shared memory and both error and time before considering a default change.
 For the legacy QK tile compare D=256, GQA2/4/6/8, aligned and partial KV, Q8_0
 and IQ4_NL. Include packed prefill independently from decode and verify the
 emitted shared-load width and the two- versus three-block configurations.
+
+### What can change the output bits of an attention kernel
+
+Two changes that leave the source arithmetic alone can still move the last bits
+and, after many tokens, a greedy text:
+
+- **Blocks per SM.** `launch_fattn` splits the keys by the occupancy of the
+  kernel, and the parts are summed in FP32. A launch bound, register count or
+  shared memory size that changes the occupancy changes the split. A minimum of
+  two blocks for the 32-column `lpdp4a_tile` took it from 80 to 128 registers
+  and from three blocks per SM to two.
+- **Loop shape under fast math.** In `a*b + c*d` the compiler picks which
+  product is fused by the shape of the surrounding loops. The DP2A value path
+  states its rounding with `__fmaf_rn` and `__fmul_rn`, so its loops can be
+  rescheduled without a change of the output.
+
+`__syncwarp()` between two column passes adds no instruction on sm_61. It keeps
+ptxas from mixing the passes, which is what filled the 128 registers.

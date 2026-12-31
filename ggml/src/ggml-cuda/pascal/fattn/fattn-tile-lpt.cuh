@@ -1418,7 +1418,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         constexpr int ncols2_eff = fold_gqa ? 6 : ncols2;
         const int row = alexct_ns ? warp_mask_row :
             fastmodulo(col_Q_0 + (jc0 + (threadIdx.y / np)*cpw)/ncols2_eff, ne01);
-        const half * row_mask = maskp ? maskp + int64_t(row)*stride_mask + k_VKQ_0 : nullptr;
+        const half * row_mask = maskp + int64_t(row)*stride_mask + k_VKQ_0; // read only with a mask
 
 #pragma unroll
         for (int i_KQ_0 = 0; i_KQ_0 < nbatch_fa; i_KQ_0 += np*warp_size) {

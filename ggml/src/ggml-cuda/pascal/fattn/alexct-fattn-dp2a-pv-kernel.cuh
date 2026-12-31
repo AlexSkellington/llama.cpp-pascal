@@ -41,6 +41,12 @@ static constexpr __host__ __device__ int alexct_pv_v_index(const int dim4) { // 
     return D == 256 ? (dim4 & 1)*(D/8) + (dim4 >> 1) : dim4;
 }
 
+// Ends a stage of the tile for the compiler. On sm_61 it adds no instruction. Without it ptxas mixes the shared memory reads and sums
+// of consecutive column passes, and their values together need more than the 128 registers.
+static __device__ __forceinline__ void alexct_pv_stage_fence() {
+    __syncwarp();
+}
+
 // The loaders: a thread reads the same words of every nthr/per_row-th row, so that the addresses advance by constants
 // (32-bit unsigned: the high word of an offset inside a tile is 0 and needs no register).
 
@@ -192,6 +198,7 @@ static __global__ void alexct_fattn_dp2a_pv(
     constexpr int ncols1_eff = fold ? ncols/6 : ncols1;
     constexpr int ncols_used = ncols1_eff*ncols2_eff;
     constexpr bool one_q = ncols2_eff % cpw == 0; // the columns of a warp belong to one query (one mask row)
+    constexpr bool pv8_fence = pv8 && !q16 && mapped && D == 256 && cpw == 4;
     static_assert(D == 128 || D == 256, "bad head size");
     static_assert(ncols % nwarps == 0 || ncols2 == 1, "bad ncols");
 
@@ -367,8 +374,14 @@ static __global__ void alexct_fattn_dp2a_pv(
         // lane = key
         float KQ[cpw] = {0.0f};
         constexpr int unroll_b = D == 256 && cpw > 2 ? (q16 ? 1 : 4) : nblk; // unrolled eight times, the wide tiles spill
+        // Blocks per fence, 0 = none. Only the shapes that spill without one.
+        constexpr int qk_fence = D != 256 || pv16 ? 0 : pv8_fence ? 4 :
+            mapped && cpw == 2 && (ncols == 16 ? q16 : pv8 && !q16) ? nblk : 0;
 #pragma unroll (unroll_b)
         for (int b = 0; b < nblk; ++b) {
+            if (qk_fence > 0 && b % qk_fence == qk_fence/2) {
+                alexct_pv_stage_fence();
+            }
             int sum[cpw] = {0};
 #pragma unroll
             for (int w = 0; w < 8; w += 2) {
@@ -399,6 +412,7 @@ static __global__ void alexct_fattn_dp2a_pv(
 
         float pn[cpw]; // P relative to the largest P of the tile
         float ps[cpw]; // that largest P
+        float out_scale[cpw]; // rescale of the sums so far, applied with the sums of this tile
         float m = 0.0f;
         const half * mask_t = ptr_shared ? (const half *) ((const volatile unsigned long long *) ptrs)[2] : mask;
 #pragma unroll
@@ -433,9 +447,13 @@ static __global__ void alexct_fattn_dp2a_pv(
             KQ_max[jc] = max_new;
             const float weight = expf(KQ[jc] - max_new);
             KQ_sum[jc] = KQ_sum[jc]*rescale + weight;
+            if constexpr (pv16) {
+                out_scale[jc] = rescale;
+            } else {
 #pragma unroll
-            for (int i = 0; i < dpl; ++i) {
-                out[jc][i] *= rescale;
+                for (int i = 0; i < dpl; ++i) {
+                    out[jc][i] *= rescale;
+                }
             }
             if constexpr (pv_quant) {
                 ps[jc] = expf(tile_max - max_new);
@@ -475,13 +493,22 @@ static __global__ void alexct_fattn_dp2a_pv(
             // cpw*dpl sums beside as many outputs, more than the 128 registers.
             const int   block = threadIdx.x*dpl/32;
             const float dmax  = V_max[block]*(1.0f/ALEXCT_PV_QMAX);
-            constexpr int dpp = cpw > 2 ? 4 : dpl;
             constexpr int cols_per_pass = q16 && cpw > 2 ? 2 : cpw;
+            constexpr int dpp = cpw > 2 ? 4 : dpl;
+            // The sums are exact integers, so the fences below change the schedule and never the result.
+            constexpr bool col_fence = q16 && D == 256 && cpw > 2 && (mapped || (cpw == 3 && !fold));
+            constexpr bool dim_fence = col_fence && fold && cpw == 4;
             const auto accumulate = [&](auto start) {
                 constexpr int first = decltype(start)::value;
                 constexpr int pass_cols = cpw - first < cols_per_pass ? cpw - first : cols_per_pass;
+                if constexpr (col_fence) {
+                    alexct_pv_stage_fence();
+                }
 #pragma unroll
                 for (int d0 = 0; d0 < dpl; d0 += dpp) {
+                    if (dim_fence && d0 > 0) {
+                        alexct_pv_stage_fence();
+                    }
                     int acc[pass_cols][dpp];
 #pragma unroll
                     for (int jc = 0; jc < pass_cols; ++jc) {
@@ -516,7 +543,9 @@ static __global__ void alexct_fattn_dp2a_pv(
                         const float s = ps[first + jc]*dmax;
 #pragma unroll
                         for (int i = 0; i < dpp; ++i) {
-                            out[first + jc][d0 + i] += s*float(acc[jc][i]);
+                            // Fixed rounding. Left to fast math, the shape of the loops picks which product is fused, and the
+                            // last bit of the output changes with it.
+                            out[first + jc][d0 + i] = __fmaf_rn(out[first + jc][d0 + i], out_scale[first + jc], __fmul_rn(s, float(acc[jc][i])));
                         }
                     }
                 }
@@ -530,6 +559,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             // Store the rounded P*d as hi*256 + lo, with two signed byte planes.
             // A warp packs four keys without changing the order of the V tile.
             constexpr int groups = nrows/4;
+            constexpr int group_unroll = pv8_fence ? groups : 2;
             constexpr int p_stride = nblk*groups;
             constexpr int cols_per_pass = cpw >= 4 ? 2 : 1;
             const int column = threadIdx.y*cpw;
@@ -562,12 +592,18 @@ static __global__ void alexct_fattn_dp2a_pv(
             const auto accumulate = [&](auto first) {
                 constexpr int start_col = decltype(first)::value;
                 constexpr int count = cpw - start_col < cols_per_pass ? cpw - start_col : cols_per_pass;
+                if constexpr (pv8_fence) {
+                    alexct_pv_stage_fence();
+                }
 #pragma unroll
                 for (int d0 = 0; d0 < dpl; d0 += 4) {
+                    if (pv8_fence && d0 > 0) {
+                        alexct_pv_stage_fence();
+                    }
                     int lo[count][4] = {};
                     int hi[count][4] = {};
                     const int at = alexct_pv_v_index<D>(threadIdx.x*(dpl/4) + d0/4);
-#pragma unroll (2)
+#pragma unroll (group_unroll)
                     for (int g = 0; g < groups; ++g) {
                         const int4 v = V_tile[g*(D/4) + at];
                         const int values[4] = {v.x, v.y, v.z, v.w};
@@ -606,8 +642,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
             __syncthreads();
             const int block = threadIdx.x*dpl/32;
-            constexpr int group_unroll = mapped && D == 256 && cpw > 1 ? 1 : nrows/4;
-#pragma unroll (group_unroll)
+#pragma unroll
             for (int group = 0; group < nrows/4; ++group) {
                 float d[4];
 #pragma unroll
