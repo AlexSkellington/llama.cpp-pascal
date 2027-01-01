@@ -46,3 +46,4 @@ See the [category switch table](registry/mmq-switches.md).
 
 - Layout: D5 moves under way: fork-only blocks of 40+ lines now sit in `pascal/mmq/` folders (each is included at its old position, moved verbatim); smaller hooks stay in the upstream files.
 - Edge tiles (rows not a multiple of 128, or the small 64-row tiles): on SM 6.1 their loaders clamp only the source row and load up to 8 rows at a time where the registers are full (`ggml_cuda_mmq_x_part`), so the sums stay in registers. The full tiles keep their code. Not timed on a card yet.
+- Full tiles: the last kernels with a stack frame (Q1_0 and Q2_0 with 64 columns, Q5_K and Q6_K with 128 and TQ1_0 tiled with 8) keep the constant part of a row apart from the row of the thread on SM 6.1 (`ggml_cuda_mmq_split_rows`), and the split K kernels of Q5_K keep `kbc_stop` in shared memory. Also covers the Q5_K edge tile with 128 columns. All other kernels keep their code. Not timed on a card yet.
