@@ -1,9 +1,10 @@
 // lane groups: whole K in one pass of one group.
 // Alex_C.T Pascal fork, D5 category "mmvq". Fragment of ggml/src/ggml-cuda/mmvq.cu: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/mmvq.md.
-    if constexpr (kt_listed(type)) { // local patch kt: per-shape launch shape on sm_61 (dense, 1..3 columns, no MoE ids)
+    if constexpr (kt_listed(type)) { // local patch kt: per-shape launch shape on sm_61 (dense, 1..5 columns, no MoE ids)
         if (!has_ids && fusion.shared_up == nullptr && table_id == MMVQ_PARAMETERS_GENERIC && GGML_CUDA_CC_IS_NVIDIA(cc) &&
-                cc == GGML_CUDA_CC_DP4A && ncols_dst >= 1 && ncols_dst <= 3 && kt_on()) {
-            const kt_shape ks = kt_pick(type, ncols_dst, blocks_per_row_x, nrows_x);
+                cc == GGML_CUDA_CC_DP4A && ncols_dst >= 1 && ncols_dst <= 5 && kt_on()) {
+            const int nsm = ggml_cuda_info().devices[device].nsm;
+            const kt_shape ks = kt_pick(type, ncols_dst, blocks_per_row_x, nrows_x, nsm);
             if (ks.nw > 0) {
                 const bool kt_fused = fusion.gate != nullptr || fusion.x_bias != nullptr || fusion.gate_bias != nullptr ||
                                       fusion.x_scale != nullptr || fusion.gate_scale != nullptr;
@@ -33,17 +34,16 @@
                 };
                 using I1 = std::integral_constant<int, 1>; using I2 = std::integral_constant<int, 2>;
                 using I3 = std::integral_constant<int, 3>; using I4 = std::integral_constant<int, 4>;
-                using I8 = std::integral_constant<int, 8>;
+                using I5 = std::integral_constant<int, 5>; using I8 = std::integral_constant<int, 8>;
                 const auto go_rpb = [&](auto c_tag, auto nw_tag) {
                     return go(c_tag, nw_tag, I1{}) || go(c_tag, nw_tag, I2{}) || go(c_tag, nw_tag, I4{}) || go(c_tag, nw_tag, I8{});
                 };
                 const auto go_nw = [&](auto c_tag) {
                     return go_rpb(c_tag, I1{}) || go_rpb(c_tag, I2{}) || go_rpb(c_tag, I4{}) || go_rpb(c_tag, I8{});
                 };
-                if (go_nw(I1{}) || go_nw(I2{}) || go_nw(I3{})) {
+                if (go_nw(I1{}) || go_nw(I2{}) || go_nw(I3{}) || go_nw(I4{}) || go_nw(I5{})) {
                     return;
                 }
             }
         }
     }
-
