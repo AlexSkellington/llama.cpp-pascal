@@ -198,10 +198,9 @@ static __global__ void alexct_fattn_dp2a_pv(
     constexpr int ncols1_eff = fold ? ncols/6 : ncols1;
     constexpr int ncols_used = ncols1_eff*ncols2_eff;
     constexpr bool one_q = ncols2_eff % cpw == 0; // the columns of a warp belong to one query (one mask row)
+    // The one-head tiles with rows keep the plain DP2A update. They do not spill, and stated rounding makes them run 1.7% more instructions.
+    constexpr bool plain_update = mapped && ncols2 == 1;
     constexpr bool pv8_fence = pv8 && !q16 && mapped && D == 256 && cpw == 4;
-    // Mapped QSA must keep the reference DP2A update. Different CUDA
-    // front ends can fuse a different product across the tile handoff.
-    constexpr bool reference_pv = q16 && pv16 && mapped;
     static_assert(D == 128 || D == 256, "bad head size");
     static_assert(ncols % nwarps == 0 || ncols2 == 1, "bad ncols");
 
@@ -234,10 +233,12 @@ static __global__ void alexct_fattn_dp2a_pv(
 
     // The wide tiles read their pointers from shared memory once per tile, or they would spill to local memory.
     constexpr bool ptr_shared = cpw > 2;
+    // One narrow DP4A shape needs its mask pointer there too.
+    constexpr bool mask_shared = ptr_shared || (pv8 && !q16 && !mapped && D == 256 && ncols == 8 && kt == GGML_TYPE_Q8_0 && vt == GGML_TYPE_Q8_0);
     __shared__ int4 ptrs[2]; // K, V, mask
     __shared__ int  row_map[mapped ? nrows : 1];
     __shared__ int  q_row[columns]; // mask row of each column
-    if (ptr_shared && threadIdx.x == 0 && threadIdx.y == 0) {
+    if (mask_shared && threadIdx.x == 0 && threadIdx.y == 0) {
         ((const void **) ptrs)[0] = K;
         ((const void **) ptrs)[1] = V;
         ((const void **) ptrs)[2] = mask;
@@ -374,8 +375,8 @@ static __global__ void alexct_fattn_dp2a_pv(
         float KQ[cpw] = {0.0f};
         constexpr int unroll_b = D == 256 && cpw > 2 ? (q16 ? 1 : 4) : nblk; // unrolled eight times, the wide tiles spill
         // Blocks per fence, 0 = none. Only the shapes that spill without one.
-        constexpr int qk_fence = D != 256 || pv16 ? 0 : pv8_fence ? 4 :
-            mapped && cpw == 2 && (ncols == 16 ? q16 : pv8 && !q16) ? nblk : 0;
+        constexpr bool qk_pair = q16 && mapped && ncols == 16;
+        constexpr int qk_fence = D != 256 || pv16 ? 0 : pv8 && (cpw == 4 || qk_pair) ? 4 : qk_pair ? nblk : 0;
 #pragma unroll (unroll_b)
         for (int b = 0; b < nblk; ++b) {
             if constexpr (qk_fence > 0) if (b % qk_fence == qk_fence/2) {
@@ -413,7 +414,9 @@ static __global__ void alexct_fattn_dp2a_pv(
         float ps[cpw]; // that largest P
         float out_scale[cpw]; // rescale of the sums so far, applied with the sums of this tile
         float m = 0.0f;
-        const half * mask_t = ptr_shared ? (const half *) ((const volatile unsigned long long *) ptrs)[2] : mask;
+        // Both names are the same rows. Reading the array by name frees the register pair of the pointer, which only some shapes gain from.
+        constexpr bool row_map_direct = D == 256 && (q16 ? (pv16 ? cpw == 4 : ncols == 16) : !fold && cpw == 4 && vt == GGML_TYPE_Q8_0);
+        const half * mask_t = mask_shared ? (const half *) ((const volatile unsigned long long *) ptrs)[2] : mask;
 #pragma unroll
         for (int jc = 0; jc < cpw; ++jc) {
             if (jc == 0 || !one_q) {
@@ -427,7 +430,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             }
             float key_bias = m;
             if constexpr (mapped) {
-                if (tile_rows && tile_rows[threadIdx.x] < 0) {
+                if (tile_rows && (row_map_direct ? row_map : tile_rows)[threadIdx.x] < 0) {
                     key_bias = -INFINITY;
                 } else if (bias.bias_idxs) {
                     const int col = jc + threadIdx.y*cpw;
@@ -443,7 +446,7 @@ static __global__ void alexct_fattn_dp2a_pv(
             KQ_max[jc] = max_new;
             const float weight = expf(KQ[jc] - max_new);
             KQ_sum[jc] = KQ_sum[jc]*rescale + weight;
-            if constexpr (pv16 && !reference_pv) {
+            if constexpr (pv16 && !plain_update) {
                 out_scale[jc] = rescale;
             } else {
 #pragma unroll
@@ -491,7 +494,8 @@ static __global__ void alexct_fattn_dp2a_pv(
             const float dmax  = V_max[block]*(1.0f/ALEXCT_PV_QMAX);
             constexpr int cols_per_pass = q16 && cpw > 2 ? 2 : cpw;
             constexpr int dpp = cpw > 2 ? 4 : dpl;
-            constexpr bool col_fence = q16 && D == 256 && !mapped && cpw == 3 && !fold;
+            // The sums are exact integers, so the fence changes the schedule and never the result.
+            constexpr bool col_fence = q16 && D == 256 && cpw > 2 && (mapped || (cpw == 3 && !fold));
             const auto accumulate = [&](auto start) {
                 constexpr int first = decltype(start)::value;
                 constexpr int pass_cols = cpw - first < cols_per_pass ? cpw - first : cols_per_pass;
@@ -534,10 +538,16 @@ static __global__ void alexct_fattn_dp2a_pv(
                         const float s = ps[first + jc]*dmax;
 #pragma unroll
                         for (int i = 0; i < dpp; ++i) {
-                            if constexpr (reference_pv) {
-                                out[first + jc][d0 + i] += s*float(acc[jc][i]);
+                            // Fixed rounding. Left to fast math, the compiler version and the shape of the loops pick which product
+                            // is fused, and the last bit of the output changes with it. The mapped tiles fuse the sum for all columns
+                            // of a warp but the last one, as CUDA 12.9 compiled them before the rounding was fixed.
+                            float & o = out[first + jc][d0 + i];
+                            if constexpr (plain_update) {
+                                o += s*float(acc[jc][i]);
+                            } else if (mapped && first + jc < cpw - 1) {
+                                o = __fmaf_rn(s, float(acc[jc][i]), __fmul_rn(o, out_scale[first + jc]));
                             } else {
-                                out[first + jc][d0 + i] = __fmaf_rn(out[first + jc][d0 + i], out_scale[first + jc], __fmul_rn(s, float(acc[jc][i])));
+                                o = __fmaf_rn(o, out_scale[first + jc], __fmul_rn(s, float(acc[jc][i])));
                             }
                         }
                     }
@@ -558,6 +568,8 @@ static __global__ void alexct_fattn_dp2a_pv(
             const int column = threadIdx.y*cpw;
             const int key = threadIdx.x;
             const int start = key & ~3;
+            // Only the first lane of four uses the other three. A fixed distance needs no register for the source lane.
+            constexpr bool shfl_fixed = D == 256 && (q16 ? qk_pair : (ncols == 8 || ncols == 32) && !(mapped && fold));
             int2 * const packed_p = reinterpret_cast<int2 *>(KP_tile);
 #pragma unroll (1)
             for (int b = 0; b < nblk; ++b) {
@@ -568,9 +580,9 @@ static __global__ void alexct_fattn_dp2a_pv(
                     const int bounded = max(-ALEXCT_PV_DP4A_QMAX, min(ALEXCT_PV_DP4A_QMAX, q));
                     const int hi = (bounded + 128) >> 8;
                     const uint32_t bytes = uint32_t(uint8_t(bounded - 256*hi)) | (uint32_t(uint8_t(hi)) << 8);
-                    const uint32_t p1 = __shfl_sync(0xffffffffu, bytes, start + 1);
-                    const uint32_t p2 = __shfl_sync(0xffffffffu, bytes, start + 2);
-                    const uint32_t p3 = __shfl_sync(0xffffffffu, bytes, start + 3);
+                    const uint32_t p1 = shfl_fixed ? __shfl_down_sync(0xffffffffu, bytes, 1) : __shfl_sync(0xffffffffu, bytes, start + 1);
+                    const uint32_t p2 = shfl_fixed ? __shfl_down_sync(0xffffffffu, bytes, 2) : __shfl_sync(0xffffffffu, bytes, start + 2);
+                    const uint32_t p3 = shfl_fixed ? __shfl_down_sync(0xffffffffu, bytes, 3) : __shfl_sync(0xffffffffu, bytes, start + 3);
                     if ((key & 3) == 0) {
                         const int lo_word = int(__byte_perm(bytes | (p1 << 16), p2 | (p3 << 16), 0x6420));
                         const int hi_word = int(__byte_perm(bytes | (p1 << 16), p2 | (p3 << 16), 0x7531));
