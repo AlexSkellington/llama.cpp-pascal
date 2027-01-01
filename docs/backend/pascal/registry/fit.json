@@ -210,7 +210,7 @@
    "patch": "fit-kv-pool",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "src/models/qwen4exp.cpp:1358"
+    "src/models/qwen4exp.cpp:1362"
    ],
    "origin": "pascal",
    "source": "ledger"

@@ -241,10 +241,17 @@ and, after many tokens, a greedy text:
   shared memory size that changes the occupancy changes the split. A minimum of
   two blocks for the 32-column `lpdp4a_tile` took it from 80 to 128 registers
   and from three blocks per SM to two.
-- **Loop shape under fast math.** In `a*b + c*d`, the compiler can choose
-  which product to fuse based on the surrounding loops. The mapped DP2A
-  tile uses the reference rescale and accumulation schedule. The unmapped
-  DP2A tile retains the explicit rounded multiply and FMA.
+- **Loop shape under fast math.** In `a*b + c*d`, the compiler version and the
+  surrounding loops decide which product is fused. The DP2A tiles fix it with
+  explicit FMAs. The mapped tiles fuse the new sum for all columns of a warp but
+  the last one, and the last column fuses the rescale. This is what CUDA 12.9 made
+  of the plain source that reference texts come from, so keep both forms.
+  One-head tiles with rows (`ncols2 == 1`) still use the plain source.
+  The unmapped tiles fuse the rescale for every column.
 
 `__syncwarp()` between two column passes adds no instruction on sm_61. It keeps
 ptxas from mixing the passes, which is what filled the 128 registers.
+
+The DP2A tiles do not spill at 128 registers with CUDA 12.9. The fences and the
+choice between `row_map` and its pointer are tuned per shape for that compiler.
+Check `ptxas -v` for stack use again after a change to the tile or the compiler.
