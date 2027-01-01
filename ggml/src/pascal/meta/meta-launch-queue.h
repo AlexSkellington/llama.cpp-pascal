@@ -8,7 +8,7 @@ class lp170_queue {
 public:
     static bool on() {
         static const bool v = [] { const char * e = getenv("GGML_META_LP170_QUEUE"); return PASCAL_ON("0170", true) && (e == nullptr || atoi(e) != 0); }();
-        return v;
+        return ggml_pascal_meta_scheduling_on() && v;
     }
     static lp170_queue & get() {
         static lp170_queue * q = new lp170_queue; // never freed: the thread sleeps in it until the process ends

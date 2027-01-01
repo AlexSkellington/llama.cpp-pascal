@@ -110,8 +110,20 @@ median time until the server is ready.
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/load.json](registry/load.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0215 | direct-disk-loader | Loads the GPU tensors of the model and the projector straight from disk: O_DIRECT reads, several in flight, into a small pinned ring, uploaded to every GPU while the next parts are read. Nothing stays in the page cache. Off by default; falls back to the usual loader and names the reason when the disk or driver refuses. A second switch sets up the contexts while a thread reads the weights. | `LLAMA_DIRECT_LOAD`, `LLAMA_DIRECT_LOAD_CTX`, `LLAMA_PASCAL_ON=0215` | yes | opt-in |
+| load-model | Load model | Direct model reads from disk with staged device load controls. | `LLAMA_PASCAL_LOAD_MODEL`, `LLAMA_PASCAL_OFF=load-model` | yes | default-on |
+
+Historical IDs and legacy probe aliases
+
+- `load-model` owns `0215`
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_LOAD_MODEL` (`off`, `auto`). Optional staged direct disk reads. Off uses the standard loader.
+
+Auto retains the opt-in direct-load flag and its platform and model checks.

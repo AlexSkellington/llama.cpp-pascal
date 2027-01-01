@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include "gated_delta_net.cuh"
 #include "gated-delta-net-mma.cuh"
 #include "ggml-cuda/common-context.cuh"
@@ -46,6 +47,15 @@ static __device__ __forceinline__ float gdn_rms_norm_scale(const float * row, co
 
 // T: type of q, k and v
 // prologue: q and k are the raw rows, beta the logits and g the alpha of the gate (see ggml_cuda_gated_delta_net_prologue)
+// These two steps are also used by the sequential tail of the chunked scan.
+static __device__ __forceinline__ float gdn_scalar_delta(float value, float decay, float dot, float beta) {
+    return (value - decay * dot) * beta;
+}
+
+static __device__ __forceinline__ float gdn_scalar_update(float state, float decay, float key, float delta) {
+    return decay * state + key * delta;
+}
+
 template <typename T, int S_v, bool KDA, bool keep_rs_t, bool replay = false, int cols_per_warp = gdn_cols_per_warp, bool prologue = false>
 __global__ void __launch_bounds__((ggml_cuda_get_physical_warp_size() < S_v ? ggml_cuda_get_physical_warp_size() : S_v) * 4, 2)
 gated_delta_net_cuda(const T *     q,
@@ -238,14 +248,14 @@ gated_delta_net_cuda(const T *     q,
             float kv_col = warp_reduce_sum<lanes_per_col>(kv_shard);
 
             // delta[col] = (v[col] - g * kv[col]) * beta
-            float delta_col = (ggml_cuda_cast<float>(v_t[col]) - g_val * kv_col) * beta_val;
+            float delta_col = gdn_scalar_delta(ggml_cuda_cast<float>(v_t[col]), g_val, kv_col, beta_val);
 
             // fused: S[i][col] = g * S[i][col] + k[i] * delta[col]
             // attn[col] = (S^T @ q)[col] = sum_i S[i][col] * q[i]
             float attn_partial = 0.0f;
 #pragma unroll
             for (int r = 0; r < rows_per_lane; r++) {
-                s_shard[r]  = g_val * s_shard[r] + k_reg[r] * delta_col;
+                s_shard[r]  = gdn_scalar_update(s_shard[r], g_val, k_reg[r], delta_col);
                 attn_partial += s_shard[r] * q_reg[r];
             }
 
@@ -645,12 +655,14 @@ static void ggml_cuda_op_gated_delta_net_t(
             GDN_LAUNCH(true, false, false);
         }
     } else {
+        const int cc = ggml_cuda_info().devices[ctx.device].cc;
         static const bool lp0122 = PASCAL_ON("0122", kd_env_on("GGML_CUDA_LP0122"));
         if (keep_rs) {
             GDN_LAUNCH(false, true, false);
-        } else if (src_pend && lp0122 && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {
+        } else if (src_pend && lp0122 && (cc != GGML_CUDA_CC_DP4A || ggml_pascal_mode_on(ggml_pascal_gdn_mode())) && n_tokens >= 64 && !rep.keep && rep.st[0] == nullptr) {
             // local patch 0122: replay into the state output, then the 85-register plain kernel in place
             PASCAL_FIRED("0122");
+            if (cc == GGML_CUDA_CC_DP4A) { PASCAL_FIRED_MODE("gdn-kernels", "auto"); }
             gdn_replay_args rep_only = rep;
             rep_only.keep = true;
             GDN_LAUNCH_N(false, false, true, 0, rep_only);

@@ -1,0 +1,172 @@
+{
+ "category": "ubatch",
+ "patches": [
+  {
+   "id": "ubatch-policy",
+   "name": "Ubatch policy",
+   "category": "ubatch",
+   "description": "Automatic microbatch sizing, shared-pool budget and measured throughput tables.",
+   "switch": [
+    "GGML_CUDA_PASCAL_UBATCH"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0175",
+    "0175b",
+    "0175c",
+    "KV-UNIFIED-SIZING",
+    "UB-KV-BUDGET",
+    "UB-SPEED-TABLE"
+   ],
+   "legacy_controls": [
+    "LLAMA_UB_ADAPT",
+    "LLAMA_UB_RESERVE",
+    "LLAMA_UB_KV_LOG",
+    "LLAMA_KVU_POOL_FULL",
+    "LLAMA_KV_UNIFIED_RES",
+    "LLAMA_RESERVE_LOG",
+    "LLAMA_UB_KV_BUDGET",
+    "LLAMA_UB_KV_MIN_CTX",
+    "LLAMA_UB_SPEED_TABLE"
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
+  }
+ ],
+ "switches": [
+  {
+   "name": "GGML_CUDA_PASCAL_UBATCH",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "Adaptive microbatch fitting and measured caps; off keeps existing reservation bounds.",
+   "read_at": [
+    "ggml/include/ggml-pascal-modes.h:78"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_ARG_UBATCH_RESERVE",
+   "kind": "CLI env alias",
+   "default": "as --ubatch-reserve",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "env form of --ubatch-reserve: adaptive ubatch: size the compute buffer for ubatches of N tokens at the full context, and run larger ones (up to --ubatch-size)...",
+   "read_at": [
+    "common/arg.cpp:1673"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_KVU_POOL_FULL",
+   "kind": "env",
+   "default": "off (=1 old pool count)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
+   "read_at": [
+    "src/llama-memory-hybrid-idx.cpp:717"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_KV_UNIFIED_RES",
+   "kind": "env",
+   "default": "on (=0 old reserve)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
+   "read_at": [
+    "src/llama-context.cpp:458"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_RESERVE_LOG",
+   "kind": "env",
+   "default": "0 (diag MiB)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
+   "read_at": [
+    "src/llama-context.cpp:4298"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_UB_ADAPT",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
+   "read_at": [
+    "src/pascal/ubatch/llama-ubatch.cpp:148"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_UB_KV_BUDGET",
+   "kind": "env",
+   "default": "0 = off",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models)",
+   "read_at": [
+    "src/pascal/ubatch/llama-ubatch.cpp:24"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_UB_KV_MIN_CTX",
+   "kind": "env",
+   "default": "0",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "LLAMA_UB_KV_BUDGET / LLAMA_UB_KV_MIN_CTX: halve n_ubatch until n_ubatch * n_kv <= budget (indexer models)",
+   "read_at": [
+    "src/pascal/ubatch/llama-ubatch.cpp:28"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_UB_RESERVE",
+   "kind": "env",
+   "default": "unset (overrides 0)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
+   "read_at": [
+    "src/llama-context.cpp:409"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_UB_SPEED_TABLE",
+   "kind": "env",
+   "default": "unset (no cap)",
+   "category": "ubatch",
+   "patch": "ubatch-policy",
+   "meaning": "file of the fastest ubatch per model, GPU set and KV length (key <model>|<gpus>, D1); ub_calibrate.py writes it",
+   "read_at": [
+    "src/pascal/ubatch/llama-ubatch.cpp:56"
+   ],
+   "origin": "#68",
+   "source": "code (read by eye)"
+  }
+ ]
+}

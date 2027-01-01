@@ -10,6 +10,15 @@
 #include "convert.cuh"
 #include <cstdint>
 
+// the ADD node after a fused MUL; on sm_61 the product is rounded first, as in the single kernels
+static __device__ __forceinline__ float norm_add(const float product, const float value) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    return __fadd_rn(product, value);
+#else
+    return product + value;
+#endif
+}
+
 template <int block_size, bool do_multiply = false, bool do_add = false>
 static __global__ void norm_f32(const float * x,
                                 float *       dst,
@@ -57,7 +66,7 @@ static __global__ void norm_f32(const float * x,
                     v *= mul[col];
                 }
                 if constexpr (do_add) {
-                    v += add[col];
+                    v = norm_add(v, add[col]);
                 }
                 dstc[col] = v;
             }
@@ -238,10 +247,10 @@ static __global__ void rms_norm_f32(const T *     x,
                         }
                         if constexpr (do_add) {
                             const float4 a = rms_norm_load4(addc, i);
-                            r.x += a.x;
-                            r.y += a.y;
-                            r.z += a.z;
-                            r.w += a.w;
+                            r.x = norm_add(r.x, a.x);
+                            r.y = norm_add(r.y, a.y);
+                            r.z = norm_add(r.z, a.z);
+                            r.w = norm_add(r.w, a.w);
                         }
                         if constexpr (do_scale) {
                             r.x *= scale_out;
@@ -323,7 +332,7 @@ static __global__ void rms_norm_f32(const T *     x,
                     if constexpr (do_multiply && do_add) {
                         const int mul_col = fastmodulo(col, mul_ncols_packed);
                         const int add_col = fastmodulo(col, add_ncols_packed);
-                        dstc[col]         = ggml_cuda_cast<T>(scale * xi * mulc[mul_col] + ggml_cuda_cast<float>(addc[add_col]));
+                        dstc[col]         = ggml_cuda_cast<T>(norm_add(scale * xi * mulc[mul_col], ggml_cuda_cast<float>(addc[add_col])));
                     } else if constexpr (do_multiply) {
                         const int mul_col = fastmodulo(col, mul_ncols_packed);
                         dstc[col]         = ggml_cuda_cast<T>(scale * xi * mulc[mul_col]);
@@ -536,11 +545,13 @@ static void norm_f32_cuda(const float * x,
                           const float * mul = nullptr,
                           const float * add = nullptr) {
     const dim3 blocks_num(nrows, MIN(nchannels, UINT16_MAX), MIN(nsamples, UINT16_MAX));
-    if (do_multiply && ncols <= 2048) {
+    // the block size sets the order of the sums: on sm_61 a fused norm takes the one of the norm alone
+    const bool fused = do_multiply && ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A;
+    if (fused && ncols <= 2048) {
         const dim3 block_dims(256, 1, 1);
         norm_f32<256, do_multiply, do_add><<<blocks_num, block_dims, 32 * sizeof(float2), stream>>>(
             x, dst, ncols, nchannels, nsamples, stride_row, stride_channel, stride_sample, eps, mul, add);
-    } else if (!do_multiply && ncols < 1024) {
+    } else if (!fused && ncols < 1024) {
         const dim3 block_dims(WARP_SIZE, 1, 1);
         norm_f32<WARP_SIZE, do_multiply, do_add><<<blocks_num, block_dims, 0, stream>>>(
             x, dst, ncols, nchannels, nsamples, stride_row, stride_channel, stride_sample, eps, mul, add);

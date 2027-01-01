@@ -10,6 +10,7 @@
 #include "ggml-alloc.h"
 #include "ggml-backend.h"
 #include "ggml-cpp.h"
+#include "ggml-pascal.h"
 
 #include <algorithm>
 #include <cinttypes>
@@ -287,7 +288,8 @@ static double max_nmse(ggml_type type) {
 
 static ar_result test_allreduce(
         const ar_method & method, ar_comm * comm, const std::vector<ggml_backend_t> & backends,
-        ggml_type type, int64_t ne, int inactive, std::string & info) {
+        ggml_type type, int64_t ne, int inactive, std::string & info, bool int16,
+        const std::string & precision, const std::string & activation) {
     const size_t n         = backends.size();
     const size_t nbytes    = ne*ggml_type_size(type);
     const size_t type_size = ggml_type_size(type);
@@ -300,6 +302,7 @@ static ar_result test_allreduce(
     std::vector<double>  ref(ne, 0.0);
     std::vector<double>  abs_sum(ne, 0.0);
     double               in_sq = 0.0;
+    double               amax  = 0.0;
     std::vector<float>   xf(ne);
     std::vector<uint8_t> raw(nbytes);
 
@@ -315,7 +318,16 @@ static ar_result test_allreduce(
 
         uint64_t state = (uint64_t) ne * 1000003u + (uint64_t) type * 101u + j;
         for (int64_t i = 0; i < ne; i++) {
-            xf[i] = (float) (splitmix64(state) >> 40) * (2.0f / (1 << 24)) - 1.0f;
+            const float uniform = (float) (splitmix64(state) >> 40) * (2.0f / (1 << 24)) - 1.0f;
+            // Deterministic activation profiles for arithmetic A/B, independent of model loading.
+            if (activation == "dense") {
+                xf[i] = uniform * (0.25f + 0.125f*float((i/32) % 17));
+            } else if (activation == "moe") {
+                const bool outlier = (size_t) (i % 64) == (7 + 13*j) % 64;
+                xf[i] = uniform * (outlier ? 32.0f : 0.25f);
+            } else {
+                xf[i] = uniform;
+            }
         }
         convert_from_f32(type, xf.data(), raw.data(), ne);
         ggml_backend_tensor_set(at.t[j], raw.data(), 0, nbytes);
@@ -324,6 +336,7 @@ static ar_result test_allreduce(
         // the reference uses the inputs after the rounding to the tensor type
         convert_to_f32(type, raw.data(), xf.data(), ne);
         for (int64_t i = 0; i < ne; i++) {
+            amax        = std::max(amax, std::fabs((double) xf[i]));
             ref[i]     += xf[i];
             abs_sum[i] += std::fabs(xf[i]);
             in_sq      += (double) xf[i]*xf[i];
@@ -338,6 +351,7 @@ static ar_result test_allreduce(
     const double bound_scale = (n + 1)*unit_roundoff(type);
     double       nmse_max    = 0.0;
     int64_t      n_bad       = 0;
+    double       max_abs_err = 0.0;
     int64_t      n_nonfinite = 0;
     int64_t      n_differ    = 0;
     int          first_bad_rank = -1;
@@ -351,10 +365,13 @@ static ar_result test_allreduce(
 
         double err_sq = 0.0;
         for (int64_t i = 0; i < ne; i++) {
-            const double err = (double) xf[i] - ref[i];
+            const double err = (double) xf[i] - (precision == "fp32" ? (double) (float) ref[i] : ref[i]);
             const bool finite = std::isfinite(xf[i]);
             n_nonfinite += !finite;
-            if (!finite || std::fabs(err) > bound_scale*abs_sum[i]) {
+            max_abs_err = std::max(max_abs_err, std::fabs(err));
+            const double tolerance = int16 ? 1e-4 * amax : precision == "fp32" ? 0.0 : bound_scale * abs_sum[i];
+            const bool report_only = precision == "int8" || precision == "legacy-int8";
+            if (!finite || (!report_only && std::fabs(err) > tolerance)) {
                 if (n_bad == 0) {
                     first_bad_rank = (int) j;
                     first_bad_i    = i;
@@ -384,7 +401,25 @@ static ar_result test_allreduce(
         info += " (" + std::to_string(n_differ) + " values)";
     }
 
-    const bool ok = n_bad == 0 && nmse_max <= max_nmse(type);
+    if (int16) {
+        snprintf(buf, sizeof(buf), " max_abs=%.6g (limit=%.6g)", max_abs_err, 1e-4 * amax);
+        info += buf;
+    }
+    if (!int16 && !precision.empty()) {
+        snprintf(buf, sizeof(buf), " max_abs=%.6g input_amax=%.6g", max_abs_err, amax);
+        info += buf;
+    }
+    const bool require_identical = int16 || !precision.empty();
+    if (require_identical) {
+        // Compare the same output across separate processes and transport settings.
+        uint64_t digest = UINT64_C(14695981039346656037);
+        for (const uint8_t byte : raw0) {
+            digest = (digest ^ byte) * UINT64_C(1099511628211);
+        }
+        snprintf(buf, sizeof(buf), " output=%016" PRIx64, digest);
+        info += buf;
+    }
+    const bool ok = n_bad == 0 && (require_identical ? n_differ == 0 : nmse_max <= max_nmse(type));
     if (!ok) {
         snprintf(buf, sizeof(buf), " bad=%" PRId64 " nonfinite=%" PRId64, n_bad, n_nonfinite);
         info += buf;
@@ -485,11 +520,39 @@ static void usage(char ** argv) {
     printf("  -t <type,...>      tensor types: f32, f16, bf16 (default: all)\n");
     printf("  -s <ne,...>        number of elements per tensor (default: depends on mode)\n");
     printf("  --perf-time <ms>   target time per perf case (default: 200)\n");
+    printf("  --int16-exact-ranks  check INT16 error bound and bit-exact rank symmetry (use with FP32 NCCL communicator mode)\n");
+    printf("  --pascal-check <mode> require a dispatch using fp32, int8, int16 or legacy-int8\n");
+    printf("  --activation <kind> accuracy input: uniform, dense or moe (default: uniform)\n");
     printf("  --list             list devices and exit\n\n");
     printf("Examples:\n");
     printf("  %s\n", argv[0]);
     printf("  %s -d CUDA0,CUDA1 -m internal -t f32\n", argv[0]);
     printf("  %s perf -n 2 -s 4096,1048576\n", argv[0]);
+}
+
+static uint64_t transport_launches(const std::string & precision) {
+    std::string report(ggml_pascal_patch_report(nullptr, 0) + 1, '\0');
+    ggml_pascal_patch_report(report.data(), report.size());
+    if (precision == "legacy-int8" || precision.empty()) {
+        const std::string id = precision.empty() ? "0250" : "0077";
+        const std::string key = "\"" + id + "\": {\"on\": true, \"fired\": ";
+        const auto pos = report.find(key);
+        return pos == std::string::npos ? 0 : std::strtoull(report.c_str() + pos + key.size(), nullptr, 10);
+    }
+
+    auto pos = report.find("\"allreduce\": {");
+    if (pos == std::string::npos) {
+        return 0;
+    }
+    pos = report.find("\"fired_by_mode\": {", pos);
+    if (pos == std::string::npos) {
+        return 0;
+    }
+    const auto end = report.find('}', pos);
+    const std::string key = "\"" + precision + "\": ";
+    pos = report.find(key, pos);
+    return pos == std::string::npos || pos >= end ? 0 :
+        std::strtoull(report.c_str() + pos + key.size(), nullptr, 10);
 }
 
 int main(int argc, char ** argv) {
@@ -501,6 +564,9 @@ int main(int argc, char ** argv) {
     std::vector<int64_t>     sizes;
     double                   perf_time_ms = 200.0;
     bool                     list_only    = false;
+    bool                     int16        = false;
+    std::string              precision;
+    std::string              activation   = "uniform";
 
     for (int i = 1; i < argc; i++) {
         const std::string arg = argv[i];
@@ -542,12 +608,35 @@ int main(int argc, char ** argv) {
             }
         } else if (arg == "--perf-time" && has_value) {
             perf_time_ms = std::stod(argv[++i]);
+        } else if (arg == "--int16-exact-ranks") {
+            int16 = true;
+        } else if (arg == "--pascal-check" && has_value) {
+            precision = argv[++i];
+            if (precision != "fp32" && precision != "int8" && precision != "int16" && precision != "legacy-int8") {
+                fprintf(stderr, "error: unsupported Pascal reduction mode '%s'\n", precision.c_str());
+                return 1;
+            }
+        } else if (arg == "--activation" && has_value) {
+            activation = argv[++i];
+            if (activation != "uniform" && activation != "dense" && activation != "moe") {
+                fprintf(stderr, "error: unsupported activation profile '%s'\n", activation.c_str());
+                return 1;
+            }
         } else if (arg == "--list") {
             list_only = true;
         } else {
             usage(argv);
             return 1;
         }
+    }
+
+    int16 = int16 || precision == "int16";
+    const bool require_probe = int16 || !precision.empty();
+    if (require_probe && (mode != MODE_TEST || list_only || types != std::vector<ggml_type>{GGML_TYPE_F32} ||
+                  method_filter != std::vector<std::string>{"nccl"} || group_sizes != std::vector<size_t>{2} ||
+                  sizes.empty())) {
+        fprintf(stderr, "Pascal reduction qualification requires test -n 2 -m nccl -t f32 and explicit eligible sizes (-s)\n");
+        return 1;
     }
 
     if (sizes.empty()) {
@@ -592,7 +681,7 @@ int main(int argc, char ** argv) {
     }
     if (devs.size() < 2) {
         printf("Need at least 2 devices for AllReduce, nothing to test\n");
-        return 0;
+        return require_probe ? 1 : 0;
     }
 
     if (group_sizes.empty()) {
@@ -672,7 +761,8 @@ int main(int argc, char ** argv) {
                         // no inactive rank, first rank inactive, last rank inactive
                         for (int inactive : { -1, 0, (int) k - 1 }) {
                             std::string info;
-                            const ar_result res = test_allreduce(method, comm.get(), backends, type, ne, inactive, info);
+                            const uint64_t before = require_probe && inactive < 0 ? transport_launches(precision) : 0;
+                            const ar_result res = test_allreduce(method, comm.get(), backends, type, ne, inactive, info, int16, precision, activation);
                             char case_name[128];
                             snprintf(case_name, sizeof(case_name), "%-8s %-4s ne=%9" PRId64 " inactive=%s",
                                 method.name.c_str(), ggml_type_name(type), ne, inactive < 0 ? "-" : std::to_string(inactive).c_str());
@@ -683,6 +773,11 @@ int main(int argc, char ** argv) {
                                 continue;
                             }
                             n_tests++;
+                            if (require_probe && inactive < 0 && transport_launches(precision) == before) {
+                                printf("FAIL (requested Pascal dispatch did not run)\n");
+                                failed.push_back(group_name + " " + case_name);
+                                continue;
+                            }
                             if (res == AR_OK) {
                                 n_ok++;
                                 printf("\033[1;32mOK\033[0m   %s\n", info.c_str());
@@ -700,6 +795,10 @@ int main(int argc, char ** argv) {
 
     if (mode == MODE_TEST) {
         printf("\n%d/%d tests passed, %d not supported\n", n_ok, n_tests, n_unsup);
+        if (require_probe && transport_launches(precision) == 0) {
+            fprintf(stderr, "requested Pascal dispatch did not run\n");
+            return 1;
+        }
         if (!failed.empty()) {
             printf("Failed tests:\n");
             for (const std::string & name : failed) {

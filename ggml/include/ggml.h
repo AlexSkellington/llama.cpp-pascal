@@ -2396,6 +2396,9 @@ extern "C" {
             struct ggml_tensor * a,
             int32_t              n_kv_max);
 
+    GGML_API void ggml_flash_attn_ext_set_prompt_only(struct ggml_tensor * a);
+    GGML_API bool ggml_flash_attn_ext_is_prompt_only(const struct ggml_tensor * a);
+
     GGML_API void ggml_flash_attn_ext_set_sinks(
             struct ggml_tensor * a,
             struct ggml_tensor * sinks);

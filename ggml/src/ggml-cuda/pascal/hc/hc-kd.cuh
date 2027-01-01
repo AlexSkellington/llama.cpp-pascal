@@ -56,9 +56,11 @@ static __global__ void kd_hc_post_f32(
     }
 }
 
+#include "ggml-pascal-modes.h"
+
 static bool kd_hc_on() {
     static const bool on = kd_env_on("GGML_CUDA_KD_HC");
-    return on;
+    return on && ggml_pascal_mode_on(ggml_pascal_hc_mode());
 }
 
 static bool kd_hc_fits(std::initializer_list<int64_t> v) {

@@ -186,6 +186,54 @@ static __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1_alex_c_t(
     return d * sumi;
 }
 
+struct pascal_iq3_s_w {
+    int qs[8];
+    uint32_t signs[8];
+    int scale;
+    float d;
+};
+
+static __device__ __forceinline__ pascal_iq3_s_w pascal_iq3_s_unpack(
+        const void * vbq, int kbx, int iqs) {
+    const block_iq3_s * bq3 = (const block_iq3_s *) vbq + kbx;
+    const int2 qs_packed = make_int2(get_int_b2(bq3->qs, iqs), get_int_b2(bq3->qs, iqs + 1));
+    const uint8_t * qs = (const uint8_t *) &qs_packed;
+    const int qh = bq3->qh[iqs/2];
+    const int signs_packed = get_int_b2(bq3->signs, iqs/2);
+    const uint8_t * signs8 = (const uint8_t *) &signs_packed;
+    pascal_iq3_s_w w;
+#pragma unroll
+    for (int l = 0; l < 8; l += 2) {
+        w.qs[l]     = alex_c_t_grid4(iq3s_grid, 512*4, qs[l]     | ((qh << (8 - l)) & 0x100));
+        w.qs[l + 1] = alex_c_t_grid4(iq3s_grid, 512*4, qs[l + 1] | ((qh << (7 - l)) & 0x100));
+        const uint32_t sp = signs8[l/2];
+        w.signs[l]     = alex_c_t_byte_mask(((sp & 0x03) << 7) | ((sp & 0x0C) << 21));
+        w.signs[l + 1] = alex_c_t_byte_mask(((sp & 0x30) << 3) | ((sp & 0xC0) << 17));
+    }
+    w.scale = 1 + 2*((bq3->scales[iqs/4] >> ((iqs << 1) & 0x04)) & 0x0F);
+    w.d = __half2float(bq3->d);
+    return w;
+}
+
+// Reuse one decoded IQ3_S block across a group of output columns.
+template <int ncols>
+static __device__ __forceinline__ void pascal_iq3_s_columns(
+        const pascal_iq3_s_w & w, const block_q8_1 * y, uint32_t stride, float (&dots)[ncols]) {
+    int sumi[ncols] = {};
+#pragma unroll
+    for (int l = 0; l < 8; ++l) {
+#pragma unroll
+        for (int col = 0; col < ncols; ++col) {
+            sumi[col] = alex_c_t_signed_dp4a(w.qs[l], w.signs[l], get_int_b4(y[col*stride].qs, l), sumi[col]);
+        }
+    }
+#pragma unroll
+    for (int col = 0; col < ncols; ++col) {
+        const float d = w.d * __low2float(y[col*stride].ds);
+        dots[col] = d * (sumi[col]*w.scale);
+    }
+}
+
 static __device__ __forceinline__ float vec_dot_iq3_s_q8_1_alex_c_t(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 

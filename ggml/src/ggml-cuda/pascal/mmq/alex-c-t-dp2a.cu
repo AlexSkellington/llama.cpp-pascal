@@ -8,6 +8,7 @@
 //   s = __dp2a_lo(a0, w, s); s = __dp2a_hi(a1, w, s);
 // A 32-product block sum stays below 32 * 127 * 32767 < 2^31 (zero int32 overflow).
 #include "alex-c-t-dp2a.cuh"
+#include "mmq-mode.cuh"
 #include "../../dequantize.cuh"
 
 #include <algorithm>
@@ -440,6 +441,14 @@ static int alex_c_t_dp2a_min_batch() {
     static const int v = [] {
         const char * e = getenv("GGML_CUDA_DP2A_PREFILL");
         const int    n = e ? atoi(e) : 0;
+        const char * mode = pascal_mmq_arithmetic_mode(n > 0 ? "dp2a" : "fp32");
+        if (pascal_mmq_arithmetic_explicit()) {
+            if (strcmp(mode, "dp2a") == 0 || strcmp(mode, "dp2a-w8a16") == 0) {
+                return PASCAL_ON("0221", true) ? (n > 0 ? n : 1) : 0;
+            }
+            return 0;
+        }
+        if (strcmp(mode, "off") == 0) { return 0; }
         return PASCAL_ON("0221", n > 0) ? std::max(n, 1) : 0;
     }();
     return v;
@@ -448,8 +457,17 @@ static int alex_c_t_dp2a_min_batch() {
 static int alex_c_t_dp2a_w4a16_mode() {
     static const int v = [] {
         const char * e = getenv("GGML_CUDA_DP2A_W4A16");
+        const int    n = e ? atoi(e) : -1;
+        const char * mode = pascal_mmq_arithmetic_mode(e && n > 0 ? "dp2a-w4a16" : "fp32");
+        if (pascal_mmq_arithmetic_explicit()) {
+            if (strcmp(mode, "off") == 0 || strcmp(mode, "dp2a-w8a16") == 0) { return 0; }
+            if (strcmp(mode, "dp2a") == 0 || strcmp(mode, "dp2a-w4a16") == 0) {
+                return PASCAL_ON("0232", true) ? (e && n > 0 ? n : 1) : 0;
+            }
+            return PASCAL_ON("0232", true) ? -1 : 0;
+        }
+        if (strcmp(mode, "off") == 0) { return 0; }
         if (e != nullptr) {
-            const int n = atoi(e);
             return PASCAL_ON("0232", n > 0) ? n : 0;
         }
         // Default: follows GGML_CUDA_DP2A_PREFILL when explicitly enabled, and always activates for native F16 src1
@@ -560,8 +578,10 @@ bool ggml_cuda_alex_c_t_dp2a_mul_mat(ggml_backend_cuda_context & ctx, const ggml
 
     if (is_w8) {
         PASCAL_FIRED("0221");
+        PASCAL_FIRED_MODE("mmq-arithmetic", "dp2a-w8a16");
     } else {
         PASCAL_FIRED("0232");
+        PASCAL_FIRED_MODE("mmq-arithmetic", "dp2a-w4a16");
     }
     if (is_a16_native) {
         PASCAL_FIRED("0232");

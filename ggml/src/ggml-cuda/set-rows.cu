@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 #include "common-context.cuh"
 #include "common-launch.cuh"
 #include "common-fastdiv.cuh"
@@ -331,8 +332,13 @@ static void set_rows_cuda(ggml_backend_cuda_context & ctx, const ggml_tensor * s
             nb1, nb2, nb3,
             stream
         );
-    } else if (dst->type == GGML_TYPE_IQ4_NL && lp0158_enabled()) {
+    } else if (dst->type == GGML_TYPE_IQ4_NL && lp0158_enabled() &&
+            (ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A ||
+             ggml_pascal_mode_on(ggml_pascal_fusion_ops_mode()))) {
         PASCAL_FIRED("0158");
+        if (ggml_cuda_info().devices[ggml_cuda_get_device()].cc == GGML_CUDA_CC_DP4A) {
+            PASCAL_FIRED_MODE("fusion-ops", "auto");
+        }
         lp0158_set_rows_cuda_iq4_nl<src_t, idx_t>(
             src0_d, src1_d, (block_iq4_nl*)dst->data,
             ne00, ne01, ne02, ne03,

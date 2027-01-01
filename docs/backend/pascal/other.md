@@ -4,11 +4,15 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/othe
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/other.json](registry/other.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| DUP-PAIRS | duplicate-commit-record | duplicated commit pairs (parallel cherry-picks later merged) | - | - | archived |
+| other-history | Other history | Historical duplicate patch-pair reference without a separate runtime control. | - | - | consolidated |
+
+Historical IDs and legacy probe aliases
+
+- `other-history` owns `DUP-PAIRS`
 
 ## Status
 

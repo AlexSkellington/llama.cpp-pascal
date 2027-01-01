@@ -41,6 +41,16 @@
             }
         }
     }
+    // 0256: head 128, the shapes that only GGML_CUDA_FATTN_DP2A_PV=1 keeps on the quantized cache (F16 copies without it)
+    for (ggml_type tk : { GGML_TYPE_Q8_0, GGML_TYPE_IQ4_NL, }) {
+        for (ggml_type tv : { GGML_TYPE_Q8_0, GGML_TYPE_IQ4_NL, }) {
+            for (int nb : { 1, 2, 3, 5, 16, }) {
+                for (int kv : { 1024, 8192, }) {
+                    test_cases.emplace_back(new test_flash_attn_ext(128, 128, 2, {8, 1}, kv, nb, true, false, 0, 0, GGML_PREC_F32, tk, tv));
+                }
+            }
+        }
+    }
     // Pascal staged-V prefill (PRs #32/#35/#37): head 256, GQA 6 / 8, one KV head, n_kv >= 32768. nq 1024 takes the staged
     // kernel by default; nq 256 / 1000 take it only with GGML_CUDA_PASCAL_STAGED_PREFILL_WIDE=1. Slow on the CPU side.
     for (auto kv_types : std::vector<std::array<ggml_type, 2>>{ {GGML_TYPE_Q8_0, GGML_TYPE_Q8_0}, {GGML_TYPE_IQ4_NL, GGML_TYPE_IQ4_NL},
