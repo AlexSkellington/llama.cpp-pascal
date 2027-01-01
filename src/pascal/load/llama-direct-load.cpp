@@ -1,5 +1,6 @@
 // Alex_C.T direct loader (Alex_C.T Pascal fork), opt-in: LLAMA_DIRECT_LOAD=1. docs/backend/pascal/load.md.
 
+#include "ggml-pascal-host-modes.h"
 #include "llama-direct-load.h"
 #include "llama-direct-load-core.h"
 
@@ -30,7 +31,7 @@ bool llama_direct_load_enabled() {
         const char * v = getenv("LLAMA_DIRECT_LOAD");
         return v && atoi(v) != 0;
     }();
-    return PASCAL_ON("0215", on);
+    return ggml_pascal_load_model_on() && PASCAL_ON("0215", on);
 }
 
 static size_t dl_env_size(const char * v, size_t def, size_t lo, size_t hi) {
@@ -402,6 +403,7 @@ bool llama_direct_load(const std::vector<llama_direct_load_item> & items_in, con
     }
 
     PASCAL_FIRED("0215");
+    PASCAL_FIRED_MODE("load-model", "auto");
     if (n_skipped > 0) {
         LLAMA_LOG_INFO("%s: direct load: %zu tensors (%.2f GB) go through the usual loader, the first is %s\n", __func__, n_skipped,
                 skipped_bytes / 1e9, first_skipped.c_str());

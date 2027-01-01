@@ -1,4 +1,4 @@
-// The devices' graph_optimize under a tensor split (Alex_C.T Pascal fork, D5 category "meta", GGML_META_GRAPH_OPTIMIZE=1).
+// The devices' graph_optimize under a tensor split (Alex_C.T Pascal fork, D5 category "meta", GGML_PASCAL_META_SCHEDULING=graph-optimize).
 // Two CPU devices of a meta device get a graph_optimize that asks for longer lifetimes, also of a weight, and for a scratch
 // tensor that a node keeps in ggml_tensor::extra, as the CUDA backend does. The test runs a graph many times, each time with
 // new tensors, and checks: every device sees its own scratch, writing to it does not change the results, and nothing piles up
@@ -141,15 +141,15 @@ static bool run(ggml_backend_t backend, ggml_backend_t cpu, int n_runs, const st
 }
 
 int main() {
-    // read once, on the first graph; GGML_META_GRAPH_OPTIMIZE=0 checks that the devices are left out
-    if (getenv("GGML_META_GRAPH_OPTIMIZE") == nullptr) {
+    // read once, on the first graph; GGML_PASCAL_META_SCHEDULING=auto checks that the devices are left out
+    if (getenv("GGML_PASCAL_META_SCHEDULING") == nullptr) {
 #ifdef _WIN32
-        _putenv_s("GGML_META_GRAPH_OPTIMIZE", "1");
+        _putenv_s("GGML_PASCAL_META_SCHEDULING", "graph-optimize");
 #else
-        setenv("GGML_META_GRAPH_OPTIMIZE", "1", 1);
+        setenv("GGML_PASCAL_META_SCHEDULING", "graph-optimize", 1);
 #endif
     }
-    const bool on = atoi(getenv("GGML_META_GRAPH_OPTIMIZE")) != 0;
+    const bool on = strcmp(getenv("GGML_PASCAL_META_SCHEDULING"), "graph-optimize") == 0;
     ggml_backend_load_all();
     ggml_backend_dev_t cpu = ggml_backend_dev_by_type(GGML_BACKEND_DEVICE_TYPE_CPU);
     if (cpu == nullptr) {

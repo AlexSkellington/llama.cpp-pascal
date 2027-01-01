@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "ggml.h"
 #include "ggml-pascal.h"
 #include "ggml-impl.h"
@@ -3025,7 +3026,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     // restores LRU eviction.
     static const bool plan_by_graph = [] { const char * e = getenv("GGML_META_PLAN_BY_GRAPH"); return e == nullptr || atoi(e) != 0; }();
     ggml_backend_meta_context::graph_plan * plan_reuse = nullptr;
-    if (plan == nullptr && plan_by_graph && cgraph->uid != 0) {
+    if (plan == nullptr && plan_by_graph && cgraph->uid != 0 && ggml_pascal_meta_memory_on()) {
         for (auto & p : backend_ctx->plans) {
             if (p.uid != 0 && p.gptr == cgraph) {
                 // 0185b: p.buffers can hold buffers freed since (a rebuild reallocates compute buffers): only touch the
@@ -3049,6 +3050,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                 }
                 p.uid = 0;
                 plan_reuse = &p;
+                PASCAL_FIRED_MODE("meta-memory", "auto");
                 break;
             }
         }
@@ -3169,6 +3171,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         bool shadows_done = false;
         if (n_backends > 1 && cgraph->n_nodes >= 1000 && lp170::mode() != 0 && lp170_queue::on() && g_meta_bcast_pass == nullptr && !g_meta_probe_on.load(std::memory_order_relaxed)) {
             PASCAL_FIRED("0170");
+            PASCAL_FIRED_MODE("meta-scheduling", "auto");
             for (ggml_backend_buffer_t buf : used_buffers) {
                 ((ggml_backend_meta_buffer_context *) buf->context)->check_probe_epoch();
             }
@@ -3654,6 +3657,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
     }
     if (lp170_small && lp170::mode() == 3 && n_backends == 2 && backend_ctx->comm_ctx != nullptr) {
         PASCAL_FIRED("0170b");
+        PASCAL_FIRED_MODE("meta-scheduling", "auto");
         typedef bool (*rank_fn_t)(void *, ggml_tensor **, int, bool);
         static rank_fn_t rank_fn = (rank_fn_t) ggml_backend_reg_get_proc_address(
             ggml_backend_dev_backend_reg(ggml_backend_get_device(backend_ctx->backend_configs[0].backend)), "ggml_backend_comm_lp170_rank");
@@ -3745,6 +3749,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         const bool lp170_par = lp170_small && (lp170::mode() >= 2 || (lp170::mode() == 1 && i == 0));
         if (lp170_par) {
             PASCAL_FIRED("0170");
+            PASCAL_FIRED_MODE("meta-scheduling", "auto");
             if (!backend_ctx->lp170) {
                 backend_ctx->lp170.reset(new lp170_pool(n_backends - 1));
             }
@@ -3830,6 +3835,7 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
         const ggml_cgraph * cg0 = backend_ctx->backend_configs[0].cgraphs[0].cgraph_main;
         if (ggml_nelements(cg0->nodes[cg0->n_nodes - 1]) > lp170::max_ne()) {
             PASCAL_FIRED("0170");
+            PASCAL_FIRED_MODE("meta-scheduling", "auto");
             queue.push(backend_ctx, std::move(launch));
             return queue.take_error();
         }

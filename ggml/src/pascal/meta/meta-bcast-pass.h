@@ -17,16 +17,16 @@
 static bool ggml_backend_meta_bcast_pass_enabled() {
     static const bool on = [] {
         const char * e = getenv("LLAMA_META_BCAST_PASS");
-        return PASCAL_ON("0234", e != nullptr && atoi(e) != 0);
+        return ggml_pascal_meta_transfer_on() && PASCAL_ON("0234", e != nullptr && atoi(e) != 0);
     }();
     return on;
 }
 
 // upstream #35367: let the devices optimize the split graph too (node order, lifetimes for every fused kernel, scratch).
-// Opt-in here: GGML_META_GRAPH_OPTIMIZE=1. The longer lifetimes change what the fusions match and the size of the compute buffers.
+// Opt-in here: GGML_PASCAL_META_SCHEDULING=graph-optimize. The longer lifetimes change what the fusions match and the size of the compute buffers.
 static bool ggml_backend_meta_forward_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * cgraph,
         struct ggml_backend_graph_optimize_params * params) {
-    static const bool on = [] { const char * e = getenv("GGML_META_GRAPH_OPTIMIZE"); return e != nullptr && atoi(e) != 0; }();
+    static const bool on = strcmp(ggml_pascal_meta_scheduling_mode(), "graph-optimize") == 0;
     const size_t n_backends = ggml_backend_meta_n_backends(backend);
     if (!on || n_backends == 0) {
         return false;
@@ -43,6 +43,7 @@ static bool ggml_backend_meta_forward_graph_optimize(ggml_backend_t backend, str
         }
     }
 
+    PASCAL_FIRED_MODE("meta-scheduling", "graph-optimize");
     graph_optimize_0(simple_0, cgraph, params);
     return true;
 }
@@ -63,6 +64,7 @@ static void ggml_backend_meta_graph_optimize(ggml_backend_t backend, struct ggml
         return;
     }
     PASCAL_FIRED("0234");
+    PASCAL_FIRED_MODE("meta-transfer", "auto");
     const int64_t t_start_us = ggml_time_us();
 
     ggml_backend_meta_bcast_pass pass;

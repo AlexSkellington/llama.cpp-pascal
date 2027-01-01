@@ -6,7 +6,7 @@
 
 #ifndef PASCAL_BUILD_OFF_0229
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8>
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false>
 static __device__ __forceinline__ void Alex_C_T_load_tiles_q5_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
@@ -23,13 +23,14 @@ static __device__ __forceinline__ void Alex_C_T_load_tiles_q5_0(
     const int kbx  = txi / QI5_0;
     const int kqsx = txi % QI5_0;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 48)>(I, nrows * nwarps, J >= 80 ? 1 : (J >= 64 ? 4 : 8));
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows * nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows * nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
-        if (fallback) {
-            i = min(i, i_max);
-        }
-        const block_q5_0 * bxi = (const block_q5_0 *) x + kbx0 + i*stride + kbx;
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
+        const block_q5_0 * bxi = (const block_q5_0 *) x + kbx0 + i_src*stride + kbx;
         const int ql = get_int_b2(bxi->qs, kqsx);
         const int qh = get_int_b2(bxi->qh, 0) >> (4 * kqsx);
 
@@ -47,13 +48,14 @@ static __device__ __forceinline__ void Alex_C_T_load_tiles_q5_0(
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, !fallback && J >= 80>(I, nwarps * rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
-        if (fallback) {
-            i = min(i, i_max);
-        }
-        const block_q5_0 * bxi = (const block_q5_0 *) x + kbx0 + i*stride + kbxd;
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
+        const block_q5_0 * bxi = (const block_q5_0 *) x + kbx0 + i_src*stride + kbxd;
         x_df[i*(MMQ_TILE_NE_K/QI5_0) + i/QI5_0 + kbxd] = bxi->d;
     }
 }

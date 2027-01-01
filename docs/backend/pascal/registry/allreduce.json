@@ -1,0 +1,294 @@
+{
+ "category": "allreduce",
+ "patches": [
+  {
+   "id": "allreduce",
+   "name": "pascal-allreduce",
+   "category": "allreduce",
+   "description": "Select legacy, NCCL-only, exact FP32, block-scaled INT8 or INT16 transport on two SM 6.1 GPUs.",
+   "switch": [
+    "GGML_CUDA_PASCAL_ALLREDUCE"
+   ],
+   "modes": [
+    "legacy",
+    "off",
+    "fp32",
+    "int8",
+    "int16"
+   ],
+   "default_mode": "legacy",
+   "legacy_probes": [
+    "0029",
+    "0077",
+    "0077b",
+    "0081",
+    "0091",
+    "0165",
+    "0250"
+   ],
+   "state": "default-on",
+   "review": "NEW"
+  },
+  {
+   "id": "0182",
+   "name": "spin-then-yield-wait",
+   "category": "allreduce",
+   "description": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
+   "switch": [
+    "GGML_CUDA_SCHED",
+    "GGML_META_LP170_PURE_US",
+    "GGML_META_LP170_YIELD"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  },
+  {
+   "id": "0199",
+   "name": "all-reduce-timeout",
+   "category": "allreduce",
+   "description": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
+   "switch": [
+    "GGML_CUDA_LP0199",
+    "GGML_CUDA_LP0199_TEST"
+   ],
+   "state": "default-on",
+   "review": "KEEP"
+  }
+ ],
+ "switches": [
+  {
+   "name": "GGML_CUDA_PASCAL_ALLREDUCE",
+   "kind": "env",
+   "default": "unset (legacy)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "off, fp32, int8 or int16; append :auto, :direct or :copy to numerical modes.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce-mode.cuh:13"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_LP0029",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:157"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0029_BLOCKS",
+   "kind": "env",
+   "default": "8",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:169"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0029_MAX",
+   "kind": "env",
+   "default": "32768 elements",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. one-shot direct-P2P FP32 all-reduce for small tensors on 2 GPUs (replaces NCCL for decode-size AllReduce)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:168"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0077",
+   "kind": "env",
+   "default": "unset = LP0077_DEFAULT_MOE(1)/DENSE(1); '1' both, 'moe', 'dense', anything else off",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:743"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0077_BLOCKS",
+   "kind": "env",
+   "default": "20",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:763"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0077_MAX",
+   "kind": "env",
+   "default": "6291456 elements",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:762"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0077_MODE",
+   "kind": "env",
+   "default": "-1 = per model (unified dense 3, unified MoE 1)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "0 linear, 1 square-root, 2 cube-root, or 3 adaptive linear/square-root for unified INT8 only. Legacy defaults retain their existing per-model selection.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:766"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0081",
+   "kind": "env",
+   "default": "on (=0 scalar)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. 16-byte (float4) P2P payload in the 0029 kernel",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:200"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0091",
+   "kind": "env",
+   "default": "off (=1 on; needs 0077 ready)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. copy-engine transport for the 0077 int8 all-reduce (quantize, cudaMemcpyPeerAsync, combine) so the AllReduce uses no SMs (for 0090 overlap)",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:663"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0199",
+   "kind": "env",
+   "default": "on (=0 unlimited wait)",
+   "category": "allreduce",
+   "patch": "0199",
+   "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:34"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0199_TEST",
+   "kind": "env",
+   "default": "0 (test hook: drop rank 1 kernel of the N-th all-reduce)",
+   "category": "allreduce",
+   "patch": "0199",
+   "meaning": "in-kernel P2P flag wait gives up after ~16 s, process aborts at the next synchronize",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:59"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_SCHED",
+   "kind": "env",
+   "default": "unset = driver auto; spin|yield|block; other non-empty = cudaDeviceScheduleAuto",
+   "category": "allreduce",
+   "patch": "0182",
+   "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
+   "read_at": [
+    "ggml/src/ggml-cuda/ggml-cuda.cu:559"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_META_LP170_PURE_US",
+   "kind": "env",
+   "default": "50",
+   "category": "allreduce",
+   "patch": "0182",
+   "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
+   "read_at": [
+    "ggml/src/pascal/meta/meta-launch.h:47"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_META_LP170_YIELD",
+   "kind": "env",
+   "default": "on",
+   "category": "allreduce",
+   "patch": "0182",
+   "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
+   "read_at": [
+    "ggml/src/pascal/meta/meta-launch.h:43"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "GGML_CUDA_LP0077_INT16",
+   "kind": "env",
+   "default": "off",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Legacy alias or tuning control. Use the optional INT16 payload for SM 6.1 AllReduce: over the copy engines, or direct with GGML_CUDA_LP0091=0.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:753"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_ALLREDUCE_PACKED_COPY",
+   "kind": "env",
+   "default": "on for unified copy (=0 off)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Coalesce payload and scales into one peer copy per chunk for unified INT8 or INT16 copy.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:672"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_ALLREDUCE_SCALE16",
+   "kind": "env",
+   "default": "off (=1 on)",
+   "category": "allreduce",
+   "patch": "allreduce",
+   "meaning": "Use a tagged E5M10 block peak for unified INT8 copy in modes 1 and 3. Quantize against the rounded peak.",
+   "read_at": [
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:673"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  }
+ ]
+}

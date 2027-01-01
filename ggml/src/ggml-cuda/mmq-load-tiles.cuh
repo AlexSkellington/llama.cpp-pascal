@@ -10,6 +10,64 @@
 // Fused gate/up/GLU: the weight tile alternates chunks of this many up and gate rows, so rows r and r + 8 of an MMA tile (same thread) pair up.
 static constexpr int GGML_CUDA_MMQ_FUSION_ROWS = 8;
 
+// Rows of a weight tile that are loaded together. All I of them, except in edge tiles (fallback) on SM 6.1 whose registers are full (tight: every
+// kernel that splits K, and a few wide tiled ones), which load n*step rows: there the addresses of all rows do not fit next to the sums of the tile,
+// and the sums spill to the stack. n is as high as the registers allow: the rows of one part wait for the memory together, the parts one by one.
+template <bool fallback, bool tight>
+static constexpr __host__ __device__ int ggml_cuda_mmq_x_part(const int I, const int step, const int n = 8) {
+#ifdef GGML_CUDA_SM61
+    return fallback && tight && n*step < I ? n*step : I;
+#else
+    return I;
+#endif
+}
+
+// Kernels whose registers are full on SM 6.1 even where their weights load in parts: five full tiles and the Q5_K edge tile with 128 columns.
+// They keep the constant part of a row (i0) apart from the row of the thread, so that all rows share one address instead of one address each.
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool split_k>
+static constexpr __host__ __device__ bool ggml_cuda_mmq_split_rows() {
+#ifdef GGML_CUDA_SM61
+    if (type == GGML_TYPE_TQ1_0) {
+        return J == 8 && !fallback && !split_k;
+    }
+    if (!split_k) {
+        return false;
+    }
+    return
+        ((type == GGML_TYPE_Q1_0 || type == GGML_TYPE_Q2_0) && J == 64  && !fallback) ||
+        (type == GGML_TYPE_Q5_K                             && J == 128) ||
+        (type == GGML_TYPE_Q6_K                             && J == 128 && !fallback && prec_src1 == GGML_PREC_Q8);
+#else
+    return false;
+#endif
+}
+
+// Place i*n + i/d of row i in a tile with n values per row and one unused value after every d rows. With split_rows the part of i0 is a constant.
+// The place is the same: d and the step of i0 are powers of two and i - i0 is smaller than the step, so the two divisions never carry.
+template <int n, int d, bool split_rows>
+static __device__ __forceinline__ int ggml_cuda_mmq_x_dst(const int i0, const int i) {
+    if constexpr (split_rows) {
+        return (i0*n + i0/d) + ((i - i0)*n + (i - i0)/d);
+    } else {
+        GGML_UNUSED(i0);
+        return i*n + i/d;
+    }
+}
+
+// Weight row that tile row i is loaded from. Rows past the last one (i_max) repeat it and are never written to dst.
+// On SM 6.1 only the source is clamped: the rows keep their fixed place in the tile, which saves one clamped index per row.
+template <bool fallback>
+static __device__ __forceinline__ int ggml_cuda_mmq_x_src_row(int & i, const int i_max) {
+#ifdef GGML_CUDA_SM61
+    return fallback ? min(i, i_max) : i;
+#else
+    if (fallback) {
+        i = min(i, i_max);
+    }
+    return i;
+#endif
+}
+
 // Source of weight tile row i; with has_fusion the up or gate row that the interleaved tile holds there.
 template <typename block_t, bool has_fusion>
 static __device__ __forceinline__ const block_t * ggml_cuda_mmq_x_row(
@@ -40,13 +98,14 @@ static __device__ __forceinline__ const block_t * ktp_mmq_x_row(
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q1_0(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q1_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+    constexpr bool split_rows = ggml_cuda_mmq_split_rows<type, J, fallback, prec_src1, split_k>();
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -68,15 +127,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI1_0;
     const int kqsx = txi % QI1_0;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nrows*nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + threadIdx.y*nrows + threadIdx.x/threads_per_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q1_0 * bxi = (const block_q1_0 *) x + kbx0 + i*stride + kbx;
+        const block_q1_0 * bxi = (const block_q1_0 *) x + kbx0 + i_src*stride + kbx;
         const int16_t    * qxi = (const int16_t *) bxi->qs + kqsx * 2;
 
         const int dst_offset = kbx*(scale_entries_per_block*QI8_0) + kqsx*QI8_0;
@@ -135,31 +195,33 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int ksx = threadIdx.x % scale_entries_per_row;
     const int scale_block = ksx / scale_entries_per_block;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps) {
         int i = i0 + threadIdx.y;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q1_0 * bxi = (const block_q1_0 *) x + kbx0 + i*stride + scale_block;
+        const block_q1_0 * bxi = (const block_q1_0 *) x + kbx0 + i_src*stride + scale_block;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;
 #else
-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
+        x_df[ggml_cuda_mmq_x_dst<2*MMQ_TILE_NE_K/QI8_0, QI8_0/2, split_rows>(i0, i) + ksx] = bxi->d;
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q2_0(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q2_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+    constexpr bool split_rows = ggml_cuda_mmq_split_rows<type, J, fallback, prec_src1, split_k>();
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -181,15 +243,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI2_0;
     const int kqsx = txi % QI2_0;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nrows*nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + threadIdx.y*nrows + threadIdx.x/threads_per_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i*stride + kbx;
+        const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i_src*stride + kbx;
         const int16_t    * qxi = (const int16_t *) bxi->qs + kqsx * 4;
 
         const int dst_offset = kbx*(scale_entries_per_block*QI8_0) + kqsx*QI8_0;
@@ -226,25 +289,26 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int ksx = threadIdx.x % scale_entries_per_row;
     const int scale_block = ksx / scale_entries_per_block;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k || J >= 64>(I, nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps) {
         int i = i0 + threadIdx.y;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i*stride + scale_block;
+        const block_q2_0 * bxi = (const block_q2_0 *) x + kbx0 + i_src*stride + scale_block;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;
 #else
-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
+        x_df[ggml_cuda_mmq_x_dst<2*MMQ_TILE_NE_K/QI8_0, QI8_0/2, split_rows>(i0, i) + ksx] = bxi->d;
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q4_0(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q4_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
@@ -268,15 +332,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI4_0;
     const int kqsx = txi % QI4_0;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_0 * bxi = (const block_q4_0 *) x + kbx0 + i*stride + kbx;
+        const block_q4_0 * bxi = (const block_q4_0 *) x + kbx0 + i_src*stride + kbx;
         const int qs0 = get_int_b2(bxi->qs, kqsx);
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
@@ -295,11 +360,9 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_0 * bxi = (const block_q4_0 *) x + kbx0 + i*stride + kbxd;
+        const block_q4_0 * bxi = (const block_q4_0 *) x + kbx0 + i_src*stride + kbxd;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                     + kbxd] = bxi->d;
@@ -309,7 +372,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q4_1(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q4_1(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
@@ -333,15 +396,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI4_1;
     const int kqsx = txi % QI4_1;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_1 * bxi = (const block_q4_1 *) x + kbx0 + i*stride + kbx;
+        const block_q4_1 * bxi = (const block_q4_1 *) x + kbx0 + i_src*stride + kbx;
         const int qs0 = get_int_b4(bxi->qs, kqsx);
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
@@ -356,15 +420,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k>(I, nwarps * rows_per_warp, J >= 64 ? 2 : 4);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_1 * bxi = (const block_q4_1 *) x + kbx0 + i*stride + kbxd;
+        const block_q4_1 * bxi = (const block_q4_1 *) x + kbx0 + i_src*stride + kbxd;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_dm[i*sram_stride                     + kbxd] = bxi->dm;
@@ -480,8 +545,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI5_1;
     const int kqsx = txi % QI5_1;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, !fallback && J >= 72>(I, nrows*nwarps, J >= 80 ? 1 : 2);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
         if (fallback) {
@@ -518,8 +586,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, !fallback && J >= 72>(I, nwarps * rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
         if (fallback) {
@@ -536,7 +607,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     }
 }
 
-template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q8_0(
+template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q8_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
@@ -559,15 +630,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     const int kbx  = txi / QI8_0;
     const int kqsx = txi % QI8_0;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nrows*nwarps, J >= 80 ? 4 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q8_0 * bxi = ggml_cuda_mmq_x_row<block_q8_0, has_fusion>(x, x_gate, kbx0, i, stride) + kbx;
+        const block_q8_0 * bxi = ggml_cuda_mmq_x_row<block_q8_0, has_fusion>(x, x_gate, kbx0, i_src, stride) + kbx;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_qs[i*sram_stride + 0             + txi] = get_int_b2(bxi[0].qs,                   kqsx);
@@ -582,15 +654,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q8_0 * bxi = ggml_cuda_mmq_x_row<block_q8_0, has_fusion>(x, x_gate, kbx0, i, stride) + kbxd;
+        const block_q8_0 * bxi = ggml_cuda_mmq_x_row<block_q8_0, has_fusion>(x, x_gate, kbx0, i_src, stride) + kbxd;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + kbxd] = bxi->d;
@@ -888,7 +961,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE)
 }
 
-template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q4_K(
+template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q4_K(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
@@ -909,15 +982,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps, J > 112 ? 4 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_K * bxi = ggml_cuda_mmq_x_row<block_q4_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q4_K * bxi = ggml_cuda_mmq_x_row<block_q4_K, has_fusion>(x, x_gate, kbx0, i_src, stride);
         const int qs0 = get_int_b4(bxi->qs, txi);
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
@@ -970,11 +1044,9 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     for (int i0 = 0; i0 < I; i0 += nwarps*warp_size) {
         int i = (i0 + threadIdx.y*warp_size + threadIdx.x) % I;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_K * bxi = ggml_cuda_mmq_x_row<block_q4_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q4_K * bxi = ggml_cuda_mmq_x_row<block_q4_K, has_fusion>(x, x_gate, kbx0, i_src, stride);
 
         x_dm[i] = bxi->dm;
     }
@@ -983,11 +1055,9 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q4_K * bxi = ggml_cuda_mmq_x_row<block_q4_K, has_fusion>(x, x_gate, kbx0, i, stride) + (threadIdx.x % (MMQ_TILE_NE_K/8)) / (QI4_K/8);
+        const block_q4_K * bxi = ggml_cuda_mmq_x_row<block_q4_K, has_fusion>(x, x_gate, kbx0, i_src, stride) + (threadIdx.x % (MMQ_TILE_NE_K/8)) / (QI4_K/8);
 
         const int * scales = (const int *) bxi->scales;
 
@@ -999,7 +1069,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
 }
 
-template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q5_K(
+template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q5_K(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
@@ -1020,15 +1090,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && (split_k || prec_src1 == GGML_PREC_Q8_LPMOE)) || (!fallback && J >= 128 && prec_src1 == GGML_PREC_Q8_LPMOE)>(I, nrows*nwarps, J > 112 ? 1 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q5_K * bxi = ggml_cuda_mmq_x_row<block_q5_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q5_K * bxi = ggml_cuda_mmq_x_row<block_q5_K, has_fusion>(x, x_gate, kbx0, i_src, stride);
         const int ky = QR5_K*txi;
 
         const int ql = get_int_b4(bxi->qs, txi);
@@ -1093,25 +1164,24 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     for (int i0 = 0; i0 < I; i0 += nwarps*warp_size) {
         int i = (i0 + threadIdx.y*warp_size + threadIdx.x) % I;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q5_K * bxi = ggml_cuda_mmq_x_row<block_q5_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q5_K * bxi = ggml_cuda_mmq_x_row<block_q5_K, has_fusion>(x, x_gate, kbx0, i_src, stride);
 
         x_dm[i] = bxi->dm;
     }
 
     constexpr int rows_per_warp = warp_size / 4;
+    constexpr int part_sc = ggml_cuda_mmq_x_part<true, J >= 128 && prec_src1 == GGML_PREC_Q8_LPMOE>(I, nwarps*rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_sc)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_sc; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q5_K * bxi = ggml_cuda_mmq_x_row<block_q5_K, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_q5_K * bxi = ggml_cuda_mmq_x_row<block_q5_K, has_fusion>(x, x_gate, kbx0, i_src, stride);
 
         const int * scales = (const int *) bxi->scales;
 
@@ -1123,7 +1193,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
 }
 
-template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q6_K(
+template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_q6_K(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
@@ -1145,15 +1215,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int txi = warp_size > threads_per_row ? threadIdx.x % threads_per_row : threadIdx.x;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nrows*nwarps, J >= 128 ? 1 : (J >= 64 ? 2 : 8));
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i, stride, i_max);
+        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i_src, stride, i_max);
 
         const int ql = get_int_b2(bxi->ql, txi);
         const int ql0 = (ql >> 0) & 0x0F0F0F0F;
@@ -1179,11 +1250,9 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     for (int i0 = 0; i0 < I; i0 += nwarps*warp_size) {
         int i = (i0 + threadIdx.y*warp_size + threadIdx.x) % I;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i, stride, i_max);
+        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i_src, stride, i_max);
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride]                     = bxi->d;
@@ -1193,15 +1262,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 4;
+    constexpr int part_sc = ggml_cuda_mmq_x_part<true, !fallback && J >= 128>(I, nwarps*rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_sc)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps*rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_sc; i0 += nwarps*rows_per_warp) {
         int i = (i0 + threadIdx.y*rows_per_warp + threadIdx.x/(MMQ_TILE_NE_K/8)) % I;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i, stride, i_max) + (threadIdx.x % (MMQ_TILE_NE_K/8)) / 4;
+        const block_q6_K * bxi = ktp_mmq_x_row<block_q6_K, has_fusion, prec_src1, I>(x, x_gate, kbx0, i_src, stride, i_max) + (threadIdx.x % (MMQ_TILE_NE_K/8)) / 4;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_sc[i*sram_stride + threadIdx.x%4] = get_int_b2(bxi->scales, threadIdx.x % (MMQ_TILE_NE_K/8));
@@ -1776,7 +1846,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq3_s(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq3_s(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
@@ -1798,15 +1868,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int nrows = warp_size / threads_per_row;
     const int kqsx = threadIdx.x % threads_per_row;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nwarps * nrows, J > 72 ? 2 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * nrows) {
+    for (int i0 = ip; i0 < ip + part; i0 += nwarps * nrows) {
         int i = i0 + threadIdx.y*nrows + threadIdx.x/threads_per_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_iq3_s * bxi = (const block_iq3_s *) x + kbx0 + i*stride;
+        const block_iq3_s * bxi = (const block_iq3_s *) x + kbx0 + i_src*stride;
 
         const int2      qs_packed = make_int2(get_int_b2(bxi->qs, 2*kqsx+0), get_int_b2(bxi->qs, 2*kqsx+1));
         const uint8_t * qs        = (const uint8_t *) &qs_packed;
@@ -1847,7 +1918,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     }
 }
 
-template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_xs(
+template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_xs(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
@@ -1867,15 +1938,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     constexpr int nrows = warp_size / threads_per_row;
     const int kqsx = threadIdx.x % threads_per_row;
 
+    constexpr int part = ggml_cuda_mmq_x_part<fallback, split_k>(I, nrows*nwarps);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_iq4_xs * bxi = ggml_cuda_mmq_x_row<block_iq4_xs, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_iq4_xs * bxi = ggml_cuda_mmq_x_row<block_iq4_xs, has_fusion>(x, x_gate, kbx0, i_src, stride);
 
         const int aux_q4 = get_int_b4(bxi->qs, kqsx);
         const int2 v = get_int_from_table_16(aux_q4, kvalues_iq4nl);
@@ -1891,15 +1963,16 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 
     constexpr int rows_per_warp = warp_size / 8;
+    constexpr int part_d = ggml_cuda_mmq_x_part<fallback, split_k>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / (MMQ_TILE_NE_K/4);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_iq4_xs * bxi = ggml_cuda_mmq_x_row<block_iq4_xs, has_fusion>(x, x_gate, kbx0, i, stride);
+        const block_iq4_xs * bxi = ggml_cuda_mmq_x_row<block_iq4_xs, has_fusion>(x, x_gate, kbx0, i_src, stride);
 
         const float d = __half2float(bxi->d);
 
@@ -1914,7 +1987,7 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_nl(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_nl(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
@@ -1938,15 +2011,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI4_NL;
     const int kqsx = txi % QI4_NL;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nrows*nwarps, J >= 80 ? 4 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbx;
+        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i_src*stride + kbx;
 
         const int aux_q4 = get_int_b2(bxi->qs, kqsx);
         const int2 v = get_int_from_table_16(aux_q4, kvalues_iq4nl);
@@ -1965,15 +2039,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 80)>(I, nwarps * rows_per_warp, J > 64 ? 2 : 4);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i*stride + kbxd;
+        const block_iq4_nl * bxi = (const block_iq4_nl *) x + kbx0 + i_src*stride + kbxd;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                       + kbxd] = __half2float(bxi->d);
@@ -1985,7 +2060,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 
 // ---------------------------------------------------------------------------------------------
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_mxfp4(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_Q8, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_mxfp4(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
@@ -2009,15 +2084,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     const int kbx  = txi / QI_MXFP4;
     const int kqsx = txi % QI_MXFP4;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || (!fallback && J >= 64)>(I, nrows*nwarps, (!fallback && J >= 64) ? 1 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_mxfp4 * bxi = (const block_mxfp4 *) x + kbx0 + i*stride + kbx;
+        const block_mxfp4 * bxi = (const block_mxfp4 *) x + kbx0 + i_src*stride + kbx;
 
         const int aux_q4 = get_int_b1(bxi->qs, kqsx);
         const int2 v = get_int_from_table_16(aux_q4, kvalues_mxfp4);
@@ -2036,15 +2112,16 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int rows_per_warp = warp_size / blocks_per_tile_x_row;
     const int kbxd = threadIdx.x % blocks_per_tile_x_row;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, !fallback && J >= 64>(I, nwarps * rows_per_warp, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps * rows_per_warp) {
         int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / blocks_per_tile_x_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_mxfp4 * bxi = (const block_mxfp4 *) x + kbx0 + i*stride + kbxd;
+        const block_mxfp4 * bxi = (const block_mxfp4 *) x + kbx0 + i_src*stride + kbxd;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + kbxd] = ggml_cuda_e8m0_to_fp32(bxi->e)*0.5f;
@@ -2098,7 +2175,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     }
 }
 
-template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_nvfp4(
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fusion, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_nvfp4(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kb0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
@@ -2119,8 +2196,11 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool has_fu
     const int kbx = threadIdx.x % threads_per_row;
     const int row_in_warp = threadIdx.x / threads_per_row;
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, !fallback && J >= 64>(I, rows_per_warp * nwarps, 1);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += rows_per_warp * nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += rows_per_warp * nwarps) {
         int i = i0 + threadIdx.y * rows_per_warp + row_in_warp;
 
         if constexpr (fallback) {
@@ -2195,13 +2275,14 @@ template <ggml_type type, int J, bool fallback, bool has_fusion, ggml_prec prec_
 }
 
 // Unpack TQ1_0 trits into Q8_0 SRAM layout (256 weights/block = MMQ_ITER_K).
-template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_tq1_0(
+template <ggml_type type, int J, bool fallback, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_tq1_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps    = ggml_cuda_mmq_get_nthreads(type, J, fallback, GGML_PREC_Q8) / warp_size;
     constexpr int I         = ggml_cuda_mmq_get_I(type, J, fallback, GGML_PREC_Q8);
+    constexpr bool split_rows = ggml_cuda_mmq_split_rows<type, J, fallback, GGML_PREC_Q8, split_k>();
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, GGML_PREC_Q8);
@@ -2216,7 +2297,15 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
     constexpr int threads_per_row         = QK_K / 16;
     constexpr int nrows                   = warp_size / threads_per_row;
     constexpr int scale_entries_per_block = QK_K / QK8_1;
-    constexpr int pow3[5]                 = {1, 3, 9, 27, 81};
+    const auto pow3 = [](const int k) {
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA)
+        // Keep the runtime lookup in registers. The first four powers fit in one word.
+        return k == 4 ? 81 : int((0x1b090301u >> (8*(k & 3))) & 0xffu);
+#else
+        constexpr int powers[5] = {1, 3, 9, 27, 81};
+        return powers[k];
+#endif
+    };
 
     static_assert(MMQ_ITER_K == QK_K, "TQ MMQ assumes one block per iteration");
     static_assert(threads_per_row <= warp_size, "TQ MMQ needs at least one row per warp");
@@ -2225,15 +2314,16 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
     const int kqsx       = threadIdx.x % threads_per_row;
     const int dst_offset = kqsx * (QI8_0 / 2);
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, split_k || J >= 64>(I, nrows*nwarps, (split_k && J < 64) ? 1 : (J >= 64 ? 4 : 8));
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + threadIdx.y*nrows + threadIdx.x/threads_per_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_tq1_0 * bxi = (const block_tq1_0 *) x + kbx0 + i*stride;
+        const block_tq1_0 * bxi = (const block_tq1_0 *) x + kbx0 + i_src*stride;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         int * row = x_qs + i*sram_stride           + dst_offset;
@@ -2242,7 +2332,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
 
         if (kqsx < 10) {
-            const int p3  = pow3[kqsx / 2];
+            const int p3  = pow3(kqsx / 2);
             const int kqs = 4 * (kqsx % 2);
 
 #pragma unroll
@@ -2250,7 +2340,7 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
                 row[j] = __vsub4(ggml_cuda_tq1_0_digits4(get_int_b2(bxi->qs, kqs + j), p3), 0x01010101);
             }
         } else if (kqsx < 15) {
-            const int p3 = pow3[kqsx - 10];
+            const int p3 = pow3(kqsx - 10);
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
@@ -2261,33 +2351,34 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
 
 #pragma unroll
             for (int j = 0; j < 4; ++j) {
-                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(qh4, pow3[j]), 0x01010101);
+                row[j] = __vsub4(ggml_cuda_tq1_0_digits4(qh4, pow3(j)), 0x01010101);
             }
         }
     }
 
     const int ksx = threadIdx.x % scale_entries_per_block;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, split_k || J >= 64>(I, nwarps, (split_k && J < 64) ? 1 : (J >= 64 ? 4 : 8));
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps) {
         int i = i0 + threadIdx.y;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_tq1_0 * bxi = (const block_tq1_0 *) x + kbx0 + i*stride;
+        const block_tq1_0 * bxi = (const block_tq1_0 *) x + kbx0 + i_src*stride;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;
 #else
-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
+        x_df[ggml_cuda_mmq_x_dst<2*MMQ_TILE_NE_K/QI8_0, QI8_0/2, split_rows>(i0, i) + ksx] = bxi->d;
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 }
 
 // Unpack TQ2_0 2-bit weights into Q8_0 SRAM layout (256 weights/block = MMQ_ITER_K).
-template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_tq2_0(
+template <ggml_type type, int J, bool fallback, bool split_k = false> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_tq2_0(
         const char * __restrict__ x, const char * __restrict__ x_gate, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     GGML_UNUSED(x_gate);
 
@@ -2319,15 +2410,16 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
     const int shift = 2 * ((kqsx >> 1) & 3);
     const int woff  = 8 * (kqsx >> 3) + 4 * (kqsx & 1);
 
+    constexpr int part = ggml_cuda_mmq_x_part<true, (fallback && split_k) || J >= 64>(I, nrows*nwarps, J >= 64 ? 4 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+    for (int i0 = ip; i0 < ip + part; i0 += nrows*nwarps) {
         int i = i0 + threadIdx.y*nrows + threadIdx.x/threads_per_row;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_tq2_0 * bxi = (const block_tq2_0 *) x + kbx0 + i*stride;
+        const block_tq2_0 * bxi = (const block_tq2_0 *) x + kbx0 + i_src*stride;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         int * row = x_qs + i*sram_stride           + dst_offset;
@@ -2343,15 +2435,16 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
 
     const int ksx = threadIdx.x % scale_entries_per_block;
 
+    constexpr int part_d = ggml_cuda_mmq_x_part<true, (fallback && split_k) || J >= 64>(I, nwarps, J >= 64 ? 4 : 8);
+#pragma unroll 1
+    for (int ip = 0; ip < I; ip += part_d)
 #pragma unroll
-    for (int i0 = 0; i0 < I; i0 += nwarps) {
+    for (int i0 = ip; i0 < ip + part_d; i0 += nwarps) {
         int i = i0 + threadIdx.y;
 
-        if (fallback) {
-            i = min(i, i_max);
-        }
+        const int i_src = ggml_cuda_mmq_x_src_row<fallback>(i, i_max);
 
-        const block_tq2_0 * bxi = (const block_tq2_0 *) x + kbx0 + i*stride;
+        const block_tq2_0 * bxi = (const block_tq2_0 *) x + kbx0 + i_src*stride;
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;

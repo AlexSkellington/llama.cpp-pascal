@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "ggml-cuda.h"
 #include "ggml-impl.h"
 #include "ggml-backend-impl.h"
@@ -8,6 +9,7 @@
 #include "ggml-cuda/common-launch.cuh"
 #include "pascal/sampling/sampling-device.cuh"
 #include "pascal/allreduce/p2p-allreduce.cuh"   // D5: direct-P2P all-reduce
+#include "pascal/mmq/mmq-mode.cuh"
 #include "ggml-cuda/graph.cuh"
 #include "ggml-cuda/acc.cuh"
 #include "ggml-cuda/add-id.cuh"
@@ -216,11 +218,15 @@ static bool ggml_cuda_fusion_disabled() {
 static int ggml_cuda_dispatch_trace_begin(int device) {
     static const int budget = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e ? std::max(0, atoi(e)) : 0; }();
     static std::atomic<int> evals[GGML_CUDA_MAX_DEVICES];
-    if (budget == 0 || device < 0 || device >= GGML_CUDA_MAX_DEVICES) {
+    if (budget == 0 || device < 0 || device >= GGML_CUDA_MAX_DEVICES || !ggml_pascal_diag_tracing_on()) {
         return -1;
     }
     const int k = evals[device].fetch_add(1, std::memory_order_relaxed);
-    return k < budget ? k : -1;
+    if (k < budget) {
+        PASCAL_FIRED_MODE("diag-tracing", "auto");
+        return k;
+    }
+    return -1;
 }
 
 static void ggml_cuda_dispatch_trace(int device, int ev, int i, const ggml_tensor * t, const char * act, int n = 0) {
@@ -239,7 +245,8 @@ static void ggml_cuda_dispatch_trace(int device, int ev, int i, const ggml_tenso
 
 [[maybe_unused]] static void ggml_cuda_dispatch_trace_ar(const char * path, ggml_tensor * const * tensors, int64_t ne) {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_DISPATCH_TRACE"); return e && atoi(e) > 0; }();
-    if (on) {
+    if (on && ggml_pascal_diag_tracing_on()) {
+        PASCAL_FIRED_MODE("diag-tracing", "auto");
         fprintf(stderr, "DT-AR path=%s name=%s ne=%lld al0=%d al1=%d\n", path, tensors[0]->name, (long long) ne,
                 (int) ((uintptr_t) tensors[0]->data & 0xFF), (int) ((uintptr_t) tensors[1]->data & 0xFF));
     }
@@ -482,6 +489,9 @@ static ggml_cuda_device_info ggml_cuda_init() {
         info.devices[id].integrated = false; // Temporarily disabled due to issues with corrupted output (e.g. #15034)
         info.devices[id].type       = prop.integrated ? GGML_BACKEND_DEVICE_TYPE_IGPU : GGML_BACKEND_DEVICE_TYPE_GPU;
         info.devices[id].nsm        = prop.multiProcessorCount;
+#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
+        info.devices[id].l2_bytes   = size_t(std::max(0, prop.l2CacheSize));
+#endif
         info.devices[id].smpb       = prop.sharedMemPerBlock;
         info.devices[id].warp_size  = prop.warpSize;
 
@@ -623,7 +633,7 @@ const ggml_cuda_device_info & ggml_cuda_info() {
 // GGML_CUDA_POOL_LOG=1: one line per growth of a pool (it never shrinks), to find what raises the high-water mark
 static bool ggml_cuda_pool_log() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_POOL_LOG"); return e && atoi(e) != 0; }();
-    return on;
+    return ggml_pascal_diag_state_on() && on;
 }
 
 struct ggml_cuda_pool_leg : public ggml_cuda_pool {
@@ -738,6 +748,7 @@ struct ggml_cuda_pool_leg : public ggml_cuda_pool {
         {
             const bool pool_log = ggml_cuda_pool_log();
             if (pool_log) {
+                PASCAL_FIRED_MODE("diag-state", "auto");
                 GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (leg): new buffer of %.2f MiB for a request of %.2f MiB, %.2f MiB held\n",
                               device, look_ahead_size/1048576.0, size/1048576.0, pool_size/1048576.0);
             }
@@ -898,6 +909,7 @@ struct ggml_cuda_pool_vmm : public ggml_cuda_pool {
 
             const bool pool_log = ggml_cuda_pool_log();
             if (pool_log) {
+                PASCAL_FIRED_MODE("diag-state", "auto");
                 GGML_LOG_WARN(GGML_CUDA_NAME " pool[%d] (vmm): grew by %.2f MiB to %.2f MiB for a request of %.2f MiB (%.2f MiB in use)\n",
                               device, reserve_size/1048576.0, pool_size/1048576.0, size/1048576.0, pool_used/1048576.0);
             }
@@ -1722,8 +1734,27 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
     // For F16/BF16 tensors and for small F32 tensors, simply reduce them in their own type.
     // The following heuristic for how "small" a tensor should be is based on RTX 4090s connected via 16x PCIe 4.0.
     const bool small = (n_ranks <= 2 && ne < 32768) || (n_ranks == 3 && ne < 131072) || (n_ranks >= 4 && ne < 262144);
-    if (comm_ctx->p2p.lp165_exact ||   // local patch 0165
-            type != GGML_TYPE_F32 || small) {
+    if (!small && !comm_ctx->p2p.lp165_exact && comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne <= comm_ctx->p2p.lp0077_max && ne % 512 == 0 &&
+            tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
+            ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
+        const auto & ar = comm_ctx->p2p;
+        const char * path = ar.lp0077_int16 ? "lp0077-int16" : "lp0077-int8";
+        if (ar.mode == pascal_ar_mode::int8) {
+            path = ar.lp0091_on ? "pascal-int8-block16-copy" : "pascal-int8-block16-direct";
+        }
+        ggml_cuda_dispatch_trace_ar(path, tensors, ne);
+        lp0077_allreduce(&comm_ctx->p2p, tensors, ne);
+        return true;
+    }
+
+    const bool exact = comm_ctx->p2p.lp165_exact || comm_ctx->p2p.mode == pascal_ar_mode::fp32 || small;
+    const bool direct_fp32 = exact && n_backends == 2 && pascal_allreduce_direct_fp32(&comm_ctx->p2p, ne, small);
+    if (comm_ctx->p2p.fp32_copy_ready && !direct_fp32 && pascal_allreduce_copy_fp32(&comm_ctx->p2p, tensors, ne)) {
+        ggml_cuda_dispatch_trace_ar("pascal-copy-fp32", tensors, ne);
+        return true;
+    }
+    if (exact ||
+            comm_ctx->p2p.mode == pascal_ar_mode::int8 || comm_ctx->p2p.mode == pascal_ar_mode::int16) {
         for (size_t i = 0; i < n_backends; ++i) {
             if ((tensors[i]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
                 ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) comm_ctx->backends[i]->context;
@@ -1731,11 +1762,13 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
                 CUDA_CHECK(cudaMemsetAsync(tensors[i]->data, 0, ggml_nbytes(tensors[i]), cuda_ctx->stream()));
             }
         }
-        if (comm_ctx->p2p.lp0029_ready && n_backends == 2 && ne <= comm_ctx->p2p.lp0029_max &&
-                tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32) {   // local patch 0029
+        if (direct_fp32) {
             ggml_cuda_dispatch_trace_ar("lp0029-fp32", tensors, ne);
             lp0029_allreduce(&comm_ctx->p2p, tensors, ne);
             return true;
+        }
+        if (comm_ctx->p2p.mode != pascal_ar_mode::legacy && comm_ctx->p2p.mode != pascal_ar_mode::off) {
+            PASCAL_SKIPPED("allreduce", "NCCL FP32 fallback");
         }
         ggml_cuda_dispatch_trace_ar("nccl-fp32", tensors, ne);
         NCCL_CHECK(ncclGroupStart());
@@ -1744,14 +1777,6 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
             NCCL_CHECK(ncclAllReduce(tensors[i]->data, tensors[i]->data, ne, nccl_type, ncclSum, comm_ctx->comms[i], cuda_ctx->stream()));
         }
         NCCL_CHECK(ncclGroupEnd());
-        return true;
-    }
-
-    if (comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne <= comm_ctx->p2p.lp0077_max && ne % 512 == 0 &&
-            tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
-            ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
-        ggml_cuda_dispatch_trace_ar("lp0077-int8", tensors, ne);
-        lp0077_allreduce(&comm_ctx->p2p, tensors, ne);
         return true;
     }
     ggml_cuda_dispatch_trace_ar("nccl-bf16", tensors, ne);
@@ -1914,9 +1939,7 @@ static void ggml_backend_cuda_comm_init_nccl(ggml_backend_cuda_comm_context * re
         ret->try_allreduce = ggml_backend_cuda_comm_try_allreduce_nccl;
         ret->p2p.backends = ret->backends;   // local patch 0029/0077/0091: pascal/allreduce
         ret->p2p.dev_ids  = ret->dev_ids;
-        lp0029_init(&ret->p2p);   // local patch 0029
-        lp0077_init(&ret->p2p);   // local patch 0077
-        lp0091_init(&ret->p2p);   // local patch 0091
+        pascal_allreduce_init(&ret->p2p);
         return;
     }
 
@@ -2999,7 +3022,10 @@ static void ggml_cuda_graph_evaluate_and_capture(ggml_backend_cuda_context * cud
 
             static const int lab_mmq_prefill_pack = [] {
                 const char * value = getenv("GGML_CUDA_LAB_MMQ_PACK");
-                const int  level = value ? atoi(value) : 0;
+                const int level = value ? atoi(value) : 0;
+                const char * mode = pascal_mmq_arithmetic_mode(level != 0 ? "pack" : "fp32");
+                if (strcmp(mode, "off") == 0) { return 0; }
+                if (strcmp(mode, "pack") == 0) { return PASCAL_ON("lab-mmq-pack", true) ? std::max(level, 1) : 0; }
                 return PASCAL_ON("lab-mmq-pack", level != 0) ? std::max(level, 1) : 0;
             }();
             lp0018_done.clear(); // local patch 0018: nothing computed early yet in this evaluation
@@ -3185,10 +3211,12 @@ static bool ggml_cuda_graph_set_enabled(ggml_backend_cuda_context * cuda_ctx, co
         // local patch 0006: allow CUDA graphs on Pascal as well (upstream lowered the cut-off Ampere -> Volta in PR 25749 and
         // found no reason for it; Pascal launches every kernel from the CPU per token without it)
         const int cc_dev = ggml_cuda_info().devices[cuda_ctx->device].cc;
-        if (cc_dev >= GGML_CUDA_CC_PASCAL && cc_dev < GGML_CUDA_CC_VOLTA && PASCAL_ON("0006", true)) {
+        const bool allow_pascal = PASCAL_ON("0006", true) && ggml_pascal_meta_scheduling_on();
+        if (cc_dev >= GGML_CUDA_CC_PASCAL && cc_dev < GGML_CUDA_CC_VOLTA && allow_pascal) {
             PASCAL_FIRED("0006");
+            PASCAL_FIRED_MODE("meta-scheduling", "auto");
         }
-        if (cc_dev < (PASCAL_ON("0006", true) ? GGML_CUDA_CC_PASCAL : GGML_CUDA_CC_VOLTA)) {
+        if (cc_dev < (allow_pascal ? GGML_CUDA_CC_PASCAL : GGML_CUDA_CC_VOLTA)) {
             if (!graph->disable_due_to_gpu_arch && ggml_cuda_graph_debug_enabled()) {
                 GGML_LOG_DEBUG("%s: disabling CUDA graphs due to GPU architecture\n", __func__);
             }
@@ -4665,7 +4693,15 @@ static void ggml_backend_cuda_gather_mapped(ggml_backend_t backend, const ggml_t
     CUDA_CHECK(cudaGetLastError());
 }
 
+static bool ggml_backend_cuda_device_is_sm61(ggml_backend_dev_t dev) {
+    const auto * ctx = static_cast<const ggml_backend_cuda_device_context *>(dev->context);
+    return ggml_cuda_info().devices[ctx->device].cc == GGML_CUDA_CC_DP4A;
+}
+
 static void * ggml_backend_cuda_reg_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+    if (strcmp(name, "ggml_backend_cuda_device_is_sm61") == 0) {
+        return (void *) ggml_backend_cuda_device_is_sm61;
+    }
     GGML_UNUSED(reg);
     if (strcmp(name, "ggml_backend_comm_set_exact") == 0) {   // local patch 0165
         return (void *)ggml_backend_cuda_comm_set_exact;

@@ -1,6 +1,7 @@
 #include <cstdlib> // local patch 0173
 #include "models.h"
 #include "ggml-pascal.h"
+#include "ggml-pascal-host-modes.h"
 #include "llama-impl.h"
 #include "llama-memory-hybrid-idx.h"
 #include "llama-memory-recurrent.h"
@@ -996,6 +997,9 @@ public:
     // the growing graphs of a prompt then re-plan it at every ubatch
     static uint32_t sel_group(const llama_cparams & cparams, const llama_ubatch & ubatch) {
         if (!cparams.flash_attn || !cparams.fused_kv_rows || !cparams.fused_top_k_mask) {
+            return 0;
+        }
+        if (ubatch.prompt_only && ggml_pascal_dp2a_decode_only_requested()) {
             return 0;
         }
         return ubatch.n_tokens <= 8*ubatch.n_seqs_unq && ubatch.n_tokens <= 64 ? 1 : 8;

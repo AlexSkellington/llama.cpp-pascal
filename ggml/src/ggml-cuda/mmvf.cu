@@ -8,6 +8,8 @@
 #include "pascal/fusion/kd-fuse.cuh"
 #include "unary.cuh"
 #include "mmvf.cuh"
+#include "pascal/mmvq/mmvq-mode.cuh"
+#include "pascal/mmq/mmq-mode.cuh"
 #include "convert.cuh"
 
 static __device__ __forceinline__ float2 mmvf_load_fp8x2(const ggml_fp8_e4m3_t * x, const int col2) {
@@ -15,6 +17,16 @@ static __device__ __forceinline__ float2 mmvf_load_fp8x2(const ggml_fp8_e4m3_t *
     return ggml_cuda_cast<float2>(reinterpret_cast<const __nv_fp8x2_e4m3 *>(x)[col2]);
 #else
     return make_float2(ggml_cuda_cast<float>(x[2*col2]), ggml_cuda_cast<float>(x[2*col2 + 1]));
+#endif
+}
+
+// Use the same accumulation instruction in the generic and unrolled F32 MMVF
+// routes on SM 6.1. This is one rounded dot-product step, including the add.
+static __device__ __forceinline__ void mmvf_mad_f32(float & acc, float x, float y) {
+#if defined(GGML_CUDA_SM61)
+    acc = __fmaf_rn(x, y, acc);
+#else
+    ggml_cuda_mad(acc, x, y);
 #endif
 }
 
@@ -195,13 +207,13 @@ static __global__ void mul_mat_vec_f(
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
                     const float2 tmpy = y2[j*stride_col_y2 + col2];
-                    ggml_cuda_mad(sumf[j], tmpx.x, tmpy.x);
-                    ggml_cuda_mad(sumf[j], tmpx.y, tmpy.y);
+                    mmvf_mad_f32(sumf[j], tmpx.x, tmpy.x);
+                    mmvf_mad_f32(sumf[j], tmpx.y, tmpy.y);
 
                     if constexpr (has_fusion) {
                         if (use_gate) {
-                            ggml_cuda_mad(sumf_gate[j], tmpx_gate.x, tmpy.x);
-                            ggml_cuda_mad(sumf_gate[j], tmpx_gate.y, tmpy.y);
+                            mmvf_mad_f32(sumf_gate[j], tmpx_gate.x, tmpy.x);
+                            mmvf_mad_f32(sumf_gate[j], tmpx_gate.y, tmpy.y);
                         }
                     }
                 }
@@ -654,6 +666,9 @@ void launch_mul_mat_vec_f_cuda(
 #ifndef PASCAL_BUILD_OFF_up32235
     if (block_size_best > warp_size) {
         PASCAL_FIRED("up32235");
+        if (pascal_mmvq_float_enabled()) {
+            PASCAL_FIRED_MODE("mmvq-float", "fp32");
+        }
     }
 #endif
     const int nbytes_shared = warp_size*sizeof(float) + (has_fusion ? warp_size*sizeof(float) : 0);
@@ -1023,10 +1038,11 @@ void ggml_cuda_mul_mat_vec_f(ggml_backend_cuda_context & ctx, const ggml_tensor 
                 uintptr_t(src1->data) % alignof(float2) == 0) {
                 static const bool enabled = [] {
                     const char * value = getenv("GGML_CUDA_PASCAL_BF16_MMVF");
-                    return PASCAL_ON("pascal-bf16-mmvf", !value || atoi(value) != 0);
+                    return pascal_mmvq_float_enabled() && PASCAL_ON("pascal-bf16-mmvf", !value || atoi(value) != 0);
                 }();
                 if (enabled) {
                     PASCAL_FIRED("pascal-bf16-mmvf");
+                    PASCAL_FIRED_MODE("mmvq-float", "fp32");
                     constexpr int rows_per_block = 4;
                     const auto * weights = reinterpret_cast<const nv_bfloat162 *>(src0_d);
                     const auto * activation = reinterpret_cast<const float2 *>(src1->data);
@@ -1177,11 +1193,12 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, gg
                 if (cc >= GGML_CUDA_CC_TURING) {
                     return ne11 <= 4;
                 }
-                if (cc < GGML_CUDA_CC_VOLTA) {   // local patch 0080: Pascal small F32 matrices (GDN ssm_alpha/beta,
+                if (cc < GGML_CUDA_CC_VOLTA) {   // local patch 0080 selects the existing F32 MMVF family (GDN ssm_alpha/beta,
                     // shared-expert gates) at 4..8 tokens: MMVF instead of cuBLAS sgemm / gemv (two-chat MTP decode)
-                    static const bool lp80 = [] { const char * e = getenv("GGML_CUDA_LP0080"); return PASCAL_ON("0080", !(e && atoi(e) == 0)); }();
+                    static const bool lp80 = [] { const char * e = getenv("GGML_CUDA_LP0080"); return pascal_mmvq_float_enabled() && PASCAL_ON("0080", !(e && atoi(e) == 0)); }();
                     if (lp80 && ne11 > 3 && ne11 <= MMVF_MAX_BATCH_SIZE) {
                         PASCAL_FIRED("0080");
+                        PASCAL_FIRED_MODE("mmvq-float", "fp32");
                     }
                     return ne11 <= (lp80 ? MMVF_MAX_BATCH_SIZE : 3);
                 }

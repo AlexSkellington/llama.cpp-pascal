@@ -1,3 +1,5 @@
+#include "ggml-pascal-host-modes.h"
+#include "ggml-pascal-modes.h"
 #include "llama-model.h"
 #include "ggml-pascal.h"
 #include "pascal/load/llama-direct-load.h"   // Alex_C.T direct loader (LLAMA_DIRECT_LOAD)
@@ -505,7 +507,7 @@ static const std::vector<lp180_rule> & lp180_split_force() {
 
 std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t n_devs) {
     const char * e = getenv("LLAMA_SPLIT_TENSOR_AUTO");
-    if (n_devs < 2 || !PASCAL_ON("P6000-SPLIT", !(e && atoi(e) == 0))) {
+    if (n_devs < 2 || !ggml_pascal_meta_placement_on() || !PASCAL_ON("P6000-SPLIT", !(e && atoi(e) == 0))) {
         return {};
     }
     std::vector<float> w(n_devs);
@@ -528,6 +530,7 @@ std::vector<float> llama_meta_auto_split(const ggml_backend_dev_t * devs, size_t
     LLAMA_LOG_INFO("%s: GPUs of unequal memory, -sm tensor splits by total memory (%s); -ts or LLAMA_SPLIT_TENSOR_AUTO=0 overrides\n",
         __func__, desc.c_str());
     PASCAL_FIRED("P6000-SPLIT");
+    PASCAL_FIRED_MODE("meta-placement", "auto");
     return w;
 }
 
@@ -1309,10 +1312,15 @@ struct ggml_backend_meta_split_state llama_meta_device_get_split_state(const str
         const std::string group = llama_model::split_ladder_group(tensor_name);
         auto & lad = *ud->model->split_ladder;
         std::lock_guard<std::mutex> lock(lad.mtx);
-        const bool layer = !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
+        const bool indexer = tensor_name.compare(0, 10, "cache_idx_") == 0;
+        const bool indexer_layer = !indexer || ggml_pascal_mode_on(ggml_pascal_indexer_storage_mode());
+        const bool layer = indexer_layer && !tc.forced && tc.axis == GGML_BACKEND_SPLIT_AXIS_MIRRORED && group.size() < tensor_name.size() &&
             llama_split_prefer_layer() && lad.denied.count(group) == 0;
         if (layer) {
             PASCAL_FIRED("QWEN4-IDX-UNMIRROR");
+            if (indexer) {
+                PASCAL_FIRED_MODE("indexer-storage", "auto");
+            }
             tc.axis = GGML_BACKEND_SPLIT_AXIS_NONE;
             tc.dev  = -1;
             lad.layer.insert(tensor_name);

@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "ggml-pascal.h"
 #include "server-context.h"
 #include <atomic>
@@ -1467,7 +1468,7 @@ private:
         int64_t mmproj_usage_t_us = 0;
         if (has_mmproj) {
             int64_t t_start = ggml_time_us();
-            const bool pooled_fit = params_base.fit_params && params_base.kv_unified && params_base.kv_pool_sched;
+            const bool pooled_fit = ggml_pascal_fit_kv_pool_on() && params_base.fit_params && params_base.kv_unified && params_base.kv_pool_sched;
             mmproj_usage = pooled_fit ? mtmd_get_pool_memory_usage(mmproj_path.c_str(), mparams)
                                       : mtmd_get_memory_usage(mmproj_path.c_str(), mparams);
             mmproj_usage_t_us = ggml_time_us() - t_start;
@@ -3611,7 +3612,7 @@ private:
                     }
 
                     // --kv-pool-sched: start only when the prompt fits in the shared pool, else wait in the queue
-                    if (params_base.kv_pool_sched && PASCAL_ON("KV-POOL-SCHED", true) && !kvp_admit(*slot, task, child_slots)) {
+                    if (ggml_pascal_fit_kv_pool_on() && params_base.kv_pool_sched && PASCAL_ON("KV-POOL-SCHED", true) && !kvp_admit(*slot, task, child_slots)) {
                         queue_tasks.defer(std::move(task));
                         break;
                     }
@@ -4601,7 +4602,7 @@ private:
         // (LLAMA_GEN_PROMPT_BUDGET: 0/unset = off, -1 = one ubatch in total, N = N tokens), so the generating chat gets a step
         // every budget instead of every n_batch. Q36 2-chat: stall 2.78 -> 0.83 s (-1) / 0.49 s (512), other chat's prefill -13 / -27 %
         int32_t n_batch_prompt = n_batch;
-        if (!generating.empty()) {
+        if (!generating.empty() && ggml_pascal_server_requests_on()) {
             static const int32_t budget = [] {
                 const char * e = getenv("LLAMA_GEN_PROMPT_BUDGET");
                 const int32_t n = e ? atoi(e) : 0; // default OFF; -1 = one ubatch, N = N tokens
@@ -4610,6 +4611,7 @@ private:
             const int32_t b = budget < 0 ? n_ubatch : budget;
             if (b > 0) {
                 PASCAL_FIRED("0136");
+                PASCAL_FIRED_MODE("server-requests", "auto");
                 n_batch_prompt = std::min(n_batch, std::max(b, batch.size() + 1));
             }
         }
@@ -5459,7 +5461,13 @@ private:
                 PASCAL_FIRED("0200");
                 llama_synchronize(ctx_dft);
             }
-            ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
+            auto * view = batch.view.get();
+            if (ggml_pascal_dp2a_decode_only_requested() &&
+                    std::all_of(batch.tokens.begin() + off, batch.tokens.begin() + off + batch.view.size(),
+                        [](const auto & token) { return token.is_prompt; })) {
+                llama_batch_ext_set_prompt_only(view);
+            }
+            ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, view);
             // 0140: when the devices sample, a short step is not waited for here: the sampler is launched right behind it and waits
             // for its own result. Otherwise the devices stand idle at every word while the host prepares that launch
             if (ret == 0 && has_output && !(batch.view.size() <= 8 && llama_devs_ready(ctx_tgt))) {
@@ -6712,8 +6720,15 @@ void server_routes::init_routes() {
 
     this->get_pascal_patches = [this](const server_http_req &) {
         auto res = create_response(true);
-        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 4096, '\0'); // spare room: the counts can grow in between
-        buf.resize(std::min(ggml_pascal_patch_report(&buf[0], buf.size()), buf.size() - 1));
+        std::string buf(ggml_pascal_patch_report(nullptr, 0) + 1, '\0');
+        for (;;) {
+            const size_t len = ggml_pascal_patch_report(buf.data(), buf.size());
+            if (len < buf.size()) {
+                buf.resize(len);
+                break;
+            }
+            buf.resize(len + 1);
+        }
         res->ok(json::parse(buf));
         return res;
     };

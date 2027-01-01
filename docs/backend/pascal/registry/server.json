@@ -1,0 +1,264 @@
+{
+ "category": "server",
+ "patches": [
+  {
+   "id": "server-cache",
+   "name": "Server cache",
+   "category": "server",
+   "description": "Disk and prompt caches, checkpoint scheduling and state-copy optimization.",
+   "switch": [
+    "LLAMA_PASCAL_SERVER_CACHE"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0059",
+    "0092",
+    "0093",
+    "0121",
+    "0124",
+    "STATE-CKPT-FLAGS"
+   ],
+   "legacy_controls": [
+    "LLAMA_STATE_PINNED",
+    "LLAMA_CKPT_CHECK",
+    "GGML_CUDA_STATE_READ_NOWAIT",
+    "LLAMA_CKPT_SKIP_RESTORED",
+    "LLAMA_CKPT_USER_MIN_GAP",
+    "LLAMA_CKPT_DEEP",
+    "LLAMA_CKPT_TIMING",
+    "LLAMA_STATE_DEFER",
+    "LLAMA_STATE_MEMCPY_THREADS"
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
+  },
+  {
+   "id": "server-requests",
+   "name": "Server requests",
+   "category": "server",
+   "description": "Prompt batching, input token policy, slot recovery and speculative warm-up.",
+   "switch": [
+    "LLAMA_PASCAL_SERVER_REQUESTS"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0136",
+    "0230",
+    "NO-CHAT-INPUT-SPECIAL",
+    "UP-33777"
+   ],
+   "legacy_controls": [
+    "LLAMA_GEN_PROMPT_BUDGET",
+    "LLAMA_SERVER_POST_SPEC_WARMUP",
+    "LLAMA_PASCAL_OFF=0230"
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
+  }
+ ],
+ "switches": [
+  {
+   "name": "LLAMA_ARG_CACHE_DISK_IDLE",
+   "kind": "CLI env alias",
+   "default": "as --cache-disk-idle",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "env form of --cache-disk-idle: save slot states to the on-disk prompt cache after this many idle seconds",
+   "read_at": [
+    "common/arg.cpp:1790"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_CACHE_DISK_MIB",
+   "kind": "CLI env alias",
+   "default": "as --cache-disk-mib",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "env form of --cache-disk-mib: size budget in MiB of the whole on-disk prompt cache directory, shared by every model; least recently used files (of any model) are...",
+   "read_at": [
+    "common/arg.cpp:1783"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_CACHE_DISK_MIN_TOKENS",
+   "kind": "CLI env alias",
+   "default": "as --cache-disk-min-tokens",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "env form of --cache-disk-min-tokens: prompts shorter than this are neither saved to nor looked up in the on-disk prompt cache",
+   "read_at": [
+    "common/arg.cpp:1797"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_CACHE_DISK_PATH",
+   "kind": "CLI env alias",
+   "default": "as --cache-disk-path",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "env form of --cache-disk-path: directory for the on-disk prompt cache (one subdirectory per model file): slot states are saved when the server is idle and on...",
+   "read_at": [
+    "common/arg.cpp:1775"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_ARG_CHAT_INPUT_SPECIAL",
+   "kind": "CLI env alias",
+   "default": "as --chat-input-special",
+   "category": "server",
+   "patch": "server-requests",
+   "meaning": "env form of --chat-input-special / --no-chat-input-special: whether special tokens written in chat message text (user, tool, system and assistant history) are...",
+   "read_at": [
+    "common/arg.cpp:3982"
+   ],
+   "origin": "pascal",
+   "source": "code (arg help)"
+  },
+  {
+   "name": "LLAMA_CKPT_DEEP",
+   "kind": "env",
+   "default": "auto: on unless -sm tensor",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
+   "read_at": [
+    "tools/server/server-context.cpp:5195"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_CKPT_SKIP_RESTORED",
+   "kind": "env",
+   "default": "on",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
+   "read_at": [
+    "tools/server/server-context.cpp:3238"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_CKPT_USER_MIN_GAP",
+   "kind": "env",
+   "default": "64",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
+   "read_at": [
+    "tools/server/server-context.cpp:5177"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_GEN_PROMPT_BUDGET",
+   "kind": "env",
+   "default": "0 = off",
+   "category": "server",
+   "patch": "server-requests",
+   "meaning": "prompt-token budget while another slot generates",
+   "read_at": [
+    "tools/server/server-context.cpp:4607"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_PASCAL_SERVER_CACHE",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "Server disk prompt cache. The in-memory prompt cache remains available.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:92"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_PASCAL_SERVER_REQUESTS",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "server",
+   "patch": "server-requests",
+   "meaning": "Post-speculation warmup and prompt budget while another slot generates.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:100"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_SERVER_POST_SPEC_WARMUP",
+   "kind": "env",
+   "default": "1 = on",
+   "category": "server",
+   "patch": "server-requests",
+   "meaning": "defer llama-server warmup until after common_speculative_init() and warm target prefill/decode/verify + draft context",
+   "read_at": [
+    "tools/server/pascal/server/server-post-spec-warmup.h:17"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_STATE_DEFER",
+   "kind": "env",
+   "default": "on",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
+   "read_at": [
+    "src/llama-context.cpp:4908"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_STATE_MEMCPY_THREADS",
+   "kind": "env",
+   "default": "8",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
+   "read_at": [
+    "src/llama-context.cpp:4939"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_STATE_PINNED",
+   "kind": "env",
+   "default": "on",
+   "category": "server",
+   "patch": "server-cache",
+   "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
+   "read_at": [
+    "src/llama-context.cpp:4827"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  }
+ ]
+}

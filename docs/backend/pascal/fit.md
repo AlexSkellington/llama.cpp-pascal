@@ -12,38 +12,23 @@ D5 category page (draft). Folder after the move: `ggml/src/ggml-cuda/pascal/fit/
 
 ## Patches
 
-From [patches.json](patches.json), written by `scripts/pascal/patches.py --update`.
+From [registry/fit.json](registry/fit.json), written by `scripts/pascal/patches.py --update`.
 
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
-| 0014 | fast-sequence-remove | seq_rm with seq_id < 0 scans only [used_min, used_max_p1) per stream | `LLAMA_PASCAL_OFF=0014` | yes | default-on |
-| 0085 | scheduler-per-draft-shape | per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes | `LLAMA_LP0085`, `LLAMA_LP0085_MAIN`, `LLAMA_LP0085_MTP_SLOTS`, `LLAMA_LP0085_SLOTS`, `LLAMA_LP137_KEYMOD`, `LLAMA_PASCAL_OFF=0085` | yes | default-on |
-| 0112 | measured-context-planning | measured KV capacity planning on the real devices (-c 0, --fit on, tensor split or --fit-util) | `LLAMA_PASCAL_OFF=0112` | yes | default-on |
-| 0113 | add-slots-at-full-context | KV planner adds slots while each keeps >= 90% of the trained context | `LLAMA_PASCAL_OFF=0113` | yes | default-on |
-| 0167 | plan-with-draft-model | kv-plan loads a separate draft model for its probes; speculative init takes it over | `LLAMA_LP167`, `LLAMA_PASCAL_OFF=0167` | yes | default-on |
-| 0184 | coarse-decode-padding | pad n_kv / k-pools of decode-sized batches coarsely (fewer rebuilds) | `LLAMA_KV_PAD_DECODE`, `LLAMA_PASCAL_ON=0184` | yes | opt-in |
-| 0184b |  | decode pad grows with the length (1/8, power of two, 256..LLAMA_KV_PAD_DECODE) | - | - | part of 0184 |
-| 0185 |  | LLAMA_LP0085_MAIN=2: every decode-sized main batch (1..8 tokens, any output count) gets a slot; rebuild shadows (ggml side) | `LLAMA_LP0085_MAIN` | - | part of 0085 |
-| 0185c |  | 0085 slots are per 0090 lane; sched_active cleared on scheduler reuse and lane switch | - | - | part of 0085 |
-| 0187 | reserved-decode-slots | reserve the main-decoder slots at load inside a per-device budget; decode only hands out reserved slots | `LLAMA_LP0187`, `LLAMA_LP0187_FIXED`, `LLAMA_LP0187_KEEP_MIB`, `LLAMA_LP0187_LOG`, `LLAMA_LP0187_MIB`, `LLAMA_LP0187_STRICT`, `LLAMA_PASCAL_ON=0187` | yes | opt-in |
-| 0187b |  | size each slot before allocating (reserve_size), one batch size per slot, within the budget | - | - | part of 0187 |
-| 0187c |  | keep the reserved slots across a later reserve on the same scheduler | - | - | part of 0187 |
-| 0187d |  | reserve the slots for all sequences (n_tokens rounded up to n_seq_max) | - | - | part of 0187 |
-| 0187e-fit |  | --fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried) | `LLAMA_LP0187E_LOG` | - | part of 0187e |
-| 0188-fit |  | reserved decode slots share one compute arena (ggml_gallocr arena) | `LLAMA_LP0188` | - | part of 0187 |
-| 0198 | reserved-slots-capped-length | LLAMA_LP0187_KV=N: reserve decode slots for a capped KV length, main scheduler above it; reported via llama_kv_layout and /props | `LLAMA_LP0187_KV`, `LLAMA_PASCAL_ON=0198` | yes | opt-in |
-| 0202 | bisect-largest-context | kv-plan bisects between the largest verified size and the smallest failed one instead of halving (finds the largest pool the GPUs hold) | `LLAMA_PASCAL_OFF=0202` | yes | default-on |
-| 0203 | saved-context-plan | kv-plan result cache: a model loads again without the probe contexts (fast model switching); one verification probe. A stored plan is made again when a GPU has less free memory than then, or clearly more: more than 256 MiB and more than 1/16 of what the plan could spend. | `LLAMA_KV_PLAN_CACHE`, `LLAMA_KV_PLAN_CACHE_DIR`, `LLAMA_PASCAL_OFF=0203` | yes | default-on |
-| 0205 | plan-at-working-batch-size | kv-plan runs the adaptive ubatch's operating shape at two KV lengths in the 16384 probe and counts the kernels' run-time scratch (CUDA pool) at each size's full KV length | `LLAMA_KV_PLAN_DEPTH`, `LLAMA_PASCAL_OFF=0205` | yes | default-on |
-| 0206 | count-released-buffers | kv-plan counts the compute buffers a probe context expects but does not hold (0187e released one, then refused the larger reserve) | `LLAMA_PASCAL_OFF=0206` | yes | always on |
-| FIT-LAZY | plan-counts-lazy-buffers | --fit-lazy: KV planner counts the lazy 0085 slot buffers | `LLAMA_PASCAL_ON=FIT-LAZY` | yes | opt-in |
-| KV-PAGED | gather-own-cells | LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool | `LLAMA_KV_PAGED`, `LLAMA_KV_PAGED_MIN_RATIO`, `LLAMA_PASCAL_ON=KV-PAGED` | yes | opt-in |
-| KV-POOL-SCHED | shared-context-scheduler | --kv-pool-sched / --kv-pool-watermark: vLLM-style admit/queue/swap for a shared KV pool. Turns --kv-unified-preempt (upstream #33562) off, one scheduler for a full pool | `--kv-pool-sched`, `LLAMA_PASCAL_OFF=KV-POOL-SCHED` | yes | opt-in |
-| KV-POOL-SPEC-RESERVE | reserve-next-draft-step | shared KV pool reserves the next speculative step by the active draft depth, not the whole generation budget | `LLAMA_PASCAL_OFF=KV-POOL-SPEC-RESERVE` | yes | new |
+| fit-planning | Fit planning | Fit probes, context planning and rollback, saved plans and compute accounting. | `LLAMA_PASCAL_FIT_PLANNING`, `LLAMA_PASCAL_OFF=fit-planning` | yes | default-on |
+| fit-kv-pool | Fit kv pool | Shared KV pool, fast slot release and context and speculative reservation policy. With --kv-pool-sched, upstream --kv-unified-preempt is off. | `LLAMA_PASCAL_FIT_KV_POOL`, `LLAMA_PASCAL_OFF=fit-kv-pool` | yes | default-on |
+| fit-decode | Fit decode | Reserved decode graphs, draft-shaped scheduling, padding and shared arenas. | `LLAMA_PASCAL_FIT_DECODE`, `LLAMA_PASCAL_OFF=fit-decode` | yes | default-on |
+
+Historical IDs and legacy probe aliases
+
+- `fit-planning` owns `0112`, `0167`, `0187e-fit`, `0202`, `0203`, `0205`, `0206`, `0213`, `FIT-LAZY`
+- `fit-kv-pool` owns `0014`, `0113`, `KV-PAGED`, `KV-POOL-SCHED`, `KV-POOL-SPEC-RESERVE`
+- `fit-decode` owns `0085`, `0184`, `0184b`, `0185`, `0185c`, `0187`, `0187b`, `0187c`, `0187d`, `0188-fit`, `0198`
 
 ## Switches
 
-Full rows in [switches.md](switches.md#fit).
+See the [category switch table](registry/fit-switches.md).
 
 - `LLAMA_ARG_FIT_LAZY` (as --fit-lazy): env form of --fit-lazy / --no-fit-lazy: with the measured KV planner (-c 0, --fit on, tensor split or --fit-ut
 - `LLAMA_ARG_FIT_SLOTS` (as --fit-slots): env form of --fit-slots: local patch 0113: with the measured KV planner (-c 0, --fit on, tensor split or --fit
@@ -150,3 +135,13 @@ Larger probes do not execute: a failed device allocation aborts under tensor spl
 
 Is it firing: `kv-plan:   CUDA0 run-time scratch: A MiB @ KV x, B MiB @ KV y -> C MiB at the chosen size (counted)`.
 Switch: `LLAMA_KV_PLAN_DEPTH` (default on, `0` = off).
+
+## Subsystem modes
+
+Unset or `auto` uses the existing switches and shape guards. `off` bypasses the grouped paths.
+
+- `LLAMA_PASCAL_FIT_PLANNING` (`off`, `auto`). Measured context planning and saved-plan lookup. The standard fit and model-load fallback remain available.
+- `LLAMA_PASCAL_FIT_KV_POOL` (`off`, `auto`). Optional slot expansion, pooled vision fitting, and queued shared-KV admission and swapping. KV allocation checks still apply.
+- `LLAMA_PASCAL_FIT_DECODE` (`off`, `auto`). Reserved decode graph lanes. Off uses the ordinary scheduler.
+
+Requested context and the underlying allocation and reservation safeguards still apply.

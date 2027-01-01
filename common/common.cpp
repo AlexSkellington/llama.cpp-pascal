@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "ggml.h"
 #include "ggml-pascal.h"
 #include "ggml-cpp.h"
@@ -1884,11 +1885,14 @@ common_init_result::common_init_result(common_params & params, bool model_only) 
                 params.sampling.logit_bias_eog.begin(), params.sampling.logit_bias_eog.end());
     }
 
-    if (common_kv_plan_active(params, mparams, cparams) && PASCAL_ON("0112", true)) {
+    if (ggml_pascal_fit_planning_on() && common_kv_plan_active(params, mparams, cparams) && PASCAL_ON("0112", true)) {
         PASCAL_FIRED("0112");
+        PASCAL_FIRED_MODE("fit-planning", "auto");
         uint64_t capacity = 0;
         common_kv_plan(params, model, cparams, &capacity);          // local patch 0112
-        common_kv_plan_slots(params, model, cparams, capacity);     // local patch 0113 (may add slots)
+        if (ggml_pascal_fit_kv_pool_on()) {
+            common_kv_plan_slots(params, model, cparams, capacity); // local patch 0113 may add slots
+        }
     }
     if (!llama_model_load_pending(model) && !llama_model_load_wait(model)) {   // 0215: the load failed while the plan waited for it
         return;

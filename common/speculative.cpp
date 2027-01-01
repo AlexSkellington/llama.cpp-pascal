@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "speculative.h"
 #include "ggml-pascal.h"
 #include "pascal/spec/speculative-window.h"
@@ -30,7 +31,7 @@
 // LLAMA_LP137: 0 = off, 1 = stage A only (draft table), unset or >= 2 = stage B too (chained draft steps on the devices)
 static int common_lp137_level() {
     static const int level = [] { const char * e = getenv("LLAMA_LP137"); const int n = e ? atoi(e) : 2; return PASCAL_ON("0137", n != 0) ? (n != 0 ? n : 2) : 0; }();
-    return level;
+    return ggml_pascal_spec_execution_on() ? level : 0;
 }
 
 #define SPC_DBG(fmt, ...) LOG_DBG("spec %12.*s: " fmt, 12, __func__, __VA_ARGS__)
@@ -2223,7 +2224,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
                     __func__, this->params.n_max, n_max_long, n_max_long_ctx);
         }
 
-        if (this->params.n_adapt && this->params.n_max > 0 && PASCAL_ON("SPEC-N-ADAPT", true)) {
+        if (ggml_pascal_spec_policy_on() && this->params.n_adapt && this->params.n_max > 0 && PASCAL_ON("SPEC-N-ADAPT", true)) {
             n_adapt_min = std::min(this->params.n_max, std::max({ 1, this->params.n_adapt_min, this->params.n_min }));
             n_adapt.assign(n_seq, n_adapt_min);
             n_adapt_run.assign(n_seq, 0);
@@ -2250,8 +2251,9 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
         kv_win_skip.assign(n_seq, std::numeric_limits<llama_pos>::min());
         kv_win_lo.assign(n_seq, 0);
         const int32_t window = common_mtp_window(this->params.kv_window, std::getenv("LLAMA_MTP_DRAFT_KV_WINDOW"));
-        if (window > 0 && !is_mem_shared && !chain_heads && PASCAL_ON("MTP-KV-WINDOW", true)) {
+        if (ggml_pascal_spec_model_on() && window > 0 && !is_mem_shared && !chain_heads && PASCAL_ON("MTP-KV-WINDOW", true)) {
             PASCAL_FIRED("MTP-KV-WINDOW");
+            PASCAL_FIRED_MODE("spec-model", "auto");
             kv_win = window;
             LOG_INF("%s: draft-mtp draft KV window %d positions per sequence, trimmed at %d\n",
                     __func__, kv_win, kv_win + kv_win/4);
@@ -2426,7 +2428,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
 
         // MTP-KV-WINDOW: a prompt batch that lies before the draft window: no row of it is read, not even the last one, which would
         // pair with the first token of the next batch. Do not wait for the target here, it goes on with the next batch
-        if (kv_win > 0 && PASCAL_ON("MTP-KV-WINDOW", true)) {
+        if (ggml_pascal_spec_model_on() && kv_win > 0 && PASCAL_ON("MTP-KV-WINDOW", true)) {
             bool unused = true;
             for (llama_seq_id seq_id = 0; seq_id < (llama_seq_id) n_seq && unused; ++seq_id) {
                 unused = i_batch_end[seq_id] < 0 || batch_in.tokens[i_batch_end[seq_id]].pos[0] < (int64_t) kv_win_skip[seq_id] - 1;
@@ -2645,6 +2647,7 @@ struct common_speculative_impl_draft_mtp : public common_speculative_impl {
             if (n_adapt_min > 0) {
                 n_max_seq[seq_id] = std::min(n_max_seq[seq_id], adapt_shared ? adapt_shared_n : n_adapt[seq_id]);
                 PASCAL_FIRED("SPEC-N-ADAPT");
+                PASCAL_FIRED_MODE("spec-policy", "auto");
                 n_adapt_last[seq_id] = 0;
             }
             // greedy drafting leaves no candidates behind, so the verifier falls back to sample-and-match
@@ -4140,7 +4143,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
         /* .select      = */ nullptr,
     });
 
-    if (params.select && PASCAL_ON("SPEC-SELECT", true)) {
+    if (ggml_pascal_spec_policy_on() && params.select && PASCAL_ON("SPEC-SELECT", true)) {
         if (result->impls.size() < 2) {
             SPC_WRN("%s", "--spec-select needs several speculative types, it is not used\n");
         } else {
@@ -4204,6 +4207,7 @@ void common_speculative_begin(common_speculative * spec, llama_seq_id seq_id, co
         auto & st = spec->select->seqs[seq_id];
         st.shadow.clear();
         PASCAL_FIRED("SPEC-SELECT");
+        PASCAL_FIRED_MODE("spec-policy", "auto");
         st.stepped = false;
     }
 

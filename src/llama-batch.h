@@ -95,6 +95,7 @@ struct llama_ubatch {
 
     // the llama_ubatch pointers above point to this data if set. otherwise - point to external non-owning data
     std::shared_ptr<data_t> data;
+    bool prompt_only = false;
 };
 
 // a span of a ubatch, see llama_batch_ext_set_pool_span()
@@ -133,6 +134,7 @@ struct llama_batch_ext {
     // actual embd row width of this batch, set by the first set_token_embd()
     // must be either n_embd_inp or n_embd_inp_enc; encode/decode verify it against the graph input
     size_t n_embd = 0;
+    bool prompt_only = false;
 
     struct token {
         llama_token  id = LLAMA_TOKEN_NULL;
@@ -263,6 +265,7 @@ private:
     uint32_t n_embd_state;
     uint32_t n_seq_max;
     uint32_t n_outputs;
+    bool prompt_only = false;
 
     std::vector<llama_token>    token_vec;    // owned token IDs built from llama_batch_ext
     std::vector<float>          embd_vec;     // owned embeddings built from llama_batch_ext

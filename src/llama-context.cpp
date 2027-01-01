@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include <set>
 #include "llama-context.h"
 #include "ggml-pascal.h"
@@ -158,7 +159,7 @@ static const llm_fused_op_probe llm_fused_op_flash_attn_probe = {
 static const llm_fused_op_probe llm_fused_op_flash_attn_kv_rows_probe = {
     /*.op               =*/ LLM_FUSED_OP_FLASH_ATTN_KV_ROWS,
     /*.name             =*/ "Flash Attention over K/V rows",
-    /*.n_tokens_per_seq =*/ 1,
+    /*.n_tokens_per_seq =*/ 16, // >8 so decode-only kv_rows backends do not trigger unified-KV prefill fallback
 };
 
 static const llm_fused_op_probe llm_fused_op_dsv4_hc_pre_probe = {
@@ -864,7 +865,7 @@ bool llama_context::resolve_fused_ops(const llama_memory_context_i * mctx, uint3
             return;
         }
 
-        const uint32_t n_tokens_probe = probe.n_tokens_per_seq*n_seqs;
+        const uint32_t n_tokens_probe = std::min(probe.n_tokens_per_seq, std::max<uint32_t>(1, std::min(cparams.n_ubatch, cparams.n_ctx)/std::max<uint32_t>(1, n_seqs)))*n_seqs;
 
         auto * gf = graph_reserve(n_tokens_probe, n_seqs, n_tokens_probe, mctx, true);
         if (!gf) {
@@ -2374,7 +2375,7 @@ void llama_context::set_embeddings_nextn_min_pos(llama_seq_id seq_id, llama_pos 
 }
 
 bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
-    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !PASCAL_ON("MTP-KV-WINDOW", true)) {
+    if (!cparams.embeddings_nextn || cparams.embeddings_nextn_masked || n_outputs > 0 || nextn_min_pos.empty() || !ggml_pascal_spec_model_on() || !PASCAL_ON("MTP-KV-WINDOW", true)) {
         return false;
     }
     for (uint32_t i = 0; i < ubatch.n_tokens; ++i) {
@@ -2386,6 +2387,7 @@ bool llama_context::nextn_rows_unused(const llama_ubatch & ubatch) const {
         }
     }
     PASCAL_FIRED("MTP-KV-WINDOW");
+    PASCAL_FIRED_MODE("spec-model", "auto");
     return true;
 }
 

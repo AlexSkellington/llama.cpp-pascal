@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ggml-pascal-modes.h"
 #include <type_traits> // local patch 0172
 
 #include "common-arch.cuh"
@@ -310,7 +311,11 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, false, oo
                     break;
                 }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+                constexpr const half2 * zero = nullptr;
+#else
                 const __align__(16) half2 zero[h2_per_chunk] = {{0.0f, 0.0f}};
+#endif
 #pragma unroll
                 for (int k0 = k0_start; k0 < k0_stop; k0 += stride_k) {
                     const int k = k0 + (stride_k == warp_size ? threadIdx.x : threadIdx.x % stride_k);
@@ -334,6 +339,18 @@ struct flash_attn_load_tile_impl<warp_size, nwarps, I, J, stride_tile, false, oo
                         src = zero;
                     }
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+                    if constexpr (use_sparse || oob_check) {
+                        if (src == nullptr) {
+                            // Fill absent rows in shared memory without a per-thread zero buffer.
+#pragma unroll
+                            for (int l = 0; l < cpy_ne; ++l) {
+                                tile_KV[i*stride_tile + k*cpy_ne + l] = 0.0f;
+                            }
+                            continue;
+                        }
+                    }
+#endif
                     __align__(16) half2 tmp_h2[h2_per_chunk];
                     ggml_cuda_memcpy_1<sizeof(tmp_h2)>(tmp_h2, src);
 
@@ -1002,6 +1019,9 @@ void launch_fattn(
 #ifndef PASCAL_BUILD_OFF_upstream_34597
         if (mask->ne[3] == 1 && Q->ne[3] > 1) {
             PASCAL_FIRED("upstream-34597");
+            if (cc == GGML_CUDA_CC_DP4A && ggml_pascal_mode_on(ggml_pascal_fattn_guards_mode())) {
+                PASCAL_FIRED_MODE("fattn-guards", "auto");
+            }
         }
 #endif
         launch_fattn_mask_to_KV_max<ncols1>(launch_params,
@@ -1095,11 +1115,14 @@ void launch_fattn(
         // fits with a 256 MiB margin (it is ~1% faster on Pascal); otherwise start at 1 instead of running out of memory.
         if (K->type == GGML_TYPE_F16 && V->type == GGML_TYPE_F16 && parallel_blocks > 1 &&
                 ntiles_dst >= 8*nsm*max_blocks_per_sm && lp0022_enabled()) {
-                PASCAL_FIRED("0022");
+            PASCAL_FIRED("0022");
             const size_t need = size_t(parallel_blocks) * (size_t(ggml_nelements(KQV))*sizeof(float) + size_t(ggml_nrows(KQV))*sizeof(float2));
             size_t free_b = 0, total_b = 0;
             if (cudaMemGetInfo(&free_b, &total_b) == cudaSuccess && free_b < need + (size_t(256) << 20)) {
                 parallel_blocks = 1;
+                if (cc == GGML_CUDA_CC_DP4A && ggml_pascal_mode_on(ggml_pascal_fattn_guards_mode())) {
+                    PASCAL_FIRED_MODE("fattn-guards", "auto");
+                }
             }
         }
 

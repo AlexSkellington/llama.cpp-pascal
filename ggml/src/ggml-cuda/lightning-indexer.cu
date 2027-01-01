@@ -196,6 +196,7 @@ static __global__ void lightning_indexer_kernel_mma(
 // 32 * 4 = 128 (N_EMBD)
 
 #include "pascal/indexer/indexer-iq4nl.cuh"   // D5 fragment: 0173 / 0174: IQ4_NL indexer keys read in place
+#include "pascal/indexer/indexer-dp2a.cuh"
 template <int WARPS_PER_BLOCK, int K_VECS_PER_BLOCK, int64_t N_EMBD, int64_t N_HEAD, ggml_type TYPE_K>
 static __global__ void lightning_indexer_kernel_vec(
         const float * Q, const char * K, const float * W, const half * M, float * dst, const int32_t * R,
@@ -729,26 +730,73 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         LIGHTNING_INDEXER_CASE(lightning_indexer_kernel_tile, 128, 4, k, GGML_TYPE_F32)
         GGML_ABORT("fatal error");
     } else if (n_embd == 128 && n_head == 4) {
+        const bool pascal_score = cc == GGML_CUDA_CC_DP4A &&
+            (k->type == GGML_TYPE_IQ4_NL || k->type == GGML_TYPE_Q8_0);
+        const char * score_mode = "fp32";
+        if (pascal_score) {
+            static const char * selected = [] {
+                const char * mode = getenv("GGML_CUDA_PASCAL_INDEXER_SCORE");
+                if (mode && *mode) {
+                    if (strcmp(mode, "off") == 0) { return PASCAL_MODE("indexer-score", "off"); }
+                    if (strcmp(mode, "fp32") == 0) { return PASCAL_MODE("indexer-score", "fp32"); }
+                    if (strcmp(mode, "fp32-stream") == 0) { return PASCAL_MODE("indexer-score", "fp32-stream"); }
+                    if (strcmp(mode, "dp2a") == 0) {
+                        return PASCAL_MODE("indexer-score", PASCAL_ON("0252", true) ? "dp2a" : "fp32");
+                    }
+                    GGML_LOG_WARN("Pascal indexer: invalid score mode; using legacy selection\n");
+                }
+                const char * dp2a = getenv("GGML_CUDA_INDEXER_DP2A");
+                return PASCAL_MODE("indexer-score", PASCAL_ON("0252", dp2a && atoi(dp2a) != 0) ? "dp2a" : "fp32");
+            }();
+            score_mode = selected;
+        }
+        if (pascal_score && n_stream == 1 && n_batch <= 4 && n_kv >= 1024 &&
+                nbk2 % 2 == 0 && uintptr_t(k_d) % 2 == 0 && strcmp(score_mode, "dp2a") == 0) {
+            constexpr int threads = 128;
+            const dim3 grid((n_kv + threads - 1) / threads);
+            if (k->type == GGML_TYPE_IQ4_NL) {
+                lp0252_indexer_rows<block_iq4_nl><<<grid, threads, 0, ctx.stream()>>>(
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+            } else {
+                lp0252_indexer_rows<block_q8_0><<<grid, threads, 0, ctx.stream()>>>(
+                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+            }
+            CUDA_CHECK(cudaGetLastError());
+            PASCAL_FIRED("0252");
+            PASCAL_FIRED_MODE("indexer-score", "dp2a");
+            return;
+        }
         // local patch 0174: IQ4_NL rows (decode / draft verify over the qwen4exp k-pool), one key per thread, bit-exact
         // 0174c: from 1024 pools (4k tokens) up; below that the vec kernel's warp per key fills the GPU better
-        if (lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
-                nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0) {
-            const int nth = 128;
+        const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
+        if (strcmp(score_mode, "off") != 0 && lp174_enabled() && k->type == GGML_TYPE_IQ4_NL && n_stream == 1 && n_kv >= 1024 && nbk2 % 2 == 0 &&
+                nbq1 % 16 == 0 && nbq2 % 16 == 0 && (uintptr_t) q_d % 16 == 0 && (uintptr_t) k_d % 2 == 0 &&
+                lp174_row_bytes + smem <= ggml_cuda_info().devices[ctx.device].smpb) {
+            const int nth = lp174_threads;
             PASCAL_FIRED("0174");
-            const size_t smem = size_t(n_batch)*(LP174_NHEAD*LP174_D + LP174_NHEAD)*sizeof(float);
             // LLAMA_KV_PAGED=1 (llama's opt-in for a shared pool) also skips the pools a token's mask hides; bit-exact
             static const bool skip_masked = [] { const char * e = getenv("LLAMA_KV_PAGED"); return PASCAL_ON("KV-PAGED", e && atoi(e) != 0); }();
             const bool row8 = nbk2 % 8 == 0 && (uintptr_t) k_d % 8 == 0;
             const dim3 grid((n_kv + nth - 1)/nth);
-#define LP174_LAUNCH(R8, SM) lp174_indexer_rows_iq4nl<R8, SM><<<grid, nth, smem, ctx.stream()>>>( \
+            const auto & dev = ggml_cuda_info().devices[ctx.device];
+            // Only linear aligned sweeps beyond L2 use the streaming
+            // load. The same masked eligibility and arithmetic still apply.
+            const bool streaming = pascal_score && strcmp(score_mode, "fp32-stream") == 0 && row8 && !r_d &&
+                    dev.l2_bytes > 0 && nbk2 > 0 && size_t(n_kv) > dev.l2_bytes/nbk2;
+#define LP174_LAUNCH(R8, SM, STREAM) lp174_indexer_rows_iq4nl<R8, SM, STREAM><<<grid, nth, smem, ctx.stream()>>>( \
                     q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1)
-            if (row8) {
-                if (skip_masked) { LP174_LAUNCH(true, true); } else { LP174_LAUNCH(true, false); }
+            if (streaming) {
+                if (skip_masked) { LP174_LAUNCH(true, true, true); } else { LP174_LAUNCH(true, false, true); }
+            } else if (row8) {
+                if (skip_masked) { LP174_LAUNCH(true, true, false); } else { LP174_LAUNCH(true, false, false); }
             } else {
-                if (skip_masked) { LP174_LAUNCH(false, true); } else { LP174_LAUNCH(false, false); }
+                if (skip_masked) { LP174_LAUNCH(false, true, false); } else { LP174_LAUNCH(false, false, false); }
             }
 #undef LP174_LAUNCH
             CUDA_CHECK(cudaGetLastError());
+            if (pascal_score) {
+                PASCAL_FIRED_MODE("indexer-score", streaming ? "fp32-stream" : "fp32");
+            }
             return;
         }
         // a batch smaller than a token tile, use vector kernel
@@ -760,6 +808,9 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
         int num_kv_blocks = (n_kv + (K_VECS_PER_BLOCK) - 1) / (K_VECS_PER_BLOCK);
         dim3 grid(num_kv_blocks, n_batch, n_stream);
 
+        if (pascal_score && strcmp(score_mode, "off") != 0) {
+            PASCAL_FIRED_MODE("indexer-score", "fp32");
+        }
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_F16)
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q4_0)
         LIGHTNING_INDEXER_VEC_CASE(128, 4, k, GGML_TYPE_Q4_1)

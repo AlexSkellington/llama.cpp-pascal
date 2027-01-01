@@ -5,14 +5,11 @@ The moves are under way (D5 batches 1 to 3); each one is behaviour-neutral.
 
 ## Status
 
-- **Registry (PR 1) done:** [switches.json](switches.json) is the switch table (227 rows: every environment switch and
-  build macro the fork adds over upstream `115deee8e`), [switches.md](switches.md) is generated from it, and
-  `scripts/pascal/switches.py` keeps both honest:
-  - `python3 scripts/pascal/switches.py` fails if the code reads a fork-only switch the table lacks, a row is no
-    longer read where it says, or switches.md is out of date;
-  - `--update` refreshes the read locations after a move; `--list [CATEGORY]` prints name, default and meaning.
-- Call sites keep their own `getenv` for now; each category PR moves its readers together with its code.
-- `ple` lists no switches: #71 (PLE UVA research) stays a draft.
+- **Registry:** [Category switches](switches.md) link to the JSON-backed switch tables. The root catalogs
+  retain metadata and empty compatibility arrays. Use `scripts/pascal/registry.py --combined` for the full view.
+- Each consolidated subsystem lists its historical IDs. Existing switches and implemented probe IDs still
+  address their original paths. A group without a mode selector does not introduce a new runtime switch.
+- PLE placement and table reads are recorded under `meta`. PLE convolution is recorded under `hc`.
 - **Moves:** batches 1 and 2 moved the fork-only files; batch 3 moves fork-only blocks of 40+ lines out of upstream
   files into `pascal/<category>/` fragments, each included at its old position and moved verbatim. The `tests/pascal-62`
   tools and the qwen shapes driver now live in `tests/pascal/` and `scripts/pascal/`.
@@ -55,29 +52,29 @@ kernel computes with, and the kernel.
 
 ## Categories
 
-| category | what it holds | ledger patches | switches | fork-only files | page |
+| category | what it holds | subsystem entries | switches | fork-only files | page |
 |---|---|---|---|---|---|
-| `mmvq` | Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths | 36 | 23 | 3 | [mmvq.md](mmvq.md) |
-| `mmq` | Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion | 11 | 13 | 1 | [mmq.md](mmq.md) |
-| `fattn` | Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, attention allocator | 39 | 22 | 24 | [fattn.md](fattn.md) |
-| `fusion` | CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops) | 20 | 25 | 1 | [fusion.md](fusion.md) |
-| `allreduce` | Peer-to-peer all-reduce and host waits between the two GPUs | 8 | 14 | 0 | [allreduce.md](allreduce.md) |
-| `sampling` | Sampling on the devices and on the host | 16 | 8 | 4 | [sampling.md](sampling.md) |
-| `indexer` | QSA lightning indexer, hybrid index memory and sparse attention | 16 | 10 | 0 | [indexer.md](indexer.md) |
-| `gdn` | Gated delta net (linear attention) kernels and graph | 5 | 5 | 0 | [gdn.md](gdn.md) |
-| `hc` | Hyper-connection (HC) fusions | 2 | 4 | 0 | [hc.md](hc.md) |
+| `mmvq` | Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths | 4 | 24 | 3 | [mmvq.md](mmvq.md) |
+| `mmq` | Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion | 3 | 18 | 1 | [mmq.md](mmq.md) |
+| `fattn` | Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, attention allocator | 5 | 28 | 24 | [fattn.md](fattn.md) |
+| `fusion` | CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops) | 3 | 25 | 1 | [fusion.md](fusion.md) |
+| `allreduce` | Peer-to-peer all-reduce and host waits between the two GPUs | 3 | 16 | 0 | [allreduce.md](allreduce.md) |
+| `sampling` | Sampling on the devices and on the host | 2 | 8 | 4 | [sampling.md](sampling.md) |
+| `indexer` | QSA lightning indexer, hybrid index memory and sparse attention | 3 | 15 | 0 | [indexer.md](indexer.md) |
+| `gdn` | Gated delta net (linear attention) kernels and graph | 1 | 5 | 0 | [gdn.md](gdn.md) |
+| `hc` | Hyper-connection (HC) fusions | 1 | 5 | 0 | [hc.md](hc.md) |
 | `ple` | Per-layer embedding (PLE) table placement and reads | 0 | 0 | 2 | [ple.md](ple.md) |
-| `meta` | Tensor-split meta backend: placement, split rules, staging, launch, plan cache | 35 | 16 | 1 | [meta.md](meta.md) |
-| `fit` | Memory fit: KV plan, shared KV pool, decode slots, padding | 20 | 22 | 5 | [fit.md](fit.md) |
-| `load` | Reading model files straight from disk to the GPUs | 1 | 5 | 0 | [load.md](load.md) |
-| `ubatch` | Adaptive ubatch and the per-card ubatch speed table | 6 | 9 | 4 | [ubatch.md](ubatch.md) |
-| `spec` | Speculative decoding: MTP chain, draft length, placement, sync | 21 | 22 | 1 | [spec.md](spec.md) |
-| `server` | Server: batching, prompt cache, checkpoints, disk cache | 10 | 12 | 1 | [server.md](server.md) |
-| `mtmd` | Multimodal projector split and reservation | 2 | 2 | 1 | [mtmd.md](mtmd.md) |
-| `diag` | Diagnostics and traces (off by default) | 7 | 19 | 0 | [diag.md](diag.md) |
+| `meta` | Tensor-split meta backend: placement, split rules, staging, launch, plan cache | 4 | 22 | 1 | [meta.md](meta.md) |
+| `fit` | Memory fit: KV plan, shared KV pool, decode slots, padding | 3 | 26 | 5 | [fit.md](fit.md) |
+| `load` | Reading model files straight from disk to the GPUs | 1 | 6 | 0 | [load.md](load.md) |
+| `ubatch` | Adaptive ubatch and the per-card ubatch speed table | 1 | 9 | 4 | [ubatch.md](ubatch.md) |
+| `spec` | Speculative decoding: MTP chain, draft length, placement, sync | 3 | 20 | 1 | [spec.md](spec.md) |
+| `server` | Server: batching, prompt cache, checkpoints, disk cache | 2 | 13 | 1 | [server.md](server.md) |
+| `mtmd` | Multimodal projector split and reservation | 1 | 2 | 1 | [mtmd.md](mtmd.md) |
+| `diag` | Diagnostics and traces (off by default) | 2 | 32 | 0 | [diag.md](diag.md) |
 | `other` | Not yet placed | 1 | 0 | 0 | [other.md](other.md) |
 
-Ledger patch counts leave out the ids the ledger marks absent. `other` holds the one ledger row that is not a code change.
+The registry groups 273 historical rows into 40 subsystem entries, alongside the three existing all-reduce entries. The category tables retain every historical ID.
 
 ## Fork-only files: where each one goes
 

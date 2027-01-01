@@ -6,6 +6,8 @@ void ggml_cuda_mul_mat_vec_q(
     lp0018_mul_mat_vec_q_impl(ctx, src0, src1, ids, dst, fusion, nullptr);
 }
 
+#include "ggml-pascal-modes.h"
+
 // local patch kd-fuse: run node's ORIGINAL MMVQ on a Q8_1 activation that the producing kernel already wrote.
 void kd_mul_mat_vec_q_prequant(ggml_backend_cuda_context & ctx, ggml_tensor * node, const void * q) {
     lp0018_mul_mat_vec_q_impl(ctx, node->src[0], node->src[1], node->op == GGML_OP_MUL_MAT_ID ? node->src[2] : nullptr,
@@ -30,7 +32,8 @@ void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * c
     // local patch 0192 (sm_61, GGML_CUDA_LP0192=1, default off): dense members whose launches turn out to be the same
     // kernel instantiation with the same shared arguments run two per launch; everything else is issued unchanged
     static const bool lp0192 = [] { const char * e = getenv("GGML_CUDA_LP0192"); return PASCAL_ON("0192", e != nullptr && atoi(e) != 0); }();
-    bool rec_ok = lp0192 && n >= 2 && ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
+    bool rec_ok = lp0192 && n >= 2 && ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A &&
+        ggml_pascal_mode_on(ggml_pascal_fusion_matvec_mode());
     for (int k = 0; k < n && rec_ok; k++) {
         const ggml_tensor * d = nodes[k];
         rec_ok = d->op == GGML_OP_MUL_MAT && d->src[2] == nullptr && ggml_is_contiguous(d) && d->ne[2] == 1 && d->ne[3] == 1 &&
@@ -69,6 +72,7 @@ void lp0018_mul_mat_vec_q_group(ggml_backend_cuda_context & ctx, ggml_tensor * c
             if (rows_ok && k + 1 < rec.size() && mergeable(rec[k], rec[k + 1])) {
                 PASCAL_FIRED("0192");
                 rec[k].pair(rec[k], rec[k + 1]);
+                PASCAL_FIRED_MODE("fusion-matvec", "auto");
                 k += 2;
             } else {
                 if (lp0192_log && lp0192_logged < 64 && (int) k < n) {

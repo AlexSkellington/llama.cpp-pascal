@@ -1,0 +1,205 @@
+{
+ "category": "sampling",
+ "patches": [
+  {
+   "id": "sampling-selection",
+   "name": "Sampling selection",
+   "category": "sampling",
+   "description": "CPU prefilters, top-k candidate lists, token bans and constrained selection.",
+   "switch": [
+    "GGML_CUDA_PASCAL_SAMPLING_SELECTION"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0005",
+    "0015",
+    "0053",
+    "0054",
+    "0055",
+    "0056",
+    "0066",
+    "0131",
+    "0135"
+   ],
+   "legacy_controls": [
+    "LLAMA_LP66",
+    "LLAMA_LP66_CHECK",
+    "LLAMA_LP131",
+    "LLAMA_LP131_CHECK",
+    "LLAMA_LP135"
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
+  },
+  {
+   "id": "sampling-device",
+   "name": "Sampling device",
+   "category": "sampling",
+   "description": "GPU sampling, speculative verification, deferred logits, and single-device routing.",
+   "switch": [
+    "GGML_CUDA_PASCAL_SAMPLING_DEVICE"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0140",
+    "0140c",
+    "0141",
+    "0143",
+    "0149",
+    "0164",
+    "0164b"
+   ],
+   "legacy_controls": [
+    "LLAMA_LP140",
+    "LLAMA_LP140_DRAFT",
+    "LLAMA_LP140_STATS",
+    "LLAMA_LP140_CHECK",
+    "LLAMA_LP140_DEBUG",
+    "LLAMA_LP164"
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
+  }
+ ],
+ "switches": [
+  {
+   "name": "GGML_CUDA_KTP_TOPK",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "sampling",
+   "patch": "sampling-selection",
+   "meaning": "kt-prefill: sm_61 radix top-k path",
+   "read_at": [
+    "ggml/src/ggml-cuda/top-k.cu:272"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_SAMPLING_DEVICE",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "sampling",
+   "patch": "sampling-device",
+   "meaning": "Device-resident sampling and speculative verification; off uses the host chain.",
+   "read_at": [
+    "ggml/include/ggml-pascal-modes.h:70"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "GGML_CUDA_PASCAL_SAMPLING_SELECTION",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "sampling",
+   "patch": "sampling-selection",
+   "meaning": "GPU top-k lists and host top-k shortcut; the normal samplers stay available.",
+   "read_at": [
+    "ggml/include/ggml-pascal-modes.h:62"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  },
+  {
+   "name": "LLAMA_LP131",
+   "kind": "env",
+   "default": "on (=0 off)",
+   "category": "sampling",
+   "patch": "sampling-selection",
+   "meaning": "keep the top-k shortcuts under a ban-only (-inf) logit bias",
+   "read_at": [
+    "common/pascal/sampling/sampling-ban-shortcut.h:18"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP135",
+   "kind": "env",
+   "default": "on",
+   "category": "sampling",
+   "patch": "sampling-selection",
+   "meaning": "GPU top-k also for reduced-vocab MTP draft heads (lists map draft rows to ids)",
+   "read_at": [
+    "src/pascal/sampling/llama-sampling.cpp:102"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP140",
+   "kind": "env",
+   "default": "on",
+   "category": "sampling",
+   "patch": "sampling-device",
+   "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
+   "read_at": [
+    "common/pascal/sampling/sampling-device-chain.h:7",
+    "src/pascal/sampling/llama-sampling.cpp:323"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP140_DRAFT",
+   "kind": "env",
+   "default": "on",
+   "category": "sampling",
+   "patch": "sampling-device",
+   "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
+   "read_at": [
+    "src/pascal/sampling/llama-sampling.cpp:328"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP140_STATS",
+   "kind": "env",
+   "default": "4096",
+   "category": "sampling",
+   "patch": "sampling-device",
+   "meaning": "sampler chain + speculative verify on the devices (vLLM-parity placement)",
+   "read_at": [
+    "common/pascal/sampling/sampling-device-chain.h:22"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP164",
+   "kind": "env",
+   "default": "on",
+   "category": "sampling",
+   "patch": "sampling-device",
+   "meaning": "device sampling on one non-meta CUDA backend (separate drafts, -sm none/layer)",
+   "read_at": [
+    "src/pascal/sampling/llama-sampling.cpp:115"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  },
+  {
+   "name": "LLAMA_LP66",
+   "kind": "env",
+   "default": "on",
+   "category": "sampling",
+   "patch": "sampling-selection",
+   "meaning": "GPU top-k candidate lists under tensor split + lazy full-logits fetch",
+   "read_at": [
+    "src/pascal/sampling/llama-sampling.cpp:107"
+   ],
+   "origin": "pascal",
+   "source": "ledger"
+  }
+ ]
+}

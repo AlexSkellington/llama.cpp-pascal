@@ -1,0 +1,121 @@
+{
+ "category": "load",
+ "patches": [
+  {
+   "id": "load-model",
+   "name": "Load model",
+   "category": "load",
+   "description": "Direct model reads from disk with staged device load controls.",
+   "switch": [
+    "LLAMA_PASCAL_LOAD_MODEL"
+   ],
+   "state": "default-on",
+   "review": "KEEP",
+   "legacy_probes": [
+    "0215"
+   ],
+   "legacy_controls": [
+    "LLAMA_DIRECT_LOAD",
+    "LLAMA_DIRECT_LOAD_CTX"
+   ],
+   "modes": [
+    "off",
+    "auto"
+   ],
+   "default_mode": "auto"
+  }
+ ],
+ "switches": [
+  {
+   "name": "LLAMA_DIRECT_LOAD",
+   "kind": "env",
+   "default": "off",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "GPU tensors (model and projector) read with O_DIRECT, several reads in flight, into a small pinned ring and uploaded to every GPU while the next chunks are read; no page cache",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:31"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_ALIGN",
+   "kind": "env",
+   "default": "4096",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "direct loader: O_DIRECT alignment of offsets and sizes, bytes",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:214"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_CHUNK_MB",
+   "kind": "env",
+   "default": "8",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "direct loader: size of one read and one ring slot, MiB",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:215"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_CTX",
+   "kind": "env",
+   "default": "off",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "needs LLAMA_DIRECT_LOAD=1: a thread reads the weights while the contexts are set up; with no stored kv-plan that fits, planning waits for the weights",
+   "read_at": [
+    "src/pascal/load/llama-load-async.cpp:18"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_DIRECT_LOAD_QD",
+   "kind": "env",
+   "default": "8",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "direct loader: reads in flight (the ring has twice as many slots)",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:216"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_LOAD_HASH",
+   "kind": "env",
+   "default": "off",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "log a hash over every loaded tensor read back from the device (2 = also one line per tensor), to compare load modes",
+   "read_at": [
+    "src/pascal/load/llama-direct-load.cpp:520"
+   ],
+   "origin": "pascal",
+   "source": "code (read by eye)"
+  },
+  {
+   "name": "LLAMA_PASCAL_LOAD_MODEL",
+   "kind": "env",
+   "default": "auto (existing eligibility and switches)",
+   "category": "load",
+   "patch": "load-model",
+   "meaning": "Optional staged direct disk reads. Off uses the standard loader.",
+   "read_at": [
+    "ggml/include/ggml-pascal-host-modes.h:124"
+   ],
+   "origin": "pascal",
+   "source": "code"
+  }
+ ]
+}

@@ -144,6 +144,7 @@
         if (kvp_waiting_logged.insert(task.id).second) {
             n_kvp_queued++;
             PASCAL_FIRED("KV-POOL-SCHED");
+            PASCAL_FIRED_MODE("fit-kv-pool", "auto");
             SRV_INF("kv-pool: request %d queued, its prompt needs %d cells, %d of %d are committed by other slots (watermark %d)\n",
                     task.id, need, other, pool, wm);
         }
@@ -177,6 +178,7 @@
         slot.kvp_swapped = true;
         n_kvp_swaps++;
         PASCAL_FIRED("KV-POOL-SCHED");
+        PASCAL_FIRED_MODE("fit-kv-pool", "auto");
         SLT_INF(slot, "kv-pool: swapped out request %d (%d cells, %.1f MiB to host RAM in %.1f ms) to keep the pool within %d cells\n",
                 slot.task ? slot.task->id : -1, slot.prompt.n_tokens(), (n_tgt + n_dft) / 1048576.0,
                 (ggml_time_us() - t_start) / 1000.0, kvp_pool());
@@ -216,7 +218,7 @@
 
     // called before the batch of an iteration is built
     void kvp_schedule() {
-        if (!params_base.kv_pool_sched || !PASCAL_ON("KV-POOL-SCHED", true)) {
+        if (!ggml_pascal_fit_kv_pool_on() || !params_base.kv_pool_sched || !PASCAL_ON("KV-POOL-SCHED", true)) {
             return;
         }
         const int32_t pool = kvp_pool();

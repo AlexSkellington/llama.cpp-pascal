@@ -11,7 +11,7 @@
 
 static bool lp0190_lifetimes_on() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0190"); return PASCAL_ON("0190", e == nullptr || atoi(e) != 0); }();
-    return on;
+    return on && ggml_pascal_mode_on(ggml_pascal_hc_mode());
 }
 
 // DSV4_HC_POST -> RMS_NORM -> MUL -> (views) -> MUL_MAT, see lp0190_fuse_hc_post_norm_q8: the blocks of the kernel share the
