@@ -44,7 +44,7 @@ inline const char * ggml_pascal_fusion_ops_mode() {
 inline const char * ggml_pascal_gdn_mode() {
     static const char * mode = [] {
         const char * value = std::getenv("GGML_CUDA_PASCAL_GDN");
-        return PASCAL_MODE("gdn-kernels", ggml_pascal_auto_mode(value, "nc32"));
+        return PASCAL_MODE("gdn-kernels", value && std::strcmp(value, "sm-cols") == 0 ? "sm-cols" : ggml_pascal_auto_mode(value, "nc32"));
     }();
     return mode;
 }

@@ -332,6 +332,8 @@ gated_delta_net_cuda(const T *     q,
     }
 }
 
+#include "pascal/gdn/alex-c-t-gdn-cols.cuh"   // Alex_C.T: opt-in step kernel for generation (GGML_CUDA_PASCAL_GDN=sm-cols)
+
 template <typename T, bool KDA, bool keep_rs_t, bool replay = false>
 static void launch_gated_delta_net(
         const T *     q_d, const T *     k_d, const T *     v_d,
@@ -362,6 +364,10 @@ static void launch_gated_delta_net(
 
     const ggml_cuda_kernel_launch_params launch_params = ggml_cuda_kernel_launch_params(grid_dims, block_dims, 0, stream);
     if constexpr (!KDA && !keep_rs_t) {
+        if (Alex_C_T_gdn_cols<T, replay>(q_d, k_d, v_d, g_d, b_d, s_d, dst_d, state_d, S_v, H, n_tokens, n_seqs, sq1, sq2, sq3,
+                sv1, sv2, sv3, sb1, sb2, sb3, neqk1_magic, rq3_magic, scale, rep, stream, prologue)) {
+            return;
+        }
         if (prologue) {
             GGML_ASSERT(S_v == 128);
             ggml_cuda_kernel_launch(gated_delta_net_cuda<T, 128, false, false, replay, gdn_cols_per_warp, true>, launch_params,

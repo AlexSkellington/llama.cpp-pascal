@@ -3,6 +3,8 @@
 //      plus separate comparison against cuBLAS sgemm (GGML_CUDA_LP0080=0) for ne11=4..8.
 //   2. 0049 / GDN: chunked GDN prefill (GGML_CUDA_LP0049=1) vs unchunked gated_delta_net (GGML_CUDA_LP0049=0),
 //      including rollback tail bit-exactness (n_tokens=256, K=256), K=1/K=4 prefill accuracy + timing, and g=-inf safety.
+//   3. GDN step: the opt-in generation kernel (GGML_CUDA_PASCAL_GDN=sm-cols) vs the default one (=auto), 1 to 32 tokens:
+//      output and state bit-exact, with the time of both.
 //
 // Because GGML_CUDA_LP0049 / GGML_CUDA_LP0080 / GGML_CUDA_KD_MMVF are read once per process,
 // the default driver spawns itself with --worker <suite> <outfile> under each env setting.
@@ -323,6 +325,14 @@ static int run_worker(const std::string & suite, const std::string & outpath) {
         res.push_back(run_gdn_case(backend, "gdn H=16 T=1024 K=4",               16, 1024,   4, false, 10));
         res.push_back(run_gdn_case(backend, "gdn H=16 T=256  K=1 (-inf reset)",  16,  256,   1, true,   5));
         res.push_back(run_gdn_case(backend, "gdn H=16 T=256  K=4 (-inf reset)",  16,  256,   4, true,   5));
+    } else if (suite == "gdn-step") {
+        for (const int64_t H : { 8, 16, 24, 32, 48 }) {
+            for (const int64_t T : { 1, 2, 5 }) {
+                const std::string label = "gdn H=" + std::to_string(H) + " T=" + std::to_string(T);
+                res.push_back(run_gdn_case(backend, label, H, T, 1, false, 2000));
+            }
+        }
+        res.push_back(run_gdn_case(backend, "gdn H=16 T=32 (-inf reset)", 16, 32, 1, true, 200));
     } else {
         std::fprintf(stderr, "unknown suite: %s\n", suite.c_str());
         ggml_backend_free(backend);
@@ -351,7 +361,7 @@ int main(int argc, char ** argv) {
         return run_worker(argv[2], argv[3]);
     }
 #ifdef _WIN32
-    std::fprintf(stderr, "Run --worker <mmvf|gdn> <out.bin> on Windows.\n");
+    std::fprintf(stderr, "Run --worker <mmvf|gdn|gdn-step> <out.bin> on Windows.\n");
     return 2;
 #else
     const pid_t pid = getpid();
@@ -361,6 +371,9 @@ int main(int argc, char ** argv) {
     const std::string f_gdn_seq     = "/tmp/exact_gdn_seq_"     + std::to_string(pid) + ".bin";
     const std::string f_gdn_chunk   = "/tmp/exact_gdn_chunk_"   + std::to_string(pid) + ".bin";
 
+    const std::string f_step_base   = "/tmp/exact_gdn_step_base_" + std::to_string(pid) + ".bin";
+    const std::string f_step_cols   = "/tmp/exact_gdn_step_cols_" + std::to_string(pid) + ".bin";
+
     int rc = spawn_worker(argv[0], "GGML_CUDA_LP0080=1 GGML_CUDA_KD_MMVF=1 GGML_CUDA_KD_MMVF_GEN=1", "mmvf", f_mmvf_fast);
     if (rc == 2) { return 0; }
     GGML_ASSERT(rc == 0);
@@ -369,6 +382,8 @@ int main(int argc, char ** argv) {
 
     GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_LP0049=0", "gdn", f_gdn_seq) == 0);
     GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_LP0049=1", "gdn", f_gdn_chunk) == 0);
+    GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_PASCAL_GDN=auto",    "gdn-step", f_step_base) == 0);
+    GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_PASCAL_GDN=sm-cols", "gdn-step", f_step_cols) == 0);
 
     const auto mmvf_fast   = read_results(f_mmvf_fast);
     const auto mmvf_gen    = read_results(f_mmvf_gen);
@@ -376,6 +391,11 @@ int main(int argc, char ** argv) {
     const auto gdn_seq     = read_results(f_gdn_seq);
     const auto gdn_chunk   = read_results(f_gdn_chunk);
 
+    const auto step_base   = read_results(f_step_base);
+    const auto step_cols   = read_results(f_step_cols);
+
+    std::remove(f_step_base.c_str());
+    std::remove(f_step_cols.c_str());
     std::remove(f_mmvf_fast.c_str());
     std::remove(f_mmvf_gen.c_str());
     std::remove(f_mmvf_cublas.c_str());
@@ -416,6 +436,16 @@ int main(int argc, char ** argv) {
         std::printf("  %-34s  mismatch=%zu/%zu  nans=%zu  max_ulp=%u  max_abs=%.3e  nmse=%.2e  chunk=%.3fms seq=%.3fms (%.2fx)  %s\n",
             gdn_chunk[i].name.c_str(), st.mismatches, st.n, st.nans, st.max_ulp, st.max_abs, st.nmse,
             gdn_chunk[i].ms, gdn_seq[i].ms, speedup, pass ? "PASS" : "FAIL");
+    }
+
+    std::printf("\n=== GDN step kernel (GGML_CUDA_PASCAL_GDN=sm-cols) vs the default (must be bit-exact) ===\n");
+    for (size_t i = 0; i < step_cols.size(); ++i) {
+        const cmp_stats st = compare_buffers(step_base[i].data, step_cols[i].data);
+        const bool pass = (st.mismatches == 0 && st.nans == 0);
+        if (!pass) { ok = false; }
+        std::printf("  %-34s  mismatch=%zu/%zu  max_ulp=%u  sm-cols=%.2fus default=%.2fus (%.2fx)  %s\n",
+            step_cols[i].name.c_str(), st.mismatches, st.n, st.max_ulp, 1e3*step_cols[i].ms, 1e3*step_base[i].ms,
+            step_cols[i].ms > 0.0 ? step_base[i].ms / step_cols[i].ms : 0.0, pass ? "PASS" : "FAIL");
     }
 
     std::printf("\nOVERALL: %s\n", ok ? "PASS" : "FAIL");
