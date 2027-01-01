@@ -1,6 +1,7 @@
 // Direct-P2P all-reduce for two GPUs (local patches 0029, 0077, 0077b, 0081, 0091, 0165, 0199), Alex_C.T Pascal fork,
 // D5 category "allreduce". Moved verbatim from ggml-cuda.cu; see docs/backend/pascal/allreduce.md.
 #include "p2p-allreduce.cuh"
+#include "alex-c-t-ar-grid.h"
 #include <string_view>
 
 #include "ggml-backend-impl.h"
@@ -152,6 +153,8 @@ static __global__ void lp0029_allreduce_f32(
     }
 }
 
+#include "alex-c-t-ar-f32.cuh"
+
 static void lp0029_init(alexct_p2p_ar * c) {
     lp0199_init();   // local patch 0199
     const char * on = getenv("GGML_CUDA_LP0029");
@@ -169,6 +172,12 @@ static void lp0029_init(alexct_p2p_ar * c) {
     const char * nb = getenv("GGML_CUDA_LP0029_BLOCKS");
     c->lp0029_max    = mx ? atoll(mx) : 32768;
     c->lp0029_blocks = nb ? atoi(nb) : 8;
+    const int nsm = std::min(ggml_cuda_info().devices[d0].nsm, ggml_cuda_info().devices[d1].nsm);
+    int per_sm = 0;
+    if (Alex_C_T_ar_blocks_by_sm(nb, per_sm) && per_sm <= 1) {
+        c->lp0029_nsm    = nsm;
+        c->lp0029_blocks = std::min(std::max(nsm, Alex_C_T_ar_small_min), LP0029_MAX_BLOCKS);
+    }
     if (c->lp0029_max <= 0 || c->lp0029_max >= (1 << 30) || c->lp0029_blocks < 1 || c->lp0029_blocks > LP0029_MAX_BLOCKS) {
         GGML_LOG_WARN("LP0029: invalid GGML_CUDA_LP0029_MAX/_BLOCKS; disabled\n");
         return;
@@ -191,14 +200,28 @@ static void lp0029_init(alexct_p2p_ar * c) {
     }
     c->lp0029_ready = true;
     // WARN level on purpose: router children do not print ggml INFO, and the journal must show 0029 is active.
-    GGML_LOG_WARN("LP0029: direct-P2P all-reduce for FP32 tensors < %lld elements (devices %d,%d, %d blocks)\n",
-                  (long long) c->lp0029_max, d0, d1, c->lp0029_blocks);
+    GGML_LOG_WARN("LP0029: direct-P2P all-reduce for FP32 tensors < %lld elements (devices %d,%d, %s%d blocks)\n",
+                  (long long) c->lp0029_max, d0, d1, c->lp0029_nsm ? "by size, at most " : "", c->lp0029_blocks);
 }
 
 // local patch 0081: float4 payload when both ranks can use it (same partition on both sides); GGML_CUDA_LP0081=0 disables
 static bool lp0081_on() {
     static const bool on = [] { const char * e = getenv("GGML_CUDA_LP0081"); return !(e && atoi(e) == 0); }();
     return on;
+}
+
+static void lp0029_launch(alexct_p2p_ar * c, ggml_tensor * tensor, const int r, const int64_t ne, const bool vec4, cudaStream_t stream) {
+    if (c->lp0029_nsm > 0) {
+        if (vec4) {
+            Alex_C_T_allreduce_f32_launch<float4>(c, tensor, r, ne, stream);
+        } else {
+            Alex_C_T_allreduce_f32_launch<float>(c, tensor, r, ne, stream);
+        }
+        return;
+    }
+    lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, stream>>>(
+        (float *) tensor->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
+        c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
 }
 
 void lp0029_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne) {
@@ -213,9 +236,7 @@ void lp0029_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
         } else if (r == 0) {
             PASCAL_FIRED_MODE("allreduce", "fp32");
         }
-        lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
-            (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
-            c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
+        lp0029_launch(c, tensors[r], r, ne, vec4, cuda_ctx->stream());
         CUDA_CHECK(cudaGetLastError());
     }
 }
@@ -224,6 +245,7 @@ void lp0029_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
 // local patch 0077: one-shot direct-P2P all-reduce with an int8 payload (32-element blocks, fp16 scale), 2 GPUs.
 // ---------------------------------------------------------------------------
 #define LP0077_MAX_BLOCKS 64
+static_assert(Alex_C_T_ar_small_max == LP0029_MAX_BLOCKS && Alex_C_T_ar_large_max == LP0077_MAX_BLOCKS, "flags and counters per block");
 
 // Each thread owns 16 consecutive elements; lanes 2k / 2k+1 form one 32-element group (one fp16 scale).
 // All peer stores are 16 bytes wide (p2pbench, P5000 pair: 4-byte stores 2.5 GB/s, 8-byte 3.9, 16-byte 4.3).
@@ -763,6 +785,11 @@ static void lp0077_init(alexct_p2p_ar * c) {
     const char * nb = getenv("GGML_CUDA_LP0077_BLOCKS");
     c->lp0077_max    = mx ? atoll(mx) : 6291456;
     c->lp0077_blocks = nb ? atoi(nb) : 20;
+    int per_sm = 0;
+    if (Alex_C_T_ar_blocks_by_sm(nb, per_sm)) {
+        c->lp0077_blocks = std::min(Alex_C_T_ar_large_blocks(ggml_cuda_info().devices[c->dev_ids[0]].nsm, per_sm),
+                                    Alex_C_T_ar_large_blocks(ggml_cuda_info().devices[c->dev_ids[1]].nsm, per_sm));
+    }
     const char * md = getenv("GGML_CUDA_LP0077_MODE");
     c->lp0077_mode   = md ? atoi(md) : -1;   // local patch 0077b: -1 = per-architecture default
     const int max_mode = c->mode == pascal_ar_mode::int8 ? lp0077_adaptive_mode : 2;
@@ -890,9 +917,7 @@ bool lp0029_rank(alexct_p2p_ar * c, struct ggml_tensor ** tensors, int rank, con
     } else if (r == 0) {
         PASCAL_FIRED_MODE("allreduce", "fp32");
     }
-    lp0029_allreduce_f32<<<c->lp0029_blocks, 256, 0, cuda_ctx->stream()>>>(
-        (float *) tensors[r]->data, c->lp0029_recv[1 - r], c->lp0029_flag[1 - r],
-        c->lp0029_recv[r], c->lp0029_flag[r], c->lp0029_cnt[r], ne, c->lp0029_max, vec4, lp0199_err);
+    lp0029_launch(c, tensors[r], r, ne, vec4, cuda_ctx->stream());
     CUDA_CHECK(cudaGetLastError());
     return true;
 }

@@ -117,6 +117,40 @@ captures, and a forced NCCL fallback. Record the transport, register and
 local memory use, KLD, prefill, and draft acceptance before changing
 production defaults.
 
+## Blocks by SM count
+
+The direct reductions launch a fixed number of blocks on every card: 8 for the small FP32 one (0029), 20 for the quantized one (0077). 20 is the SM
+count of a P5000: a P6000 leaves 10 of its 30 SMs without work for the whole reduction. Two settings follow the card instead. Both are off by default.
+
+- `GGML_CUDA_LP0029_BLOCKS=sm`: enough blocks that each has one pass of 256 threads, at least 8 and at most one per SM. Up to 8,192 values nothing
+  changes (one token), above that a block no longer repeats its passes (several tokens: drafts, parallel chats). Kernel `Alex_C_T_allreduce_f32`.
+- `GGML_CUDA_LP0077_BLOCKS=sm`: the same number of blocks on every SM and at least 20 in all. `sm:N` sets N blocks per SM, at most 64 in all.
+
+| | P6000, 30 SMs | P5000, 20 SMs | P4000, 14 SMs | P2200, 10 SMs | P2000, 8 SMs |
+|---|---|---|---|---|---|
+| FP32, 12,288 values: blocks (passes), fixed 8 (2) | 12 (1) | 12 (1) | 12 (1) | 10 (2) | 8 (2) |
+| FP32, 16,384 values: fixed 8 (2) | 16 (1) | 16 (1) | 13 (2) | 10 (2) | 8 (2) |
+| FP32, 24,576 values: fixed 8 (3) | 24 (1) | 20 (2) | 14 (2) | 10 (3) | 8 (3) |
+| Quantized: blocks, fixed 20 | 30 | 20 | 28 | 20 | 24 |
+| Quantized: share of the tensor on the busiest SM, fixed 20 | 1/30, was 1/20 | 1/20 | 1/14, was 1/10 | 1/10 | 1/8, was 3/20 |
+
+Two unlike cards use the smaller of their two counts, because block b of one card adds what block b of the other one sent.
+
+The output is the same to the last bit for every count. A value is `a + b` whichever block adds it, and the 16 or 32 values that share a scale are
+fixed by their position in the tensor. The copy-engine transports already size their grids by the tensor and have no such setting.
+
+What only a card can tell: the transfer itself is bound by the PCIe link, so the gain is limited to the part that runs on the card (quantize, read,
+add). Not timed yet. Sweep plain numbers first, then set the best count as `sm:N`:
+
+```sh
+for b in 8 16 30 sm; do
+    GGML_CUDA_PASCAL_ALLREDUCE=fp32:direct GGML_CUDA_LP0029_BLOCKS=$b test-backend-allreduce perf -n 2 -m nccl -t f32 -s 4096,8192,12288,16384,24576
+done
+for b in 20 30 40 60 sm; do
+    GGML_CUDA_PASCAL_ALLREDUCE=int8:direct GGML_CUDA_LP0077_BLOCKS=$b test-backend-allreduce perf -n 2 -m nccl -t f32 -s 65536,1048576,4194304
+done
+```
+
 ## Adaptive INT8 and packed-copy qualification
 
 Unified INT8 defaults to mode 3 for dense and mode 1 for MoE.
