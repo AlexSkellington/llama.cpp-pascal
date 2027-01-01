@@ -21,6 +21,38 @@ static constexpr __host__ __device__ int ggml_cuda_mmq_x_part(const int I, const
 #endif
 }
 
+// Kernels whose registers are full on SM 6.1 even where their weights load in parts: five full tiles and the Q5_K edge tile with 128 columns.
+// They keep the constant part of a row (i0) apart from the row of the thread, so that all rows share one address instead of one address each.
+template <ggml_type type, int J, bool fallback, ggml_prec prec_src1, bool split_k>
+static constexpr __host__ __device__ bool ggml_cuda_mmq_split_rows() {
+#ifdef GGML_CUDA_SM61
+    if (type == GGML_TYPE_TQ1_0) {
+        return J == 8 && !fallback && !split_k;
+    }
+    if (!split_k) {
+        return false;
+    }
+    return
+        ((type == GGML_TYPE_Q1_0 || type == GGML_TYPE_Q2_0) && J == 64  && !fallback) ||
+        (type == GGML_TYPE_Q5_K                             && J == 128) ||
+        (type == GGML_TYPE_Q6_K                             && J == 128 && !fallback && prec_src1 == GGML_PREC_Q8);
+#else
+    return false;
+#endif
+}
+
+// Place i*n + i/d of row i in a tile with n values per row and one unused value after every d rows. With split_rows the part of i0 is a constant.
+// The place is the same: d and the step of i0 are powers of two and i - i0 is smaller than the step, so the two divisions never carry.
+template <int n, int d, bool split_rows>
+static __device__ __forceinline__ int ggml_cuda_mmq_x_dst(const int i0, const int i) {
+    if constexpr (split_rows) {
+        return (i0*n + i0/d) + ((i - i0)*n + (i - i0)/d);
+    } else {
+        GGML_UNUSED(i0);
+        return i*n + i/d;
+    }
+}
+
 // Weight row that tile row i is loaded from. Rows past the last one (i_max) repeat it and are never written to dst.
 // On SM 6.1 only the source is clamped: the rows keep their fixed place in the tile, which saves one clamped index per row.
 template <bool fallback>
@@ -72,6 +104,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+    constexpr bool split_rows = ggml_cuda_mmq_split_rows<type, J, fallback, prec_src1, split_k>();
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -175,7 +208,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;
 #else
-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
+        x_df[ggml_cuda_mmq_x_dst<2*MMQ_TILE_NE_K/QI8_0, QI8_0/2, split_rows>(i0, i) + ksx] = bxi->d;
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 }
@@ -187,6 +220,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback, prec_src1) / warp_size;
     constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback, prec_src1);
+    constexpr bool split_rows = ggml_cuda_mmq_split_rows<type, J, fallback, prec_src1, split_k>();
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
@@ -268,7 +302,7 @@ template <ggml_type type, int J, bool fallback, ggml_prec prec_src1 = GGML_PREC_
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;
 #else
-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
+        x_df[ggml_cuda_mmq_x_dst<2*MMQ_TILE_NE_K/QI8_0, QI8_0/2, split_rows>(i0, i) + ksx] = bxi->d;
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 }
@@ -1964,6 +1998,7 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
     constexpr int warp_size = ggml_cuda_get_physical_warp_size();
     constexpr int nwarps    = ggml_cuda_mmq_get_nthreads(type, J, fallback, GGML_PREC_Q8) / warp_size;
     constexpr int I         = ggml_cuda_mmq_get_I(type, J, fallback, GGML_PREC_Q8);
+    constexpr bool split_rows = ggml_cuda_mmq_split_rows<type, J, fallback, GGML_PREC_Q8, split_k>();
 
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback, GGML_PREC_Q8);
@@ -2053,7 +2088,7 @@ template <ggml_type type, int J, bool fallback, bool split_k = false> static __d
 #if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
         x_df[i*sram_stride                           + ksx] = bxi->d;
 #else
-        x_df[i*(2*MMQ_TILE_NE_K/QI8_0) + i/(QI8_0/2) + ksx] = bxi->d;
+        x_df[ggml_cuda_mmq_x_dst<2*MMQ_TILE_NE_K/QI8_0, QI8_0/2, split_rows>(i0, i) + ksx] = bxi->d;
 #endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
     }
 }
