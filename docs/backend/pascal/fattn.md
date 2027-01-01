@@ -234,6 +234,10 @@ already take the prefill route. For a model that does not opt in,
 prompts and for decode. A speed difference between the two modes on such a
 model is measurement noise.
 
+The prompt graph without row lists has cache-wide masks, and its attention can
+need FP16 copies of a packed K/V. Both graphs are therefore reserved at load,
+so the compute buffers are as large as with the decode switches unset.
+
 This mode can change generated text. Compare against both ordinary DP2A
 and the unset modes at matched stock clocks. Record which attention
 routes fire, and check incremental prompts, prompt tails and MTP
