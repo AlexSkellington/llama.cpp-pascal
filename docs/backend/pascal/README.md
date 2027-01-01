@@ -28,14 +28,19 @@ Kernels for Pascal compute with these four only:
 No F16, BF16 or FP8 arithmetic: values stored in such a format are converted first. When a merge brings a kernel that computes in
 another format, port it or keep ours on sm_61.
 
-`scripts/pascal/rule_check.py BUILD_DIR` checks this on the machine code of a build (`cuobjdump`, no card needed) and the CUDA job runs it on
-every pull request that touches the backend. It fails when a kernel computes in FP64 or F16, uses another SIMD integer instruction, or holds an
-opcode the script does not know. [rule-check.json](rule-check.json) lists the known breaks. It is empty and should stay empty
-(`--update` after a fix). `--list` prints every breaking kernel with its opcodes and length. Not breaks:
+`scripts/pascal/rule_check.py BUILD_DIR` checks both arithmetic and register spills on the machine code of a build (`cuobjdump`, no card needed) and the CUDA job runs it on
+every pull request that touches the backend. It fails when an active kernel computes in FP64 or F16, uses another SIMD integer instruction, holds an
+opcode the script does not know, or spills registers or local arrays to local memory (`STACK > 0` or `LOCAL > 0`). [rule-check.json](rule-check.json) lists the known breaks. It is empty and should stay empty
+(`--update` after a fix). `--list` prints every breaking kernel with its opcodes or spill bytes and length. Not breaks:
 
 - loading and storing F16 (`F2F` between F16 and F32), and 64-bit addresses, which are pairs of INT32 instructions;
 - BF16 and FP8 values: sm_61 has no opcode for them, they are converted with shifts and computed in FP32, so the machine code cannot show them;
+- unreachable `NO_DEVICE_CODE` trap stubs (`BPT.TRAP` with no `LDL` or `EXIT`), which only format a `printf` error frame before trapping;
 - 64-bit integer divisions and matmul or attention kernels without DP4A or DP2A: `--notes` counts them, but they do not fail the check.
+
+### Zero register spills
+
+Every active `sm_61` kernel in the fork (both new patches and edits to existing patches or upstream merges) must compile with `STACK:0` and `LOCAL:0`. Register spills route live values through local memory (L1/L2/VRAM), hurting both latency and cache capacity on Pascal cards. Keep `rule-check.json` free of `spill` rows; if an upstream merge or new patch introduces a spill, eliminate it (tighten live ranges, bound unrolling, or adjust launch bounds) before merging.
 
 Which part of a model runs on what: start the server with `GGML_CUDA_KERNEL_REPORT=/tmp/kernels`, use the model (a long prompt, an image, an
 answer with drafts), then `python3 scripts/pascal/rule_check.py BUILD_DIR --ran /tmp/kernels.*`. It names every part outside the rule and

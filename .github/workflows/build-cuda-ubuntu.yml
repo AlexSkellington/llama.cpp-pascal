@@ -22,7 +22,9 @@ on:
     paths: [
       '.github/workflows/build-cuda-ubuntu.yml',
       'ggml/src/ggml-cuda/**',
-      'scripts/pascal/rule_check.py'
+      'scripts/pascal/rule_check.py',
+      'tests/pascal/diag/rule-check.cu',
+      'docs/backend/pascal/rule-check.json'
     ]
 
 cache-mode: none
@@ -45,7 +47,7 @@ env:
 jobs:
   cuda:
     runs-on: ubuntu-24.04
-    container: nvidia/cuda:12.6.2-devel-ubuntu24.04
+    container: ${{ github.repository == 'AlexSkellington/llama.cpp-pascal' && 'nvidia/cuda:12.9.2-devel-ubuntu24.04' || 'nvidia/cuda:12.6.2-devel-ubuntu24.04' }}
 
     steps:
       - name: Clone
@@ -87,7 +89,7 @@ jobs:
             -DGGML_CUDA_CCCL_VERSION=v3.4.3
           cmake --build build
 
-      - name: Kernels compute with DP4A, DP2A, FP32 and INT32 only
+      - name: Kernels follow Pascal arithmetic and zero-spill rules
         if: ${{ github.repository == 'AlexSkellington/llama.cpp-pascal' }}
         run: |
           python3 scripts/pascal/rule_check.py --selftest
