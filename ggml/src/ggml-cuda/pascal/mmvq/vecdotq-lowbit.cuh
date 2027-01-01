@@ -7,8 +7,8 @@
 //   at most one set bit, adding 0x7F7F7F7F moves "nonzero" into the byte's top bit without carries, and one PRMT in
 //   sign-replicate mode spreads that bit over the byte. This replaces __vcmpne4, which sm_61 emulates in several
 //   instructions (a table lookup measured slower on a P5000);
-// - signed dot: (g ^ m) - m is -g where m = 0xFF, so dp4a(g ^ m, u) + dp4a(m & 0x01010101, u) = dp4a((g ^ m) - m, u)
-//   exactly, with two native dp4a in place of the emulated __vsub4 and one dp4a;
+// - signed dot: the IQ2 variants and IQ3_XXS use two DP4As instead of the emulated __vsub4 and one DP4A.
+//   IQ3_S packs both signs before one DP4A, shortening the accumulator dependency chain;
 // - grid tables are read through the read-only data cache (__ldg), as the original code already does; with
 //   GGML_CUDA_MMVQ_LOWBIT=2 each block first copies its type's grid table into shared memory (1 to 8 KB, launched as
 //   dynamic shared memory) and reads it from there. The values are the same, so the results stay bit-identical.
@@ -62,6 +62,19 @@ static __device__ __forceinline__ int alex_c_t_byte_mask(const uint32_t x) {
 
 static __device__ __forceinline__ int alex_c_t_signed_dp4a(const int g, const int m, const int u, const int sumi) {
     return ggml_cuda_dp4a(m & 0x01010101, u, ggml_cuda_dp4a(g ^ m, u, sumi));
+}
+
+// IQ3_S magnitudes are in [1, 15], so subtracting one never borrows between bytes.
+// Complementing gives the negative lanes, selected by the sign mask before the dot.
+static __device__ __forceinline__ int alex_c_t_iq3_s_signed_grid(const int g, const int m) {
+    const uint32_t grid = uint32_t(g);
+    const uint32_t negative = ~(grid - 0x01010101u);
+    const uint32_t mask = uint32_t(m);
+    return int((grid & ~mask) | (negative & mask));
+}
+
+static __device__ __forceinline__ int alex_c_t_iq3_s_signed_dp4a(const int g, const int m, const int u, const int sumi) {
+    return ggml_cuda_dp4a(alex_c_t_iq3_s_signed_grid(g, m), u, sumi);
 }
 
 static __device__ __forceinline__ float vec_dot_iq2_xxs_q8_1_alex_c_t(
@@ -187,8 +200,7 @@ static __device__ __forceinline__ float vec_dot_iq3_xxs_q8_1_alex_c_t(
 }
 
 struct pascal_iq3_s_w {
-    int qs[8];
-    uint32_t signs[8];
+    int qs[8];   // signed weights, packed as bytes
     int scale;
     float d;
 };
@@ -204,11 +216,11 @@ static __device__ __forceinline__ pascal_iq3_s_w pascal_iq3_s_unpack(
     pascal_iq3_s_w w;
 #pragma unroll
     for (int l = 0; l < 8; l += 2) {
-        w.qs[l]     = alex_c_t_grid4(iq3s_grid, 512*4, qs[l]     | ((qh << (8 - l)) & 0x100));
-        w.qs[l + 1] = alex_c_t_grid4(iq3s_grid, 512*4, qs[l + 1] | ((qh << (7 - l)) & 0x100));
+        const int g0 = alex_c_t_grid4(iq3s_grid, 512*4, qs[l]     | ((qh << (8 - l)) & 0x100));
+        const int g1 = alex_c_t_grid4(iq3s_grid, 512*4, qs[l + 1] | ((qh << (7 - l)) & 0x100));
         const uint32_t sp = signs8[l/2];
-        w.signs[l]     = alex_c_t_byte_mask(((sp & 0x03) << 7) | ((sp & 0x0C) << 21));
-        w.signs[l + 1] = alex_c_t_byte_mask(((sp & 0x30) << 3) | ((sp & 0xC0) << 17));
+        w.qs[l]     = alex_c_t_iq3_s_signed_grid(g0, alex_c_t_byte_mask(((sp & 0x03) << 7) | ((sp & 0x0C) << 21)));
+        w.qs[l + 1] = alex_c_t_iq3_s_signed_grid(g1, alex_c_t_byte_mask(((sp & 0x30) << 3) | ((sp & 0xC0) << 17)));
     }
     w.scale = 1 + 2*((bq3->scales[iqs/4] >> ((iqs << 1) & 0x04)) & 0x0F);
     w.d = __half2float(bq3->d);
@@ -224,7 +236,7 @@ static __device__ __forceinline__ void pascal_iq3_s_columns(
     for (int l = 0; l < 8; ++l) {
 #pragma unroll
         for (int col = 0; col < ncols; ++col) {
-            sumi[col] = alex_c_t_signed_dp4a(w.qs[l], w.signs[l], get_int_b4(y[col*stride].qs, l), sumi[col]);
+            sumi[col] = ggml_cuda_dp4a(w.qs[l], get_int_b4(y[col*stride].qs, l), sumi[col]);
         }
     }
 #pragma unroll
@@ -255,8 +267,8 @@ static __device__ __forceinline__ float vec_dot_iq3_s_q8_1_alex_c_t(
         const uint32_t sp = signs_packed_8[l0/2];
         const uint2 m = make_uint2(alex_c_t_byte_mask(((sp & 0x03) << 7) | ((sp & 0x0C) << 21)),
                                    alex_c_t_byte_mask(((sp & 0x30) << 3) | ((sp & 0xC0) << 17)));
-        sumi = alex_c_t_signed_dp4a(g0, m.x, get_int_b4(bq8_1[iqs/2].qs, l0 + 0), sumi);
-        sumi = alex_c_t_signed_dp4a(g1, m.y, get_int_b4(bq8_1[iqs/2].qs, l0 + 1), sumi);
+        sumi = alex_c_t_iq3_s_signed_dp4a(g0, m.x, get_int_b4(bq8_1[iqs/2].qs, l0 + 0), sumi);
+        sumi = alex_c_t_iq3_s_signed_dp4a(g1, m.y, get_int_b4(bq8_1[iqs/2].qs, l0 + 1), sumi);
     }
 
     sumi *= 1 + 2*((bq3->scales[iqs/4] >> ((iqs << 1) & 0x04)) & 0x0F);
