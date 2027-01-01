@@ -48,3 +48,8 @@ static inline int alex_c_t_gdn_cols_block_warps(int64_t heads, int nsm) {
     }
     return 1;
 }
+
+// Auto-mode gate on sm_61: use sm-cols when heads fill at least half the SMs and fit within 32 warps/SM (1 resident wave).
+static inline bool alex_c_t_gdn_cols_auto_ok(int64_t heads, int nsm) {
+    return heads * 2 >= nsm && (heads * ALEX_C_T_GDN_WARPS_PER_HEAD + nsm - 1) / nsm <= 32;
+}
