@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Pascal arithmetic rule check (Alex_C.T fork).
+"""Pascal arithmetic and zero-spill rule check (Alex_C.T fork).
 
-Kernels for sm_61 compute with DP4A (everything INT8), DP2A (INT16 only), FP32 and INT32 multiply-add only (docs/backend/pascal/README.md). This script
-reads the machine code the compiler made, not the source, and reports every kernel that computes in another format:
+Kernels for sm_61 compute with DP4A (everything INT8), DP2A (INT16 only), FP32 and INT32 multiply-add only, and must have zero
+register/local-memory spills (docs/backend/pascal/README.md). This script reads the machine code and resource usage the compiler
+made, not the source, and reports every kernel that breaks either rule:
 
   python3 scripts/pascal/rule_check.py BUILD_DIR       every *.cu.o of a build (names the source of each kernel)
   python3 scripts/pascal/rule_check.py libggml-cuda.so one or more libraries, objects or cubins
@@ -21,6 +22,8 @@ What counts as a break:
   fp16   H* opcodes. F2F between F16 and F32 is no break: that is how a stored F16 value becomes FP32 and back
   video  V* opcodes, the SIMD integer instructions other than DP2A and DP4A
   new    an opcode this script does not know: put it in OK or in a kind
+  spill  STACK > 0 or LOCAL > 0 in cuobjdump -res-usage on an active kernel (unreachable NO_DEVICE_CODE trap stubs with BPT.TRAP
+         and no LDL/EXIT are excluded)
 
 BF16 and FP8 have no opcode on sm_61. Their values are converted with shifts and computed in FP32, so the machine code cannot
 show them. 64-bit addresses are no break either: they are pairs of INT32 instructions.
@@ -45,6 +48,8 @@ SELFTEST = ROOT / "tests/pascal/diag/rule-check.cu"
 
 # one instruction of cuobjdump -sass: "/*0038*/  @P0 FFMA.FTZ R0, ...", a dual-issued pair starts with "{"
 LINE = re.compile(r"^\s*(?:Function : (?P<fn>\S+)|/\*[0-9a-f]{4,}\*/\s+(?:\{\s*)?(?:@!?\w+\s+)?(?P<op>[A-Z]\w*)(?P<mod>[.\w]*))", re.M)
+# per-function resource usage from cuobjdump -res-usage
+RES = re.compile(r"^\s*Function\s+(?P<fn>\S+):\s*\n\s*REG:(?P<reg>\d+)\s+STACK:(?P<stack>\d+)\s+SHARED:(?P<shared>\d+)\s+LOCAL:(?P<local>\d+)", re.M)
 
 OK = set("""
     FADD FADD32I FCHK FCMP FFMA FFMA32I FMNMX FMUL FMUL32I FSET FSETP FSWZADD MUFU RRO IDP
@@ -57,7 +62,7 @@ OK = set("""
 FP64 = {"DADD", "DFMA", "DMNMX", "DMUL", "DSET", "DSETP"}
 FP16 = {"HADD2", "HADD2_32I", "HFMA2", "HFMA2_32I", "HMUL2", "HMUL2_32I", "HSET2", "HSETP2"}
 VIDEO = {"VABSDIFF", "VABSDIFF4", "VADD", "VMAD", "VMNMX", "VSET", "VSETP", "VSHL", "VSHR"}
-KINDS = ("fp64", "fp16", "video", "new")
+KINDS = ("fp64", "fp16", "video", "new", "spill")
 NOTES = {
     "int64-div": "a 64-bit integer division (32-bit when both values fit, else a long routine)",
     "no-dp": "a matmul or attention kernel without DP4A or DP2A",
@@ -76,19 +81,20 @@ def kind(op, mod):
 
 
 def scan(text):
-    """[(mangled name, instructions, {opcode: count})] of a cuobjdump -sass listing"""
+    """[(mangled name, instructions, {opcode: count}, (reg, stack, local))] of a cuobjdump -res-usage -sass listing"""
+    res = {m["fn"]: (int(m["reg"]), int(m["stack"]), int(m["local"])) for m in RES.finditer(text)}
     out = []
     for m in LINE.finditer(text):
         if m["fn"]:
             out.append((m["fn"], Counter()))
         elif out:
             out[-1][1][m["op"] + m["mod"]] += 1
-    return [(f, sum(n for o, n in c.items() if o != "NOP"), dict(c)) for f, c in out]
+    return [(f, sum(n for o, n in c.items() if o != "NOP"), dict(c), res.get(f, (0, 0, 0))) for f, c in out]
 
 
 def dump(args):
     tool, path = args
-    r = subprocess.run([tool, "-arch", "sm_61", "-sass", str(path)], capture_output=True, text=True, errors="replace")
+    r = subprocess.run([tool, "-arch", "sm_61", "-res-usage", "-sass", str(path)], capture_output=True, text=True, errors="replace")
     return scan(r.stdout), r.returncode, r.stderr.strip()
 
 
@@ -147,10 +153,22 @@ def collect(paths, tool):
     bad = [b for b in bad if "does not contain device code" not in b]
     if bad:
         sys.exit("\n".join(bad))
-    names = demangle(sorted({f for fns, _, _ in found for f, _, _ in fns}))
-    kernels = [{"source": s, "symbol": f, "name": names[f], "base": base(names[f]), "len": n, "ops": ops}
-               for (s, _), (fns, _, _) in zip(jobs, found) for f, n, ops in fns]
+    names = demangle(sorted({f for fns, _, _ in found for f, _, _, _ in fns}))
+    kernels = [{"source": s, "symbol": f, "name": names[f], "base": base(names[f]), "len": n, "ops": ops,
+                "reg": r[0], "stack": r[1], "local": r[2]}
+               for (s, _), (fns, _, _) in zip(jobs, found) for f, n, ops, r in fns]
     return kernels, {s for s, _ in jobs}
+
+
+def is_trap_stub(k):
+    """NO_DEVICE_CODE / unreachable trap stub: formats a printf error frame and traps without returning or reading local memory."""
+    ops = k["ops"]
+    return (
+        k["local"] == 0
+        and any(o.startswith("BPT") for o in ops)
+        and not any(o.startswith("LDL") for o in ops)
+        and "EXIT" not in ops
+    )
 
 
 def judge(k):
@@ -160,6 +178,13 @@ def judge(k):
         kd = kind(op.split(".")[0], op)
         if kd:
             broken.setdefault(kd, {})[op] = n
+    if (k["stack"] or k["local"]) and not is_trap_stub(k):
+        sp = {}
+        if k["stack"]:
+            sp["stack-bytes"] = k["stack"]
+        if k["local"]:
+            sp["local-bytes"] = k["local"]
+        broken["spill"] = sp
     notes = ["int64-div"] if any(re.match(r"I2F.*\.U64", o) for o in k["ops"]) and any(o.startswith("F2I.U64") for o in k["ops"]) else []
     if MATMUL.search(k["base"]) and any(o.startswith("FFMA") for o in k["ops"]) and not any(o.startswith("IDP") for o in k["ops"]):
         notes.append("no-dp")
@@ -223,7 +248,7 @@ def selftest(tool):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="reports kernels that compute in another format than DP4A, DP2A, FP32 and INT32")
+    ap = argparse.ArgumentParser(description="reports sm_61 kernels that break Pascal arithmetic (DP4A, DP2A, FP32, INT32) or zero-spill rules")
     ap.add_argument("paths", nargs="*")
     for flag in ("list", "notes", "update", "selftest"):
         ap.add_argument("--" + flag, action="store_true")
@@ -247,7 +272,7 @@ def main():
         say(f"{bad} part(s) outside the rule")
         return 1 if bad else 0
 
-    now, notes, opcodes = {}, {}, {}
+    now, notes, opcodes, max_spill = {}, {}, {}, {}
     for k in kernels:
         k["broken"], k["notes"] = judge(k)
         for kd, ops in k["broken"].items():
@@ -255,6 +280,8 @@ def main():
             row["instances"] += 1
             row["sources"] |= {k["source"]} - {"-"}
             opcodes.setdefault((k["base"], kd), Counter()).update(o.split(".")[0] for o in ops)
+            if kd == "spill":
+                max_spill[k["base"], kd] = max(max_spill.get((k["base"], kd), 0), k["stack"] + k["local"])
         for n in k["notes"]:
             notes.setdefault(n, Counter())[k["base"]] += 1
     known = {(r["kernel"], r["kind"]): r for r in json.loads(TABLE.read_text(encoding="utf-8"))["known"]} if TABLE.exists() else {}
@@ -276,7 +303,8 @@ def main():
         if r["instances"] > old and not a.update:
             bad += 1
             src = ", ".join(sorted(r["sources"])) or "library"
-            say(f"RULE BREAK {kd}: {b} ({src}), {r['instances']} instance(s), {old} known, opcodes {', '.join(sorted(opcodes[b, kd]))}")
+            detail = f"max {max_spill[b, kd]} B ({', '.join(sorted(opcodes[b, kd]))})" if kd == "spill" else f"opcodes {', '.join(sorted(opcodes[b, kd]))}"
+            say(f"RULE BREAK {kd}: {b} ({src}), {r['instances']} instance(s), {old} known, {detail}")
     if not a.update:
         for (b, kd), r in sorted(known.items()):
             n = now.get((b, kd), {}).get("instances", 0)
@@ -287,7 +315,7 @@ def main():
             ap.error("--update needs a build directory: a library does not name the sources")
         now.update({key: r for key, r in known.items() if not seen(r) and r["instances"] > now.get(key, r | {"instances": 0})["instances"]})   # not all built here
         rows = [{"kernel": b, "kind": kd, "instances": r["instances"], "sources": sorted(r["sources"])} for (b, kd), r in sorted(now.items())]
-        about = "Kernels that break the Pascal arithmetic rule and are known. Written by scripts/pascal/rule_check.py --update."
+        about = "Kernels that break the Pascal arithmetic or zero-spill rules and are known. Written by scripts/pascal/rule_check.py --update."
         TABLE.write_text(json.dumps({"about": about, "known": rows}, indent=1) + "\n", encoding="utf-8")
     broken = [k for k in kernels if k["broken"]]
     say(f"{len(kernels)} sm_61 functions read, {len(broken)} break the rule ({len({k['base'] for k in broken})} kernels), "
