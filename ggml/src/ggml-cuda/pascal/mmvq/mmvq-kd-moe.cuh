@@ -2,14 +2,46 @@
 // Alex_C.T Pascal fork, D5 category "mmvq". Fragment of ggml-cuda/mmvq.cu: included there at its old position (it
 // uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/mmvq.md.
 #if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA)
-// local patch kd-moe (Pascal sm_61, P5000, Qwen4/Qwen3.6 decode experts): launch shape only -- rows per warp, grid order,
+// local patch kd-moe (Pascal sm_61, P2000..P6000 decode experts): launch shape only -- rows per warp, grid order,
 // IQ4_XS qs load width, register budget. Every row is still summed by the same lanes in the same order with the same
-// warp butterfly, so results are bit-identical (kd-bench + cmp). Shapes: IQ4_XS K = 2048 (ffn_gate/up_exps), Q4_K K = 256
+// warp butterfly, so results are bit-identical. Shapes: IQ4_XS K = 2048 (ffn_gate/up_exps), Q4_K K = 256
 // (ffn_down_exps, 4 lane groups as before). GGML_CUDA_KD_MOE=0 disables; GGML_CUDA_KD_MOE_CFG=rpb,swap,w8,minb overrides.
-// local patch pf-moe-rpb8 (PascalForge 02 MoE rpb 8): rpb 8 is compiled but never picked by KD_MOE_TABLE; try it with
+// local patch pf-moe-rpb8 (PascalForge 02 MoE rpb 8): rpb 8 is compiled but never picked by default; try it with
 // GGML_CUDA_KD_MOE_CFG=8,1,1,1 (IQ4_XS) or 8,1,0,1 (Q4_K). Same lanes, same order, same butterfly per row -> bit-identical.
 struct kd_moe_cfg { int rpb; int swap; int w8; int minb; };
-static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
+static kd_moe_cfg kd_moe_default(ggml_type type, int ncols_dst, int nsm) {
+#ifdef KD_MOE_TABLE
+    (void) nsm;
+    return KD_MOE_TABLE(type, ncols_dst);
+#else
+    if (nsm >= 24) {
+        // P6000 (30 SMs, 3 MB L2): expert-major (swap=0) wins across 2..4 tokens (-2.0%..-9.3%)
+        if (ncols_dst == 2) {
+            return type == GGML_TYPE_IQ4_XS ? kd_moe_cfg{2, 0, 0, 1} : kd_moe_cfg{4, 0, 0, 1};
+        }
+        if (ncols_dst == 3) {
+            return type == GGML_TYPE_IQ4_XS ? kd_moe_cfg{4, 0, 1, 1} : kd_moe_cfg{4, 0, 0, 1};
+        }
+        if (ncols_dst == 4 || ncols_dst == 5) {
+            return kd_moe_cfg{4, 0, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
+        }
+        return kd_moe_cfg{0, 0, 0, 0};
+    }
+    // P5000 (20 SMs) down to P2000 (8 SMs): keep P5000 winners; IQ4_XS 2-tok wins with swap=0 (-1.1%)
+    if (ncols_dst == 2) {
+        return type == GGML_TYPE_IQ4_XS ? kd_moe_cfg{4, 0, 1, 1} : kd_moe_cfg{4, 1, 0, 1};
+    }
+    if (ncols_dst == 3) {
+        return kd_moe_cfg{4, 1, 1, 1};
+    }
+    if (ncols_dst == 4 || ncols_dst == 5) {
+        return kd_moe_cfg{4, 0, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
+    }
+    return kd_moe_cfg{0, 0, 0, 0};
+#endif
+}
+
+static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst, int nsm) {
     static const int en = [] {
         const char * e = getenv("GGML_CUDA_KD_MOE");
         return pascal_mmvq_experts_enabled() && PASCAL_ON("kd-moe", !e || atoi(e) != 0);
@@ -29,8 +61,7 @@ static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst) {
     if (strcmp(pascal_mmvq_experts_mode(), "rpb8") == 0) {
         return {8, 1, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
     }
-    (void) type; // Some tuning tables depend only on batch size.
-    return KD_MOE_TABLE(type, ncols_dst);
+    return kd_moe_default(type, ncols_dst, nsm);
 }
 
 template <ggml_type type>
@@ -43,11 +74,12 @@ static bool kd_moe_try(
         const int warp_size, const int nchannels_dst, cudaStream_t stream) {
     constexpr int G = type == GGML_TYPE_Q4_K ? 4 : 1;   // the lane-group count the unmodified dispatch picks for these K
     constexpr uint32_t K = type == GGML_TYPE_Q4_K ? 256 : 2048;
-    if (ncols_x != K || ncols_dst < 1 || ncols_dst > 4 || warp_size != 32 ||
-            ggml_cuda_info().devices[ggml_cuda_get_device()].cc != GGML_CUDA_CC_DP4A) {
+    const int dev = ggml_cuda_get_device();
+    const auto & dev_info = ggml_cuda_info().devices[dev];
+    if (ncols_x != K || ncols_dst < 1 || ncols_dst > 5 || warp_size != 32 || dev_info.cc != GGML_CUDA_CC_DP4A) {
         return false;
     }
-    const kd_moe_cfg c = kd_moe_pick(type, ncols_dst);
+    const kd_moe_cfg c = kd_moe_pick(type, ncols_dst, dev_info.nsm);
     if (c.rpb <= 0 || nrows_x % (c.rpb*G) != 0) {
         return false;
     }
@@ -68,7 +100,7 @@ static bool kd_moe_try(
     };
     const int kd = (c.swap ? 1 : 0) | (c.w8 && type == GGML_TYPE_IQ4_XS ? 2 : 0);
     const auto by_minb = [&](auto rpb_t, auto kd_t) {
-        if (c.minb > 1) { go(rpb_t, kd_t, std::integral_constant<int, 8>{}); } else { go(rpb_t, kd_t, std::integral_constant<int, 1>{}); }
+        if (c.minb > 1 && ncols_dst <= 4) { go(rpb_t, kd_t, std::integral_constant<int, 8>{}); } else { go(rpb_t, kd_t, std::integral_constant<int, 1>{}); }
     };
     const auto by_kd = [&](auto rpb_t) {
         switch (kd) {
@@ -88,4 +120,3 @@ static bool kd_moe_try(
     return done;
 }
 #endif
-
