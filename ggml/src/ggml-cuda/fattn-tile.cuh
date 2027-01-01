@@ -9,6 +9,7 @@
 #include "vecdotq.cuh"   // get_int_from_table_16 for pascal/fattn/fattn-tile-lpt.cuh
 
 #include "pascal/fattn/pascal-attention-policy.h"
+#include "pascal/fattn/short-tile-min-kv.h"
 
 #ifndef LP73_ON
 #define LP73_ON 1 // local patch 0073: K8T pre-pass for the 0027 prefill kernel
@@ -485,6 +486,31 @@ static __device__ __forceinline__ void flash_attn_tile_iter_KQ(
     }
     __syncthreads();
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(FAST_FP16_AVAILABLE)
+    // One K fragment and one Q fragment at a time, in the original K order.
+    // Leave the per-output accumulator index constant so it stays scalarized.
+    static_assert(nbatch_K % cpy_ne == 0, "bad nbatch_K");
+#pragma unroll 1
+    for (int k_KQ_1 = 0; k_KQ_1 < nbatch_K; k_KQ_1 += cpy_ne) {
+#pragma unroll
+        for (int i0 = 0; i0 < nbatch_fa; i0 += np*warp_size) {
+            const int i = i0 + (threadIdx.y % np)*warp_size + threadIdx.x;
+            __align__(16) float k_frag[cpy_ne];
+            ggml_cuda_memcpy_1<cpy_nb>(k_frag, &KV_tmp[i*(nbatch_K + cpy_ne) + k_KQ_1]);
+#pragma unroll
+            for (int j0 = 0; j0 < cpw; ++j0) {
+                const int j = j0 + (threadIdx.y / np)*cpw;
+                __align__(16) float q_frag[cpy_ne];
+                ggml_cuda_memcpy_1<cpy_nb>(q_frag, &Q_tmp[j*DKQ + k_KQ_0 + k_KQ_1]);
+                float & acc = KQ_acc[i0/(np*warp_size)*cpw + j0];
+#pragma unroll
+                for (int k = 0; k < cpy_ne; ++k) {
+                    ggml_cuda_mad(acc, k_frag[k], q_frag[k]);
+                }
+            }
+        }
+    }
+#else
 #ifdef FAST_FP16_AVAILABLE
     static_assert((nbatch_K/2) % cpy_ne == 0, "bad nbatch_K");
 #pragma unroll
@@ -531,6 +557,8 @@ static __device__ __forceinline__ void flash_attn_tile_iter_KQ(
             }
         }
     }
+
+#endif
 
     if (k_KQ_0 + nbatch_K < DKQ) {
         __syncthreads(); // Sync not needed on last iteration.
@@ -590,7 +618,11 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
 
     // KQ = K @ Q matrix multiplication:
     constexpr int nbatch_K_last = DKQ % nbatch_K;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+#else
 #pragma unroll
+#endif
     for (int k_KQ_0 = 0; k_KQ_0 < DKQ - nbatch_K_last; k_KQ_0 += nbatch_K) {
         flash_attn_tile_iter_KQ<warp_size, nwarps, ncols1, ncols2, DKQ, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, bias_indexed, use_sparse>(
             Q_tmp, K_h2, KV_tmp, stride_K2, k_VKQ_0, k_VKQ_sup, k_KQ_0, KQ_acc, rows);
@@ -706,7 +738,11 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
     static_assert(nbatch_fa % nbatch_V == 0, "bad nbatch_V");
     static_assert(nbatch_V % np == 0, "bad nbatch_V");
     constexpr int stride_tile_V = std::is_same_v<T_vec_dot, half2> ? DV/2 : DV;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+#else
 #pragma unroll
+#endif
     for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
         flash_attn_load_tile<warp_size, nwarps, nbatch_V, DV, stride_tile_V, false, oob_check, use_sparse, bias_indexed || use_sparse, false, T_V, T_vec_dot>
             (V_h2, KV_tmp, DV/2, stride_V2, k_VKQ_0 + k0, k_VKQ_sup - k0, rows);
@@ -745,6 +781,32 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
             }
         }
 #else
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 2
+        for (int k1 = 0; k1 < nbatch_V; k1 += np) {
+            constexpr int cpy_ne_D = cpy_ne < DVp/warp_size ? cpy_ne : DVp/warp_size;
+            const int vrow = k1 + threadIdx.y % np;
+            const int qrow = k0 + vrow;
+
+            // Consume a float2 fragment before fetching the next dimensions.
+#pragma unroll
+            for (int i0 = 0; i0 < DVp; i0 += warp_size*cpy_ne_D) {
+                __align__(16) float2 v_frag[cpy_ne_D/2];
+                ggml_cuda_memcpy_1<cpy_ne_D*4>(v_frag, KV_tmp + vrow*DV + i0 + threadIdx.x*cpy_ne_D);
+#pragma unroll
+                for (int v = 0; v < cpy_ne_D/2; ++v) {
+#pragma unroll
+                    for (int j = 0; j < cpw; ++j) {
+                        const int q_chunk = j/KQ_cs + (threadIdx.y / np)*(cpw/KQ_cs);
+                        const float p = KQ[(q_chunk*nbatch_fa + qrow)*KQ_cs + j%KQ_cs];
+                        float2 & acc = VKQ[j*((DVp/2)/warp_size) + i0/(2*warp_size) + v];
+                        acc.x += v_frag[v].x*p;
+                        acc.y += v_frag[v].y*p;
+                    }
+                }
+            }
+        }
+#else
 #pragma unroll
         for (int k1 = 0; k1 < nbatch_V; k1 += np) {
             __align__(16) float2 V_k[(DVp/2)/warp_size];
@@ -772,6 +834,7 @@ static __device__ __forceinline__ void flash_attn_tile_iter(
                 }
             }
         }
+#endif
 #endif // FAST_FP16_AVAILABLE
 
         __syncthreads();
@@ -1427,7 +1490,7 @@ void ggml_cuda_flash_attn_ext_tile_case(ggml_backend_cuda_context & ctx, ggml_te
 void ggml_cuda_flash_attn_ext_tile(ggml_backend_cuda_context & ctx, ggml_tensor * dst);
 
 // Whether the tile kernel reads the K/V data as it is, otherwise the data is converted to FP16 on the host.
-bool ggml_cuda_flash_attn_ext_tile_can_use_quant(const int cc, const ggml_tensor * dst);
+bool ggml_cuda_flash_attn_ext_tile_can_use_quant(const int cc, const ggml_tensor * dst, bool * used_guard = nullptr);
 
 // Whether the tile kernel for quantized K/V data is preferred over the other kernels.
 bool ggml_cuda_flash_attn_ext_tile_shall_use_quant(const int cc, const ggml_tensor * dst);

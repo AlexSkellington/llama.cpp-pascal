@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 #include "mtmd-impl.h"
 #include "ggml-pascal.h"
 #include "mtmd-model.h"
@@ -48,7 +49,7 @@ lp163_state & lp163() {
 }
 int lp163_mode() { // 0 off, 1 checked projector types, 2 any type
     static const int m = [] { const char * e = getenv("LLAMA_MMPROJ_SPLIT"); const int n = e ? atoi(e) : 1; return PASCAL_ON("0163", n != 0) ? (n != 0 ? n : 1) : 0; }();
-    return m;
+    return ggml_pascal_mtmd_projector_on() ? m : 0;
 }
 ggml_backend_meta_split_state lp163_mirrored() {
     ggml_backend_meta_split_state s;
@@ -223,6 +224,7 @@ ggml_backend_dev_t mtmd_lp163_meta_device(const ggml_backend_dev_t * devs, size_
         st.meta = ggml_backend_meta_device(st.devs.data(), st.devs.size(), lp163_get_split_state, &st);
     }
     PASCAL_FIRED("0163");
+    PASCAL_FIRED_MODE("mtmd-projector", "auto");
     return st.meta;
 }
 

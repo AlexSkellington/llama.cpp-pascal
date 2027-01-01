@@ -1,0 +1,18 @@
+{
+ "category": "other",
+ "patches": [
+  {
+   "id": "other-history",
+   "name": "Other history",
+   "category": "other",
+   "description": "Historical duplicate patch-pair reference without a separate runtime control.",
+   "switch": [],
+   "state": "consolidated",
+   "review": "KEEP",
+   "legacy_probes": [
+    "DUP-PAIRS"
+   ]
+  }
+ ],
+ "switches": []
+}

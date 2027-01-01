@@ -7,7 +7,7 @@
 //      exact while outlier channels spread over the row), then int8 + one scale per row (softmax scale and log2(e) folded
 //      into Q's); V per key row, stored transposed per 64-key tile [D][64] for DP4A over keys.
 //   2. alexct_vit_fattn_dp4a, register-tiled: a block takes 128 queries, a warp 16, a lane 4 queries x 8 keys of each
-//      64-key tile (its 4 int8 Q rows stay in registers, every K word feeds 4 DP4A). Online softmax in FP32 (exp2),
+//      64-key tile (query words are shared across lanes, every K word feeds 4 DP4A). Online softmax in FP32 (exp2),
 //      P folded with the per-key V scale and re-quantized to int8 per query and tile, then P.V with DP4A over 4 keys,
 //      a lane holding 4 queries x D/8 dims.
 // Fragment included by fattn.cu.
@@ -39,16 +39,21 @@ static __device__ __forceinline__ void alexct_vit_rotate(float * x, const float 
     constexpr int PER = (D + WARP_SIZE - 1) / WARP_SIZE;
     const int lane = threadIdx.x % WARP_SIZE;
     float y[PER] = {0.0f};
-#pragma unroll 4
-    for (int j = 0; j < D; ++j) {
-        const float xj = __shfl_sync(0xffffffff, x[j / WARP_SIZE], j % WARP_SIZE, WARP_SIZE);
 #pragma unroll
-        for (int i = 0; i < PER; ++i) {
-            const int d = lane + i*WARP_SIZE;
-            if (d < D) {
-                const int r = transpose ? j : d, c = transpose ? d : j;   // R[r][c]
-                const float h = (__popc((r / n) & (c / n)) & 1) ? -0.35355339059327373f : 0.35355339059327373f;
-                y[i] += h * C[(r % n)*n + c % n] * xj;
+    for (int src_part = 0; src_part < PER; ++src_part) {
+        const float local = x[src_part];
+#pragma unroll 4
+        for (int src_lane = 0; src_lane < WARP_SIZE && src_part*WARP_SIZE + src_lane < D; ++src_lane) {
+            const int j = src_part*WARP_SIZE + src_lane;
+            const float xj = __shfl_sync(0xffffffff, local, src_lane, WARP_SIZE);
+#pragma unroll
+            for (int i = 0; i < PER; ++i) {
+                const int d = lane + i*WARP_SIZE;
+                if (d < D) {
+                    const int r = transpose ? j : d, c = transpose ? d : j;
+                    const float h = (__popc((r / n) & (c / n)) & 1) ? -0.35355339059327373f : 0.35355339059327373f;
+                    y[i] += h * C[(r % n)*n + c % n] * xj;
+                }
             }
         }
     }
@@ -151,6 +156,7 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
     __shared__ int   Ps[ALEXCT_VIT_NW][16][PP];
     __shared__ float sks[BK];
     __shared__ float svs[BK];
+    __shared__ int   Qs[W][ALEXCT_VIT_BQ + 1];
 
     const int lane = threadIdx.x % WARP_SIZE;
     const int wid  = threadIdx.x / WARP_SIZE;
@@ -163,15 +169,14 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
     const int64_t qslab = (int64_t) b*H  + h;
     const int64_t kslab = (int64_t) b*Hk + hk;
 
-    int   qr[4][W];
+    const int * const q_tile = (const int *) (Q8 + (qslab*nqp + blockIdx.x*ALEXCT_VIT_BQ)*D);
+    for (int i = threadIdx.x; i < ALEXCT_VIT_BQ*W; i += blockDim.x) {
+        Qs[i % W][i / W] = q_tile[i];
+    }
+    const int q_local = wid*16 + qg*4;
     float sqv[4], m[4], l[4], acc[4][DG];
 #pragma unroll
     for (int i = 0; i < 4; ++i) {
-        const int * Qg = (const int *) (Q8 + (qslab*nqp + qb + i)*D);
-#pragma unroll
-        for (int w = 0; w < W; ++w) {
-            qr[i][w] = Qg[w];
-        }
         sqv[i] = sq[qslab*nqp + qb + i];
         m[i]   = -INFINITY;
         l[i]   = 0.0f;
@@ -206,7 +211,7 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
                 s[i][c] = 0;
             }
         }
-#pragma unroll
+#pragma unroll (2)
         for (int w = 0; w < W; ++w) {
             int kw[8];
 #pragma unroll
@@ -215,9 +220,10 @@ static __global__ void __launch_bounds__(ALEXCT_VIT_NW*WARP_SIZE, 1) alexct_vit_
             }
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
+                const int qw = Qs[w][q_local + i];
 #pragma unroll
                 for (int c = 0; c < 8; ++c) {
-                    s[i][c] = __dp4a(qr[i][w], kw[c], s[i][c]);
+                    s[i][c] = __dp4a(qw, kw[c], s[i][c]);
                 }
             }
         }

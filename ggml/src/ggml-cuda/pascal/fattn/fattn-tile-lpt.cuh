@@ -1,3 +1,4 @@
+#include "ggml-pascal-modes.h"
 // lab Pascal tile flash-attention kernels (lpt_*: fused q8 / low-bit KV, DP4A prefill and decode, GQA-6 fold).
 // Alex_C.T Pascal fork, D5 category "fattn". Fragment of ggml-cuda/fattn-tile.cuh: included there at its old position (it
 // uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/fattn.md.
@@ -33,10 +34,23 @@ static __device__ __forceinline__ void flash_attn_tile_load_tile(
                 for (int j0 = j0_start; j0 < j0_stop; j0 += stride_j) {
                     const int j = j0*cpy_ne + (stride_j == warp_size ? threadIdx.x : threadIdx.x % stride_j)*cpy_ne;
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+                    if constexpr (oob_check) {
+                        if (i >= i_sup) {
+#pragma unroll
+                            for (int l = 0; l < cpy_ne; ++l) {
+                                tile_KV[i*(J/2 + J_padding) + j + l] = make_half2(0.0f, 0.0f);
+                            }
+                            continue;
+                        }
+                    }
+                    ggml_cuda_memcpy_1<cpy_nb>(tile_KV + i*(J/2 + J_padding) + j, KV + i*stride_KV + j);
+#else
                     const __align__(16) half2 zero[cpy_ne] = {{0.0f, 0.0f}};
                     ggml_cuda_memcpy_1<cpy_nb>(
                         tile_KV + i*(J/2 + J_padding) + j,
                         !oob_check || i < i_sup ? KV + i*stride_KV + j : zero);
+#endif
                 }
             }
         }
@@ -83,10 +97,24 @@ static __device__ __forceinline__ void flash_attn_tile_load_tile(
                 for (int j0 = j0_start; j0 < j0_stop; j0 += stride_j) {
                     const int j = j0*(cpy_ne/2) + (stride_j == warp_size ? threadIdx.x : threadIdx.x % stride_j)*(cpy_ne/2);
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+                    if constexpr (oob_check) {
+                        if (i >= i_sup) {
+#pragma unroll
+                            for (int l = 0; l < cpy_ne; ++l) {
+                                tile_KV[i*(J + J_padding) + 2*j + l] = 0.0f;
+                            }
+                            continue;
+                        }
+                    }
+                    __align__(16) half2 tmp_h2[cpy_ne/2];
+                    ggml_cuda_memcpy_1<sizeof(tmp_h2)>(tmp_h2, KV + i*stride_KV + j);
+#else
                     const half2 zero[cpy_ne/2] = {{0.0f, 0.0f}};
                     __align__(16) half2 tmp_h2[cpy_ne/2];
                     ggml_cuda_memcpy_1<sizeof(tmp_h2)>(
                         tmp_h2, !oob_check || i < i_sup ? KV + i*stride_KV + j : zero);
+#endif
 
                     __align__(16) float2 tmp_f2[cpy_ne/2];
 #pragma unroll
@@ -416,6 +444,30 @@ static __device__ __forceinline__ void lpt_tile_iter_KQ(
     }
     __syncthreads();
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(FAST_FP16_AVAILABLE)
+    // Stream one K and one Q fragment at a time in the original K order (same pattern as upstream flash_attn_tile).
+    static_assert(nbatch_K % cpy_ne == 0, "bad nbatch_K");
+#pragma unroll 1
+    for (int k_KQ_1 = 0; k_KQ_1 < nbatch_K; k_KQ_1 += cpy_ne) {
+#pragma unroll
+        for (int i_KQ_0 = 0; i_KQ_0 < nbatch_fa; i_KQ_0 += np*warp_size) {
+            const int i_KQ = i_KQ_0 + (threadIdx.y % np)*warp_size + threadIdx.x;
+            __align__(16) float k_frag[cpy_ne];
+            ggml_cuda_memcpy_1<cpy_nb>(k_frag, &KV_tmp[i_KQ*(nbatch_K + cpy_ne) + k_KQ_1]);
+#pragma unroll
+            for (int jc0 = 0; jc0 < cpw; ++jc0) {
+                const int jc = jc0 + (threadIdx.y / np)*cpw;
+                __align__(16) float q_frag[cpy_ne];
+                ggml_cuda_memcpy_1<cpy_nb>(q_frag, &Q_tmp[jc*DKQ + k_KQ_0 + k_KQ_1]);
+                float & acc = KQ_acc[i_KQ_0/(np*warp_size)*cpw + jc0];
+#pragma unroll
+                for (int k = 0; k < cpy_ne; ++k) {
+                    ggml_cuda_mad(acc, k_frag[k], q_frag[k]);
+                }
+            }
+        }
+    }
+#else
 #ifdef FAST_FP16_AVAILABLE
     static_assert((nbatch_K/2) % cpy_ne == 0, "bad nbatch_K");
 #pragma unroll
@@ -462,28 +514,37 @@ static __device__ __forceinline__ void lpt_tile_iter_KQ(
             }
         }
     }
+#endif
 
     if (k_KQ_0 + nbatch_K < DKQ) {
         __syncthreads(); // Sync not needed on last iteration.
     }
 }
 
+struct lpt_tile_cold_sources {
+    const half * mask;
+    const void * value;
+    int stride_mask;
+    int stride_value;
+};
+
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
 template <int warp_size, int nwarps, int ncols1, int ncols2, int DKQ, int DV, int nbatch_fa, int nbatch_K,
-    bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, typename T_vec_dot, typename T_KQ, typename T_acc>
+    bool use_logit_softcap, bool oob_check, bool kv_q8, bool fold_gqa, bool v_q4, bool stage_cold, typename T_vec_dot, typename T_KQ, typename T_acc>
 static __device__ __forceinline__ void lpt_tile_iter(
         T_vec_dot * const Q_tmp,
         const void  * const __restrict__ K_h2,
         const void  * const __restrict__ V_h2,
         const half  * const __restrict__ mask,
+        const volatile lpt_tile_cold_sources * cold_sources,
         const uint3 ne01,
         const float logit_softcap,
         const float slope,
         T_KQ      * const KQ,
         T_vec_dot * const KV_tmp,
         const int stride_K2,
-        const int stride_V2,
-        const int stride_mask,
+        const int stride_V2_arg,
+        const int stride_mask_arg,
         float * const KQ_max,
         float * const KQ_sum,
         T_acc * const VKQ,
@@ -519,7 +580,12 @@ static __device__ __forceinline__ void lpt_tile_iter(
 
     // KQ = K @ Q matrix multiplication:
     constexpr int nbatch_K_last = DKQ % nbatch_K;
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int k_unroll = (DKQ >= 128 && cpw > 1) || DKQ < nbatch_K ? 1 : DKQ/nbatch_K;
+#pragma unroll (k_unroll)
+#else
 #pragma unroll
+#endif
     for (int k_KQ_0 = 0; k_KQ_0 < DKQ - nbatch_K_last; k_KQ_0 += nbatch_K) {
         lpt_tile_iter_KQ<warp_size, nwarps, ncols1, ncols2, DKQ, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8>(
             Q_tmp, K_h2, KV_tmp, stride_K2, k_VKQ_0, k_VKQ_sup, k_KQ_0, KQ_acc);
@@ -531,6 +597,8 @@ static __device__ __forceinline__ void lpt_tile_iter(
     }
 
     // Apply logit softcap + mask, update KQ_max:
+    const half * const __restrict__ mask_tile = stage_cold ? cold_sources->mask : mask;
+    const int stride_mask = stage_cold ? cold_sources->stride_mask : stride_mask_arg;
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
         // lp0024: the padded eight-head tile packs six real heads per query.
@@ -552,8 +620,8 @@ static __device__ __forceinline__ void lpt_tile_iter(
             }
 
             if (!oob_check || i_KQ < k_VKQ_sup) {
-                KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] += (ncols2 > 1 || mask) ?
-                    slope*__half2float(mask[j*stride_mask + k_VKQ_0 + i_KQ]) : 0.0f;
+                KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] += (ncols2 > 1 || mask_tile) ?
+                    slope*__half2float(mask_tile[j*stride_mask + k_VKQ_0 + i_KQ]) : 0.0f;
 
                 KQ_max_new[jc0] = fmaxf(KQ_max_new[jc0], KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] + FATTN_KQ_MAX_OFFSET);
             }
@@ -627,25 +695,32 @@ static __device__ __forceinline__ void lpt_tile_iter(
     }
 
     // VKQ = V @ KQ matrix multiplication:
+    const void * const __restrict__ value_tile = stage_cold ? cold_sources->value : V_h2;
+    const int stride_V2 = stage_cold ? cold_sources->stride_value : stride_V2_arg;
     static_assert(DV <= DKQ, "bad DV");
     static_assert(DV % nbatch_K == 0 || (nbatch_K % 3 == 0 && DV % (nbatch_K*2/3) == 0), "bad nbatch_K");
     constexpr int nbatch_V = (DV % nbatch_K == 0 ? nbatch_K : nbatch_K*2/3) * nbatch_fa / DV; // Number of V columns that fit in SRAM for K.
     static_assert(nbatch_fa % nbatch_V == 0, "bad nbatch_V");
     static_assert(nbatch_V % np == 0, "bad nbatch_V");
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr int v_unroll = DV >= 128 && cpw > 1 ? 1 : nbatch_fa/nbatch_V;
+#pragma unroll (v_unroll)
+#else
 #pragma unroll
+#endif
     for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
 #ifndef FAST_FP16_AVAILABLE
         if constexpr (kv_q8 && v_q4) { // local patch 0071
             flash_attn_tile_load_tile_q4<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
-                ((const block_q4_0 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const block_q4_0 *) value_tile + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         } else if constexpr (kv_q8) {
             flash_attn_tile_load_tile_q8<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
-                ((const block_q8_0 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const block_q8_0 *) value_tile + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         } else
 #endif // FAST_FP16_AVAILABLE
         {
             flash_attn_tile_load_tile<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
-                ((const half2 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const half2 *) value_tile + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         }
         __syncthreads();
 
@@ -682,6 +757,30 @@ static __device__ __forceinline__ void lpt_tile_iter(
             }
         }
 #else
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+        for (int k1 = 0; k1 < nbatch_V; k1 += np) {
+            constexpr int cpy_ne_D = cpy_ne < DVp/warp_size ? cpy_ne : DVp/warp_size;
+            const int vrow = k1 + threadIdx.y % np;
+            const int qrow = k0 + vrow;
+#pragma unroll
+            for (int i0 = 0; i0 < DVp; i0 += warp_size*cpy_ne_D) {
+                __align__(16) float2 v_frag[cpy_ne_D/2];
+                ggml_cuda_memcpy_1<cpy_ne_D*4>(v_frag, &KV_tmp[vrow*DV + i0 + threadIdx.x*cpy_ne_D]);
+#pragma unroll
+                for (int v = 0; v < cpy_ne_D/2; ++v) {
+#pragma unroll
+                    for (int j = 0; j < cpw; ++j) {
+                        const int q_chunk = j/KQ_cs + (threadIdx.y / np)*(cpw/KQ_cs);
+                        const float p = KQ[(q_chunk*nbatch_fa + qrow)*KQ_cs + j%KQ_cs];
+                        float2 & acc = VKQ[j*((DVp/2)/warp_size) + i0/(2*warp_size) + v];
+                        acc.x += v_frag[v].x*p;
+                        acc.y += v_frag[v].y*p;
+                    }
+                }
+            }
+        }
+#else
 #pragma unroll
         for (int k1 = 0; k1 < nbatch_V; k1 += np) {
             __align__(16) float2 V_k[(DVp/2)/warp_size];
@@ -709,6 +808,7 @@ static __device__ __forceinline__ void lpt_tile_iter(
                 }
             }
         }
+#endif
 #endif // FAST_FP16_AVAILABLE
 
         __syncthreads();
@@ -847,6 +947,28 @@ static __global__ void lpt_flash_attn_tile(
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #endif // FAST_FP16_AVAILABLE
 
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A && !defined(GGML_USE_MUSA) && !defined(FAST_FP16_AVAILABLE)
+    constexpr int tile_smem = sizeof(Q_tmp) + sizeof(KV_tmp) + sizeof(KQ);
+    constexpr int combine_smem = np > 1 ? nwarps*sizeof(float) : 0;
+    constexpr int before_smem = GGML_PAD(tile_smem + combine_smem, 256);
+    constexpr int after_smem = GGML_PAD(tile_smem + (ncols2 == 1 ? 2 : 1)*combine_smem + sizeof(lpt_tile_cold_sources), 256);
+    // Include both in-bounds and tail shared reductions in the upper bound.
+    constexpr bool stage_cold = DKQ == DV && (DV == 128 || DV == 256) &&
+        after_smem <= 48*1024 && (96*1024)/after_smem == (96*1024)/before_smem;
+#else
+    constexpr bool stage_cold = false;
+#endif
+    __shared__ lpt_tile_cold_sources cold_sources;
+    if constexpr (stage_cold) {
+        if (threadIdx.x == 0 && threadIdx.y == 0) {
+            // The barrier after the Q loads publishes these block-uniform operands.
+            cold_sources.mask = maskh;
+            cold_sources.value = V_h2;
+            cold_sources.stride_mask = stride_mask;
+            cold_sources.stride_value = stride_V2;
+        }
+    }
+
     float KQ_max[cpw];
 #pragma unroll
     for (int j0 = 0; j0 < ncols; j0 += nwarps) {
@@ -913,23 +1035,23 @@ static __global__ void lpt_flash_attn_tile(
         int k_VKQ_0 = blockIdx.y*nbatch_fa;
         while (k_VKQ_0 <= k_VKQ_max - nbatch_fa) {
             constexpr bool oob_check = false;
-            lpt_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4>
-                (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
+            lpt_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, stage_cold>
+                (Q_tmp, K_h2, V_h2, maskh, stage_cold ? &cold_sources : nullptr, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
             k_VKQ_0 += gridDim.y*nbatch_fa;
         }
         if (k_VKQ_0 < k_VKQ_max) {
             constexpr bool oob_check = true;
-            lpt_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4>
-                (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
+            lpt_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, stage_cold>
+                (Q_tmp, K_h2, V_h2, maskh, stage_cold ? &cold_sources : nullptr, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
     } else {
         // Branch without out-of-bounds checks.
         for (int k_VKQ_0 = blockIdx.y*nbatch_fa; k_VKQ_0 < k_VKQ_max; k_VKQ_0 += gridDim.y*nbatch_fa) {
             constexpr bool oob_check = false;
-            lpt_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4>
-                (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
+            lpt_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, stage_cold>
+                (Q_tmp, K_h2, V_h2, maskh, stage_cold ? &cold_sources : nullptr, ne01, logit_softcap, slope, KQ, KV_tmp,
                 stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0);
         }
     }
@@ -1142,13 +1264,14 @@ static __device__ __forceinline__ void lp123_issue(const void * __restrict__ K_h
 // local memory (device memory behind L1/L2); its shared-memory spilling starts with CUDA 13. So the values that are idle in the dot products
 // are kept in shared memory by hand: 4.3 KB per block, 26.6 KB in total (31.6 KB staged). Keep it under 32 KB: three blocks share 96 KB per SM.
 //   int4 [0] = K, V pointers  [1] = mask, live-tile flag pointers  [2] = sequence, head0, col_Q_0  [3] = KV end, number of flags
-//   then per warp {KQ_max of its 4 columns (equal in all lanes), warp index}, then per lane {KQ_sum of its 4 columns}
+//   then per warp {KQ_max of its 4 columns, warp index and mask row}, then per lane {KQ_sum of its 4 columns}
 static constexpr int alexct_st_warp = 4;
 static constexpr __host__ __device__ bool alexct_smem_state(bool kv_q8, int DV, int nbatch_fa, int cpw) {
     return !kv_q8 && DV == 256 && nbatch_fa == 32 && cpw == 4;
 }
 static __device__ __forceinline__ const void * alexct_ptr(const int4 * st, const int i) {
-    return ((const void * const *) st)[i];
+    // Reload the pointer at its use so no 64-bit base spans both attention phases.
+    return ((const void * const volatile *) st)[i];
 }
 
 // Function that performs a single iteration of the main loop over up to nbatch_fa tokens.
@@ -1199,11 +1322,13 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     static_assert(cpw % KQ_cs == 0, "bad KQ_cs");
     const int k_VKQ_sup = k_VKQ_max - k_VKQ_0; // k supremum, only smaller k values have valid KV data
 
-    constexpr bool alexct_ns = ncols2 == 8 && alexct_smem_state(kv_q8, DV, nbatch_fa, cpw); // KQ_max, KQ_sum and the tile pointers live in alexct_st
+    constexpr bool alexct_ns  = ncols2 == 8 && alexct_smem_state(kv_q8, DV, nbatch_fa, cpw); // KQ_max, KQ_sum and the tile pointers live in alexct_st
+    constexpr bool alexct_hdr = !alexct_ns && ncols1*ncols2 >= 24 && np == 1; // 2-CTA/SM tiles: keep loop pointers & KQ_max/KQ_sum in alexct_st
+    constexpr bool alexct_sm  = alexct_ns || alexct_hdr;
     float KQ_max_new[cpw];
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
-        KQ_max_new[jc0] = stage_values || alexct_ns ? -INFINITY : KQ_max[jc0];
+        KQ_max_new[jc0] = stage_values || alexct_sm ? -INFINITY : KQ_max[jc0];
     }
 
     float KQ_acc[nbatch_fa/(np*warp_size) * cpw] = {0.0f}; // Accumulators for KQ matrix multiplication.
@@ -1216,7 +1341,11 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     constexpr bool lp73 = LP73_ON && !kv_q8 && nbatch_fa == 32; // local patch 0073: K8T tile copy (prefill)
     constexpr int pitch = lp73 ? nbatch_fa : nbatch_fa+1;
     int * const packed_K = (int *) KV_tmp;
-    const block_q8_0 * const keys = (const block_q8_0 *) K_h2;
+    const void * K_cur = K_h2;
+    if constexpr (alexct_sm) {
+        K_cur = alexct_ptr(alexct_st, 0);
+    }
+    const block_q8_0 * const keys = (const block_q8_0 *) K_cur;
     // local patch 0111: K type kt (prefill: the K8T layout, kt = Q4_1 marks the affine variant); Q_tmp column stride
     constexpr bool k_aff = lp111_aff(kt);
     constexpr int  qst   = words + (k_aff ? 2 : 1)*(DKQ/32);
@@ -1251,11 +1380,11 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             if (j == 0) KV_tmp[(words+block)*pitch+row] = __half2float(__ushort_as_half(pf_d[m]));
         }
         if (k_next < k_VKQ_max) {
-            lp123_issue<kt, nbatch_fa, DKQ, NT>(K_h2, stride_K2, k_next, pf_lo, pf_hi, pf_d);
+            lp123_issue<kt, nbatch_fa, DKQ, NT>(K_cur, stride_K2, k_next, pf_lo, pf_hi, pf_d);
         }
     } else if constexpr (lp73) {
         constexpr int tile_i4 = (words*nbatch_fa + (k_aff ? 2 : 1)*(DKQ/32)*nbatch_fa)/4; // 0111: + m' rows
-        const int4 * const src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 0) : K_h2) + int64_t(k_VKQ_0/nbatch_fa)*(tile_i4*4));
+        const int4 * const src = (const int4 *) ((const int *) K_cur + int64_t(k_VKQ_0/nbatch_fa)*(tile_i4*4));
 #pragma unroll
         for (int e0 = 0; e0 < tile_i4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
             const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
@@ -1283,7 +1412,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             const int row=t/halfw, hw=t%halfw, block=hw/4, j=hw%4, word=block*8+j;
             int2 packed=make_int2(0, 0); float2 dm=make_float2(0.0f, 0.0f);
             if (!oob_check || row < k_VKQ_sup) {
-                const char * key=(const char *) K_h2 + (int64_t(k_VKQ_0+row)*stride_K2+block)*lp111_bsz(kt);
+                const char * key=(const char *) K_cur + (int64_t(k_VKQ_0+row)*stride_K2+block)*lp111_bsz(kt);
                 packed=lp111_word_pair<kt>(key, j);
                 if (j == 0) dm=lp111_dm<kt>(key);
             }
@@ -1301,14 +1430,29 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #pragma unroll
     for (int block=0; block<DKQ/32; ++block) {
         int sums[cpw]={0};
+        if constexpr (kv_q8 && qst % 2 == 0) {
 #pragma unroll
-        for (int word=0; word<8; ++word) {
-            const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
+            for (int word = 0; word < 8; word += 2) {
+                const int k0 = packed_K[(block*8 + word + 0)*pitch + threadIdx.x];
+                const int k1 = packed_K[(block*8 + word + 1)*pitch + threadIdx.x];
 #pragma unroll
-            for (int col=0; col<cpw; ++col) {
-                const int jc=col+threadIdx.y*cpw;
-                const int q=((const int *)Q_tmp)[jc*qst+block*8+word];
-                sums[col]=ggml_cuda_dp4a(k,q,sums[col]);
+                for (int col = 0; col < cpw; ++col) {
+                    const int jc = col + threadIdx.y*cpw;
+                    const int2 q = *reinterpret_cast<const int2 *>((const int *) Q_tmp + jc*qst + block*8 + word);
+                    sums[col] = ggml_cuda_dp4a(k0, q.x, sums[col]);
+                    sums[col] = ggml_cuda_dp4a(k1, q.y, sums[col]);
+                }
+            }
+        } else {
+#pragma unroll
+            for (int word=0; word<8; ++word) {
+                const int k=packed_K[(block*8+word)*pitch+threadIdx.x];
+#pragma unroll
+                for (int col=0; col<cpw; ++col) {
+                    const int jc=col+threadIdx.y*cpw;
+                    const int q=((const int *)Q_tmp)[jc*qst+block*8+word];
+                    sums[col]=ggml_cuda_dp4a(k,q,sums[col]);
+                }
             }
         }
         const float kd=KV_tmp[(words+block)*pitch+threadIdx.x];
@@ -1328,7 +1472,11 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
     if constexpr (stage_values) {
         constexpr int values_per_tile = (nbatch_fa/4 + 1)*DV;
-        const int4 * const value_src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 1) : V_h2) + int64_t(k_VKQ_0/nbatch_fa)*values_per_tile);
+        const void * V_stg = V_h2;
+        if constexpr (alexct_sm) {
+            V_stg = alexct_ptr(alexct_st, 1);
+        }
+        const int4 * const value_src = (const int4 *) ((const int *) V_stg + int64_t(k_VKQ_0/nbatch_fa)*values_per_tile);
 #pragma unroll
         for (int e0 = 0; e0 < values_per_tile/4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
             const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
@@ -1337,13 +1485,28 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             }
         }
     }
-    const half * const maskp = alexct_ns ? (const half *) alexct_ptr(alexct_st, 2) : mask;
+    const half * maskp = mask;
+    if constexpr (alexct_sm) {
+        maskp = (const half *) alexct_ptr(alexct_st, 2);
+    }
+    int warp_mask_row = 0;
+    int col_Q_it = col_Q_0;
+    if constexpr (alexct_ns) {
+        // All four columns of a warp share a mask row in the eight-head layout.
+        const int4 * warp_state = alexct_st + alexct_st_warp + 2*threadIdx.y + 1;
+        warp_mask_row = ((const volatile int *) warp_state)[1];
+    } else if constexpr (alexct_hdr) {
+        col_Q_it = ((const volatile int *) (alexct_st + 2))[2];
+    }
     // Apply logit softcap + mask, update KQ_max:
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
-        // lp0024: the padded eight-head tile packs six real heads per query.
+        // The folded tile packs six real heads per query. Compute row
+        // offsets in 64 bits, including when a row is cached per warp.
         constexpr int ncols2_eff = fold_gqa ? 6 : ncols2;
-        const int j = fastmodulo(col_Q_0 + (jc0 + (threadIdx.y / np)*cpw)/ncols2_eff, ne01);
+        const int row = alexct_ns ? warp_mask_row :
+            fastmodulo(col_Q_it + (jc0 + (threadIdx.y / np)*cpw)/ncols2_eff, ne01);
+        const half * row_mask = maskp + int64_t(row)*stride_mask + k_VKQ_0; // read only with a mask
 
 #pragma unroll
         for (int i_KQ_0 = 0; i_KQ_0 < nbatch_fa; i_KQ_0 += np*warp_size) {
@@ -1361,7 +1524,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 
             if (!oob_check || i_KQ < k_VKQ_sup) {
                 KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0] += (ncols2 > 1 || maskp) ?
-                    slope*__half2float(maskp[j*stride_mask + k_VKQ_0 + i_KQ]) : 0.0f;
+                    slope*__half2float(row_mask[i_KQ]) : 0.0f;
 
                 const float score = KQ_acc[(i_KQ_0/(np*warp_size))*cpw + jc0];
                 KQ_max_new[jc0] = fmaxf(KQ_max_new[jc0], stage_values ? score : score + FATTN_KQ_MAX_OFFSET);
@@ -1391,10 +1554,14 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     float P50[cpw];
     float P50_max[cpw];
     const int alexct_w = alexct_st_warp + 2*threadIdx.y, alexct_l = alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x;
-    if constexpr (alexct_ns) {
+    if constexpr (alexct_sm) {
         const float4 m4 = *(const float4 *) (alexct_st + alexct_w), s4 = *(const float4 *) (alexct_st + alexct_l);
-        KQ_max[0] = m4.x; KQ_max[1] = m4.y; KQ_max[2] = m4.z; KQ_max[3] = m4.w;
-        KQ_sum[0] = s4.x; KQ_sum[1] = s4.y; KQ_sum[2] = s4.z; KQ_sum[3] = s4.w;
+        KQ_max[0] = m4.x; KQ_max[1] = m4.y; KQ_max[2] = m4.z;
+        KQ_sum[0] = s4.x; KQ_sum[1] = s4.y; KQ_sum[2] = s4.z;
+        if constexpr (cpw == 4) {
+            KQ_max[3] = m4.w;
+            KQ_sum[3] = s4.w;
+        }
         if constexpr (!stage_values) {
 #pragma unroll
             for (int jc = 0; jc < cpw; ++jc) {
@@ -1463,25 +1630,30 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     }
 
 
-    if constexpr (alexct_ns) {
+    if constexpr (alexct_sm) {
+        const float km3 = cpw == 4 ? KQ_max[cpw - 1] : 0.0f;
+        const float ks3 = cpw == 4 ? KQ_sum[cpw - 1] : 0.0f;
         if (threadIdx.x == 0) {
-            *(float4 *) (alexct_st + alexct_w) = make_float4(KQ_max[0], KQ_max[1], KQ_max[2], KQ_max[3]);
+            *(float4 *) (alexct_st + alexct_w) = make_float4(KQ_max[0], KQ_max[1], KQ_max[2], km3);
         }
-        *(float4 *) (alexct_st + alexct_l) = make_float4(KQ_sum[0], KQ_sum[1], KQ_sum[2], KQ_sum[3]);
+        *(float4 *) (alexct_st + alexct_l) = make_float4(KQ_sum[0], KQ_sum[1], KQ_sum[2], ks3);
     }
     // local patch 0050: DP4A P.V with P from registers and the pre-pass V8T tile
     if constexpr (lp50) {
         constexpr int nkg = nbatch_fa/4;                 // 8 groups of 4 keys
-        int4 * const V_tile = stage_values ? staged_V : (int4 *) KV_tmp;
-        int   * const V8T = (int *) V_tile;              // [nkg][DV]
-        float * const Vsd = (float *) V_tile + nkg*DV;    // [DV]
+        // Packed values are followed by DV scales in the same shared tile.
+        int * const V8T = (int *) (stage_values ? staged_V : (int4 *) KV_tmp);
         if constexpr (!stage_values) {
-            const int4 * src = (const int4 *) ((const int *) (alexct_ns ? alexct_ptr(alexct_st, 1) : V_h2) + int64_t(k_VKQ_0/nbatch_fa)*(nkg*DV + DV));
+            const void * V_cur = V_h2;
+            if constexpr (alexct_sm) {
+                V_cur = alexct_ptr(alexct_st, 1);
+            }
+            const int4 * src = (const int4 *) ((const int *) V_cur + int64_t(k_VKQ_0/nbatch_fa)*(nkg*DV + DV));
 #pragma unroll
             for (int e0 = 0; e0 < (nkg*DV + DV)/4; e0 += nwarps*warp_size) { // fixed-length: no trip counts to keep
                 const int e = e0 + threadIdx.y*warp_size + threadIdx.x;
                 if (e0 + nwarps*warp_size <= (nkg*DV + DV)/4 || e < (nkg*DV + DV)/4) {
-                    V_tile[e] = src[e];
+                    ((int4 *) V8T)[e] = src[e];
                 }
             }
         }
@@ -1541,7 +1713,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             }
 #pragma unroll
             for (int i = 0; i < pv_step; ++i) {
-                const float2 sd = *(const float2 *) (Vsd + 64*(p0 + i) + 2*threadIdx.x);
+                const float2 sd = *(const float2 *) ((const float *) V8T + nkg*DV + 64*(p0 + i) + 2*threadIdx.x);
 #pragma unroll
                 for (int jc = 0; jc < cpw; ++jc) {
                     VKQ[jc*((DVp/2)/warp_size) + p0 + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
@@ -1579,7 +1751,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
         }
 #pragma unroll
         for (int i = 0; i < DV/64; ++i) {
-            const float2 sd = *(const float2 *) (Vsd + 64*i + 2*threadIdx.x);
+            const float2 sd = *(const float2 *) ((const float *) V8T + nkg*DV + 64*i + 2*threadIdx.x);
 #pragma unroll
             for (int jc = 0; jc < cpw; ++jc) {
                 VKQ[jc*((DVp/2)/warp_size) + i].x += ps[jc]*sd.x*float(acc[i][jc][0]);
@@ -1596,23 +1768,26 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
     constexpr int nbatch_V = (DV % nbatch_K == 0 ? nbatch_K : nbatch_K*2/3) * nbatch_fa / DV; // Number of V columns that fit in SRAM for K.
     static_assert(nbatch_fa % nbatch_V == 0, "bad nbatch_V");
     static_assert(nbatch_V % np == 0, "bad nbatch_V");
-#pragma unroll
-    for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
+    auto do_v_step = [&](const int k0) {
+        const void * V_cur = V_h2;
+        if constexpr (alexct_sm) {
+            V_cur = alexct_ptr(alexct_st, 1);
+        }
 #ifndef FAST_FP16_AVAILABLE
         if constexpr (kv_q8 && vt >= 0) { // local patch 0111: any supported V type
             flash_attn_tile_load_tile_lp111<warp_size, nwarps, nbatch_V, DV, 0, oob_check, vt>
-                ((const char *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2*lp111_bsz(vt), KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const char *) V_cur + int64_t(k_VKQ_0 + k0)*stride_V2*lp111_bsz(vt), KV_tmp, stride_V2, k_VKQ_sup - k0);
         } else if constexpr (kv_q8 && v_q4) { // local patch 0071
             flash_attn_tile_load_tile_q4<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
-                ((const block_q4_0 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const block_q4_0 *) V_cur + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         } else if constexpr (kv_q8) {
             flash_attn_tile_load_tile_q8<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
-                ((const block_q8_0 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const block_q8_0 *) V_cur + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         } else
 #endif // FAST_FP16_AVAILABLE
         {
             flash_attn_tile_load_tile<warp_size, nwarps, nbatch_V, DV, 0, oob_check>
-                ((const half2 *) V_h2 + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
+                ((const half2 *) V_cur + int64_t(k_VKQ_0 + k0)*stride_V2, KV_tmp, stride_V2, k_VKQ_sup - k0);
         }
         __syncthreads();
 
@@ -1649,6 +1824,30 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
             }
         }
 #else
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+#pragma unroll 1
+        for (int k1 = 0; k1 < nbatch_V; k1 += np) {
+            constexpr int cpy_ne_D = cpy_ne < DVp/warp_size ? cpy_ne : DVp/warp_size;
+            const int vrow = k1 + threadIdx.y % np;
+            const int qrow = k0 + vrow;
+#pragma unroll
+            for (int i0 = 0; i0 < DVp; i0 += warp_size*cpy_ne_D) {
+                __align__(16) float2 v_frag[cpy_ne_D/2];
+                ggml_cuda_memcpy_1<cpy_ne_D*4>(v_frag, &KV_tmp[vrow*DV + i0 + threadIdx.x*cpy_ne_D]);
+#pragma unroll
+                for (int v = 0; v < cpy_ne_D/2; ++v) {
+#pragma unroll
+                    for (int j = 0; j < cpw; ++j) {
+                        const int q_chunk = j/KQ_cs + (threadIdx.y / np)*(cpw/KQ_cs);
+                        const float p = KQ[(q_chunk*nbatch_fa + qrow)*KQ_cs + j%KQ_cs];
+                        float2 & acc = VKQ[j*((DVp/2)/warp_size) + i0/(2*warp_size) + v];
+                        acc.x += v_frag[v].x*p;
+                        acc.y += v_frag[v].y*p;
+                    }
+                }
+            }
+        }
+#else
 #pragma unroll
         for (int k1 = 0; k1 < nbatch_V; k1 += np) {
             __align__(16) float2 V_k[(DVp/2)/warp_size];
@@ -1676,10 +1875,30 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
                 }
             }
         }
+#endif
 #endif // FAST_FP16_AVAILABLE
 
         __syncthreads();
+    };
+#if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
+    constexpr bool unroll_k0 = (fold_gqa && lp123) || (ncols1 == 3 && !k_aff && kt != GGML_TYPE_Q5_0);
+    if constexpr (unroll_k0) {
+#pragma unroll
+        for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
+            do_v_step(k0);
+        }
+    } else {
+#pragma unroll 1
+        for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
+            do_v_step(k0);
+        }
     }
+#else
+#pragma unroll
+    for (int k0 = 0; k0 < nbatch_fa; k0 += nbatch_V) {
+        do_v_step(k0);
+    }
+#endif
 }
 
 // local patch 0130: min resident blocks of the DP4A prefill tiles with ncols2 < 8 (GQA 6): 3 = 80 registers + 160 B spills,
@@ -1690,7 +1909,7 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #endif
 template<int DKQ, int DV, int ncols1, int ncols2, bool use_logit_softcap, bool kv_q8 = false, bool fold_gqa = false, bool v_q4 = false, bool dual_staging = false, int kt = GGML_TYPE_Q8_0, int vt = -1> // D == head size (v_q4: local patch 0071)
 __launch_bounds__(kv_q8 && ncols1*ncols2 < 32 ? (ncols1*ncols2 == 24 ? 256 : 128) : ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, DKQ, DV, ncols1*ncols2),
-                  !kv_q8 ? (ncols2 == 8 ? 3 : LP130_PREFILL_MINB) : (kv_q8 && ncols2 == 8) ? 2 : 3) // local patch 0044 / 0130 (GQA-6 prefill tiles)
+                  (!kv_q8 && ncols2 == 8) ? 3 : LP130_PREFILL_MINB) // local patch 0044 / 0130 (GQA-6 prefill tiles)
 static __global__ void lpdp4a_tile(
         const float2 * Q_f2,
         const char   * K_ptr,
@@ -1816,15 +2035,17 @@ static __global__ void lpdp4a_tile(
     __shared__ half  KQ[ncols * nbatch_fa];
     __align__(16) half2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #else
-    __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
+    __align__(8) __shared__ float Q_tmp[ncols * (DKQ/4 + (lp111_aff(kt) ? 2 : 1)*DKQ/32)];              // 0111: + Q sums
     __shared__ float KV_tmp[(DKQ/4+(lp111_aff(kt) ? 2 : 1)*DKQ/32)*(nbatch_fa+1)];       // 0111: + m' rows
     __align__(16) __shared__ float KQ[ncols * nbatch_fa];
     __align__(16) float2 VKQ[cpw * ((DVp/2)/warp_size)] = {{0.0f, 0.0f}};
 #endif // FAST_FP16_AVAILABLE
 
-    constexpr bool alexct_ns = ncols2 == 8 && alexct_smem_state(kv_q8, DV, nbatch_fa, cpw);
-    __shared__ int4 alexct_st[alexct_ns ? alexct_st_warp + 2*nwarps + nwarps*warp_size : 1];
-    if constexpr (alexct_ns) {
+    constexpr bool alexct_ns  = ncols2 == 8 && alexct_smem_state(kv_q8, DV, nbatch_fa, cpw);
+    constexpr bool alexct_hdr = !alexct_ns && ncols >= 24 && np == 1;
+    constexpr bool alexct_sm  = alexct_ns || alexct_hdr;
+    __shared__ int4 alexct_st[alexct_sm ? alexct_st_warp + 2*nwarps + nwarps*warp_size : 1];
+    if constexpr (alexct_sm) {
         if (threadIdx.x == 0) {
             if (threadIdx.y == 0) {
                 ((const void **) alexct_st)[0] = K_h2;
@@ -1835,7 +2056,11 @@ static __global__ void lpdp4a_tile(
                 alexct_st[3] = make_int4(KV_max ? KV_max[sequence*gridDim.x + blockIdx.x] : ne11, (ne11 + 31)/32, 0, 0);
             }
             *(float4 *) (alexct_st + alexct_st_warp + 2*threadIdx.y) = make_float4(-FLT_MAX/2.0f, -FLT_MAX/2.0f, -FLT_MAX/2.0f, -FLT_MAX/2.0f);
-            alexct_st[alexct_st_warp + 2*threadIdx.y + 1] = make_int4(threadIdx.y, 0, 0, 0);
+            if constexpr (alexct_ns) {
+                static_assert(cpw == 4 && ncols2 == 8 && np == 1 && !fold_gqa);
+                const int j = fastmodulo(col_Q_0 + (threadIdx.y*cpw)/ncols2, ne01);
+                alexct_st[alexct_st_warp + 2*threadIdx.y + 1] = make_int4(threadIdx.y, j, 0, 0);
+            }
         }
         *(float4 *) (alexct_st + alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x) = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
@@ -1887,11 +2112,18 @@ static __global__ void lpdp4a_tile(
     const uint8_t * lp172 = KV_rows_ptr && !fold_gqa ?
         (const uint8_t *) KV_rows_ptr + (int64_t(sequence)*gridDim.x + blockIdx.x)*lp172_n32 : nullptr;
     auto lp172_next = [&](int k) -> int {
-        const uint8_t * const live = alexct_ns ? (const uint8_t *) alexct_ptr(alexct_st, 3) : lp172;
-        if (live == nullptr) {
+        const uint8_t * live = lp172;
+        int k_end = k_VKQ_max, n32 = lp172_n32;
+        if constexpr (alexct_sm) {
+            live = (const uint8_t *) alexct_ptr(alexct_st, 3);
+            if (live == nullptr) {
+                return k;
+            }
+            k_end = ((const volatile int *) (alexct_st + 3))[0];
+            n32   = ((const volatile int *) (alexct_st + 3))[1];
+        } else if (live == nullptr) {
             return k;
         }
-        const int k_end = alexct_ns ? alexct_st[3].x : k_VKQ_max, n32 = alexct_ns ? alexct_st[3].y : lp172_n32;
         for (; k < k_end; k += gridDim.y*nbatch_fa) {
             bool any = false;
 #pragma unroll
@@ -1905,58 +2137,78 @@ static __global__ void lpdp4a_tile(
         }
         return k;
     };
-    if (ncols2 == 1) {
+    auto get_k_lim = [&]() -> int {
+        if constexpr (alexct_sm) {
+            return ((const volatile int *) (alexct_st + 3))[0];
+        } else {
+            return k_VKQ_max;
+        }
+    };
+    if constexpr (ncols2 == 1) {
         // Branch with out-of-bounds checks.
         int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa);
-        while (k_VKQ_0 <= k_VKQ_max - nbatch_fa) {
+        while (k_VKQ_0 <= get_k_lim() - nbatch_fa) {
             constexpr bool oob_check = false;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, get_k_lim(), col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
             k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa);
         }
-        if (k_VKQ_0 < k_VKQ_max) {
+        if (k_VKQ_0 < get_k_lim()) {
             constexpr bool oob_check = true;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, get_k_lim(), col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
         }
     } else if constexpr (lp123_on<kv_q8, kt, ncols2, nbatch_fa, nwarps, DKQ, dual_staging>()) {
         // local patch 0123: same loop with the raw K of the next tile in flight (0172: the next live tile)
         constexpr int N = lp123_n<kt, nbatch_fa, DKQ, nwarps*warp_size>();
         uint16_t pf_lo[N], pf_hi[N], pf_d[N];
         int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa);
-        if (k_VKQ_0 < k_VKQ_max) {
-            lp123_issue<kt, nbatch_fa, DKQ, nwarps*warp_size>(K_h2, stride_K2, k_VKQ_0, pf_lo, pf_hi, pf_d);
+        if (k_VKQ_0 < get_k_lim()) {
+            const void * K0 = K_h2;
+            if constexpr (alexct_sm) {
+                K0 = alexct_ptr(alexct_st, 0);
+            }
+            lp123_issue<kt, nbatch_fa, DKQ, nwarps*warp_size>(K0, stride_K2, k_VKQ_0, pf_lo, pf_hi, pf_d);
         }
-        while (k_VKQ_0 < k_VKQ_max) {
+        while (k_VKQ_0 < get_k_lim()) {
             constexpr bool oob_check = false;
             const int k_next = lp172_next(k_VKQ_0 + int(gridDim.y)*nbatch_fa);
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0,
-                pf_lo, pf_hi, pf_d, k_next);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, get_k_lim(), col_Q_0,
+                pf_lo, pf_hi, pf_d, k_next, alexct_st);
             k_VKQ_0 = k_next;
         }
     } else {
         // Branch without out-of-bounds checks.
-        for (int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa); k_VKQ_0 < (alexct_ns ? alexct_st[3].x : k_VKQ_max); k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa)) {
+        for (int k_VKQ_0 = lp172_next(blockIdx.y*nbatch_fa); k_VKQ_0 < get_k_lim(); k_VKQ_0 = lp172_next(k_VKQ_0 + gridDim.y*nbatch_fa)) {
             constexpr bool oob_check = false;
             lpdp4a_tile_iter<warp_size, nwarps, ncols1, ncols2, DKQ, DV, nbatch_fa, nbatch_K, use_logit_softcap, oob_check, kv_q8, fold_gqa, v_q4, dual_staging, kt, vt>
                 (Q_tmp, K_h2, V_h2, maskh, ne01, logit_softcap, slope, KQ, KV_tmp,
-                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, k_VKQ_max, col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
+                stride_K2, stride_V2, stride_mask, KQ_max, KQ_sum, VKQ, k_VKQ_0, get_k_lim(), col_Q_0, nullptr, nullptr, nullptr, 0, alexct_st);
         }
     }
 
     // Alex_C.T: fresh copies from shared memory, or the output addresses computed from them would stay live through the whole KV loop
     int seq_t = sequence, head0_t = head0, col_t = col_Q_0, ty_t = threadIdx.y;
-    if constexpr (alexct_ns) {
-        const int4 u4 = alexct_st[2];
+    if constexpr (alexct_sm) {
         const float4 m4 = *(const float4 *) (alexct_st + alexct_st_warp + 2*threadIdx.y);
         const float4 s4 = *(const float4 *) (alexct_st + alexct_st_warp + 2*nwarps + threadIdx.y*warp_size + threadIdx.x);
-        seq_t = u4.x; head0_t = u4.y; col_t = u4.z; ty_t = alexct_st[alexct_st_warp + 2*threadIdx.y + 1].x;
-        KQ_max[0] = m4.x; KQ_max[1] = m4.y; KQ_max[2] = m4.z; KQ_max[3] = m4.w;
-        KQ_sum[0] = s4.x; KQ_sum[1] = s4.y; KQ_sum[2] = s4.z; KQ_sum[3] = s4.w;
+        if constexpr (alexct_ns) {
+            const int4 u4 = alexct_st[2];
+            seq_t = u4.x; head0_t = u4.y; col_t = u4.z; ty_t = alexct_st[alexct_st_warp + 2*threadIdx.y + 1].x;
+        } else {
+            const volatile int * u4 = (const volatile int *) (alexct_st + 2);
+            seq_t = u4[0]; head0_t = u4[1]; col_t = u4[2]; ty_t = int(threadIdx.y) + u4[3];
+        }
+        KQ_max[0] = m4.x; KQ_max[1] = m4.y; KQ_max[2] = m4.z;
+        KQ_sum[0] = s4.x; KQ_sum[1] = s4.y; KQ_sum[2] = s4.z;
+        if constexpr (cpw == 4) {
+            KQ_max[3] = m4.w;
+            KQ_sum[3] = s4.w;
+        }
     }
 #pragma unroll
     for (int jc0 = 0; jc0 < cpw; ++jc0) {
@@ -2153,6 +2405,69 @@ static bool lp27_enabled() {
     return enabled;
 }
 
+static bool lp_fattn_prefill_dp4a(int cc) {
+    if (cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    static const char * mode = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_PREFILL");
+        if (value && *value) {
+            if (strcmp(value, "off") == 0) { return "off"; }
+            if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
+            GGML_LOG_WARN("Pascal FlashAttention: invalid prefill mode; using legacy selection\n");
+        }
+        return "legacy";
+    }();
+    static const char * selected = PASCAL_MODE("fattn-prefill", mode);
+    if (strcmp(selected, "legacy") == 0) {
+        return lp27_enabled();
+    }
+    return strcmp(selected, "dp4a") == 0 && PASCAL_ON("0027", true);
+}
+
+static const char * lp_fattn_decode_qk_mode() {
+    static const char * mode = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_DECODE_QK");
+        if (value && *value) {
+            if (strcmp(value, "off") == 0) { return "off"; }
+            if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
+            if (strcmp(value, "dp2a") == 0) { return "dp2a"; }
+            GGML_LOG_WARN("Pascal FlashAttention: invalid decode Q.K mode; using legacy selection\n");
+        }
+        return "legacy";
+    }();
+    static const char * selected = PASCAL_MODE("fattn-decode-qk", mode);
+    return selected;
+}
+
+static const char * lp_fattn_decode_pv_mode() {
+    static const char * mode = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_DECODE_PV");
+        if (value && *value) {
+            if (strcmp(value, "off") == 0) { return "off"; }
+            if (strcmp(value, "fp32") == 0) { return "fp32"; }
+            if (strcmp(value, "dp4a") == 0) { return "dp4a"; }
+            if (strcmp(value, "dp2a") == 0) { return PASCAL_ON("0256", true) ? "dp2a" : "fp32"; }
+            if (strcmp(value, "dp2a-decode") == 0) {
+                return strcmp(lp_fattn_decode_qk_mode(), "dp2a") == 0 && PASCAL_ON("0256", true) ? "dp2a-decode" : "fp32";
+            }
+            GGML_LOG_WARN("Pascal FlashAttention: invalid decode P.V mode; using legacy selection\n");
+        }
+        const char * legacy = getenv("GGML_CUDA_FATTN_DP2A_PV");
+        return PASCAL_ON("0256", legacy && atoi(legacy) != 0) ? "dp2a" : "fp32";
+    }();
+    static const char * selected = PASCAL_MODE("fattn-decode-pv", mode);
+    return selected;
+}
+
+// The regular packed-cache decode tiles use DP4A for Q.K and FP32 for P.V.
+static void lp_fattn_fired_decode_tile() {
+    PASCAL_FIRED_MODE("fattn-decode-qk", "dp4a");
+    if (strcmp(lp_fattn_decode_pv_mode(), "off") != 0) {
+        PASCAL_FIRED_MODE("fattn-decode-pv", "fp32");
+    }
+}
+
 // The 0050/0073/0111 pre-pass tiles are head-major and the kernels take their head stride (ntiles*kti ints) as int32
 // and multiply it by the KV head index in int32; past this bound (about 1.07M KV rows with 8 KV heads) that overflows.
 static bool lp8t_head_stride_ok(const ggml_tensor * dst) {
@@ -2175,7 +2490,7 @@ static bool lp27_prefill_eligible(const ggml_tensor * dst, const int cc) {
     float bias, softcap;
     memcpy(&bias, (const float *) dst->op_params + 1, sizeof(float));
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
-    return lp27_enabled() && cc == 610 &&
+    return lp_fattn_prefill_dp4a(cc) &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 &&
         Q->ne[1] >= 128 && K->ne[1] >= 1 && // Alex_C.T 12-20: no 1024-row floor (F16 below it)
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
@@ -2203,7 +2518,8 @@ static bool ggml_cuda_fattn_tile_fused_q8(const ggml_tensor * dst, const int cc)
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
-    return enabled && Q->ne[1] <= max_tokens && GGML_CUDA_CC_IS_NVIDIA(cc) && !fast_fp16_available(cc) &&
+    return enabled && (cc != GGML_CUDA_CC_DP4A || ggml_pascal_mode_on(ggml_pascal_fattn_fp32_tile_mode())) &&
+        Q->ne[1] <= max_tokens && GGML_CUDA_CC_IS_NVIDIA(cc) && !fast_fp16_available(cc) &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->ne[0] == V->ne[0] && (K->ne[0] == 128 || K->ne[0] == 256 || (K->ne[0] == 512 && d512)) && // LP0051: + 512
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V);
@@ -2253,6 +2569,24 @@ static void ggml_cuda_fattn_pascal_q8_short(ggml_backend_cuda_context & ctx, ggm
         false, false, false, false, warp_size);
 }
 
+// PR#30 / PR#31: the cache length the short tiles start at, read once
+inline int64_t Alex_C_T_short_tile_min_kv() {
+    static const int64_t min_kv = [] {
+        const char * value = getenv("GGML_CUDA_PASCAL_FATTN_SHORT_TILE_MIN_KV");
+        if (!value || !*value) {
+            value = getenv("GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV");
+        }
+        bool valid = true;
+        const int64_t rows = Alex_C_T_short_tile_min_kv_parse(value, &valid);
+        if (!valid) {
+            GGML_LOG_WARN("Pascal FlashAttention short-tile cutoff %s is not 32 to 8192 in steps of 32, using %lld\n",
+                value, (long long) rows);
+        }
+        return rows;
+    }();
+    return min_kv;
+}
+
 template <bool fold_gqa>
 static bool ggml_cuda_fattn_pascal_q8_try_short(ggml_backend_cuda_context & ctx, ggml_tensor * dst, int cc) {
     const auto * q = dst->src[0];
@@ -2263,7 +2597,7 @@ static bool ggml_cuda_fattn_pascal_q8_try_short(ggml_backend_cuda_context & ctx,
         return PASCAL_ON("PR#30", !value || value[0] != '0');
     }();
     if (!enabled || cc != GGML_CUDA_CC_DP4A || k->type != GGML_TYPE_Q8_0 || v->type != GGML_TYPE_Q8_0 ||
-            k->ne[1] < 8192 || k->ne[1] % 32 != 0 || q->ne[1] < 1) {
+            !Alex_C_T_short_tile_rows_ok(k->ne[1], Alex_C_T_short_tile_min_kv()) || q->ne[1] < 1) {
         return false;
     }
     if (q->ne[1] == 1) {
@@ -2292,6 +2626,7 @@ template <int ncols>
 static void lp0024_launch(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int cc) {
     static_assert(ncols == 8 || ncols == 16 || ncols == 32, "invalid lp0024 tile");
     PASCAL_FIRED("0024");
+    PASCAL_FIRED_MODE("fattn-fp32-tile", "auto");
     constexpr int warp_size = 32;
     const int nwarps = ggml_cuda_fattn_tile_get_nthreads(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc) / warp_size;
     const int nbatch_fa = ggml_cuda_fattn_tile_get_nbatch_fa(GGML_TYPE_F16, GGML_TYPE_F16, 256, 256, ncols, cc);
@@ -2362,14 +2697,16 @@ static bool lp31_decode_shape(const ggml_tensor * Q, const ggml_tensor * K) {
     static const bool on31 = [] { const char * e = getenv("GGML_CUDA_LP0031"); return PASCAL_ON("0031", !(e && atoi(e) == 0)); }();
     static const long long min_kv31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MIN_KV"); return e ? atoll(e) : -1LL; }();
     static const long long max_q31 = [] { const char * e = getenv("GGML_CUDA_LP0031_MAX_TOKENS"); return e ? atoll(e) : 127LL; }();
-    return on31 && lp27_enabled() && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
+    const char * mode = lp_fattn_decode_qk_mode();
+    const bool enabled = strcmp(mode, "legacy") == 0 ? on31 && lp27_enabled() :
+        (strcmp(mode, "dp4a") == 0 || strcmp(mode, "dp2a") == 0) && PASCAL_ON("0031", true);
+    return enabled && pascal_attention::decode_shape(Q->ne[1], K->ne[1], min_kv31, max_q31);
 }
 
 static bool lp111_decode_eligible(const ggml_tensor * dst, const int cc) {
     const ggml_tensor * Q = dst->src[0];
     const ggml_tensor * K = dst->src[1];
-    return lp31_decode_shape(Q, K) &&
-        lp111_common(dst, cc);
+    return lp111_common(dst, cc) && lp31_decode_shape(Q, K);
 }
 // local patch 0162: 0031's DP4A decode / MTP-verify route (q8_0 K, q8_0 or q4_0 V, < 128 query tokens), as one predicate
 // for the launcher and the allocator: that route reads the quantized cache, so no F16 conversion is reserved for it.
@@ -2382,7 +2719,7 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
     float bias, softcap;
     memcpy(&bias, (const float *) dst->op_params + 1, sizeof(float));
     memcpy(&softcap, (const float *) dst->op_params + 2, sizeof(float));
-    return lp31_decode_shape(Q, K) && cc == GGML_CUDA_CC_DP4A &&
+    return cc == GGML_CUDA_CC_DP4A && lp31_decode_shape(Q, K) &&
         Q->ne[0] == 256 && K->ne[0] == 256 && V->ne[0] == 256 && softcap == 0.0f &&
         K->type == GGML_TYPE_Q8_0 && lp71_v_ok(V) &&
         K->nb[1] % sizeof(block_q8_0) == 0 && lp71_v_aligned(V) && !alias && bias == 0.0f && !dst->src[4];
@@ -2390,7 +2727,7 @@ static bool lp31_decode_eligible(const ggml_tensor * dst, const int cc) {
 // prefill: 0027 kernel on the 0073 K8T / 0050 V8T pre-pass tiles
 static bool lp111_prefill_eligible(const ggml_tensor * dst, const int cc) {
 #if LP73_ON
-    return lp27_enabled() && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1 && lp111_common(dst, cc) && // Alex_C.T 12-20: was >= 1024
+    return lp_fattn_prefill_dp4a(cc) && dst->src[0]->ne[1] >= 128 && dst->src[1]->ne[1] >= 1 && lp111_common(dst, cc) && // Alex_C.T 12-20: was >= 1024
         lp8t_head_stride_ok(dst);
 #else
     GGML_UNUSED(dst); GGML_UNUSED(cc);
@@ -2439,7 +2776,9 @@ void lp111_launch_decode(ggml_backend_cuda_context & ctx, ggml_tensor * dst, con
         return PASCAL_ON("PR#31", !value || value[0] != '0');
     }();
     // from 8192 cells on: faster below too, but the last digits of the result differ from the 4-query tile
-    if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) && K->ne[1] >= 8192 && K->ne[1] % 32 == 0) {
+    // (GGML_CUDA_PASCAL_SHORT_TILE_MIN_KV sets an earlier start)
+    if (short_tiles && ncols2 == 8 && (fold || Q->ne[2] / K->ne[2] == 8) &&
+            Alex_C_T_short_tile_rows_ok(K->ne[1], Alex_C_T_short_tile_min_kv())) {
         if (Q->ne[1] == 1) {
             PASCAL_FIRED("PR#30");
             if (fold) { lp111_short<kt, vt, 1, true>(ctx, dst); } else { lp111_short<kt, vt, 1, false>(ctx, dst); }
@@ -2528,6 +2867,7 @@ static void lp111_launch_decode_v(ggml_backend_cuda_context & ctx, ggml_tensor *
 static void lp111_launch_decode_any(ggml_backend_cuda_context & ctx, ggml_tensor * dst, const int ncols2, const bool fold) {
     static thread_local unsigned logged = 0;
     PASCAL_FIRED("0111");
+    lp_fattn_fired_decode_tile();
     if (lp27_trace() && logged++ < 4) {
         GGML_LOG_WARN("LP0111_DP4A_DECODE q=%lld kv=%lld ncols2=%d fold=%d K=%s V=%s\n", (long long) dst->src[0]->ne[1],
             (long long) dst->src[1]->ne[1], ncols2, int(fold), ggml_type_name(dst->src[1]->type), ggml_type_name(dst->src[2]->type));
@@ -2801,6 +3141,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         const ggml_tensor * V = dst->src[2];
         if (lp27_prefill_eligible(dst, cc)) {
             PASCAL_FIRED("0027");
+            PASCAL_FIRED_MODE("fattn-prefill", "dp4a");
             static thread_local unsigned logged=0;
             if (lp27_trace() && logged++<4) GGML_LOG_WARN("LP_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=q8_0 V=%s Q=block32int8 softmax=f32\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2,ggml_type_name(V->type));
             { // local patch 0050: V re-quantized per (32-key tile, dim) and transposed once per call; P.V runs in DP4A
@@ -2855,6 +3196,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
 #if LP73_ON
         if (lp111_prefill_eligible(dst, cc)) { // local patch 0111: low-bit K/V through the same pre-pass tiles
             PASCAL_FIRED("0111");
+            PASCAL_FIRED_MODE("fattn-prefill", "dp4a");
             static thread_local unsigned logged111 = 0;
             if (lp27_trace() && logged111++ < 4) {
                 GGML_LOG_WARN("LP0111_DP4A_PREFILL gpu=%d q=%lld kv=%lld group=%d K=%s V=%s\n", id, (long long) Q->ne[1],
@@ -2919,6 +3261,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
         // local patch 0031: DP4A Q.K for decode / MTP verify; V through the fused q8 loader, no F16 copies needed.
         if (lp31_decode_eligible(dst, cc)) { // local patch 0162: same predicate as the allocator
             PASCAL_FIRED("0031");
+            lp_fattn_fired_decode_tile();
             static thread_local unsigned logged31=0;
             if (lp27_trace() && logged31++<4) GGML_LOG_WARN("LP0031_DP4A_DECODE gpu=%d q=%lld kv=%lld group=%d\n", id,(long long)Q->ne[1],(long long)K->ne[1],ncols2);
             if constexpr (ncols2 == 8) {
@@ -2940,6 +3283,7 @@ static void lpt_launch_fattn_tile_switch_ncols1(ggml_backend_cuda_context & ctx,
     }
 
     if (fused_q8) {
+        if (cc == GGML_CUDA_CC_DP4A) { PASCAL_FIRED_MODE("fattn-fp32-tile", "auto"); }
         if constexpr (DKQ == 512) { PASCAL_FIRED("0051"); } else { PASCAL_FIRED("fused-q8"); }
     }
 
@@ -3065,8 +3409,9 @@ static void lpt_launch_fattn_tile_switch_ncols2(ggml_backend_cuda_context & ctx,
             const bool alias67 = V67->view_src && (V67->view_src == K || (V67->view_src == K->view_src && V67->view_offs == K->view_offs));
             const long long gate67 = Q->ne[1] >= 4 ? 2048LL : 4096LL;   // 0031's decode gate
             // lp0024_eligible already holds cc 610, nq <= 3, q8_0 K, lp71 V, alignment, max_bias 0 and no sinks
-            if (on67 && K->ne[1] >= gate67 && !alias67) {
+            if (on67 && K->ne[1] >= gate67 && !alias67 && strcmp(lp_fattn_decode_qk_mode(), "off") != 0) {
                 PASCAL_FIRED("0067");
+                lp_fattn_fired_decode_tile();
                 static thread_local unsigned logged67 = 0;
                 if (lp27_trace() && logged67++ < 4) {
                     GGML_LOG_WARN("LP0067_DP4A_GQA6 q=%lld kv=%lld\n", (long long) Q->ne[1], (long long) K->ne[1]);

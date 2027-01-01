@@ -4,6 +4,7 @@
 #include "common-float.cuh"
 #include "common-math.cuh"
 #include "convert.cuh"
+#include "pascal/mmq/mmq-mode.cuh"
 #include "dequantize.cuh"
 #include "vecdotq.cuh"
 
@@ -447,10 +448,12 @@ static void dequantize_row_iq4_xs_cuda(const void * vx, dst_t * y, const int64_t
         ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610) {
         static const bool wide = [] {
             const char * value = getenv("GGML_CUDA_PASCAL_IQ4_WIDE");
-            return PASCAL_ON("IQ4XS-WIDE", value && atoi(value) == 1);
+            const char * mode = pascal_mmq_lowbit_mode(value && atoi(value) == 1);
+            return strcmp(mode, "wide") == 0 && PASCAL_ON("IQ4XS-WIDE", true);
         }();
         if (wide) {
             PASCAL_FIRED("IQ4XS-WIDE");
+            PASCAL_FIRED_MODE("mmq-lowbit", "wide");
             dequantize_iq4_xs_wide<<<(nb + 3)/4, 128, 0, stream>>>(static_cast<const block_iq4_xs *>(vx), y, nb);
             return;
         }

@@ -1,3 +1,4 @@
+#include "ggml-pascal-host-modes.h"
 // 0170 / 0182: concurrent per-device graph launch.
 // Alex_C.T Pascal fork, D5 category "meta". Fragment of ggml/src/ggml-backend-meta.cpp: included there at its old position (it uses the definitions above that point), not a standalone header. Moved verbatim; docs/backend/pascal/meta.md.
 // local patch 0170: concurrent per-device graph launch. The meta backend launched each subgraph on GPU 0, then GPU 1,
@@ -17,7 +18,7 @@
 namespace lp170 {
 static int mode() {
     static const int m = [] { const char * v = getenv("GGML_META_LP170"); const int n = v == nullptr ? 2 : atoi(v); return PASCAL_ON("0170", n != 0) ? (n != 0 ? n : 2) : 0; }();
-    return m;
+    return ggml_pascal_meta_scheduling_on() ? m : 0;
 }
 // 0170e: only decode-sized graphs (launch-bound) use the launch threads: the first AllReduce tensor of the graph must
 // have <= GGML_META_LP170_MAX_NE elements (default 65536: decode and draft verification of two slots). Prefill graphs

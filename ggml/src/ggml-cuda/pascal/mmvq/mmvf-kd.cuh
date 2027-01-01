@@ -46,8 +46,8 @@ static __global__ void kd_mmvf_k2048(const T * __restrict__ x, const float * __r
                 const float2 tmpx = ((const float2 *) xr)[col2];
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
-                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
-                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                    mmvf_mad_f32(sumf[r][j], tmpx.x, tmpy[j].x);
+                    mmvf_mad_f32(sumf[r][j], tmpx.y, tmpy[j].y);
                 }
             } else if constexpr (std::is_same_v<T, half>) {
                 const float2 tmpx = __half22float2(((const half2 *) xr)[col2]);
@@ -134,8 +134,8 @@ static __global__ void kd_mmvf_gen(const T * __restrict__ x, const float * __res
                 const float2 tmpx = ((const float2 *) xr)[col2];
 #pragma unroll
                 for (int j = 0; j < ncols_dst; ++j) {
-                    ggml_cuda_mad(sumf[r][j], tmpx.x, tmpy[j].x);
-                    ggml_cuda_mad(sumf[r][j], tmpx.y, tmpy[j].y);
+                    mmvf_mad_f32(sumf[r][j], tmpx.x, tmpy[j].x);
+                    mmvf_mad_f32(sumf[r][j], tmpx.y, tmpy[j].y);
                 }
             } else if constexpr (std::is_same_v<T, half>) {
                 const float2 tmpx = __half22float2(((const half2 *) xr)[col2]);
@@ -185,7 +185,7 @@ static __global__ void kd_mmvf_gen(const T * __restrict__ x, const float * __res
 static bool kd_mmvf_gen_enabled() {
     static const bool v = [] {
         const char * e = getenv("GGML_CUDA_FFMA_PASCAL");
-        return PASCAL_ON("0233", !(e && atoi(e) == 0));
+        return pascal_mmvq_float_enabled() && pascal_mmq_arithmetic_enabled() && PASCAL_ON("0233", !(e && atoi(e) == 0));
     }();
     return v;
 }
@@ -214,7 +214,10 @@ static int kd_mmvf_gen_rows(const int64_t nrows, const int64_t ncols_dst, const 
 }
 
 static bool kd_mmvf_enabled() {
-    static const bool v = [] { const char * e = getenv("GGML_CUDA_KD_MMVF"); return PASCAL_ON("kd-mmvf", !(e && atoi(e) == 0)); }();
+    static const bool v = [] {
+        const char * e = getenv("GGML_CUDA_KD_MMVF");
+        return pascal_mmvq_float_enabled() && PASCAL_ON("kd-mmvf", !(e && atoi(e) == 0));
+    }();
     return v;
 }
 
@@ -277,6 +280,7 @@ static bool kd_mmvf_try(const T * x, const float * y, const int32_t * ids, const
             constexpr int rr = decltype(r_tag)::value;
             kd_mmvf_gen<T, nc, rr><<<dim3(nrows / rr), dim3(256), 0, stream>>>(x, y, dst, niter, stride_row, sy2, stride_col_dst);
             PASCAL_FIRED("0233");
+            PASCAL_FIRED_MODE("mmq-arithmetic", "fp32");
         };
         const auto by_r = [&](auto nc_tag) {
             if (R == 4) { launch_g(nc_tag, std::integral_constant<int, 4>{}); return true; }
@@ -308,6 +312,7 @@ static bool kd_mmvf_try(const T * x, const float * y, const int32_t * ids, const
         constexpr int rr = decltype(r_tag)::value;
         kd_mmvf_k2048<T, nc, rr><<<dim3(nrows/rr), dim3(256), 0, stream>>>(x, y, dst, stride_row, sy2, stride_col_dst);
         PASCAL_FIRED("kd-mmvf");
+        PASCAL_FIRED_MODE("mmvq-float", "fp32");
     };
     const auto by_rows = [&](auto nc_tag) {
         switch (R) {
@@ -374,8 +379,8 @@ static __global__ void kd_shexp_tail_k(const float * __restrict__ w, const float
         const float2 tmpx = ((const float2 *) w)[col2];
 #pragma unroll
         for (int j = 0; j < ncols_dst; ++j) {
-            ggml_cuda_mad(sumf[j], tmpx.x, tmpy[j].x);
-            ggml_cuda_mad(sumf[j], tmpx.y, tmpy[j].y);
+            mmvf_mad_f32(sumf[j], tmpx.x, tmpy[j].x);
+            mmvf_mad_f32(sumf[j], tmpx.y, tmpy[j].y);
         }
     }
 
