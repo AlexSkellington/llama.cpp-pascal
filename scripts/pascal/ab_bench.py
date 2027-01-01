@@ -105,9 +105,10 @@ DEFAULTS: dict[str, Any] = {
         "n_predict": 128,
         "rounds": 2,
     },
+    "output": {},                   # (m) settings of output_check.py, which reads the same config; not used here
 }
 PER_MODEL = ("n_predict", "cold_tokens", "long_tokens", "conc_tokens", "chat_template_kwargs", "check_tokens",
-             "answers", "vision", "memory")
+             "answers", "vision", "memory", "output")
 
 ANSWERS: list[dict[str, Any]] = [
     {"name": "sum", "ask": "What is 17 + 25? Reply with the number only.", "expect": r"\b42\b"},
@@ -376,6 +377,14 @@ def port_answers(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def child_env(cfg: dict[str, Any], env: dict[str, str]) -> dict[str, str]:
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("LLAMA_ARG_", "LLAMA_LOG_"))}
+    e.update({"CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+              "CUDA_VISIBLE_DEVICES": "" if cfg["gpus"].lower() == "none" else cfg["gpus"].replace(" ", "")})
+    e.update(env)
+    return e
+
+
 class Server:
     """One llama-server that this script started."""
 
@@ -384,10 +393,6 @@ class Server:
         self.timeout, self.logf, self.loaded_at = cfg["request_timeout_s"], logf, 0
         if port_answers(cfg["host"], cfg["port"]):
             raise Stop(f"port {cfg['port']} is in use by a server that this script did not start; nothing was touched")
-        e = {k: v for k, v in os.environ.items() if not k.startswith(("LLAMA_ARG_", "LLAMA_LOG_"))}
-        e.update({"CUDA_DEVICE_ORDER": "PCI_BUS_ID",
-                  "CUDA_VISIBLE_DEVICES": "" if cfg["gpus"].lower() == "none" else cfg["gpus"].replace(" ", "")})
-        e.update(env)
         cmd = [build["exe"], *args, "-np", str(cfg["slots"]), "--host", cfg["host"], "--port", str(cfg["port"])]
         self.fh = open(logf, "w")
         self.fh.write(f"# env: {shlex.join(f'{k}={v}' for k, v in env.items())}\n# cmd: {shlex.join(cmd)}\n")
@@ -395,7 +400,7 @@ class Server:
         self.t0 = time.time()
         # stdin stays open until stop(): the server shuts down when it reaches the end of its stdin. A session of its own
         # keeps a Ctrl-C for this script, which then stops the server itself.
-        self.p = subprocess.Popen(cmd, env=e, stdin=subprocess.PIPE, stdout=self.fh, stderr=subprocess.STDOUT,
+        self.p = subprocess.Popen(cmd, env=child_env(cfg, env), stdin=subprocess.PIPE, stdout=self.fh, stderr=subprocess.STDOUT,
                                   start_new_session=True)
 
     def log(self, start: int = 0) -> str:
