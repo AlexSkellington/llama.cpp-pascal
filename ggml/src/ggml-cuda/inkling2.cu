@@ -456,7 +456,7 @@ static __global__ void lp144_depth_mix_out(
             }
         }
         o += p_cur*cur[t*cur_s1 + i];
-        dst[((int64_t) t*n + i)*Q + q] = o;
+        dst[((int64_t) t*Q + q)*n + i] = o;
     }
 }
 
