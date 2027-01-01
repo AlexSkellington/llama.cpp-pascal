@@ -556,7 +556,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     // reserve pp (prompt processing) graph first so that buffers are only allocated once
     {
-        auto * gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get(),
+        auto * gf = graph_reserve_prompt(n_tokens, n_seqs, n_outputs_pp, mctx.get(),
                 model.no_alloc(), model.no_alloc() ? backend_buf_exp_size.data() : nullptr);
         for (size_t i = 0; i < kvu_floor_size.size() && i < backend_buf_exp_size.size(); ++i) {
             backend_buf_exp_size[i] = std::max(backend_buf_exp_size[i], kvu_floor_size[i]);
@@ -571,7 +571,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
                     /*.op_offload =*/ cparams.op_offload,
                 });
                 kvu_floor_reserve(false, nullptr);
-                gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get());
+                gf = graph_reserve_prompt(n_tokens, n_seqs, n_outputs_pp, mctx.get());
             }
             if (!gf) {
                 throw std::runtime_error("failed to allocate compute pp buffers");
@@ -643,7 +643,7 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
                 gf = graph_reserve(n_tokens, 1,      n_outputs_pp, mctx.get(), model.no_alloc());
                 break;
             default:
-                gf = graph_reserve(n_tokens, n_seqs, n_outputs_pp, mctx.get(), model.no_alloc());
+                gf = graph_reserve_prompt(n_tokens, n_seqs, n_outputs_pp, mctx.get(), model.no_alloc());
         };
 
         if (!gf) {
@@ -718,7 +718,7 @@ bool llama_context::kvu_floor_reserve(bool split_only, size_t * sizes) {
         return false;
     }
     const uint32_t ub = std::min(cparams.n_ubatch_kvu, cparams.n_kvu_floor);
-    if (!graph_reserve(ub, cparams.n_seq_max, std::min(ub, cparams.n_outputs_max), mctx.get(), split_only, sizes)) {
+    if (!graph_reserve_prompt(ub, cparams.n_seq_max, std::min(ub, cparams.n_outputs_max), mctx.get(), split_only, sizes)) {
         LLAMA_LOG_WARN("%s: --kv-unified: the ubatch %u at KV %u did not fit, buffers sized for the reserve ubatch only\n",
                 __func__, ub, cparams.n_kvu_floor);
         return false;

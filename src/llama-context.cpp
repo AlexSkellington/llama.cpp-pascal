@@ -1543,7 +1543,7 @@ bool llama_context::memory_update(bool optimize) {
         }
 
         cache_only_reserve(n_tokens, n_seqs, mctx.get());
-        auto * gf = graph_reserve(n_tokens, n_seqs, n_outputs_max, mctx.get());
+        auto * gf = graph_reserve_prompt(n_tokens, n_seqs, n_outputs_max, mctx.get());
         if (!gf) {
             LLAMA_LOG_ERROR("%s: failed to reserve graph after the memory update\n", __func__);
         }
@@ -4261,7 +4261,7 @@ void ubatch_prepare_reserve(
 }
 
 ggml_cgraph * llama_context::graph_reserve(
-        uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only, size_t * sizes) {
+        uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only, size_t * sizes, bool prompt_only) {
     LLAMA_LOG_DEBUG("%s: reserving a graph for ubatch with n_tokens = %4u, n_seqs = %2u, n_outputs = %4u\n", __func__, n_tokens, n_seqs, n_outputs);
 
     if (n_tokens % n_seqs != 0) {
@@ -4285,6 +4285,7 @@ ggml_cgraph * llama_context::graph_reserve(
 
     llama_batch_allocr balloc(model.hparams.n_pos_per_embd());
     llama_ubatch ubatch = balloc.ubatch_reserve(n_tokens/n_seqs, n_seqs);
+    ubatch.prompt_only = prompt_only;
 
     ubatch_prepare_reserve(ubatch, n_outputs, sampling.samplers, cparams.n_outputs_max_per_seq);
 
@@ -4354,6 +4355,30 @@ ggml_cgraph * llama_context::graph_reserve(
     return gf;
 }
 
+ggml_cgraph * llama_context::graph_reserve_prompt(
+        uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only, size_t * sizes) {
+    // only the server's target batches carry the prompt hint, and without row lists both graphs are the same
+    const bool both = ggml_pascal_dp2a_decode_only_requested() && cparams.fused_kv_rows && cparams.ctx_type == LLAMA_CONTEXT_TYPE_DEFAULT;
+
+    std::vector<size_t> sizes_prompt;
+    if (both) {
+        if (sizes) {
+            sizes_prompt.assign(backend_ptrs.size(), 0);
+        }
+        if (!graph_reserve(n_tokens, n_seqs, n_outputs, mctx, split_only, sizes ? sizes_prompt.data() : nullptr, true)) {
+            return nullptr;
+        }
+    }
+
+    auto * gf = graph_reserve(n_tokens, n_seqs, n_outputs, mctx, split_only, sizes);
+
+    for (size_t i = 0; gf && i < sizes_prompt.size(); ++i) {
+        sizes[i] = std::max(sizes[i], sizes_prompt[i]);
+    }
+
+    return gf;
+}
+
 // local patch 0206: a refused 0187e reserve has already released the buffer it wanted to grow, so the context holds
 // less than its expectation (backend_buf_exp_size) until the first batch allocates it. Only split (meta) buffers count:
 // they take their size on every GPU of the split, the unit the kv-plan subtracts.
@@ -4388,7 +4413,7 @@ bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
     sched_active = nullptr;
     // size the compute buffers for this shape (fails cleanly under 0187e), then build a fresh graph and allocate it once,
     // as decode does: a graph the scheduler has already split has its cross-backend inputs rewritten to the copies
-    bool ok = graph_reserve(n_tokens, 1, n_tokens, mctx.get()) != nullptr;
+    bool ok = graph_reserve_prompt(n_tokens, 1, n_tokens, mctx.get()) != nullptr;
     ggml_status status = GGML_STATUS_FAILED;
     if (ok) {
         ggml_backend_sched_reset(sched.get());

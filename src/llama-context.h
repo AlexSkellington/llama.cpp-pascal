@@ -326,6 +326,11 @@ public:
 
     // reserve a graph with a dummy ubatch of the specified size
     ggml_cgraph * graph_reserve(
+        uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only = false, size_t * sizes = nullptr, bool prompt_only = false);
+
+    // graph_reserve() for a prompt ubatch. A model can build a prompt-only ubatch without K/V row lists, that graph needs
+    // other buffers, so with the switch for it both graphs are reserved (sizes: the larger of the two)
+    ggml_cgraph * graph_reserve_prompt(
         uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool split_only = false, size_t * sizes = nullptr);
 
     bool set_sampler(llama_seq_id seq_id, llama_sampler * sampler);

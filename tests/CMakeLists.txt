@@ -372,6 +372,8 @@ set_tests_properties(test-llama-context-model PROPERTIES FIXTURES_REQUIRED test-
 llama_build_and_test(test-thread-safety.cpp  LABEL "main backend"  ARGS -m "${MODEL_DEST}" -ngl 99 -p "The meaning of life is" -n 128 -c 256 -ub 32 -np 4 -t 2)
 set_tests_properties(test-thread-safety PROPERTIES FIXTURES_REQUIRED test-download-model)
 
+# long context against a reference, started by scripts/pascal/output_check.py (not a ctest)
+llama_build(pascal/tools/ctx-kld.cpp)
 llama_build_and_test(pascal/ubatch/test-ub-profile.cpp  LABEL behavior)
 llama_build_and_test(pascal/diag/test-patch-registry.cpp LABEL behavior)
 llama_build_and_test(pascal/fattn/test-short-tile-min-kv.cpp LABEL behavior)

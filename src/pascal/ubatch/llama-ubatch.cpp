@@ -178,7 +178,7 @@ void llama_context::ub_table_build() {
         }
         std::fill(sz.begin(), sz.end(), 0);
         ++n_meas;
-        if (!graph_reserve(ub, n_seq_meas, std::max(1u, std::min(ub, std::min(n_seq_meas, ub_n_outputs))), mctx.get(), true, sz.data())) {
+        if (!graph_reserve_prompt(ub, n_seq_meas, std::max(1u, std::min(ub, std::min(n_seq_meas, ub_n_outputs))), mctx.get(), true, sz.data())) {
             return false;
         }
         for (size_t i = 0; i < nb; ++i) {
@@ -246,7 +246,7 @@ void llama_context::ub_table_build() {
         kvu_floor_reserve(false, nullptr);
         llama_memory_context_ptr mctx = memory->init_full();
         const uint32_t tokens = std::min(cparams.n_ctx, res);
-        if (!mctx || !graph_reserve(tokens, n_seqs, std::min(tokens, cparams.n_outputs_max), mctx.get())) {
+        if (!mctx || !graph_reserve_prompt(tokens, n_seqs, std::min(tokens, cparams.n_outputs_max), mctx.get())) {
             LLAMA_LOG_WARN("%s: could not restore the reserved graph, adaptive ubatch off\n", __func__);
             ub_table.clear();
             ub_table1.clear();

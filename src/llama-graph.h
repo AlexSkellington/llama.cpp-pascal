@@ -1219,6 +1219,9 @@ struct llm_graph_context {
 
     const llm_graph_cb & cb_func;
 
+    // set by a model that builds its prompt-only ubatches for the regular attention route: marks their flash attention nodes
+    bool attn_prompt_route = false;
+
     llm_graph_result * res;
 
     ggml_context * ctx0 = nullptr;

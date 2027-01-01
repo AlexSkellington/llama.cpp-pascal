@@ -526,6 +526,9 @@ llama_model_qwen4exp::graph::graph(const llm_graph_params & params) :
     llm_build_delta_net_base(params) {
     const int64_t hc = hparams.dsv4_hc_mult;
 
+    // sel_group() leaves the cell lists out of a prompt-only ubatch, all its attention then takes the regular route
+    attn_prompt_route = true;
+
     GGML_ASSERT(hparams.n_embd_head_v() == hparams.n_embd_head_k());
 
     auto * inp = build_inp_mem_hybrid();
@@ -689,6 +692,8 @@ static bool qwen4_mtp_store_only(const llama_cparams & cp, int64_t outputs) {
 
 llama_model_qwen4exp::graph_mtp::graph_mtp(const llm_graph_params & params) :
     graph(params, no_build{}) {
+    attn_prompt_route = true;
+
     GGML_ASSERT(hparams.n_layer_nextn == 1 && "qwen4exp MTP has a single block");
     ASSERT_EMBD_OR_TOKEN(ubatch);
 

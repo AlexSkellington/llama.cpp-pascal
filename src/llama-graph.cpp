@@ -3429,7 +3429,7 @@ ggml_tensor * llm_graph_context::build_attn_mha(
         ggml_flash_attn_ext_set_sinks(cur, sinks);
         GGML_ASSERT(n_kv_max >= 0 && n_kv_max <= INT32_MAX);
         ggml_flash_attn_ext_set_n_kv_max(cur, static_cast<int32_t>(n_kv_max));
-        if (model.arch == LLM_ARCH_QWEN4EXP && ubatch.prompt_only) {
+        if (attn_prompt_route && ubatch.prompt_only) {
             ggml_flash_attn_ext_set_prompt_only(cur);
         }
         ggml_prec_set_acc(cur, GGML_PREC_F32);

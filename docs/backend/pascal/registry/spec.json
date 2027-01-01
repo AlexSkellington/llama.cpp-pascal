@@ -284,7 +284,7 @@
    "read_at": [
     "src/models/qwen35.cpp:733",
     "src/models/qwen35moe.cpp:797",
-    "src/models/qwen4exp.cpp:798"
+    "src/models/qwen4exp.cpp:803"
    ],
    "origin": "pascal",
    "source": "ledger"

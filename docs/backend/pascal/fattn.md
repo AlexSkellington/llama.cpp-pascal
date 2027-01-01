@@ -220,11 +220,23 @@ emitted shared-load width and the two- versus three-block configurations.
 
 Set `GGML_CUDA_PASCAL_FATTN_DECODE_QK=dp2a` and
 `GGML_CUDA_PASCAL_FATTN_DECODE_PV=dp2a-decode` to opt in on SM 6.1.
-On Qwen4 prompt-only server batches, QSA omits row lists and FlashAttention
-uses the regular Pascal prefill route (identical to leaving the decode
-switches unset). Generation and speculative verification keep row lists
-and DP2A. Mixed batches and clients without a prompt hint follow the
-ordinary DP2A mode.
+A model opts in by setting `attn_prompt_route` in its graph. Its prompt-only
+server batches then omit K/V row lists and FlashAttention uses the regular
+Pascal prefill route (identical to leaving the decode switches unset).
+Generation and speculative verification keep row lists and DP2A. Mixed
+batches and clients without a prompt hint follow the ordinary DP2A mode.
+
+The mark matters only to a model that puts its prompts on row lists: with the
+lists, a prompt is cut into groups of eight queries, and each group goes
+through the packed decode tile. Without them, prompts of 128 queries and more
+already take the prefill route. For a model that does not opt in,
+`dp2a-decode` and `dp2a` build the same graphs and launch the same kernels, for
+prompts and for decode. A speed difference between the two modes on such a
+model is measurement noise.
+
+The prompt graph without row lists has cache-wide masks, and its attention can
+need FP16 copies of a packed K/V. Both graphs are therefore reserved at load,
+so the compute buffers are as large as with the decode switches unset.
 
 This mode can change generated text. Compare against both ordinary DP2A
 and the unset modes at matched stock clocks. Record which attention

@@ -16,6 +16,6 @@ From [server.json](server.json).
 | `LLAMA_PASCAL_SERVER_CACHE` | env | auto (existing eligibility and switches) | server-cache | Server disk prompt cache. The in-memory prompt cache remains available. | `ggml/include/ggml-pascal-host-modes.h:92` | pascal | code |
 | `LLAMA_PASCAL_SERVER_REQUESTS` | env | auto (existing eligibility and switches) | server-requests | Post-speculation warmup and prompt budget while another slot generates. | `ggml/include/ggml-pascal-host-modes.h:100` | pascal | code |
 | `LLAMA_SERVER_POST_SPEC_WARMUP` | env | 1 = on | server-requests | defer llama-server warmup until after common_speculative_init() and warm target prefill/decode/verify + draft context | `tools/server/pascal/server/server-post-spec-warmup.h:17` | pascal | ledger |
-| `LLAMA_STATE_DEFER` | env | on | server-cache | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4908` | pascal | ledger |
-| `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | server-cache | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4939` | pascal | ledger |
-| `LLAMA_STATE_PINNED` | env | on | server-cache | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4827` | pascal | ledger |
+| `LLAMA_STATE_DEFER` | env | on | server-cache | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4933` | pascal | ledger |
+| `LLAMA_STATE_MEMCPY_THREADS` | env | 8 | server-cache | state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy | `src/llama-context.cpp:4964` | pascal | ledger |
+| `LLAMA_STATE_PINNED` | env | on | server-cache | pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors | `src/llama-context.cpp:4852` | pascal | ledger |

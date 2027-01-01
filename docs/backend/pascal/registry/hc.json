@@ -104,7 +104,7 @@
    "patch": "hc-execution",
    "meaning": "keep the low-VRAM 3-tap shift loop for Qwen4 PLE conv1d instead of upstream #33380 im2col (+240 MiB/GPU, -255k KV on 2x P5000) (0235)",
    "read_at": [
-    "src/models/qwen4exp.cpp:2263"
+    "src/models/qwen4exp.cpp:2268"
    ],
    "origin": "pascal",
    "source": "code"
