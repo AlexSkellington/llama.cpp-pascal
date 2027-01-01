@@ -1502,7 +1502,8 @@ static __device__ __forceinline__ void lpdp4a_tile_iter(
 #endif
     };
 #if defined(__CUDA_ARCH__) && __CUDA_ARCH__ == GGML_CUDA_CC_DP4A
-    if constexpr (!kv_q8 && ncols2 == 1) {
+    if constexpr ((!kv_q8 && (ncols2 == 1 || (stage_values && ncols2 == 8))) ||
+            (kv_q8 && kt == GGML_TYPE_Q5_0 && vt == GGML_TYPE_Q8_0 && !fold_gqa && (ncols1 == 4 || ncols1 == 8))) {
 #pragma unroll 1
         for (int block=0; block<DKQ/32; ++block) {
             do_kq_block(block);
