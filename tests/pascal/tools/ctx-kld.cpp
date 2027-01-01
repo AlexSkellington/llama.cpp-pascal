@@ -19,7 +19,9 @@
 #include "build-info.h"
 #include "chat.h"
 #include "common.h"
+#include "ggml-pascal-host-modes.h"
 #include "llama.h"
+#include "../../../src/llama-ext.h"
 
 #include <algorithm>
 #include <cmath>
@@ -186,6 +188,8 @@ struct run {
                 }
                 fed = mix(fed, t[s + i]);
             }
+            // the same hint as from the server, for modes that treat reading and writing differently; single words are writing
+            if (m > 1 && ggml_pascal_dp2a_decode_only_requested()) { llama_batch_ext_set_prompt_only(batch.get()); }
             const int rc = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get());
             if (rc) { throw std::runtime_error("decode failed (" + std::to_string(rc) + ") at position " + std::to_string(pos)); }
             pos += m;
