@@ -237,7 +237,7 @@
    "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:42",
-    "common/pascal/fit/common-kv-plan.h:493"
+    "common/pascal/fit/common-kv-plan.h:494"
    ],
    "origin": "pascal",
    "source": "code"
@@ -250,7 +250,7 @@
    "patch": "fit-planning",
    "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:532"
+    "common/pascal/fit/common-kv-plan.h:533"
    ],
    "origin": "pascal",
    "source": "code"
@@ -278,7 +278,7 @@
    "patch": "fit-kv-pool",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:711"
+    "common/pascal/fit/common-kv-plan.h:712"
    ],
    "origin": "#69",
    "source": "code (read by eye)"

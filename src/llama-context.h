@@ -746,7 +746,7 @@ public:
     // local patch 0206: see llama_fit_unallocated_bytes
     size_t fit_unallocated() const;
     // local patch 0205: see llama_probe_depth
-    bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens);
+    bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens, const ggml_backend_dev_t * devs = nullptr, size_t n_devs = 0, int64_t * scratch_delta = nullptr);
     uint32_t probe_depth_ubatch() const;
     uint32_t probe_depth_kv(uint32_t n_ctx) const;
 private:

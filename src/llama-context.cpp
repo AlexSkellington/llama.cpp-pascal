@@ -4583,7 +4583,7 @@ size_t llama_context::fit_unallocated() const {
 }
 
 // local patch 0205 (Alex_C.T, fit): one batch of the adaptive ubatch's operating shape at a KV view of n_kv_cap cells
-bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
+bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens, const ggml_backend_dev_t * devs, size_t n_devs, int64_t * scratch_delta) {
     if (!memory || n_tokens == 0 || !const_cast<llama_model &>(model).load_wait()) {   // 0215: the weights first
         return false;
     }
@@ -4629,8 +4629,24 @@ bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
                 }
                 ggml_backend_tensor_set(t, zeros.data(), 0, nb);
             }
+            std::vector<int64_t> free_pre;
+            if (devs && scratch_delta && n_devs > 0) {
+                free_pre.resize(n_devs, 0);
+                for (size_t j = 0; j < n_devs; ++j) {
+                    size_t f = 0, t = 0;
+                    ggml_backend_dev_memory(devs[j], &f, &t);
+                    free_pre[j] = int64_t(f);
+                }
+            }
             status = graph_compute(gf, n_tokens > 1);
             ggml_backend_sched_synchronize(sched.get());
+            if (status == GGML_STATUS_SUCCESS && devs && scratch_delta && n_devs > 0) {
+                for (size_t j = 0; j < n_devs; ++j) {
+                    size_t f = 0, t = 0;
+                    ggml_backend_dev_memory(devs[j], &f, &t);
+                    scratch_delta[j] = std::max<int64_t>(0, free_pre[j] - int64_t(f));
+                }
+            }
         }
     }
     ggml_backend_sched_reset(sched.get());
@@ -4645,6 +4661,10 @@ bool llama_context::probe_depth(uint32_t n_kv_cap, uint32_t n_tokens) {
 
 bool llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap) {
     return ctx != nullptr && ctx->probe_depth_kv(ctx->n_ctx()) != 0 && ctx->probe_depth(n_kv_cap, ctx->probe_depth_ubatch());
+}
+
+bool llama_probe_depth_scratch(struct llama_context * ctx, uint32_t n_kv_cap, const ggml_backend_dev_t * devs, size_t n_devs, int64_t * scratch_delta) {
+    return ctx != nullptr && ctx->probe_depth_kv(ctx->n_ctx()) != 0 && ctx->probe_depth(n_kv_cap, ctx->probe_depth_ubatch(), devs, n_devs, scratch_delta);
 }
 
 uint32_t llama_context::probe_depth_ubatch() const {
