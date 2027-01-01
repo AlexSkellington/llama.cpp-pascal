@@ -81,7 +81,7 @@
    "patch": "gdn-kernels",
    "meaning": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
    "read_at": [
-    "ggml/src/ggml-cuda/gated_delta_net.cu:659"
+    "ggml/src/ggml-cuda/gated_delta_net.cu:663"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -107,7 +107,7 @@
    "patch": "gdn-kernels",
    "meaning": "build the rs-replay conv input time-major (one strided concat, no transpose copy)",
    "read_at": [
-    "src/models/delta-net-base.cpp:187"
+    "src/models/delta-net-base.cpp:198"
    ],
    "origin": "pascal",
    "source": "ledger"

@@ -288,14 +288,26 @@ static ggml_tensor * build_inp_target_features(llm_graph_context & g, llm_graph_
         ggml_set_input(inp.embd_rows);
 
         // local patch 0155: gather from the first R rows only, so a draft on another device copies R rows, not the buffer
-        const int64_t cap  = g.layer_inp_src->ne[1];
-        const int64_t rows = lp155_rows_bucket(g.ubatch, cap);
+        const int64_t cap    = g.layer_inp_src->ne[1];
+        const int64_t n_rows = lp155_rows_bucket(g.ubatch, cap);
         inp.lp155_cap  = cap;
-        inp.lp155_rows = rows;
-        ggml_tensor * src = rows < cap ?
-            ggml_view_2d(g.ctx0, g.layer_inp_src, g.layer_inp_src->ne[0], rows, g.layer_inp_src->nb[1], 0) : g.layer_inp_src;
+        inp.lp155_rows = n_rows;
+        ggml_tensor * src = n_rows < cap ?
+            ggml_view_2d(g.ctx0, g.layer_inp_src, g.layer_inp_src->ne[0], n_rows, g.layer_inp_src->nb[1], 0) : g.layer_inp_src;
 
-        return ggml_get_rows(g.ctx0, src, inp.embd_rows);
+        ggml_tensor * rows = ggml_get_rows(g.ctx0, src, inp.embd_rows);
+
+        // gather on the device of the target buffer, then only the rows are copied when the draft is on another device
+        ggml_backend_dev_t dev_src = ggml_backend_buft_get_device(ggml_backend_buffer_get_type(g.layer_inp_src->buffer));
+        for (int i = 0; i < ggml_backend_sched_get_n_backends(g.sched); ++i) {
+            ggml_backend_t backend = ggml_backend_sched_get_backend(g.sched, i);
+            if (ggml_backend_get_device(backend) == dev_src) {
+                ggml_backend_sched_set_tensor_backend(g.sched, rows, backend);
+                break;
+            }
+        }
+
+        return rows;
     }
 
     inp.embd = ggml_new_tensor_2d(g.ctx0, GGML_TYPE_F32, n_embd_inp, g.n_tokens);

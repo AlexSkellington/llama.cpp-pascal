@@ -138,7 +138,7 @@
    "patch": "server-cache",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:5195"
+    "tools/server/server-context.cpp:5238"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -151,7 +151,7 @@
    "patch": "server-cache",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:3238"
+    "tools/server/server-context.cpp:3281"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -164,7 +164,7 @@
    "patch": "server-cache",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:5177"
+    "tools/server/server-context.cpp:5220"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -177,7 +177,7 @@
    "patch": "server-requests",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:4607"
+    "tools/server/server-context.cpp:4650"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -229,7 +229,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4933"
+    "src/llama-context.cpp:5120"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -242,7 +242,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4964"
+    "src/llama-context.cpp:5151"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -255,7 +255,7 @@
    "patch": "server-cache",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4852"
+    "src/llama-context.cpp:5039"
    ],
    "origin": "pascal",
    "source": "ledger"

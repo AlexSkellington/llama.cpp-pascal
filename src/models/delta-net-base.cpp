@@ -70,6 +70,11 @@ ggml_tensor * llm_build_delta_net_base::build_conv_state(
     conv_states = ggml_reshape_3d(ctx0, conv_states, conv_kernel_size - 1, conv_channels, n_seqs);
     cb(conv_states, "conv_states_reshaped", il);
 
+    // a BF16 input reads a BF16 copy of the F32 conv state
+    if (conv_states->type != qkv_mixed->type) {
+        conv_states = ggml_cast(ctx0, conv_states, qkv_mixed->type);
+    }
+
     qkv_mixed = ggml_transpose(ctx0, qkv_mixed);
     cb(qkv_mixed, "qkv_mixed_transposed", il);
 
@@ -177,6 +182,12 @@ ggml_tensor * llm_build_delta_net_base::build_conv_state_replay(
     ggml_tensor * win_cols = n_conv == inp->rep_cols_r->ne[0] ? inp->rep_cols_r : inp->rep_cols_p;
     GGML_ASSERT(win_cols && win_cols->ne[0] == n_conv);
 
+    // the window after the kept pending tokens
+    ggml_tensor * win = ggml_get_rows(ctx0, hist, win_cols);
+    if (win->type != x->type) {
+        // a BF16 input reads a BF16 copy of the F32 window
+        win = ggml_cast(ctx0, win, x->type);
+    }
     // keep: the new tokens stay pending behind the committed window, else commit the last n_conv columns
     const int64_t n_dst = rs_replay_keep(cparams, n_seq_tokens) ? n_conv + n_seq_tokens : n_conv;
 
@@ -191,7 +202,7 @@ ggml_tensor * llm_build_delta_net_base::build_conv_state_replay(
     if (time_major) {
         PASCAL_FIRED("0119");
         // [n_conv + n_seq_tokens, channels, n_seqs]: the window after the kept pending tokens, then the new tokens
-        conv_input = ggml_concat(ctx0, ggml_transpose(ctx0, ggml_get_rows(ctx0, hist, win_cols)), ggml_transpose(ctx0, x), 0);
+        conv_input = ggml_concat(ctx0, ggml_transpose(ctx0, win), ggml_transpose(ctx0, x), 0);
         cb(conv_input, "conv_input", il);
 
         ggml_tensor * tail_t = ggml_view_3d(ctx0, conv_input, n_dst, channels, n_seqs, conv_input->nb[1], conv_input->nb[2],
@@ -200,7 +211,7 @@ ggml_tensor * llm_build_delta_net_base::build_conv_state_replay(
     } else {
         // [channels, n_conv + n_seq_tokens]: the window after the kept pending tokens, then the new tokens
         // (built channels first, a transposed concat is much slower than a concat and a transpose)
-        ggml_tensor * cols = ggml_concat(ctx0, ggml_get_rows(ctx0, hist, win_cols), x, 1);
+        ggml_tensor * cols = ggml_concat(ctx0, win, x, 1);
 
         conv_input = ggml_cont(ctx0, ggml_transpose(ctx0, cols));
         cb(conv_input, "conv_input", il);

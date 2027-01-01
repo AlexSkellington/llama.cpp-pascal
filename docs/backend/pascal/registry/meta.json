@@ -146,7 +146,7 @@
    "meaning": "with LLAMA_PLE_UVA under -sm tensor each GPU gathers the table rows itself; 0 = the CPU gathers them",
    "read_at": [
     "ggml/src/ggml-backend.cpp:1543",
-    "src/llama-model.cpp:2313"
+    "src/llama-model.cpp:2315"
    ],
    "origin": "pascal",
    "source": "code"
@@ -330,7 +330,7 @@
    "patch": "meta-placement",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1278"
+    "src/llama-model.cpp:1279"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -343,7 +343,7 @@
    "patch": "meta-placement",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:927"
+    "src/llama-model.cpp:928"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -370,7 +370,7 @@
    "patch": "meta-transfer",
    "meaning": "per-layer token embedding (PLE) table in mapped pinned host memory, gathered on the GPU",
    "read_at": [
-    "src/llama-model.cpp:2302"
+    "src/llama-model.cpp:2304"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -383,7 +383,7 @@
    "patch": "meta-transfer",
    "meaning": "=1 with LLAMA_PLE_UVA: a pinned copy of the PLE table instead of registering its file mapping in place",
    "read_at": [
-    "src/llama-model.cpp:2320"
+    "src/llama-model.cpp:2322"
    ],
    "origin": "pascal",
    "source": "code"
@@ -396,7 +396,7 @@
    "patch": "meta-transfer",
    "meaning": "old name of LLAMA_PLE_UVA (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:2302"
+    "src/llama-model.cpp:2304"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -409,7 +409,7 @@
    "patch": "meta-placement",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:549"
+    "src/llama-model.cpp:550"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -422,7 +422,7 @@
    "patch": "meta-placement",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:467"
+    "src/llama-model.cpp:468"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -448,8 +448,8 @@
    "patch": "meta-placement",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1333",
-    "src/llama-model.cpp:1423"
+    "src/llama-model.cpp:1334",
+    "src/llama-model.cpp:1424"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -462,7 +462,7 @@
    "patch": "meta-placement",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:549"
+    "src/llama-model.cpp:550"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -475,7 +475,7 @@
    "patch": "meta-placement",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:509"
+    "src/llama-model.cpp:510"
    ],
    "origin": "#67",
    "source": "code (read by eye)"
