@@ -13,10 +13,10 @@ From [indexer.json](indexer.json).
 | `LLAMA_IDX_KV_TYPE` | env | off | indexer-cache | Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1. | `src/llama-memory-hybrid-idx.cpp:99` | pascal | code |
 | `LLAMA_IDX_POOLED_COMPACT` | env | off | indexer-storage | LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool | `src/llama-memory-hybrid-idx.cpp:160` | pascal | ledger |
 | `LLAMA_LP171` | env | on | indexer-storage | k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch | `src/llama-memory-hybrid-idx.cpp:994` | pascal | ledger |
-| `LLAMA_LP173` | env | on (first char '0' = off) | indexer-score | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2571`<br>`src/models/qwen4exp.cpp:1213` | pascal | ledger |
-| `LLAMA_LP173_MTP` | env | on (diag) | indexer-score | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2571`<br>`src/models/qwen4exp.cpp:1215` | pascal | ledger |
+| `LLAMA_LP173` | env | on (first char '0' = off) | indexer-score | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2571`<br>`src/models/qwen4exp.cpp:1218` | pascal | ledger |
+| `LLAMA_LP173_MTP` | env | on (diag) | indexer-score | QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics | `src/llama-context.cpp:2571`<br>`src/models/qwen4exp.cpp:1220` | pascal | ledger |
 | `LLAMA_PASCAL_INDEXER_CACHE` | env | unset (legacy; inherits main K) | indexer-cache | off inherits main K; iq4_nl and q8_0 select the Qwen4 indexer K type on the eligible SM 6.1 route. | `src/llama-memory-hybrid-idx.cpp:89` | pascal | code |
-| `LLAMA_QSA_CHUNK` | env | 0 = off (0176d) | indexer-storage | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1688` | pascal | ledger |
-| `LLAMA_QSA_CHUNK_KV` | env | 32768 | indexer-storage | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1692` | pascal | ledger |
-| `LLAMA_QSA_PREFIX_BYPASS` | env | on (=0 off) | indexer-score | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `src/models/qwen4exp.cpp:831` | pascal | ledger |
+| `LLAMA_QSA_CHUNK` | env | 0 = off (0176d) | indexer-storage | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1693` | pascal | ledger |
+| `LLAMA_QSA_CHUNK_KV` | env | 32768 | indexer-storage | QSA scores/selects/attends per token chunk inside a large ubatch | `src/models/qwen4exp.cpp:1697` | pascal | ledger |
+| `LLAMA_QSA_PREFIX_BYPASS` | env | on (=0 off) | indexer-score | upstream PR #33873: skip the QSA indexer while every live pool fits in top-k | `src/models/qwen4exp.cpp:836` | pascal | ledger |
 | `LLAMA_QWEN4_IDX_UNMIRROR` | env | off | indexer-storage | old name: =1 is LLAMA_SPLIT_LADDER=layer, =0 is =mirror (still works, warns) | `src/pascal/meta/llama-split-ladder.h:17` | pascal | ledger |

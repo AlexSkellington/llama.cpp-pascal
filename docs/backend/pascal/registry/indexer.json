@@ -230,7 +230,7 @@
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
     "src/llama-context.cpp:2571",
-    "src/models/qwen4exp.cpp:1213"
+    "src/models/qwen4exp.cpp:1218"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -244,7 +244,7 @@
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
     "src/llama-context.cpp:2571",
-    "src/models/qwen4exp.cpp:1215"
+    "src/models/qwen4exp.cpp:1220"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -270,7 +270,7 @@
    "patch": "indexer-storage",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1688"
+    "src/models/qwen4exp.cpp:1693"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -283,7 +283,7 @@
    "patch": "indexer-storage",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1692"
+    "src/models/qwen4exp.cpp:1697"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -296,7 +296,7 @@
    "patch": "indexer-score",
    "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
    "read_at": [
-    "src/models/qwen4exp.cpp:831"
+    "src/models/qwen4exp.cpp:836"
    ],
    "origin": "pascal",
    "source": "ledger"

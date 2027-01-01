@@ -386,7 +386,7 @@
    "default": "unset (legacy; normally fp32)",
    "category": "fattn",
    "patch": "fattn-decode-pv",
-   "meaning": "off and fp32 bypass quantized value accumulation; dp2a uses INT16 probabilities and dp4a encodes each scaled probability as two signed INT8 digits and uses two DP4A dots per four keys in eligible packed-cache decode. With Q.K=dp2a, dp2a-decode keeps that pair for generation and selects FP32 values for Qwen4 prompt-only server batches.",
+   "meaning": "off and fp32 bypass quantized value accumulation; dp2a uses INT16 probabilities and dp4a encodes each scaled probability as two signed INT8 digits and uses two DP4A dots per four keys in eligible packed-cache decode. With Q.K=dp2a, dp2a-decode keeps that pair for generation and selects FP32 values for prompt-only server batches of models that opt in (attn_prompt_route), elsewhere it is the same as dp2a.",
    "read_at": [
     "ggml/include/ggml-pascal-host-modes.h:135",
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2497"
