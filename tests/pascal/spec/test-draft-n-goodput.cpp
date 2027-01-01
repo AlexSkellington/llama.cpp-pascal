@@ -197,11 +197,10 @@ int main() {
         std::mt19937 rng(5);
         common_draft_n_goodput gp;
         gp.init(1, 2, 5, cfg);
-        double tok = 0.0, us_best = 0.0, us = 0.0;
+        double us_best = 0.0, us = 0.0;
         for (int ph = 0; ph < 12; ++ph) {
             const text_kind & k = ph % 3 == 0 ? prose : ph % 3 == 1 ? copy : code;
             const sim_result r = run(gp, k, 200, rng);
-            tok     += r.tokens;
             us      += r.us;
             us_best += r.tokens / best_fixed_rate(k, 2, 5);
         }

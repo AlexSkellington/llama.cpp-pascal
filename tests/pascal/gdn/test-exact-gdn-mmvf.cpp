@@ -338,7 +338,7 @@ static int run_worker(const std::string & suite, const std::string & outpath) {
 static int spawn_worker(const char * self, const std::string & env_prefix,
         const std::string & suite, const std::string & outpath) {
     const std::string cmd = env_prefix + " \"" + std::string(self) + "\" --worker " + suite + " \"" + outpath + "\"";
-    const int rc = std::system(cmd.c_str());
+    int rc = std::system(cmd.c_str()); // not const: the macOS WIFEXITED casts its address to int *
     if (WIFEXITED(rc)) {
         return WEXITSTATUS(rc);
     }
