@@ -125,7 +125,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:996"
+    "ggml/src/ggml-cuda/fattn-common.cuh:998"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -138,7 +138,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:780"
+    "ggml/src/ggml-cuda/fattn-common.cuh:782"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -229,8 +229,8 @@
    "patch": "indexer-score",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2596",
-    "src/models/qwen4exp.cpp:1241"
+    "src/llama-context.cpp:2774",
+    "src/models/qwen4exp.cpp:1272"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -243,8 +243,8 @@
    "patch": "indexer-score",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2596",
-    "src/models/qwen4exp.cpp:1243"
+    "src/llama-context.cpp:2774",
+    "src/models/qwen4exp.cpp:1274"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -270,7 +270,7 @@
    "patch": "indexer-storage",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1722"
+    "src/models/qwen4exp.cpp:1757"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -283,7 +283,7 @@
    "patch": "indexer-storage",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1726"
+    "src/models/qwen4exp.cpp:1761"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -296,7 +296,7 @@
    "patch": "indexer-score",
    "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
    "read_at": [
-    "src/models/qwen4exp.cpp:859"
+    "src/models/qwen4exp.cpp:887"
    ],
    "origin": "pascal",
    "source": "ledger"

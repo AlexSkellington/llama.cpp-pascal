@@ -175,7 +175,7 @@
    "patch": "spec-policy",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2161"
+    "common/speculative.cpp:2165"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -188,7 +188,7 @@
    "patch": "spec-policy",
    "meaning": "context-dependent MTP draft length cap",
    "read_at": [
-    "common/speculative.cpp:2164"
+    "common/speculative.cpp:2168"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -201,7 +201,7 @@
    "patch": "spec-model",
    "meaning": "with -sm tensor a separate draft is split over the target devices; fallback to one card",
    "read_at": [
-    "common/speculative.cpp:3729"
+    "common/speculative.cpp:3738"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -227,7 +227,7 @@
    "patch": "spec-model",
    "meaning": "DFlash/DSpark drafts gather target features from a row-bucketed view",
    "read_at": [
-    "src/llama-graph.h:139"
+    "src/llama-graph.h:141"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -241,7 +241,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:368",
-    "common/speculative.cpp:3854"
+    "common/speculative.cpp:3863"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -255,8 +255,8 @@
    "meaning": "MTP draft KV window (keep last N positions per sequence in the draft context)",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:366",
-    "common/speculative.cpp:2253",
-    "common/speculative.cpp:3853"
+    "common/speculative.cpp:2257",
+    "common/speculative.cpp:3862"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -269,7 +269,7 @@
    "patch": "spec-model",
    "meaning": "opt-in: no pipeline parallelism for the MTP draft context",
    "read_at": [
-    "src/llama-context.cpp:193"
+    "src/llama-context.cpp:194"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -282,9 +282,9 @@
    "patch": "spec-model",
    "meaning": "reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out",
    "read_at": [
-    "src/models/qwen35.cpp:733",
-    "src/models/qwen35moe.cpp:797",
-    "src/models/qwen4exp.cpp:803"
+    "src/models/qwen35.cpp:740",
+    "src/models/qwen35moe.cpp:806",
+    "src/models/qwen4exp.cpp:831"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -336,7 +336,7 @@
    "patch": "spec-policy",
    "meaning": "adaptive MTP draft length (--spec-draft-n-adapt) + LLAMA_SPEC_N_ADAPT tuning",
    "read_at": [
-    "common/speculative.cpp:2937"
+    "common/speculative.cpp:2946"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -349,7 +349,7 @@
    "patch": "spec-policy",
    "meaning": "--spec-draft-n-adapt-goodput tuning: decay of the acceptance counts per round, hysteresis, prior cost of a draft token (x a round without draft), prior acceptance of position 1, weight of a new round time",
    "read_at": [
-    "common/speculative.cpp:2242"
+    "common/speculative.cpp:2246"
    ],
    "origin": "pascal",
    "source": "code"
@@ -362,7 +362,7 @@
    "patch": "spec-policy",
    "meaning": "enable self-calibrating draft cost, direct drift-scaled per-length timing, and concurrency-aware shared-batch timing in --spec-draft-n-adapt-goodput (0 = legacy)",
    "read_at": [
-    "common/speculative.cpp:2237"
+    "common/speculative.cpp:2241"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -375,7 +375,7 @@
    "patch": "spec-policy",
    "meaning": "--spec-draft-n-adapt-goodput: one INFO line per verified draft (sequence, drafted, accepted, next length)",
    "read_at": [
-    "common/speculative.cpp:2235"
+    "common/speculative.cpp:2239"
    ],
    "origin": "pascal",
    "source": "code"
@@ -388,7 +388,7 @@
    "patch": "spec-execution",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:5459"
+    "tools/server/server-context.cpp:5500"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -401,7 +401,7 @@
    "patch": "spec-execution",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4476"
+    "tools/server/server-context.cpp:4519"
    ],
    "origin": "pascal",
    "source": "ledger"

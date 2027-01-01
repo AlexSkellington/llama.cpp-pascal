@@ -132,7 +132,7 @@
    "patch": "fusion-ops",
    "meaning": "Inkling short-conv fusion allowed with in-place one-token history on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/inkling2.cu:1357"
+    "ggml/src/ggml-cuda/inkling2.cu:1288"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -275,7 +275,7 @@
    "patch": "fusion-normalize",
    "meaning": "RMS_NORM -> MUL -> SILU(gate) -> MUL in one kernel (GDN output norm), original reduction order",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2140"
+    "ggml/src/ggml-cuda/fusion.cu:2250"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -288,7 +288,7 @@
    "patch": "fusion-normalize",
    "meaning": "0023 kernel also writes the Q8_1 activation of the following ssm_out MMVQ (128 columns, sm_61)",
    "read_at": [
-    "ggml/src/ggml-cuda/fusion.cu:2154"
+    "ggml/src/ggml-cuda/fusion.cu:2264"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -392,7 +392,7 @@
    "patch": "fusion-ops",
    "meaning": "Inkling decode depth-mix split over the hidden dimension",
    "read_at": [
-    "ggml/src/ggml-cuda/inkling2.cu:335"
+    "ggml/src/ggml-cuda/inkling2.cu:329"
    ],
    "origin": "pascal",
    "source": "ledger"

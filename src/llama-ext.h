@@ -137,6 +137,9 @@ using llama_memory_breakdown = std::map<ggml_backend_buffer_type_t, llama_memory
 LLAMA_API int32_t llama_model_n_expert (const struct llama_model * model);
 LLAMA_API int32_t llama_model_n_devices(const struct llama_model * model);
 
+// Number of weight layers for device placement, including NextN and excluding extra KV slots.
+LLAMA_API uint32_t llama_model_n_layer_offload(const struct llama_model * model);
+
 // bytes of the host tensors that are read on demand from the mapped file (--lazy-mode), whatever the load mode
 LLAMA_API size_t llama_model_lazy_size(const struct llama_model * model);
 
@@ -154,6 +157,7 @@ LLAMA_API size_t llama_fit_unallocated_bytes(struct llama_context * ctx);
 // allocation aborts under tensor split. llama_probe_depth_kv: that operating point's KV length for n_ctx cells,
 // 0 when the measurement does not apply (only indexer models under --kv-unified; llama_probe_depth then returns false).
 LLAMA_API bool     llama_probe_depth(struct llama_context * ctx, uint32_t n_kv_cap);
+LLAMA_API bool     llama_probe_depth_scratch(struct llama_context * ctx, uint32_t n_kv_cap, const ggml_backend_dev_t * devs, size_t n_devs, int64_t * scratch_delta);
 LLAMA_API uint32_t llama_probe_depth_kv(struct llama_context * ctx, uint32_t n_ctx);
 
 // bytes on dev that the per-shape decode schedulers which a context creates on the first decode of a shape (local patch
@@ -246,6 +250,9 @@ LLAMA_API float * llama_get_embeddings_pool_span(struct llama_context * ctx, int
 
 // max spans accepted in one ubatch: 64 when pooling, 1024 for decision heads
 LLAMA_API uint32_t llama_n_spans_max(const struct llama_context * ctx);
+
+// max number of spans pooled in one batch
+#define LLAMA_MAX_POOL_SPANS 64
 
 // entries packed after a shared prefix in one sequence, contexts without memory only
 // 0 (default) is seen by all, scope k > 0 is hidden from other scopes in full attn layers

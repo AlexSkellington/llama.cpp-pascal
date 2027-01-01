@@ -54,7 +54,7 @@
         }
     }
 
-    if (ggml_cuda_gdn_fuse_enabled() && node->op == GGML_OP_CONCAT) {
+    if (ggml_cuda_gdn_fuse_enabled() && (node->op == GGML_OP_CONCAT || ggml_cuda_is_cast(node))) {
         if (int n = ggml_cuda_try_fuse_ssm_conv_state(cuda_ctx, cgraph, i)) {
             PASCAL_FIRED("upstream-33868");
             return n;

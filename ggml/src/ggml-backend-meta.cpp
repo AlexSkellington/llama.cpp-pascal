@@ -3121,7 +3121,16 @@ static enum ggml_status ggml_backend_meta_graph_compute_impl(ggml_backend_t back
                 add_buf(cgraph->leafs[i]->buffer);
             }
             for (int i = 0; i < cgraph->n_nodes; i++) {
-                add_buf(cgraph->nodes[i]->buffer);
+                const ggml_tensor * node = cgraph->nodes[i];
+                add_buf(node->buffer);
+                // The sources also need to be considered: the scheduler can allocate views of them that are not nodes of this graph,
+                //     e.g. the alloc_dep nodes for the weights, which would otherwise never be freed.
+                for (int j = 0; j < GGML_MAX_SRC; j++) {
+                    const ggml_tensor * src = node->src[j];
+                    if (src != nullptr) {
+                        add_buf(src->buffer);
+                    }
+                }
             }
             for (ggml_backend_buffer_t buf : used_buffers) {
                 ggml_backend_meta_buffer_context * buf_ctx = (ggml_backend_meta_buffer_context *) buf->context;

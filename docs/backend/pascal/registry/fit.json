@@ -210,7 +210,7 @@
    "patch": "fit-kv-pool",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "src/models/qwen4exp.cpp:1390"
+    "src/models/qwen4exp.cpp:1421"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -237,7 +237,7 @@
    "meaning": "local patch 0203: where the kv-plan cache entries are stored; unset (0213) = next to the model, this folder when that one is read-only",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:42",
-    "common/pascal/fit/common-kv-plan.h:493"
+    "common/pascal/fit/common-kv-plan.h:494"
    ],
    "origin": "pascal",
    "source": "code"
@@ -250,7 +250,7 @@
    "patch": "fit-planning",
    "meaning": "Alex_C.T 0213: 1 = always verify a stored kv-plan with one probe; off = trust it when nothing changed",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:532"
+    "common/pascal/fit/common-kv-plan.h:533"
    ],
    "origin": "pascal",
    "source": "code"
@@ -278,7 +278,7 @@
    "patch": "fit-kv-pool",
    "meaning": "kv-plan with --kv-unified and --kv-pool-sched: refine the shared pool size with per-device margins",
    "read_at": [
-    "common/pascal/fit/common-kv-plan.h:711"
+    "common/pascal/fit/common-kv-plan.h:712"
    ],
    "origin": "#69",
    "source": "code (read by eye)"
@@ -291,7 +291,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1009"
+    "src/llama-context.cpp:1171"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -304,7 +304,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1003"
+    "src/llama-context.cpp:1165"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -317,7 +317,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1036"
+    "src/llama-context.cpp:1198"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -330,7 +330,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:1013"
+    "src/llama-context.cpp:1175"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -434,7 +434,7 @@
    "patch": "fit-decode",
    "meaning": "per-shape schedulers (slots) for MTP draft shapes; optional main-decoder shapes",
    "read_at": [
-    "src/llama-context.cpp:2585"
+    "src/llama-context.cpp:2763"
    ],
    "origin": "pascal",
    "source": "ledger"

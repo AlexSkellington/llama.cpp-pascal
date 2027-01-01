@@ -395,6 +395,12 @@ private:
     // returns true if auto flash attention was resolved to disabled
     bool resolve_fused_ops(const llama_memory_context_i * mctx, uint32_t n_seqs);
 
+    // build the graph of a dummy ubatch of the specified size, without passing it to the scheduler
+    ggml_cgraph * graph_build_reserve(uint32_t n_tokens, uint32_t n_seqs, uint32_t n_outputs, const llama_memory_context_i * mctx, bool prompt_only = false);
+
+    // use the requested activation type (BF16) if the model, its devices and every op of the reserve graphs support it, else F32
+    void resolve_act_type(const llama_memory_context_i * mctx, uint32_t n_seqs);
+
     // TODO: read/write lora adapters and cvec
     size_t state_write_data(llama_io_write_i & io);
     size_t state_read_data (llama_io_read_i  & io);
@@ -619,6 +625,8 @@ private:
     bool sched_need_reserve = true;
 
     void split_ladder_probe(const llama_context_params & params);   // placement ladder (see llama-context.cpp)
+    // the last result of resolve_act_type(), it is logged again only when it changes
+    std::string act_type_msg;
 
     // whether the reserve graph has a logits tensor, set in sched_reserve()
     // true until then, because the first output_reserve() runs before any graph is reserved
@@ -738,7 +746,7 @@ public:
     // local patch 0206: see llama_fit_unallocated_bytes
     size_t fit_unallocated() const;
     // local patch 0205: see llama_probe_depth
-    bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens);
+    bool     probe_depth(uint32_t n_kv_cap, uint32_t n_tokens, const ggml_backend_dev_t * devs = nullptr, size_t n_devs = 0, int64_t * scratch_delta = nullptr);
     uint32_t probe_depth_ubatch() const;
     uint32_t probe_depth_kv(uint32_t n_ctx) const;
 private:

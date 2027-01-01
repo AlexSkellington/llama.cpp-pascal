@@ -504,6 +504,10 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     LLAMA_LOG_DEBUG("%s: worst-case: n_tokens = %d, n_seqs = %d, n_outputs = %d\n", __func__, n_tokens, n_seqs, n_outputs);
 
+    // the fused-op probes use F32 activations, the activation type is resolved after them
+    // a fused op without a BF16 version on its device makes the whole context use F32, the op is not unfused
+    cparams.act_type = GGML_TYPE_F32;
+
     // auto flash attention is resolved only in the first reserve, before anything is stored in the memory
     const bool fa_auto_disabled = resolve_fused_ops(mctx.get(), n_seqs);
 
@@ -522,6 +526,8 @@ void llama_context::sched_reserve_lane() {   // local patch 0090: body of the fo
 
     // only the recreate above uses the memory parameters
     params_mem.mem_other = nullptr;
+
+    resolve_act_type(mctx.get(), n_seqs);
 
     // the MoE cache borrows the part of the compute buffer that only the large ubatches use
     // only the main decoder uses the borrowed layers

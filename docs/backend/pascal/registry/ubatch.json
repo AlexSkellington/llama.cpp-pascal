@@ -85,7 +85,7 @@
    "patch": "ubatch-policy",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:460"
+    "src/llama-context.cpp:475"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -98,7 +98,7 @@
    "patch": "ubatch-policy",
    "meaning": "--kv-unified on an indexer model: buffers sized as the per-sequence cache (n_kvu_floor) and shared-pool pools counted once",
    "read_at": [
-    "src/llama-context.cpp:4338"
+    "src/llama-context.cpp:4524"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -150,7 +150,7 @@
    "patch": "ubatch-policy",
    "meaning": "adaptive ubatch for any model: reserve --ubatch-reserve N at full context, measure the KV length each larger ubatch fits, pick per batch from the memory n_kv bound",
    "read_at": [
-    "src/llama-context.cpp:411"
+    "src/llama-context.cpp:422"
    ],
    "origin": "pascal",
    "source": "ledger"

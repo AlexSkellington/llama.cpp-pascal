@@ -381,14 +381,15 @@ static void common_kv_plan(common_params & params, llama_model * model, llama_co
             PASCAL_FIRED("0205");
             if (scr_b.empty() && n_ctx == 16384u * n_streams) {
                 const uint32_t ka = llama_probe_depth_kv(ctx, n_ctx) / 4, kb = 4 * llama_probe_depth_kv(ctx, n_ctx);
-                std::vector<int64_t> before = fr, mid, after;
-                if (llama_probe_depth(ctx, std::min(ka, n_ctx)) && (read_free(mid, nullptr), llama_probe_depth(ctx, std::min(kb, n_ctx)))) {
-                    read_free(after, nullptr);
-                    scr_a.assign(nd, 0);
+                // Measure only kernel run-time scratch around graph_compute, excluding any one-time scheduler
+                // compute-buffer reallocation during graph_reserve_prompt (which probe(n_ctx) already counts).
+                std::vector<int64_t> da(nd, 0), db(nd, 0);
+                if (llama_probe_depth_scratch(ctx, std::min(ka, n_ctx), devs.data(), nd, da.data()) &&
+                        llama_probe_depth_scratch(ctx, std::min(kb, n_ctx), devs.data(), nd, db.data())) {
+                    scr_a = da;
                     scr_b.assign(nd, 0);
                     for (size_t j = 0; j < nd; ++j) {
-                        scr_a[j] = std::max<int64_t>(0, before[j] - mid[j]);
-                        scr_b[j] = std::max<int64_t>(scr_a[j], before[j] - after[j]);
+                        scr_b[j] = scr_a[j] + db[j];
                     }
                     scr_ka = std::min(ka, n_ctx);
                     scr_kb = std::min(kb, n_ctx);

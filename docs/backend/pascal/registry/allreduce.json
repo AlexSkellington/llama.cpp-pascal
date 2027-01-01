@@ -220,7 +220,7 @@
    "patch": "0182",
    "meaning": "spin-then-yield in the 0170 pool/waiter; GGML_CUDA_SCHED device schedule flag",
    "read_at": [
-    "ggml/src/ggml-cuda/ggml-cuda.cu:559"
+    "ggml/src/ggml-cuda/ggml-cuda.cu:566"
    ],
    "origin": "pascal",
    "source": "ledger"
