@@ -11,6 +11,7 @@
 #include "build-info.h"
 #include "common.h"
 #include "fit.h"
+#include "ggml-pascal-host-modes.h"
 #include "llama.h"
 #include "log.h"
 
@@ -163,6 +164,11 @@ static bool server_prepare_params(common_params & params, server_role_type role_
         if (params.kv_pool_sched && !params.kv_unified) {
             SRV_WRN("%s", "--kv-pool-sched needs --kv-unified (or --parallel auto), ignored\n");
             params.kv_pool_sched = false;
+        }
+        // one scheduler for a full pool: --kv-pool-sched swaps a request out to RAM, --kv-unified-preempt would pause and recompute it
+        if (params.kv_pool_sched && params.kv_unified_preempt && ggml_pascal_fit_kv_pool_on() && PASCAL_ON("KV-POOL-SCHED", true)) {
+            SRV_INF("%s", "--kv-pool-sched swaps requests out when the pool is full, --kv-unified-preempt is off\n");
+            params.kv_unified_preempt = false;
         }
     }
 

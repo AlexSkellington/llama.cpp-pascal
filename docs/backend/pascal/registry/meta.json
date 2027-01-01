@@ -40,7 +40,7 @@
    "id": "meta-scheduling",
    "name": "Meta scheduling",
    "category": "meta",
-   "description": "CUDA Graph selection and device workers for parallel launch and prompt overlap.",
+   "description": "CUDA Graph selection and device workers for parallel launch and prompt overlap. graph-optimize also lets the devices optimize the graph of a tensor split.",
    "switch": [
     "GGML_PASCAL_META_SCHEDULING"
    ],
@@ -64,7 +64,8 @@
    ],
    "modes": [
     "off",
-    "auto"
+    "auto",
+    "graph-optimize"
    ],
    "default_mode": "auto"
   },
@@ -236,7 +237,7 @@
    "patch": "meta-memory",
    "meaning": "plan-by-graph relabels only buffers the graph uses now (fix use of freed buffers)",
    "read_at": [
-    "ggml/src/ggml-backend-meta.cpp:3005"
+    "ggml/src/ggml-backend-meta.cpp:3027"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -249,7 +250,7 @@
    "patch": "meta-memory",
    "meaning": "Shared decode compute arenas and reuse of a plan after rebuilding the same graph.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:47"
+    "ggml/include/ggml-pascal-host-modes.h:52"
    ],
    "origin": "pascal",
    "source": "code"
@@ -273,9 +274,11 @@
    "default": "auto (existing eligibility and switches)",
    "category": "meta",
    "patch": "meta-scheduling",
-   "meaning": "Pascal CUDA graph selection and concurrent meta graph launch.",
+   "meaning": "Pascal CUDA graph selection and concurrent meta graph launch. graph-optimize adds the devices' own graph_optimize under a tensor split (upstream #35367): other node order and longer lifetimes, so time it before use.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:39"
+    "ggml/include/ggml-pascal-host-modes.h:40",
+    "tests/pascal/meta/test-meta-graph-optimize.cpp:145",
+    "tests/pascal/meta/test-meta-graph-optimize.cpp:152"
    ],
    "origin": "pascal",
    "source": "code"
@@ -288,7 +291,7 @@
    "patch": "meta-transfer",
    "meaning": "Deferred input staging and the peer broadcast pass. Off uses ordinary transfers.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:55"
+    "ggml/include/ggml-pascal-host-modes.h:60"
    ],
    "origin": "pascal",
    "source": "code"
@@ -327,7 +330,7 @@
    "patch": "meta-placement",
    "meaning": "split granularity that splits a segment evenly (Inkling 1152 = 9x128)",
    "read_at": [
-    "src/llama-model.cpp:1280"
+    "src/llama-model.cpp:1278"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -340,7 +343,7 @@
    "patch": "meta-placement",
    "meaning": "VIEW that trims the tail of an axis-0 split keeps exact per-device sizes",
    "read_at": [
-    "src/llama-model.cpp:929"
+    "src/llama-model.cpp:927"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -406,7 +409,7 @@
    "patch": "meta-placement",
    "meaning": "old name of LLAMA_SPLIT_SHEXP (still works, warns)",
    "read_at": [
-    "src/llama-model.cpp:551"
+    "src/llama-model.cpp:549"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -419,7 +422,7 @@
    "patch": "meta-placement",
    "meaning": "LLAMA_SPLIT_FORCE regex override + split report at load",
    "read_at": [
-    "src/llama-model.cpp:469"
+    "src/llama-model.cpp:467"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -445,8 +448,8 @@
    "patch": "meta-placement",
    "meaning": "split report at load, logged at WARN with the ladder rung per group (split, layer, mirrored, pinned dN, host); 2 = every group and every cache tensor",
    "read_at": [
-    "src/llama-model.cpp:1335",
-    "src/llama-model.cpp:1425"
+    "src/llama-model.cpp:1333",
+    "src/llama-model.cpp:1423"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -459,7 +462,7 @@
    "patch": "meta-placement",
    "meaning": "split a shared expert across devices (gate/up rows, down columns) instead of mirroring",
    "read_at": [
-    "src/llama-model.cpp:551"
+    "src/llama-model.cpp:549"
    ],
    "origin": "split ladder",
    "source": "code (read by eye)"
@@ -472,7 +475,7 @@
    "patch": "meta-placement",
    "meaning": "-sm tensor: split by free memory when the GPUs differ (P5000 + P6000); =0 keeps the even split",
    "read_at": [
-    "src/llama-model.cpp:511"
+    "src/llama-model.cpp:509"
    ],
    "origin": "#67",
    "source": "code (read by eye)"

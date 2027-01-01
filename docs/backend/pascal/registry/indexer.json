@@ -125,7 +125,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse masks keep the 0172 live tiles for prompt ubatches >= 1024 rows (they used to lose to the dense KV_max scan)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:992"
+    "ggml/src/ggml-cuda/fattn-common.cuh:996"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -138,7 +138,7 @@
    "patch": "indexer-storage",
    "meaning": "sparse (QSA, n_kv_max>0) masks: per-(query tile, 32-cell) live flags and the DP4A kernels skip dead KV tiles (bit-exact)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:776"
+    "ggml/src/ggml-cuda/fattn-common.cuh:780"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -190,7 +190,7 @@
    "patch": "indexer-cache",
    "meaning": "Set to q8_0 for Qwen4 with IQ4_NL main keys and indexer layers on SM 6.1.",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:99"
+    "src/llama-memory-hybrid-idx.cpp:101"
    ],
    "origin": "pascal",
    "source": "code"
@@ -203,7 +203,7 @@
    "patch": "indexer-storage",
    "meaning": "LLAMA_IDX_POOLED_COMPACT: pooled indexer keys in a per-layer store with one row per pool",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:160"
+    "src/llama-memory-hybrid-idx.cpp:162"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -216,7 +216,7 @@
    "patch": "indexer-storage",
    "meaning": "k-pool mark generations kept in the memory (one vector per idx cache), not rebuilt per batch",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:994"
+    "src/llama-memory-hybrid-idx.cpp:996"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -229,8 +229,8 @@
    "patch": "indexer-score",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2571",
-    "src/models/qwen4exp.cpp:1218"
+    "src/llama-context.cpp:2596",
+    "src/models/qwen4exp.cpp:1241"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -243,8 +243,8 @@
    "patch": "indexer-score",
    "meaning": "QSA: small batches score k-pool rows in place (no full-context gather per layer) + diagnostics",
    "read_at": [
-    "src/llama-context.cpp:2571",
-    "src/models/qwen4exp.cpp:1220"
+    "src/llama-context.cpp:2596",
+    "src/models/qwen4exp.cpp:1243"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -257,7 +257,7 @@
    "patch": "indexer-cache",
    "meaning": "off inherits main K; iq4_nl and q8_0 select the Qwen4 indexer K type on the eligible SM 6.1 route.",
    "read_at": [
-    "src/llama-memory-hybrid-idx.cpp:89"
+    "src/llama-memory-hybrid-idx.cpp:91"
    ],
    "origin": "pascal",
    "source": "code"
@@ -270,7 +270,7 @@
    "patch": "indexer-storage",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1693"
+    "src/models/qwen4exp.cpp:1722"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -283,7 +283,7 @@
    "patch": "indexer-storage",
    "meaning": "QSA scores/selects/attends per token chunk inside a large ubatch",
    "read_at": [
-    "src/models/qwen4exp.cpp:1697"
+    "src/models/qwen4exp.cpp:1726"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -296,7 +296,7 @@
    "patch": "indexer-score",
    "meaning": "upstream PR #33873: skip the QSA indexer while every live pool fits in top-k",
    "read_at": [
-    "src/models/qwen4exp.cpp:836"
+    "src/models/qwen4exp.cpp:859"
    ],
    "origin": "pascal",
    "source": "ledger"

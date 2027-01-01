@@ -13,7 +13,7 @@ From [fusion.json](fusion.json).
 | `GGML_CUDA_KD_FUSE_SHEXP` | env | on (=0 off) | fusion-matvec | kd graph fusion: shared-expert step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:447` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_FUSE_SILU` | env | on (=0 off) | fusion-normalize | kd graph fusion: SILU step | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:445` | pascal | code (read by eye) |
 | `GGML_CUDA_KD_MOEWR` | env | on (=0 off) | fusion-matvec | sm_61 MoE weighted reduction kernel (expert outputs x scale x weight, summed per token) | `ggml/src/ggml-cuda/moe-weighted-reduction.cu:10` | pascal | code (read by eye) |
-| `GGML_CUDA_KD_USTRIDED` | env | on (=0 off) | fusion-ops | sm_61 unary op on strided input without a copy | `ggml/src/ggml-cuda/unary.cu:195` | pascal | code (read by eye) |
+| `GGML_CUDA_KD_USTRIDED` | env | on (=0 off) | fusion-ops | sm_61 unary op on strided input without a copy | `ggml/src/ggml-cuda/unary.cu:198` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_CONCAT` | env | on (=0 off) | fusion-ops | kt-prefill: sm_61 CONCAT along dim 0 with strided src1 | `ggml/src/ggml-cuda/concat.cu:306` | pascal | code (read by eye) |
 | `GGML_CUDA_KTP_FUSE_NORM` | env | on (=0 off) | fusion-normalize | kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:831` | pascal | code (read by eye) |
 | `GGML_CUDA_LP0018` | env | on | fusion-matvec | one Q8_1 activation shared by every MMVQ consumer of the same input (dense groups up to 8, MoE adjacent pair) | `ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:84` | pascal | ledger |

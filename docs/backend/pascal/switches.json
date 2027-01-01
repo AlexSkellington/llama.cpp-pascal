@@ -1,30 +1,30 @@
 {
-  "generated_from": {
-    "tree": "pascal 7fba91530",
-    "upstream_base": "775593b4b",
-    "ledger": "docs/backend/pascal-62/consolidation.json"
-  },
-  "categories": {
-    "mmvq": "Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths",
-    "mmq": "Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion",
-    "fattn": "Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, attention allocator",
-    "fusion": "CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops)",
-    "allreduce": "Peer-to-peer all-reduce and host waits between the two GPUs",
-    "sampling": "Sampling on the devices and on the host",
-    "indexer": "QSA lightning indexer, hybrid index memory and sparse attention",
-    "gdn": "Gated delta net (linear attention) kernels and graph",
-    "hc": "Hyper-connection (HC) fusions",
-    "ple": "Per-layer embedding (PLE) table placement and reads",
-    "meta": "Tensor-split meta backend: placement, split rules, staging, launch, plan cache",
-    "fit": "Memory fit: KV plan, shared KV pool, decode slots, padding",
-    "ubatch": "Adaptive ubatch and the per-card ubatch speed table",
-    "spec": "Speculative decoding: MTP chain, draft length, placement, sync",
-    "server": "Server: batching, prompt cache, checkpoints, disk cache",
-    "mtmd": "Multimodal projector split and reservation",
-    "diag": "Diagnostics and traces (off by default)",
-    "other": "Not yet placed",
-    "load": "Reading model files straight from disk to the GPUs"
-  },
-  "switches": [],
-  "base": "115deee8e"
+ "generated_from": {
+  "tree": "pascal 53e8ba468",
+  "upstream_base": "eab7ba7ff",
+  "ledger": "docs/backend/pascal-62/consolidation.json"
+ },
+ "categories": {
+  "mmvq": "Quantized mat-vec (MMVQ, MMVF) launch shapes, tables and vec-dot widths",
+  "mmq": "Quantized mat-mat (MMQ) Pascal DP4A tiles and conversion",
+  "fattn": "Flash attention: DP4A prefill and decode tiles, pre-passes, kernel choice, attention allocator",
+  "fusion": "CUDA graph fusions (norm, gate, Q8 sharing, KD/KTP fusions, element-wise ops)",
+  "allreduce": "Peer-to-peer all-reduce and host waits between the two GPUs",
+  "sampling": "Sampling on the devices and on the host",
+  "indexer": "QSA lightning indexer, hybrid index memory and sparse attention",
+  "gdn": "Gated delta net (linear attention) kernels and graph",
+  "hc": "Hyper-connection (HC) fusions",
+  "ple": "Per-layer embedding (PLE) table placement and reads",
+  "meta": "Tensor-split meta backend: placement, split rules, staging, launch, plan cache",
+  "fit": "Memory fit: KV plan, shared KV pool, decode slots, padding",
+  "ubatch": "Adaptive ubatch and the per-card ubatch speed table",
+  "spec": "Speculative decoding: MTP chain, draft length, placement, sync",
+  "server": "Server: batching, prompt cache, checkpoints, disk cache",
+  "mtmd": "Multimodal projector split and reservation",
+  "diag": "Diagnostics and traces (off by default)",
+  "other": "Not yet placed",
+  "load": "Reading model files straight from disk to the GPUs"
+ },
+ "switches": [],
+ "base": "115deee8e"
 }

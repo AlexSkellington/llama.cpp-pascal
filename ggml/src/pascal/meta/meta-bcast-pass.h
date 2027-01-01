@@ -22,10 +22,37 @@ static bool ggml_backend_meta_bcast_pass_enabled() {
     return on;
 }
 
+// upstream #35367: let the devices optimize the split graph too (node order, lifetimes for every fused kernel, scratch).
+// Opt-in here: GGML_PASCAL_META_SCHEDULING=graph-optimize. The longer lifetimes change what the fusions match and the size of the compute buffers.
+static bool ggml_backend_meta_forward_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * cgraph,
+        struct ggml_backend_graph_optimize_params * params) {
+    static const bool on = strcmp(ggml_pascal_meta_scheduling_mode(), "graph-optimize") == 0;
+    const size_t n_backends = ggml_backend_meta_n_backends(backend);
+    if (!on || n_backends == 0) {
+        return false;
+    }
+
+    ggml_backend_t simple_0 = ggml_backend_meta_simple_backend(backend, 0);
+    auto graph_optimize_0 = simple_0->iface.graph_optimize;
+    if (graph_optimize_0 == nullptr) {
+        return false;
+    }
+    for (size_t j = 1; j < n_backends; j++) {
+        if (ggml_backend_meta_simple_backend(backend, j)->iface.graph_optimize != graph_optimize_0) {
+            return false;
+        }
+    }
+
+    PASCAL_FIRED_MODE("meta-scheduling", "graph-optimize");
+    graph_optimize_0(simple_0, cgraph, params);
+    return true;
+}
+
 static void ggml_backend_meta_graph_optimize(ggml_backend_t backend, struct ggml_cgraph * cgraph,
         struct ggml_backend_graph_optimize_params * params) {
-    // 0190: the devices' own graph_optimize never sees a split graph, so the lifetimes for their fused kernels are asked for here
-    if (ggml_backend_meta_n_backends(backend) > 0) {
+    GGML_ASSERT(ggml_backend_is_meta(backend));
+    // 0190: without that the devices never see a split graph, so the lifetimes for their fused kernels are asked for here
+    if (!ggml_backend_meta_forward_graph_optimize(backend, cgraph, params) && ggml_backend_meta_n_backends(backend) > 0) {
         typedef void (*alloc_deps_fn_t)(struct ggml_cgraph *, struct ggml_backend_graph_optimize_params *);
         ggml_backend_reg_t reg = ggml_backend_dev_backend_reg(ggml_backend_get_device(ggml_backend_meta_simple_backend(backend, 0)));
         const auto fn = reg ? (alloc_deps_fn_t) ggml_backend_reg_get_proc_address(reg, "ggml_backend_cuda_lp_alloc_deps") : nullptr;

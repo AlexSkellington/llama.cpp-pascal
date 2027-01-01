@@ -241,7 +241,7 @@
    "meaning": "LLAMA_MTP_DRAFT_CTX_FIT: size the draft context to the KV window",
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:368",
-    "common/speculative.cpp:3852"
+    "common/speculative.cpp:3854"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -256,7 +256,7 @@
    "read_at": [
     "common/pascal/fit/common-kv-plan.h:366",
     "common/speculative.cpp:2253",
-    "common/speculative.cpp:3851"
+    "common/speculative.cpp:3853"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -282,9 +282,9 @@
    "patch": "spec-model",
    "meaning": "reduced-vocabulary MTP draft head: logits extraction + row split like output.weight + LLAMA_MTP_DRAFT_VOCAB opt-out",
    "read_at": [
-    "src/models/qwen35.cpp:717",
-    "src/models/qwen35moe.cpp:781",
-    "src/models/qwen4exp.cpp:780"
+    "src/models/qwen35.cpp:733",
+    "src/models/qwen35moe.cpp:797",
+    "src/models/qwen4exp.cpp:803"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -297,7 +297,7 @@
    "patch": "spec-execution",
    "meaning": "Device draft table and chained MTP steps. The ordinary MTP path remains available.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:71"
+    "ggml/include/ggml-pascal-host-modes.h:76"
    ],
    "origin": "pascal",
    "source": "code"
@@ -310,7 +310,7 @@
    "patch": "spec-model",
    "meaning": "Optional draft-only KV window setup and trimming.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:63"
+    "ggml/include/ggml-pascal-host-modes.h:68"
    ],
    "origin": "pascal",
    "source": "code"
@@ -323,7 +323,7 @@
    "patch": "spec-policy",
    "meaning": "Adaptive speculative depth and backend selection.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:79"
+    "ggml/include/ggml-pascal-host-modes.h:84"
    ],
    "origin": "pascal",
    "source": "code"
@@ -388,7 +388,7 @@
    "patch": "spec-execution",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:5323"
+    "tools/server/server-context.cpp:5459"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -401,7 +401,7 @@
    "patch": "spec-execution",
    "meaning": "a step without a draft waits for the draft context's catch-up decode (no overlapping all-reduces)",
    "read_at": [
-    "tools/server/server-context.cpp:4428"
+    "tools/server/server-context.cpp:4476"
    ],
    "origin": "pascal",
    "source": "ledger"

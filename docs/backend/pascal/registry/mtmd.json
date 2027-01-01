@@ -48,7 +48,7 @@
    "patch": "mtmd-projector",
    "meaning": "Experimental tensor split for eligible vision projectors. Off uses the ordinary projector placement.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:127"
+    "ggml/include/ggml-pascal-host-modes.h:132"
    ],
    "origin": "pascal",
    "source": "code"

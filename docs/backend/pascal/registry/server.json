@@ -138,7 +138,7 @@
    "patch": "server-cache",
    "meaning": "drop the 4 + n_ubatch checkpoint (now only under -sm tensor)",
    "read_at": [
-    "tools/server/server-context.cpp:5128"
+    "tools/server/server-context.cpp:5195"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -151,7 +151,7 @@
    "patch": "server-cache",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:3206"
+    "tools/server/server-context.cpp:3238"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -164,7 +164,7 @@
    "patch": "server-cache",
    "meaning": "skip re-copying a just-restored checkpoint; no own checkpoint for a last user message near the prompt end",
    "read_at": [
-    "tools/server/server-context.cpp:5110"
+    "tools/server/server-context.cpp:5177"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -177,7 +177,7 @@
    "patch": "server-requests",
    "meaning": "prompt-token budget while another slot generates",
    "read_at": [
-    "tools/server/server-context.cpp:4559"
+    "tools/server/server-context.cpp:4607"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -190,7 +190,7 @@
    "patch": "server-cache",
    "meaning": "Server disk prompt cache. The in-memory prompt cache remains available.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:87"
+    "ggml/include/ggml-pascal-host-modes.h:92"
    ],
    "origin": "pascal",
    "source": "code"
@@ -203,7 +203,7 @@
    "patch": "server-requests",
    "meaning": "Post-speculation warmup and prompt budget while another slot generates.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:95"
+    "ggml/include/ggml-pascal-host-modes.h:100"
    ],
    "origin": "pascal",
    "source": "code"
@@ -229,7 +229,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4894"
+    "src/llama-context.cpp:4933"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -242,7 +242,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:4925"
+    "src/llama-context.cpp:4964"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -255,7 +255,7 @@
    "patch": "server-cache",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:4813"
+    "src/llama-context.cpp:4852"
    ],
    "origin": "pascal",
    "source": "ledger"

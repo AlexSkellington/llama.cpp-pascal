@@ -112,7 +112,7 @@
    "patch": "load-model",
    "meaning": "Optional staged direct disk reads. Off uses the standard loader.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:119"
+    "ggml/include/ggml-pascal-host-modes.h:124"
    ],
    "origin": "pascal",
    "source": "code"

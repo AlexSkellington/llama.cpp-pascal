@@ -13,7 +13,7 @@ From [registry/meta.json](registry/meta.json), written by `scripts/pascal/patche
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
 | meta-placement | Meta placement | Device and expert placement, shape-aware tensor splits, and full-width draft inputs. | `GGML_PASCAL_META_PLACEMENT`, `LLAMA_PASCAL_OFF=meta-placement` | yes | default-on |
-| meta-scheduling | Meta scheduling | CUDA Graph selection and device workers for parallel launch and prompt overlap. | `GGML_PASCAL_META_SCHEDULING`, `LLAMA_PASCAL_OFF=meta-scheduling` | yes | default-on |
+| meta-scheduling | Meta scheduling | CUDA Graph selection and device workers for parallel launch and prompt overlap. graph-optimize also lets the devices optimize the graph of a tensor split. | `GGML_PASCAL_META_SCHEDULING`, `LLAMA_PASCAL_OFF=meta-scheduling` | yes | default-on |
 | meta-memory | Meta memory | Split-state caches, graph planning, allocation guards and shared compute arenas. | `GGML_PASCAL_META_MEMORY`, `LLAMA_PASCAL_OFF=meta-memory` | yes | default-on |
 | meta-transfer | Meta transfer | Meta-backend staging, host table reads, peer broadcast and draft reads. | `GGML_PASCAL_META_TRANSFER`, `LLAMA_PASCAL_OFF=meta-transfer` | yes | default-on |
 

@@ -204,7 +204,7 @@
    "patch": "fattn-guards",
    "meaning": "F16 K/V (vision) launches start at parallel_blocks=1 when the KV-split fp32 temporary would not fit with a 256 MiB margin",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn-common.cuh:766"
+    "ggml/src/ggml-cuda/fattn-common.cuh:770"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -323,7 +323,7 @@
    "patch": "fattn-decode-qk",
    "meaning": "1-2 token batches with a quantized KV use the lab tile/DP4A kernels instead of vec when those read the cache directly",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn.cu:1083"
+    "ggml/src/ggml-cuda/fattn.cu:1208"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -336,7 +336,7 @@
    "patch": "fattn-prefill",
    "meaning": "allocator: do not reserve F16 K/V workspace for the native DP4A prefill routes (opt-in)",
    "read_at": [
-    "ggml/src/ggml-cuda/fattn.cu:1115"
+    "ggml/src/ggml-cuda/fattn.cu:1240"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -388,7 +388,7 @@
    "patch": "fattn-decode-pv",
    "meaning": "off and fp32 bypass quantized value accumulation; dp2a uses INT16 probabilities and dp4a encodes each scaled probability as two signed INT8 digits and uses two DP4A dots per four keys in eligible packed-cache decode. With Q.K=dp2a, dp2a-decode keeps that pair for generation and selects FP32 values for prompt-only server batches of models that opt in (attn_prompt_route), elsewhere it is the same as dp2a.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:135",
+    "ggml/include/ggml-pascal-host-modes.h:140",
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2497"
    ],
    "origin": "pascal",
@@ -402,7 +402,7 @@
    "patch": "fattn-decode-qk",
    "meaning": "off bypasses the Pascal decode tiles; dp4a uses the INT8 query path; dp2a enables INT16 queries for eligible packed-cache decode/verification.",
    "read_at": [
-    "ggml/include/ggml-pascal-host-modes.h:136",
+    "ggml/include/ggml-pascal-host-modes.h:141",
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2482"
    ],
    "origin": "pascal",

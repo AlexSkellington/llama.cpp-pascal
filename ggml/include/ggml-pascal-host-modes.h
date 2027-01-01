@@ -34,12 +34,17 @@ inline bool ggml_pascal_meta_placement_on() {
     return on;
 }
 
-inline bool ggml_pascal_meta_scheduling_on() {
-    static const bool on = [] {
+// graph-optimize: auto, and the devices also optimize the graph of a tensor split (upstream #35367)
+inline const char * ggml_pascal_meta_scheduling_mode() {
+    static const char * mode = [] {
         const char * value = std::getenv("GGML_PASCAL_META_SCHEDULING");
-        return ggml_pascal_mode_on(PASCAL_MODE("meta-scheduling", ggml_pascal_auto_mode(value)));
+        return PASCAL_MODE("meta-scheduling", ggml_pascal_auto_mode(value, "graph-optimize"));
     }();
-    return on;
+    return mode;
+}
+
+inline bool ggml_pascal_meta_scheduling_on() {
+    return ggml_pascal_mode_on(ggml_pascal_meta_scheduling_mode());
 }
 
 inline bool ggml_pascal_meta_memory_on() {

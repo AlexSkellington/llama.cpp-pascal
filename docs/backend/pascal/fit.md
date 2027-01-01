@@ -17,7 +17,7 @@ From [registry/fit.json](registry/fit.json), written by `scripts/pascal/patches.
 | id | name | what it does | switch | probe | state |
 |---|---|---|---|---|---|
 | fit-planning | Fit planning | Fit probes, context planning and rollback, saved plans and compute accounting. | `LLAMA_PASCAL_FIT_PLANNING`, `LLAMA_PASCAL_OFF=fit-planning` | yes | default-on |
-| fit-kv-pool | Fit kv pool | Shared KV pool, fast slot release and context and speculative reservation policy. | `LLAMA_PASCAL_FIT_KV_POOL`, `LLAMA_PASCAL_OFF=fit-kv-pool` | yes | default-on |
+| fit-kv-pool | Fit kv pool | Shared KV pool, fast slot release and context and speculative reservation policy. With --kv-pool-sched, upstream --kv-unified-preempt is off. | `LLAMA_PASCAL_FIT_KV_POOL`, `LLAMA_PASCAL_OFF=fit-kv-pool` | yes | default-on |
 | fit-decode | Fit decode | Reserved decode graphs, draft-shaped scheduling, padding and shared arenas. | `LLAMA_PASCAL_FIT_DECODE`, `LLAMA_PASCAL_OFF=fit-decode` | yes | default-on |
 
 Historical IDs and legacy probe aliases

@@ -240,6 +240,9 @@ private:
                 done += (size_t) r;
             }
 #else
+            (void) fds;
+            (void) ch;
+            (void) dst;
             err = "direct load: not supported on this platform";
 #endif
             {

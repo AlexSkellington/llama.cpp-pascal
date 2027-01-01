@@ -223,7 +223,7 @@
    "patch": "fusion-ops",
    "meaning": "sm_61 unary op on strided input without a copy",
    "read_at": [
-    "ggml/src/ggml-cuda/unary.cu:195"
+    "ggml/src/ggml-cuda/unary.cu:198"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
