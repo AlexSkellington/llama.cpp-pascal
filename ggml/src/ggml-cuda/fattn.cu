@@ -212,6 +212,11 @@ static __global__ void flash_attn_mask_to_sparse_indices(
     constexpr int nload     = cpt/8;
     using sel_t = std::conditional_t<nload == 8, uint64_t, std::conditional_t<nload == 4, uint32_t, uint16_t>>;
     static_assert(nload == 8 || nload == 4 || nload == 2, "bad nload");
+#ifdef GGML_CUDA_SM61
+    constexpr int npart     = ncols1 == 1 ? nload : 1; // loads in flight per query: all of them for 8 queries do not fit the registers
+#else
+    constexpr int npart     = nload;
+#endif
 
     const int tid      = threadIdx.x;
     const int warp     = tid / warp_size;
@@ -232,43 +237,46 @@ static __global__ void flash_attn_mask_to_sparse_indices(
     int row_count = 0;
     for (int i0 = 0; i0 < ne30; i0 += nthreads*cpt) {
         // -inf has all exponent bits set, as does any other non-finite value
-        int4 tmp[ncols1][nload];
-#pragma unroll
-        for (int q = 0; q < ncols1; ++q) {
-#pragma unroll
-            for (int l = 0; l < nload; ++l) {
-                const int i = i0 + 8*(l*nthreads + tid);
-                tmp[q][l] = make_int4(0x7c007c00, 0x7c007c00, 0x7c007c00, 0x7c007c00);
-                if (oob && q >= q1 - q0) {
-                    continue;
-                }
-                if constexpr (aligned) {
-                    if (i < ne30) {
-                        ggml_cuda_memcpy_1<16>(&tmp[q][l], mask + q*s31 + i);
-                    }
-                } else {
-                    __align__(16) half h[8];
-#pragma unroll
-                    for (int e = 0; e < 8; ++e) {
-                        h[e] = i + e < ne30 ? mask[q*s31 + i + e] : __ushort_as_half(0x7c00);
-                    }
-                    ggml_cuda_memcpy_1<16>(&tmp[q][l], h);
-                }
-            }
-        }
-#pragma unroll
-        for (int l = 0; l < nload; ++l) {
-            uint32_t sel_l = 0;
+#pragma unroll 1
+        for (int l0 = 0; l0 < nload; l0 += npart) {
+            int4 tmp[ncols1][npart];
 #pragma unroll
             for (int q = 0; q < ncols1; ++q) {
-                const int w[4] = {tmp[q][l].x, tmp[q][l].y, tmp[q][l].z, tmp[q][l].w};
 #pragma unroll
-                for (int k = 0; k < 4; ++k) {
-                    sel_l |= uint32_t((w[k] & 0x00007c00) != 0x00007c00) << (2*k + 0);
-                    sel_l |= uint32_t((w[k] & 0x7c000000) != 0x7c000000) << (2*k + 1);
+                for (int l = 0; l < npart; ++l) {
+                    const int i = i0 + 8*((l0 + l)*nthreads + tid);
+                    tmp[q][l] = make_int4(0x7c007c00, 0x7c007c00, 0x7c007c00, 0x7c007c00);
+                    if (oob && q >= q1 - q0) {
+                        continue;
+                    }
+                    if constexpr (aligned) {
+                        if (i < ne30) {
+                            ggml_cuda_memcpy_1<16>(&tmp[q][l], mask + q*s31 + i);
+                        }
+                    } else {
+                        __align__(16) half h[8];
+#pragma unroll
+                        for (int e = 0; e < 8; ++e) {
+                            h[e] = i + e < ne30 ? mask[q*s31 + i + e] : __ushort_as_half(0x7c00);
+                        }
+                        ggml_cuda_memcpy_1<16>(&tmp[q][l], h);
+                    }
                 }
             }
-            sel_lds[l*nthreads + tid] = sel_l;
+#pragma unroll
+            for (int l = 0; l < npart; ++l) {
+                uint32_t sel_l = 0;
+#pragma unroll
+                for (int q = 0; q < ncols1; ++q) {
+                    const int w[4] = {tmp[q][l].x, tmp[q][l].y, tmp[q][l].z, tmp[q][l].w};
+#pragma unroll
+                    for (int k = 0; k < 4; ++k) {
+                        sel_l |= uint32_t((w[k] & 0x00007c00) != 0x00007c00) << (2*k + 0);
+                        sel_l |= uint32_t((w[k] & 0x7c000000) != 0x7c000000) << (2*k + 1);
+                    }
+                }
+                sel_lds[(l0 + l)*nthreads + tid] = sel_l;
+            }
         }
         __syncthreads();
 
