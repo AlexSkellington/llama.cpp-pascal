@@ -229,7 +229,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:5120"
+    "src/llama-context.cpp:5119"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -242,7 +242,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:5151"
+    "src/llama-context.cpp:5150"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -255,7 +255,7 @@
    "patch": "server-cache",
    "meaning": "pinned staging buffer for host-side sequence state reads/writes; THP-aligned checkpoint vectors",
    "read_at": [
-    "src/llama-context.cpp:5039"
+    "src/llama-context.cpp:5038"
    ],
    "origin": "pascal",
    "source": "ledger"

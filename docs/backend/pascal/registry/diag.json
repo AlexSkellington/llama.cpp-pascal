@@ -340,7 +340,7 @@
    "patch": "server-cache",
    "meaning": "state copies: one stream sync per device (deferred CUDA syncs) + threaded stage memcpy",
    "read_at": [
-    "src/llama-context.cpp:5143"
+    "src/llama-context.cpp:5142"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -366,7 +366,7 @@
    "patch": "meta-memory",
    "meaning": "--fit probes and every tensor-split reserve refuse a compute buffer the GPUs cannot hold (measured, not tried)",
    "read_at": [
-    "src/llama-context.cpp:4676"
+    "src/llama-context.cpp:4675"
    ],
    "origin": "pascal",
    "source": "ledger"
