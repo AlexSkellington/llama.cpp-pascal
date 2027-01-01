@@ -382,8 +382,8 @@ int main(int argc, char ** argv) {
 
     GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_LP0049=0", "gdn", f_gdn_seq) == 0);
     GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_LP0049=1", "gdn", f_gdn_chunk) == 0);
-    GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_PASCAL_GDN=auto",    "gdn-step", f_step_base) == 0);
-    GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_PASCAL_GDN=sm-cols", "gdn-step", f_step_cols) == 0);
+    GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_PASCAL_GDN=legacy",  "gdn-step", f_step_base) == 0);
+    GGML_ASSERT(spawn_worker(argv[0], "GGML_CUDA_PASCAL_GDN=auto",    "gdn-step", f_step_cols) == 0);
 
     const auto mmvf_fast   = read_results(f_mmvf_fast);
     const auto mmvf_gen    = read_results(f_mmvf_gen);

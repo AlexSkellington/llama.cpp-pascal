@@ -29,7 +29,8 @@
     "off",
     "auto",
     "nc32",
-    "sm-cols"
+    "sm-cols",
+    "legacy"
    ],
    "default_mode": "auto"
   }
@@ -93,7 +94,7 @@
    "default": "auto (existing eligibility and switches)",
    "category": "gdn",
    "patch": "gdn-kernels",
-   "meaning": "off bypasses the chunked scan and replay optimization; nc32 requests 32 state columns per scan block; sm-cols runs 1 to 32 tokens on the step kernel with two state columns per thread and blocks sized by SM count.",
+   "meaning": "off bypasses the chunked scan and replay optimization; nc32 requests 32 state columns per scan block; auto (default on sm_61) and sm-cols run 1 to 32 tokens on the SM-sized two-column step kernel; legacy restores the prior step kernel.",
    "read_at": [
     "ggml/include/ggml-pascal-modes.h:46"
    ],

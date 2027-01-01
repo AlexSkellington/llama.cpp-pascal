@@ -253,11 +253,16 @@ static bool Alex_C_T_gdn_cols(
         int64_t S_v, int64_t H, int64_t n_tokens, int64_t n_seqs, int64_t sq1, int64_t sq2, int64_t sq3, int64_t sv1, int64_t sv2, int64_t sv3,
         int64_t sb1, int64_t sb2, int64_t sb3, const uint3 neqk1_magic, const uint3 rq3_magic, float scale, const gdn_replay_args & rep,
         cudaStream_t stream, bool prologue) {
-    if (std::strcmp(ggml_pascal_gdn_mode(), "sm-cols") != 0) {
+    const char * gdn_mode = ggml_pascal_gdn_mode();
+    const bool force_sm_cols = std::strcmp(gdn_mode, "sm-cols") == 0;
+    if (!force_sm_cols && std::strcmp(gdn_mode, "auto") != 0) {
         return false;
     }
     const auto & dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
     if (dev.cc != GGML_CUDA_CC_DP4A || !alex_c_t_gdn_cols_ok(S_v, n_tokens)) {
+        return false;
+    }
+    if (!force_sm_cols && !alex_c_t_gdn_cols_auto_ok(H * n_seqs, dev.nsm)) {
         return false;
     }
     PASCAL_FIRED_MODE("gdn-kernels", "sm-cols");
