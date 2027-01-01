@@ -171,13 +171,10 @@ static void lp0029_init(alexct_p2p_ar * c) {
     const char * mx = getenv("GGML_CUDA_LP0029_MAX");
     const char * nb = getenv("GGML_CUDA_LP0029_BLOCKS");
     c->lp0029_max    = mx ? atoll(mx) : 32768;
-    const bool both_sm61 = ggml_cuda_info().devices[d0].cc == GGML_CUDA_CC_DP4A &&
-                           ggml_cuda_info().devices[d1].cc == GGML_CUDA_CC_DP4A;
-    const char * nb_eff = (nb && *nb) ? nb : (both_sm61 ? "sm" : nullptr);
-    c->lp0029_blocks = nb_eff ? atoi(nb_eff) : 8;
+    c->lp0029_blocks = nb ? atoi(nb) : 8;
     const int nsm = std::min(ggml_cuda_info().devices[d0].nsm, ggml_cuda_info().devices[d1].nsm);
     int per_sm = 0;
-    if (Alex_C_T_ar_blocks_by_sm(nb_eff, per_sm) && per_sm <= 1) {
+    if (Alex_C_T_ar_blocks_by_sm(nb, per_sm) && per_sm <= 1) {
         c->lp0029_nsm    = nsm;
         c->lp0029_blocks = std::min(std::max(nsm, Alex_C_T_ar_small_min), LP0029_MAX_BLOCKS);
     }
