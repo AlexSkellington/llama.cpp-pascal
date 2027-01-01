@@ -46,6 +46,7 @@ struct alexct_p2p_ar {
     // local patch 0029: one-shot direct-P2P all-reduce for small FP32 tensors (2 GPUs).
     bool                        lp0029_ready  = false;
     int                         lp0029_blocks = 8;
+    int                         lp0029_nsm    = 0;      // > 0: grid by size and SM count (GGML_CUDA_LP0029_BLOCKS=sm)
     int64_t                     lp0029_max    = 0;
     float *                     lp0029_recv[2] = {nullptr, nullptr};   // on device r: 2 slots x lp0029_max floats
     unsigned int *              lp0029_flag[2] = {nullptr, nullptr};   // on device r: written by the peer

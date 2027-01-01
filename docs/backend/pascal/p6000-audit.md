@@ -34,6 +34,15 @@ Line numbers are at pascal `97745fcc1`.
 | KV planner, fit, auto split | `common/pascal/fit/common-kv-plan.h`, `src/pascal/fit/llama-fit.cpp`, `src/llama-model.cpp:505` | free and total memory read per GPU; equal cards (within 1/16) keep the equal split |
 | Adaptive ubatch memory ladder (0175) | `src/pascal/ubatch/llama-ubatch.cpp:133` | measured on the real graph at load |
 
+### The attention split over the cache
+
+`launch_fattn` reads the SM count and the blocks per SM, so decode fills one wave on every card. Two effects of 30 SMs remain. Both can only be
+changed by splitting the cache into other parts, which adds the same numbers in another order and changes the last bits of the output, so they stay.
+
+- **Short caches.** 90 blocks over 4,096 cells are 128 tiles: some blocks get 2, others 1, and 71% of the wave is used (computed). From 16,384 cells on it is 94% or more.
+- **Prompt batches of 1,024 tokens.** With one K/V head per card, 4 queries per block and 3 blocks per SM the rule takes 7 cache parts at 30 SMs and 3 at 20, since 3 parts fill 94% of
+  the waves and the rule wants 95%. Each part is stored and added up once more. The kernel that adds the parts reads 16 of them at a time (machine code, not timed), so their number alone should cost little.
+
 ## Measure on the P6000 (no rule follows from the hardware)
 
 | Item | File:line | P5000 value | What 30 SMs / 24 GB can change |
@@ -53,8 +62,8 @@ Line numbers are at pascal `97745fcc1`.
 | Attention: vec kernel only where the tile path needs F16 copies | `ggml/src/ggml-cuda/fattn.cu:802` | tile path for 2-token batches | per-block, expected the same |
 | Staged prefill attention band | `pascal/fattn/pascal-attention-policy.h:20` | >= 32768 rows, 1024 queries, <= 262144 rows | depends on tiles per wave and memory: re-check the band |
 | Indexer DP4A kernel from 1024 pools (0174c) | `ggml/src/ggml-cuda/lightning-indexer.cu:715` | 1024 pools (4k tokens) | the vec kernel fills the GPU with one warp per key: the crossover may move up |
-| P2P all-reduce, decode size (0029) | `pascal/allreduce/p2p-allreduce.cu:167`, `:168` | <= 32768 floats, 8 blocks | bound by the PCIe link and its latency, not the SMs; confirm on the P6000 pair's slots |
-| P2P int8 all-reduce (0077) | `p2p-allreduce.cu:450`, `:451` | <= 6291456 floats, 20 blocks | 20 is the P5000's SM count, but the transfer is link-bound; sweep 20 vs 30 blocks before changing it |
+| P2P all-reduce, decode size (0029) | `pascal/allreduce/p2p-allreduce.cu:167`, `:168` | <= 32768 floats, 8 blocks | bound by the PCIe link and its latency, not the SMs; confirm on the P6000 pair's slots. `GGML_CUDA_LP0029_BLOCKS=sm` sizes it by values and SM count ([allreduce.md](allreduce.md#blocks-by-sm-count)) |
+| P2P int8 all-reduce (0077) | `p2p-allreduce.cu:450`, `:451` | <= 6291456 floats, 20 blocks | 20 is the P5000's SM count, but the transfer is link-bound; sweep 20 vs 30 blocks before changing it. `GGML_CUDA_LP0077_BLOCKS=sm` gives every SM the same number |
 | Copy-engine all-reduce (0091) | `p2p-allreduce.cu:405` | up to 1024 blocks of 256 threads | grid-stride; expected the same |
 | MTP draft lengths and goodput rule | `common/speculative.cpp:1997`, `common/pascal/spec/draft-n-goodput.h:19` | n-max 3 vs 2 by depth, ~45 ms switch cost | draft vs verify cost ratio shifts with faster decode; re-run the goodput sweep |
 | Adaptive ubatch speed table | `src/pascal/ubatch/llama-ubatch.cpp:55` (file in `LLAMA_UB_SPEED_TABLE`), `tests/pascal/ubatch/ub_calibrate.py` | rows per model and GPU set | keys name the GPUs, so P5000 rows never match a P6000 pair: without new rows the memory fit alone picks the ubatch. Calibrate one table per model on the pair |
