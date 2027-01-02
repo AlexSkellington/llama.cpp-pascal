@@ -4,7 +4,7 @@ From [sampling.json](sampling.json).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_KTP_TOPK` | env | on (=0 off) | sampling-selection | kt-prefill: sm_61 radix top-k path | `ggml/src/ggml-cuda/top-k.cu:272` | pascal | code (read by eye) |
+| `GGML_CUDA_KTP_TOPK` | env | on (=0 off) | sampling-selection | kt-prefill: sm_61 radix top-k path | `ggml/src/ggml-cuda/top-k.cu:261` | pascal | code (read by eye) |
 | `GGML_CUDA_PASCAL_SAMPLING_DEVICE` | env | auto (existing eligibility and switches) | sampling-device | Device-resident sampling and speculative verification; off uses the host chain. | `ggml/include/ggml-pascal-modes.h:70` | pascal | code |
 | `GGML_CUDA_PASCAL_SAMPLING_SELECTION` | env | auto (existing eligibility and switches) | sampling-selection | GPU top-k lists and host top-k shortcut; the normal samplers stay available. | `ggml/include/ggml-pascal-modes.h:62` | pascal | code |
 | `LLAMA_LP131` | env | on (=0 off) | sampling-selection | keep the top-k shortcuts under a ban-only (-inf) logit bias | `common/pascal/sampling/sampling-ban-shortcut.h:18` | pascal | ledger |

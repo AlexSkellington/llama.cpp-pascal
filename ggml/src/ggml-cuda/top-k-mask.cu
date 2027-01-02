@@ -187,11 +187,32 @@ static __global__ void top_k_rows_kernel(
         if (e < n_top*n_blk) {
             const int64_t k = e / n_blk;
             const int32_t p = picks[k];
-            int64_t r = 0;
-            for (int64_t j = 0; j < n_top; ++j) {
-                r += picks[j] < p || (picks[j] == p && j < k);
+            int32_t r = 0;
+            if (n_top <= INT32_MAX) {
+                const int32_t n_top32 = (int32_t) n_top;
+                const int32_t k32     = (int32_t) k;
+                if (n_blk == 4 && int64_t(blockIdx.y + 1)*blockDim.x <= n_top*4) {
+                    // 4 consecutive threads share the same pick k; each scans 1/4 of picks[] with zero bank conflicts.
+                    const int sub = threadIdx.x & 3;
+#pragma unroll 8
+                    for (int32_t j = sub; j < n_top32; j += 4) {
+                        const int32_t pj = picks[j];
+                        r += (pj < p) | ((pj == p) & (j < k32));
+                    }
+                    r = warp_reduce_sum<4>(r);
+                } else {
+#pragma unroll 4
+                    for (int32_t j = 0; j < n_top32; ++j) {
+                        const int32_t pj = picks[j];
+                        r += (pj < p) | ((pj == p) & (j < k32));
+                    }
+                }
+            } else {
+                for (int64_t j = 0; j < n_top; ++j) {
+                    r += picks[j] < p || (picks[j] == p && j < k);
+                }
             }
-            d = r*n_blk + e % n_blk;
+            d = int64_t(r)*n_blk + e % n_blk;
             bool live = p >= 0 && p < n_pick;
             if (live && score) {
                 live = score[p*ss0 + i1*ss1 + i2*ss2 + i3*ss3] > -INFINITY;

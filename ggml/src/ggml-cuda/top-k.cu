@@ -257,6 +257,16 @@ static void top_k_radix_cuda(
     constexpr int BLOCK_SIZE = 256;
     constexpr int RADIX_BITS = 8;
     constexpr int NBINS = 1 << RADIX_BITS;
+
+    static const bool ktp_topk_env = [] { const char * e = getenv("GGML_CUDA_KTP_TOPK"); return !(e && e[0] == '0'); }();
+    const auto & dev = ggml_cuda_info().devices[ggml_cuda_get_device()];
+    const bool ktp_topk = ktp_topk_env && dev.cc == 610 && NBINS == BLOCK_SIZE;
+    if (ktp_topk && nrows <= INT_MAX && (ncols <= 16384 || (ncols <= 65536 && nrows >= dev.nsm))) {
+        ktp_top_k_radix_fused<BLOCK_SIZE, RADIX_BITS>
+            <<<(int) nrows, BLOCK_SIZE, 0, stream>>>(src, dst, ncols, k);
+        return;
+    }
+
     const int blocks_per_row = (int) std::min<int64_t>(((int64_t) ncols + 1023) / 1024, 64);
     // each block of a row reads a contiguous range of whole tiles
     const int block_cols = (int) (((int64_t) ncols + blocks_per_row * BLOCK_SIZE - 1) / (blocks_per_row * BLOCK_SIZE) * BLOCK_SIZE);
@@ -268,9 +278,6 @@ static void top_k_radix_cuda(
     ggml_cuda_pool_alloc<int> histograms_alloc(pool, (size_t) chunk_nrows * blocks_per_row * NBINS);
     top_k_radix_state * states = states_alloc.get();
     int * histograms = histograms_alloc.get();
-
-    static const bool ktp_topk_env = [] { const char * e = getenv("GGML_CUDA_KTP_TOPK"); return !(e && e[0] == '0'); }();
-    const bool ktp_topk = ktp_topk_env && ggml_cuda_info().devices[ggml_cuda_get_device()].cc == 610 && NBINS == BLOCK_SIZE;
 
     for (int64_t i = 0; i < nrows; i += chunk_nrows) {
         const int iter_nrows = std::min(chunk_nrows, nrows - i);

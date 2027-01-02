@@ -750,16 +750,27 @@ void ggml_cuda_lightning_indexer(ggml_backend_cuda_context & ctx, ggml_tensor * 
             }();
             score_mode = selected;
         }
-        if (pascal_score && n_stream == 1 && n_batch <= 4 && n_kv >= 1024 &&
+        if (pascal_score && n_stream == 1 && n_batch <= 8 && n_kv >= 1024 &&
                 nbk2 % 2 == 0 && uintptr_t(k_d) % 2 == 0 && strcmp(score_mode, "dp2a") == 0) {
             constexpr int threads = 128;
             const dim3 grid((n_kv + threads - 1) / threads);
+            auto launch_dp2a = [&](auto tag) {
+                using KT = decltype(tag);
+                if (n_batch == 1) {
+                    lp0252_indexer_rows<KT, 1><<<grid, threads, 0, ctx.stream()>>>(
+                        q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                } else if (n_batch <= 4) {
+                    lp0252_indexer_rows<KT, 4><<<grid, threads, 0, ctx.stream()>>>(
+                        q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                } else {
+                    lp0252_indexer_rows<KT, 8><<<grid, threads, 0, ctx.stream()>>>(
+                        q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                }
+            };
             if (k->type == GGML_TYPE_IQ4_NL) {
-                lp0252_indexer_rows<block_iq4_nl><<<grid, threads, 0, ctx.stream()>>>(
-                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                launch_dp2a(block_iq4_nl{});
             } else {
-                lp0252_indexer_rows<block_q8_0><<<grid, threads, 0, ctx.stream()>>>(
-                    q_d, k_d, w_d, m_d, dst_d, r_d, n_batch, n_kv, nb1, nbq1, nbq2, nbk2, nbw1, nbm1);
+                launch_dp2a(block_q8_0{});
             }
             CUDA_CHECK(cudaGetLastError());
             PASCAL_FIRED("0252");

@@ -196,7 +196,7 @@
    "patch": "fit-kv-pool",
    "meaning": "LLAMA_KV_PAGED: decode/verify gathers each chat's own cells from a shared pool",
    "read_at": [
-    "ggml/src/ggml-cuda/lightning-indexer.cu:778",
+    "ggml/src/ggml-cuda/lightning-indexer.cu:789",
     "src/llama-kv-cache.cpp:1477"
    ],
    "origin": "pascal",

@@ -78,7 +78,7 @@
    "patch": "sampling-selection",
    "meaning": "kt-prefill: sm_61 radix top-k path",
    "read_at": [
-    "ggml/src/ggml-cuda/top-k.cu:272"
+    "ggml/src/ggml-cuda/top-k.cu:261"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
