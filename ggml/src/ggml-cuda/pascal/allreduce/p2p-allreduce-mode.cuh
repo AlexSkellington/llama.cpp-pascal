@@ -224,19 +224,15 @@ bool pascal_allreduce_copy_fp32(alexct_p2p_ar * c, ggml_tensor ** tensors, int64
 }
 
 template <bool wide, bool block16, bool adaptive = false, bool compact = false>
-static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** tensors, int64_t ne, int mode) {
+static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** tensors, int64_t base, int64_t ne, int mode) {
     if (!c->copy_pipeline_ready || ne < pascal_copy_pipeline_min) {
-        lp0091_allreduce<wide, block16, adaptive, compact>(c, tensors, ne, mode);
+        lp0091_allreduce<wide, block16, adaptive, compact>(c, tensors, base, ne, mode);
         return;
     }
     cudaStream_t compute[2];
     for (int r = 0; r < 2; ++r) {
         auto * ctx = static_cast<ggml_backend_cuda_context *>(c->backends[r]->context);
-        ggml_cuda_set_device(c->dev_ids[r]);
         compute[r] = ctx->stream();
-        if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
-            CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), compute[r]));
-        }
     }
 
     const int64_t cut = GGML_PAD(ne / 2, 512);
@@ -253,7 +249,7 @@ static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** te
             ggml_cuda_set_device(c->dev_ids[r]);
             auto * payload = reinterpret_cast<packet *>(span.payload(c->lp0091_sq[r], packed));
             auto * scales = span.scales(c->lp0091_sq[r], c->lp0091_sd[r], packed);
-            auto * data = static_cast<const float *>(tensors[r]->data) + offset[k];
+            auto * data = static_cast<const float *>(tensors[r]->data) + base + offset[k];
             lp0091_quant<wide, block16, adaptive, compact><<<blocks, threads, 0, compute[r]>>>(data, payload, scales, packets, mode);
             CUDA_CHECK(cudaGetLastError());
             CUDA_CHECK(cudaEventRecord(c->copy_input_ready[r][k], compute[r]));
@@ -278,7 +274,7 @@ static void pascal_allreduce_copy_quantized(alexct_p2p_ar * c, ggml_tensor ** te
             CUDA_CHECK(cudaStreamWaitEvent(compute[r], c->copy_complete[r][k], 0));
             CUDA_CHECK(cudaStreamWaitEvent(compute[r], c->copy_complete[1 - r][k], 0));
             lp0091_combine<wide, block16, adaptive, compact><<<blocks, threads, 0, compute[r]>>>(
-                static_cast<float *>(tensors[r]->data) + offset[k],
+                static_cast<float *>(tensors[r]->data) + base + offset[k],
                 reinterpret_cast<const packet *>(span.payload(c->lp0091_sq[r], packed)),
                 span.scales(c->lp0091_sq[r], c->lp0091_sd[r], packed),
                 reinterpret_cast<const packet *>(span.payload(c->lp0091_rq[r], packed)),
