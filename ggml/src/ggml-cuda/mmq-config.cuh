@@ -504,26 +504,10 @@ extern DECL_MMQ_CASE_W4A4(GGML_TYPE_NVFP4);
 // a319373bc row-innermost MoE grid order on sm_61: on unless GGML_CUDA_MMQ_ROW_INNERMOST=0 (read once, mmq.cu).
 bool ggml_cuda_mmq_row_innermost_enabled();
 
-// Alex_C.T 0210: on unless GGML_CUDA_ALEX_C_T_SPLIT=0 (read once, mmq.cu).
-bool Alex_C_T_split_enabled();
+// Alex_C.T 0210: 0 = off, 1 = legacy (< nsm equal-K only), 2 = SM-aware Stream-K (read once in mmq.cu).
+int Alex_C_T_split_mode();
+inline bool Alex_C_T_split_enabled() { return Alex_C_T_split_mode() > 0; }
 
-// Alex_C.T 0210: fewer tiles than SMs leave SMs idle. Returns the number of blocks that split every tile into equal K ranges, 0 to keep one
-// block per tile. Costs in 1/5 of a K chunk, measured on a P5000: a chunk takes 2.2x as long with two blocks per SM, the fixup kernel 1.6 chunks.
-// time: the cost of the choice, fixup included; 5*k_chunks = one block per tile
-static int Alex_C_T_split_blocks(const int ntiles, const int k_chunks, const int nsm, const int occupancy, int * time = nullptr) {
-    int blocks = 0;
-    int best   = 5*k_chunks - 8;
-    for (int s = 2; ntiles < nsm && s <= std::min(k_chunks, nsm*occupancy / ntiles); s++) {
-        const int q    = (k_chunks + s - 1) / s;               // chunks of the longest range
-        const int b    = ntiles * ((k_chunks + q - 1) / q);    // fewest blocks that keep it
-        const int cost = q * (b > nsm ? 11 : 5);
-        if (cost < best) {
-            best   = cost;
-            blocks = b;
-        }
-    }
-    if (time) {
-        *time = best + 8;
-    }
-    return blocks;
-}
+// Alex_C.T 0210: SM-aware Stream-K block count for P2000..P6000 (nsm = 8, 10, 14, 20, 30).
+// Defined in mmq.cu so launch heuristics stay fast to tune and pass J / occupancy directly.
+int Alex_C_T_split_blocks(int ntiles, int k_chunks, int nsm, int occupancy, int J = 64, int * time = nullptr, int mode = -1);
