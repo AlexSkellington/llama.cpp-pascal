@@ -1457,7 +1457,7 @@ private:
             mparams.split_devices    = lp163_devs.size() > 1 ? lp163_devs.data() : nullptr;
             mparams.n_split_devices  = lp163_devs.size() > 1 ? (int32_t) lp163_devs.size() : 0;
             mparams.print_timings    = false;
-            mparams.n_threads        = params_base.cpuparams.n_threads;
+            mparams.n_threads        = std::max(params_base.cpuparams.n_threads, params_base.cpuparams_batch.n_threads);
             mparams.flash_attn_type  = params_base.flash_attn_type;
             mparams.warmup           = params_base.warmup;
             mparams.image_min_tokens = params_base.image_min_tokens;

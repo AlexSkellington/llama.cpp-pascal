@@ -1,3 +1,6 @@
+#if defined(__AVX2__) && defined(__F16C__)
+#include <immintrin.h>
+#endif
 #define GGML_COMMON_IMPL_C
 #include "ggml-common.h"
 
@@ -571,6 +574,23 @@ void dequantize_row_q8_0(const block_q8_0 * GGML_RESTRICT x, float * GGML_RESTRI
 
     const int nb = k / qk;
 
+#if defined(__AVX2__) && defined(__F16C__)
+    for (int i = 0; i < nb; i++) {
+        const __m256 d = _mm256_broadcastss_ps(_mm_cvtph_ps(_mm_cvtsi32_si128((int) (uint16_t) x[i].d)));
+        const int8_t * qs = x[i].qs;
+        float * out = y + (size_t) i * qk;
+
+        const __m256 v0 = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *) (qs +  0)))), d);
+        const __m256 v1 = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *) (qs +  8)))), d);
+        const __m256 v2 = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *) (qs + 16)))), d);
+        const __m256 v3 = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *) (qs + 24)))), d);
+
+        _mm256_storeu_ps(out +  0, v0);
+        _mm256_storeu_ps(out +  8, v1);
+        _mm256_storeu_ps(out + 16, v2);
+        _mm256_storeu_ps(out + 24, v3);
+    }
+#else
     for (int i = 0; i < nb; i++) {
         const float d = GGML_FP16_TO_FP32(x[i].d);
 
@@ -578,6 +598,7 @@ void dequantize_row_q8_0(const block_q8_0 * GGML_RESTRICT x, float * GGML_RESTRI
             y[i*qk + j] = x[i].qs[j]*d;
         }
     }
+#endif
 }
 
 void dequantize_row_mxfp4(const block_mxfp4 * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
@@ -2852,6 +2873,22 @@ void dequantize_row_iq4_nl(const block_iq4_nl * GGML_RESTRICT x, float * GGML_RE
     assert(k % QK4_NL == 0);
     const int64_t nb = k / QK4_NL;
 
+#if defined(__AVX2__) && defined(__F16C__)
+    const __m128i lut = _mm_loadu_si128((const __m128i *) kvalues_iq4nl);
+    const __m128i m4b = _mm_set1_epi8(0x0f);
+    for (int64_t i = 0; i < nb; i++) {
+        const __m256  d  = _mm256_broadcastss_ps(_mm_cvtph_ps(_mm_cvtsi32_si128((int) (uint16_t) x[i].d)));
+        const __m128i q  = _mm_loadu_si128((const __m128i *) x[i].qs);
+        const __m128i lo = _mm_shuffle_epi8(lut, _mm_and_si128(q, m4b));
+        const __m128i hi = _mm_shuffle_epi8(lut, _mm_and_si128(_mm_srli_epi16(q, 4), m4b));
+
+        _mm256_storeu_ps(y +  0, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(lo)), d));
+        _mm256_storeu_ps(y +  8, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(lo, 8))), d));
+        _mm256_storeu_ps(y + 16, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(hi)), d));
+        _mm256_storeu_ps(y + 24, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(hi, 8))), d));
+        y += QK4_NL;
+    }
+#else
     for (int i = 0; i < nb; i++) {
 
         const uint8_t * qs = x[i].qs;
@@ -2864,12 +2901,37 @@ void dequantize_row_iq4_nl(const block_iq4_nl * GGML_RESTRICT x, float * GGML_RE
         y  += QK4_NL;
         qs += QK4_NL/2;
     }
+#endif
 }
 
 void dequantize_row_iq4_xs(const block_iq4_xs * GGML_RESTRICT x, float * GGML_RESTRICT y, int64_t k) {
     assert(k % QK_K == 0);
     const int64_t nb = k / QK_K;
 
+#if defined(__AVX2__) && defined(__F16C__)
+    const __m128i lut = _mm_loadu_si128((const __m128i *) kvalues_iq4nl);
+    const __m128i m4b = _mm_set1_epi8(0x0f);
+    for (int64_t i = 0; i < nb; i++) {
+        const uint8_t * qs = x[i].qs;
+        const float d = _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128((int) (uint16_t) x[i].d)));
+        uint16_t sh = x[i].scales_h;
+        for (int ib = 0; ib < QK_K/32; ++ib) {
+            const int ls = ((x[i].scales_l[ib/2] >> 4*(ib%2)) & 0xf) | ((sh & 3) << 4);
+            sh >>= 2;
+            const __m256  dl = _mm256_set1_ps(d * (ls - 32));
+            const __m128i q  = _mm_loadu_si128((const __m128i *) qs);
+            const __m128i lo = _mm_shuffle_epi8(lut, _mm_and_si128(q, m4b));
+            const __m128i hi = _mm_shuffle_epi8(lut, _mm_and_si128(_mm_srli_epi16(q, 4), m4b));
+
+            _mm256_storeu_ps(y +  0, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(lo)), dl));
+            _mm256_storeu_ps(y +  8, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(lo, 8))), dl));
+            _mm256_storeu_ps(y + 16, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(hi)), dl));
+            _mm256_storeu_ps(y + 24, _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(hi, 8))), dl));
+            y  += 32;
+            qs += 16;
+        }
+    }
+#else
     for (int i = 0; i < nb; i++) {
 
         const uint8_t * qs = x[i].qs;
@@ -2887,6 +2949,7 @@ void dequantize_row_iq4_xs(const block_iq4_xs * GGML_RESTRICT x, float * GGML_RE
             qs += 16;
         }
     }
+#endif
 }
 
 //===================================== Q8_K ==============================================

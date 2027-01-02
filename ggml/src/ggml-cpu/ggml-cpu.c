@@ -51,9 +51,6 @@
 #include "llamafile/sgemm.h"
 #endif
 
-#ifdef GGML_USE_CPU_RISCV64_SPACEMIT
-#    include "spacemit/ime.h"
-#endif
 
 // Note: once we move threading into a separate C++ file
 // will use std::hardware_destructive_interference_size instead of hardcoding it here
@@ -2641,12 +2638,19 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
         case GGML_OP_LOG:
         case GGML_OP_SIN:
         case GGML_OP_COS:
+            {
+                n_tasks = ggml_nelements(node) >= 8192 ? n_threads : 1;
+            } break;
         case GGML_OP_SUM:
+            {
+                n_tasks = 1;
+            } break;
         case GGML_OP_SUM_ROWS:
         case GGML_OP_MEAN:
         case GGML_OP_ARGMAX:
             {
-                n_tasks = 1;
+                const int64_t nr = ggml_nrows(node->src[0]);
+                n_tasks = (ggml_nelements(node->src[0]) >= 8192 && nr > 1) ? MIN(n_threads, (int) nr) : 1;
             } break;
         case GGML_OP_COUNT_EQUAL:
         case GGML_OP_SOLVE_TRI:
@@ -2685,7 +2689,7 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
                 case GGML_UNARY_OP_ROUND:
                 case GGML_UNARY_OP_TRUNC:
                     {
-                        n_tasks = 1;
+                        n_tasks = ggml_nelements(node) >= 8192 ? n_threads : 1;
                     } break;
 
                 case GGML_UNARY_OP_GELU:
@@ -2736,10 +2740,13 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
             } break;
         case GGML_OP_GET_ROWS:
             {
-                // waking the other threads costs more than a small lookup, e.g. when this is the only CPU node of an offloaded model
-                n_tasks = ggml_nelements(node) >= 262144 ? n_threads : 1;
+                // 2D block-sharded GET_ROWS scales down to smaller multi-token batches (e.g. per_layer_token_embd)
+                n_tasks = ggml_nelements(node) >= 32768 ? n_threads : 1;
             } break;
         case GGML_OP_SCALE:
+            {
+                n_tasks = ggml_nelements(node) >= 8192 ? n_threads : 1;
+            } break;
         case GGML_OP_SET:
         case GGML_OP_RESHAPE:
         case GGML_OP_VIEW:
@@ -2760,7 +2767,7 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
             } break;
         case GGML_OP_CLAMP:
             {
-                n_tasks = 1; //TODO
+                n_tasks = ggml_nelements(node) >= 8192 ? n_threads : 1;
             } break;
         case GGML_OP_SOFT_MAX:
             {
@@ -3543,9 +3550,6 @@ static thread_ret_t ggml_graph_compute_thread(void * data) {
 
     ggml_barrier(state->threadpool);
 
-#ifdef GGML_USE_CPU_RISCV64_SPACEMIT
-    ggml_backend_cpu_riscv64_spacemit_clear_numa_thread_affinity_threaded(state->ith);
-#endif
 
     return 0;
 }
