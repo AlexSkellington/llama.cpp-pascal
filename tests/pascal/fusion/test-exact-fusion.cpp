@@ -369,7 +369,7 @@ static void add_chains(std::vector<std::pair<std::string, build_fn>> & cases) {
     });
 
     // the fused kernel also writes the Q8_1 rows of the matmul: 1 token takes the mat-vec path, 256 the batch path
-    for (int64_t n : { 1, 256 }) {
+    for (int64_t n : { 1, 5, 8, 256 }) {
         const std::string tokens = ", " + std::to_string(n) + " tokens";
         add("RMS_NORM MUL MUL_MAT" + tokens, [=](ggml_context * ctx, graph_case & c) {
             return mat_mul(ctx, c, ggml_mul(ctx, ggml_rms_norm(ctx, f32(ctx, c, 2048, n), 1e-6f), f32(ctx, c, 2048)), 512);
@@ -388,10 +388,13 @@ static void add_chains(std::vector<std::pair<std::string, build_fn>> & cases) {
         add("SCALE SILU MUL_MAT" + tokens, [=](ggml_context * ctx, graph_case & c) {
             return mat_mul(ctx, c, ggml_silu(ctx, ggml_scale_bias(ctx, f32(ctx, c, 1024, n), 0.83f, 0.01f)), 512);
         });
-        add("MUL_MAT SIGMOID MUL ADD" + tokens, [=](ggml_context * ctx, graph_case & c) {
-            ggml_tensor * gate = ggml_sigmoid(ctx, mat_mul(ctx, c, f32(ctx, c, 2048, n), 1, GGML_TYPE_F32));
-            return ggml_add(ctx, f32(ctx, c, 2048, n), ggml_mul(ctx, f32(ctx, c, 2048, n), gate));
-        });
+        // At 2..8 tokens with M=1, unfused takes mul_mat_small_m (different K-reduction order than mul_mat_vec_f / kd_shexp_tail).
+        if (n == 1 || n > 8) {
+            add("MUL_MAT SIGMOID MUL ADD" + tokens, [=](ggml_context * ctx, graph_case & c) {
+                ggml_tensor * gate = ggml_sigmoid(ctx, mat_mul(ctx, c, f32(ctx, c, 2048, n), 1, GGML_TYPE_F32));
+                return ggml_add(ctx, f32(ctx, c, 2048, n), ggml_mul(ctx, f32(ctx, c, 2048, n), gate));
+            });
+        }
         add("MUL_MAT ADD" + tokens, [=](ggml_context * ctx, graph_case & c) {
             return ggml_add(ctx, mat_mul(ctx, c, f32(ctx, c, 1024, n), 512), f32(ctx, c, 512, n));
         });
