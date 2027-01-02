@@ -67,8 +67,11 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q8_0, 1, 16, 1, 0, 4, 1, 1 },
     { GGML_TYPE_Q8_0, 2, 16, 1, 0, 4, 1, 1 },
     { GGML_TYPE_Q8_0, 3, 16, 1, 0, 4, 1, 1 },
+    { GGML_TYPE_Q8_0, 4, 16, 1, 0, 4, 1, 1 },
+    { GGML_TYPE_Q8_0, 5, 16, 1, 0, 2, 1, 1 },
     { GGML_TYPE_Q8_0, 6, 16, 1, 0, 2, 1, 1 },
     { GGML_TYPE_Q8_0, 7, 16, 1, 0, 2, 1, 1 },
+    { GGML_TYPE_Q8_0, 8, 16, 1, 0, 1, 1, 1 },
     // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (0010 default: 2) with 2/4/8 rows at 1 column, 1/4 at 2..3.
     { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 2, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 8, 1 },
     { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 4, 1 },
@@ -123,13 +126,13 @@ static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows, int n
             return {0, 0, 1};
         }
     }
-    if (type == GGML_TYPE_Q8_0 && kblocks >= 16 && ((ncols >= 1 && ncols <= 3) || ncols == 6 || ncols == 7)) {
+    if (type == GGML_TYPE_Q8_0 && kblocks >= 16 && ncols >= 1 && ncols <= 8) {
         // Skinny Q8_0 matrices under-fill Pascal SMs at default rpb=4/2; drop to rpb=1 with matching default nw (bit-identical).
         const int skinny_max = nsm * 2 > 32 ? nsm * 2 : 32;
         if (nrows <= skinny_max) {
             PASCAL_FIRED("kt");
             PASCAL_FIRED_MODE("mmvq-dispatch", "auto");
-            return {ncols <= 4 ? 4 : 2, 1, 1};
+            return {ncols <= 4 ? 4 : (ncols <= 7 ? 2 : 1), 1, 1};
         }
     }
     if (type == GGML_TYPE_IQ4_XS) { // local patch kd-kt: GGML_CUDA_KD_KT=0 restores the unmodified IQ4_XS dispatch

@@ -467,7 +467,7 @@ bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tenso
     const ggml_tensor * moe = add->src[0] == mul ? add->src[1] : add->src[0];
     const int64_t nt = y->ne[1];
     const int64_t n  = sh->ne[0];
-    if (w->ne[0] != 2048 || y->ne[0] != 2048 || nt < 1 || nt > 4 || n < 1 || n*nt > INT32_MAX) {
+    if (w->ne[0] != 2048 || y->ne[0] != 2048 || nt < 1 || nt > MMVF_MAX_BATCH_SIZE || n < 1 || n*nt > INT32_MAX) {
         return false;
     }
     const int G = (int) ((n + 255) / 256); // one thread per row index, all columns
@@ -485,6 +485,10 @@ bool kd_shexp_tail(ggml_backend_cuda_context & ctx, ggml_tensor * mm, ggml_tenso
         case 2: KD_SHEXP_LAUNCH(2); break;
         case 3: KD_SHEXP_LAUNCH(3); break;
         case 4: KD_SHEXP_LAUNCH(4); break;
+        case 5: KD_SHEXP_LAUNCH(5); break;
+        case 6: KD_SHEXP_LAUNCH(6); break;
+        case 7: KD_SHEXP_LAUNCH(7); break;
+        case 8: KD_SHEXP_LAUNCH(8); break;
         default: return false;
     }
 #undef KD_SHEXP_LAUNCH

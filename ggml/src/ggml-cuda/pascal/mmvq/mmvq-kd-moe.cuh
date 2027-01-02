@@ -41,7 +41,7 @@ static kd_moe_cfg kd_moe_default(ggml_type type, int ncols_dst, int nsm) {
 #endif
 }
 
-static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst, int nsm) {
+static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst, int nsm, bool down_iq4 = false) {
     static const int en = [] {
         const char * e = getenv("GGML_CUDA_KD_MOE");
         return pascal_mmvq_experts_enabled() && PASCAL_ON("kd-moe", !e || atoi(e) != 0);
@@ -61,25 +61,21 @@ static kd_moe_cfg kd_moe_pick(ggml_type type, int ncols_dst, int nsm) {
     if (strcmp(pascal_mmvq_experts_mode(), "rpb8") == 0) {
         return {8, 1, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
     }
+    if (down_iq4) {
+        // IQ4_XS K=256 (G=4, ffn_down_exps): row-major (swap=1) + 64-bit w8 loads
+        return ncols_dst <= 3 ? kd_moe_cfg{2, 1, 1, 1} : kd_moe_cfg{4, 1, 1, 1};
+    }
     return kd_moe_default(type, ncols_dst, nsm);
 }
 
-template <ggml_type type>
-static bool kd_moe_try(
+template <ggml_type type, int G>
+static bool kd_moe_launch_g(
         const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
         const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
         const uint32_t stride_row_x, const uint32_t stride_col_y, const uint32_t stride_col_dst,
         const uint32_t stride_channel_x, const uint32_t stride_channel_y, const uint32_t stride_channel_dst,
         const uint32_t ncols_dst, const uint32_t ids_stride,
-        const int warp_size, const int nchannels_dst, cudaStream_t stream) {
-    constexpr int G = type == GGML_TYPE_Q4_K ? 4 : 1;   // the lane-group count the unmodified dispatch picks for these K
-    constexpr uint32_t K = type == GGML_TYPE_Q4_K ? 256 : 2048;
-    const int dev = ggml_cuda_get_device();
-    const auto & dev_info = ggml_cuda_info().devices[dev];
-    if (ncols_x != K || ncols_dst < 1 || ncols_dst > 8 || warp_size != 32 || dev_info.cc != GGML_CUDA_CC_DP4A) {
-        return false;
-    }
-    const kd_moe_cfg c = kd_moe_pick(type, ncols_dst, dev_info.nsm);
+        const int warp_size, const int nchannels_dst, cudaStream_t stream, const kd_moe_cfg c) {
     if (c.rpb <= 0 || nrows_x % (c.rpb*G) != 0) {
         return false;
     }
@@ -118,5 +114,42 @@ static bool kd_moe_try(
         default: break;
     }
     return done;
+}
+
+template <ggml_type type>
+static bool kd_moe_try(
+        const void * vx, const void * vy, const int32_t * ids, const ggml_cuda_mm_fusion_args_device fusion, float * dst,
+        const uint32_t ncols_x, const uint3 nchannels_y, const uint32_t nrows_x,
+        const uint32_t stride_row_x, const uint32_t stride_col_y, const uint32_t stride_col_dst,
+        const uint32_t stride_channel_x, const uint32_t stride_channel_y, const uint32_t stride_channel_dst,
+        const uint32_t ncols_dst, const uint32_t ids_stride,
+        const int warp_size, const int nchannels_dst, cudaStream_t stream) {
+    const int dev = ggml_cuda_get_device();
+    const auto & dev_info = ggml_cuda_info().devices[dev];
+    if (ncols_dst < 1 || ncols_dst > 8 || warp_size != 32 || dev_info.cc != GGML_CUDA_CC_DP4A) {
+        return false;
+    }
+    if constexpr (type == GGML_TYPE_IQ4_XS) {
+        if (ncols_x == 2048) {
+            return kd_moe_launch_g<type, 1>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
+                stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride, warp_size, nchannels_dst, stream,
+                kd_moe_pick(type, ncols_dst, dev_info.nsm));
+        }
+        if (ncols_x == 256) {
+            return kd_moe_launch_g<type, 4>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
+                stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride, warp_size, nchannels_dst, stream,
+                kd_moe_pick(type, ncols_dst, dev_info.nsm, true));
+        }
+        return false;
+    }
+    if constexpr (type == GGML_TYPE_Q4_K) {
+        if (ncols_x == 256) {
+            return kd_moe_launch_g<type, 4>(vx, vy, ids, fusion, dst, ncols_x, nchannels_y, nrows_x, stride_row_x, stride_col_y, stride_col_dst,
+                stride_channel_x, stride_channel_y, stride_channel_dst, ncols_dst, ids_stride, warp_size, nchannels_dst, stream,
+                kd_moe_pick(type, ncols_dst, dev_info.nsm));
+        }
+        return false;
+    }
+    return false;
 }
 #endif

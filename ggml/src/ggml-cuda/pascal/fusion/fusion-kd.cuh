@@ -61,7 +61,7 @@ static bool lp0018_consumer_ok(const ggml_tensor * y, const ggml_tensor * x, int
     const ggml_tensor * w = y->src[0];
     const int64_t ncols = y->op == GGML_OP_MUL_MAT_ID ? y->ne[2] : y->ne[1];
     if (!w || !w->buffer || !ggml_is_quantized(w->type) || y->type != GGML_TYPE_F32 || !ggml_is_contiguous(y) ||
-            w->ne[0] != x->ne[0] || ncols < lp0148_min_ncols() || ncols > 4 ||
+            w->ne[0] != x->ne[0] || ncols < lp0148_min_ncols() || ncols > (y->op == GGML_OP_MUL_MAT_ID ? MMVQ_MOE_MAX_BATCH_SIZE : MMVQ_MAX_BATCH_SIZE) ||
             ggml_backend_buffer_get_usage(w->buffer) != GGML_BACKEND_BUFFER_USAGE_WEIGHTS ||
             ggml_cuda_op_mul_mat_use_fwht(y)) {
         return false;
@@ -210,7 +210,7 @@ static int kd_fuse_scale_silu(ggml_backend_cuda_context * ctx, ggml_cgraph * g, 
     const ggml_tensor * x = sc->src[0];
     if (sc->op != GGML_OP_SCALE || x->type != GGML_TYPE_F32 || sc->type != GGML_TYPE_F32 ||
             x->nb[0] != sizeof(float) || sc->nb[0] != sizeof(float) || !ggml_are_same_shape(x, sc) ||
-            sc->ne[2] != 1 || sc->ne[3] != 1 || sc->ne[1] < 1 || sc->ne[1] > 4 || sc->ne[0] > 4096) {
+            sc->ne[2] != 1 || sc->ne[3] != 1 || sc->ne[1] < 1 || sc->ne[1] > MMVQ_MAX_BATCH_SIZE || sc->ne[0] > 4096) {
         return 0;
     }
     const int j = kd_next_compute(g, i + 1, i + 8);
@@ -314,7 +314,7 @@ static int kd_fuse_shexp_tail(ggml_backend_cuda_context * ctx, ggml_cgraph * g, 
     if (w->type != GGML_TYPE_F32 || y->type != GGML_TYPE_F32 || mm->type != GGML_TYPE_F32 || mm->src[2] ||
             ggml_get_src_scale(mm, 0) != nullptr || ggml_cuda_op_mul_mat_use_fwht(mm) ||
             w->ne[0] != 2048 || w->ne[1] != 1 || w->ne[2] != 1 || w->ne[3] != 1 || !ggml_is_contiguous(w) ||
-            y->ne[0] != 2048 || y->ne[1] < 1 || y->ne[1] > 4 || y->ne[2] != 1 || y->ne[3] != 1 || !ggml_is_contiguous(y) ||
+            y->ne[0] != 2048 || y->ne[1] < 1 || y->ne[1] > MMVQ_MAX_BATCH_SIZE || y->ne[2] != 1 || y->ne[3] != 1 || !ggml_is_contiguous(y) ||
             !ggml_is_contiguous(mm) || ((uintptr_t) w->data) % 8 != 0 || ((uintptr_t) y->data) % 8 != 0) {
         return 0;
     }
