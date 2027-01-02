@@ -22,7 +22,7 @@ static kd_moe_cfg kd_moe_default(ggml_type type, int ncols_dst, int nsm) {
         if (ncols_dst == 3) {
             return type == GGML_TYPE_IQ4_XS ? kd_moe_cfg{4, 0, 1, 1} : kd_moe_cfg{4, 0, 0, 1};
         }
-        if (ncols_dst == 4 || ncols_dst == 5) {
+        if (ncols_dst >= 4 && ncols_dst <= 8) {
             return kd_moe_cfg{4, 0, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
         }
         return kd_moe_cfg{0, 0, 0, 0};
@@ -34,7 +34,7 @@ static kd_moe_cfg kd_moe_default(ggml_type type, int ncols_dst, int nsm) {
     if (ncols_dst == 3) {
         return kd_moe_cfg{4, 1, 1, 1};
     }
-    if (ncols_dst == 4 || ncols_dst == 5) {
+    if (ncols_dst >= 4 && ncols_dst <= 8) {
         return kd_moe_cfg{4, 0, type == GGML_TYPE_IQ4_XS ? 1 : 0, 1};
     }
     return kd_moe_cfg{0, 0, 0, 0};
@@ -76,7 +76,7 @@ static bool kd_moe_try(
     constexpr uint32_t K = type == GGML_TYPE_Q4_K ? 256 : 2048;
     const int dev = ggml_cuda_get_device();
     const auto & dev_info = ggml_cuda_info().devices[dev];
-    if (ncols_x != K || ncols_dst < 1 || ncols_dst > 5 || warp_size != 32 || dev_info.cc != GGML_CUDA_CC_DP4A) {
+    if (ncols_x != K || ncols_dst < 1 || ncols_dst > 8 || warp_size != 32 || dev_info.cc != GGML_CUDA_CC_DP4A) {
         return false;
     }
     const kd_moe_cfg c = kd_moe_pick(type, ncols_dst, dev_info.nsm);
