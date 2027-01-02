@@ -3,9 +3,10 @@
 // Alex_C.T Pascal fork, D5 category "gdn": host-side gate of the chunked GDN scan (local patch 0049 v8), split out of
 // gdn-chunked.cuh so that tests/pascal/gdn/test-gdn-gate.cpp can check it without a GPU.
 //
-// The scan runs one 512-thread block per SM, 2 blocks per head and sequence, and wins only while its grid fits one
-// resident wave (nblk <= 2*nsm, already read from the device). The floor was 16 blocks, measured on a 20-SM P5000 (4 heads
-// under-fill the GPU): it is now 4/5 of the SM count, which is exactly 16 at 20 SMs and 24 at 30 (P6000).
+// The unchunked gated_delta_net_cuda kernel runs 8 blocks per head (4*nblk) at 6 blocks/SM on sm_61. Whenever
+// 4*nblk <= 6*nsm (2*nblk <= 3*nsm), it fits in one resident wave with zero prep/scratch overhead and beats the
+// chunked scan (e.g. H=16 on 30-SM P6000: 128 <= 180). Above that floor, the 2-block/SM chunked scan fits in one
+// resident wave up to nblk <= 2*nsm (e.g. H=16 on 20-SM P5000, H=24 on 30-SM P6000) and wins.
 
 #include <cstdint>
 
@@ -15,7 +16,7 @@ static inline int64_t alex_c_t_gdn_scan_min_blocks(int nsm) {
     (void) nsm;
     return 16;
 #else
-    return (4*(int64_t) nsm + 4) / 5;   // 20 -> 16, 30 -> 24, rounded up
+    return (3*(int64_t) nsm) / 2 + 1;   // 8->13, 10->16, 14->22, 20->31 (H>=16), 30->46 (H>=23)
 #endif
 }
 

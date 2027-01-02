@@ -9,14 +9,21 @@
 
 int main() {
     int fails = 0;
-    for (int64_t nblk = 0; nblk <= 200; ++nblk) {
-        const bool before = !(nblk < 16 || nblk > 2*20);   // the P5000 rule as it was written
-        if (alex_c_t_gdn_scan_grid_ok(nblk, 20) != before) {
-            fprintf(stderr, "FAIL: 20 SMs, %lld blocks: %d, was %d\n", (long long) nblk, alex_c_t_gdn_scan_grid_ok(nblk, 20), before);
-            ++fails;
+    for (int nsm : {30, 20, 14, 10, 8}) {
+        for (int64_t nblk = 0; nblk <= 200; ++nblk) {
+            const bool want = nblk > (3*(int64_t) nsm) / 2 && nblk <= 2*(int64_t) nsm;
+            if (alex_c_t_gdn_scan_grid_ok(nblk, nsm) != want) {
+                fprintf(stderr, "FAIL: %d SMs, %lld blocks: %d, want %d\n", nsm, (long long) nblk, alex_c_t_gdn_scan_grid_ok(nblk, nsm), want);
+                ++fails;
+            }
         }
     }
-    for (int nsm : {20, 30}) {
+    // H=16 (32 blocks): seq fits 1 wave on P6000 (128 <= 180) so skip chunked; overflows on P5000 (128 > 120) so use chunked.
+    if (alex_c_t_gdn_scan_grid_ok(32, 30) || !alex_c_t_gdn_scan_grid_ok(32, 20) || !alex_c_t_gdn_scan_grid_ok(48, 30)) {
+        fprintf(stderr, "FAIL: P5000/P6000 H=16/H=24 wave gate mismatch\n");
+        ++fails;
+    }
+    for (int nsm : {30, 20, 14, 10, 8}) {
         int64_t lo = -1, hi = -1;
         for (int64_t nblk = 0; nblk <= 200; ++nblk) {
             if (alex_c_t_gdn_scan_grid_ok(nblk, nsm)) {
