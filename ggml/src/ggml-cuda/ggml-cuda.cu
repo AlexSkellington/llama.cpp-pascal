@@ -1771,7 +1771,7 @@ static bool ggml_backend_cuda_comm_allreduce_nccl(
     // For F16/BF16 tensors and for small F32 tensors, simply reduce them in their own type.
     // The following heuristic for how "small" a tensor should be is based on RTX 4090s connected via 16x PCIe 4.0.
     const bool small = (n_ranks <= 2 && ne < 32768) || (n_ranks == 3 && ne < 131072) || (n_ranks >= 4 && ne < 262144);
-    if (!small && !comm_ctx->p2p.lp165_exact && comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne <= comm_ctx->p2p.lp0077_max && ne % 512 == 0 &&
+    if (!small && !comm_ctx->p2p.lp165_exact && comm_ctx->p2p.lp0077_ready && lp0077_arch_on(&comm_ctx->p2p) && n_backends == 2 && ne % 512 == 0 &&
             tensors[0]->type == GGML_TYPE_F32 && tensors[1]->type == GGML_TYPE_F32 &&
             ((uintptr_t) tensors[0]->data & 0xF) == 0 && ((uintptr_t) tensors[1]->data & 0xF) == 0) {   // local patch 0077
         const auto & ar = comm_ctx->p2p;

@@ -717,7 +717,7 @@ static void lp0091_init(alexct_p2p_ar * c) {
 }
 
 template <bool wide, bool block16 = false, bool adaptive = false, bool compact = false>
-static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t ne, const int mode) {
+static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const int64_t base, const int64_t ne, const int mode) {
     const int64_t nc = ne / 16;
     const int nb = (int) std::min<int64_t>((nc + 255) / 256, 1024);
     const lp0091_copy_span<wide, block16, compact> span(0, ne);
@@ -727,10 +727,7 @@ static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, c
         ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
         st[r] = cuda_ctx->stream();
         ggml_cuda_set_device(cuda_ctx->device);
-        if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
-            CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), st[r]));
-        }
-        lp0091_quant<wide, block16, adaptive, compact><<<nb, 256, 0, st[r]>>>((const float *) tensors[r]->data,
+        lp0091_quant<wide, block16, adaptive, compact><<<nb, 256, 0, st[r]>>>((const float *) tensors[r]->data + base,
             reinterpret_cast<lp0077_packet<wide> *>(span.payload(c->lp0091_sq[r], packed)),
             span.scales(c->lp0091_sq[r], c->lp0091_sd[r], packed), nc, mode);
         CUDA_CHECK(cudaGetLastError());
@@ -745,7 +742,7 @@ static void lp0091_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, c
     for (int r = 0; r < 2; ++r) {
         ggml_cuda_set_device(c->dev_ids[r]);
         CUDA_CHECK(cudaStreamWaitEvent(st[r], c->lp0091_ev_copy[1 - r], 0));
-        lp0091_combine<wide, block16, adaptive, compact><<<nb, 256, 0, st[r]>>>((float *) tensors[r]->data,
+        lp0091_combine<wide, block16, adaptive, compact><<<nb, 256, 0, st[r]>>>((float *) tensors[r]->data + base,
             reinterpret_cast<const lp0077_packet<wide> *>(span.payload(c->lp0091_sq[r], packed)),
             span.scales(c->lp0091_sq[r], c->lp0091_sd[r], packed),
             reinterpret_cast<const lp0077_packet<wide> *>(span.payload(c->lp0091_rq[r], packed)),
@@ -831,9 +828,9 @@ static int lp0077_eff_mode(const alexct_p2p_ar * c) {
 
 template <bool wide, bool block16 = false, bool adaptive = false>
 static void lp0077_launch_direct(alexct_p2p_ar * c, ggml_tensor * tensor,
-        int rank, int64_t ne, int mode, cudaStream_t stream) {
+        int rank, int64_t base, int64_t ne, int mode, cudaStream_t stream) {
     lp0077_allreduce_quantized<wide, block16, adaptive><<<c->lp0077_blocks, 256, 0, stream>>>(
-        static_cast<float *>(tensor->data), c->lp0077_qs[1 - rank], c->lp0077_d[1 - rank], c->lp0077_flag[1 - rank],
+        static_cast<float *>(tensor->data) + base, c->lp0077_qs[1 - rank], c->lp0077_d[1 - rank], c->lp0077_flag[1 - rank],
         c->lp0077_qs[rank], c->lp0077_d[rank], c->lp0077_flag[rank], c->lp0077_cnt[rank], ne, c->lp0077_max,
         mode, rank != 0, lp0199_err);
 }
@@ -854,50 +851,60 @@ void lp0077_allreduce(alexct_p2p_ar * c, struct ggml_tensor ** tensors, const in
                       lp0077_moe_seen.load() ? "MoE" : "dense",
                       mode);
     }
+    for (int r = 0; r < 2; ++r) {
+        if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
+            ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
+            ggml_cuda_set_device(cuda_ctx->device);
+            CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
+        }
+    }
     if (c->lp0091_on) {   // local patch 0091
         if (c->mode == pascal_ar_mode::legacy) {
             PASCAL_FIRED("0091");
         }
-        if (c->mode == pascal_ar_mode::int8) {
-            if (c->lp0091_scale16) {
-                if (mode == lp0077_adaptive_mode) {
-                    pascal_allreduce_copy_quantized<false, true, true, true>(c, tensors, ne, mode);
+        for (int64_t base = 0; base < ne; base += c->lp0077_max) {
+            const int64_t chunk = std::min(c->lp0077_max, ne - base);
+            if (c->mode == pascal_ar_mode::int8) {
+                if (c->lp0091_scale16) {
+                    if (mode == lp0077_adaptive_mode) {
+                        pascal_allreduce_copy_quantized<false, true, true, true>(c, tensors, base, chunk, mode);
+                    } else {
+                        pascal_allreduce_copy_quantized<false, true, false, true>(c, tensors, base, chunk, mode);
+                    }
+                } else if (mode == lp0077_adaptive_mode) {
+                    pascal_allreduce_copy_quantized<false, true, true>(c, tensors, base, chunk, mode);
                 } else {
-                    pascal_allreduce_copy_quantized<false, true, false, true>(c, tensors, ne, mode);
+                    pascal_allreduce_copy_quantized<false, true>(c, tensors, base, chunk, mode);
                 }
-            } else if (mode == lp0077_adaptive_mode) {
-                pascal_allreduce_copy_quantized<false, true, true>(c, tensors, ne, mode);
+            } else if (c->mode == pascal_ar_mode::int16) {
+                pascal_allreduce_copy_quantized<true, false>(c, tensors, base, chunk, 0);
+            } else if (c->lp0077_int16) {
+                lp0091_allreduce<true>(c, tensors, base, chunk, 0);
             } else {
-                pascal_allreduce_copy_quantized<false, true>(c, tensors, ne, mode);
+                lp0091_allreduce<false>(c, tensors, base, chunk, mode);
             }
-        } else if (c->mode == pascal_ar_mode::int16) {
-            pascal_allreduce_copy_quantized<true, false>(c, tensors, ne, 0);
-        } else if (c->lp0077_int16) {
-            lp0091_allreduce<true>(c, tensors, ne, 0);
-        } else {
-            lp0091_allreduce<false>(c, tensors, ne, mode);
         }
         return;
     }
-    for (int r = 0; r < 2; ++r) {
-        ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
-        ggml_cuda_set_device(cuda_ctx->device);
-        if ((tensors[r]->flags & GGML_TENSOR_FLAG_COMPUTE) == 0) {
-            CUDA_CHECK(cudaMemsetAsync(tensors[r]->data, 0, ggml_nbytes(tensors[r]), cuda_ctx->stream()));
-        }
-        if (lp0199_skip(r)) { continue; }
-        if (c->lp0077_int16) {
-            lp0077_launch_direct<true>(c, tensors[r], r, ne, 0, cuda_ctx->stream());
-        } else if (c->mode == pascal_ar_mode::int8) {
-            if (mode == lp0077_adaptive_mode) {
-                lp0077_launch_direct<false, true, true>(c, tensors[r], r, ne, mode, cuda_ctx->stream());
+    for (int64_t base = 0; base < ne; base += c->lp0077_max) {
+        const int64_t chunk = std::min(c->lp0077_max, ne - base);
+        for (int r = 0; r < 2; ++r) {
+            ggml_backend_cuda_context * cuda_ctx = (ggml_backend_cuda_context *) c->backends[r]->context;
+            ggml_cuda_set_device(cuda_ctx->device);
+            if (lp0199_skip(r)) { continue; }
+            if (c->lp0077_int16) {
+                lp0077_launch_direct<true>(c, tensors[r], r, base, chunk, 0, cuda_ctx->stream());
+            } else if (c->mode == pascal_ar_mode::int8) {
+                if (mode == lp0077_adaptive_mode) {
+                    lp0077_launch_direct<false, true, true>(c, tensors[r], r, base, chunk, mode, cuda_ctx->stream());
+                } else {
+                    lp0077_launch_direct<false, true>(c, tensors[r], r, base, chunk, mode, cuda_ctx->stream());
+                }
             } else {
-                lp0077_launch_direct<false, true>(c, tensors[r], r, ne, mode, cuda_ctx->stream());
+                lp0077_launch_direct<false>(c, tensors[r], r, base, chunk, mode, cuda_ctx->stream());
             }
-        } else {
-            lp0077_launch_direct<false>(c, tensors[r], r, ne, mode, cuda_ctx->stream());
+            CUDA_CHECK(cudaGetLastError());
         }
-        CUDA_CHECK(cudaGetLastError());
     }
 }
 

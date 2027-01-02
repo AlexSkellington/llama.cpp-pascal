@@ -116,7 +116,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:765"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:762"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -129,7 +129,7 @@
    "patch": "allreduce",
    "meaning": "Blocks of the large quantized direct all-reduce (0077). A number is used on every card. sm: the same number on every SM, at least 20 in all. sm:N: N per SM, at most 64 in all.",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:785"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:782"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -142,7 +142,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. direct-P2P int8 (32-elem groups, fp16 scale) all-reduce for large FP32 tensors (prefill), per-architecture",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:784"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:781"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -155,7 +155,7 @@
    "patch": "allreduce",
    "meaning": "0 linear, 1 square-root, 2 cube-root, or 3 adaptive linear/square-root for unified INT8 only. Legacy defaults retain their existing per-model selection.",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:793"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:790"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -259,7 +259,7 @@
    "patch": "allreduce",
    "meaning": "Legacy alias or tuning control. Use the optional INT16 payload for SM 6.1 AllReduce: over the copy engines, or direct with GGML_CUDA_LP0091=0.",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:775"
+    "ggml/src/ggml-cuda/pascal/allreduce/p2p-allreduce.cu:772"
    ],
    "origin": "pascal",
    "source": "code"
