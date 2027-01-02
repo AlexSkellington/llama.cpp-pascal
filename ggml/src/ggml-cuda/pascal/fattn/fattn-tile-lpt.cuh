@@ -2954,7 +2954,8 @@ static __global__ void alexct_kv_live32(const half * __restrict__ mask, uint32_t
     if (k < KV) {
         const unsigned short * m = (const unsigned short *) (mask + int64_t(s)*s33) + k;
         for (int i2 = 0; i2 < ne32 && !any; ++i2) {
-            for (int r = 0; r < nrows && !any; ++r) {
+            // Scan bottom-up so causal masks hit on the last query row (iteration 0) instead of scanning all preceding -inf rows.
+            for (int r = nrows - 1; r >= 0 && !any; --r) {
                 any = m[int64_t(i2)*s32 + int64_t(r)*s31] != 0xFC00u;
             }
         }

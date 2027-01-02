@@ -694,10 +694,13 @@ static bool lp0191_fuse_hc_pre_q8(ggml_backend_cuda_context * ctx, ggml_cgraph *
     if (lp0018_overlap(hp, hp->src[0]) || lp0018_overlap(hp, hp->src[1])) {
         return false;
     }
+    const int cc = ggml_cuda_info().devices[ctx->device].cc;
     bool consumer = false;
     for (int j = i + 1; j < std::min(g->n_nodes, i + 160) && !consumer; ++j) {
         const ggml_tensor * y = g->nodes[j];
-        consumer = (y->op == GGML_OP_MUL_MAT || y->op == GGML_OP_MUL_MAT_ID) && y->src[1] && y->src[1]->data == hp->data;
+        const ggml_tensor * x = y->src[1];
+        consumer = (y->op == GGML_OP_MUL_MAT || y->op == GGML_OP_MUL_MAT_ID) && x && x->data == hp->data &&
+            kd_prequant_ok(y, x, cc);
     }
     if (!consumer) {
         return false;
