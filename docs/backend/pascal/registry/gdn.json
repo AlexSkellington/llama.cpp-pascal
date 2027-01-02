@@ -83,7 +83,7 @@
    "patch": "gdn-kernels",
    "meaning": "rs-replay GDN without input stores: replay launch then the 85-register plain kernel in place (>=64 tokens)",
    "read_at": [
-    "ggml/src/ggml-cuda/gated_delta_net.cu:669"
+    "ggml/src/ggml-cuda/gated_delta_net.cu:604"
    ],
    "origin": "pascal",
    "source": "ledger"

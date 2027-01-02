@@ -1,33 +1,13 @@
-name: CI (CUDA, ubuntu)
+name: CI (Pascal CUDA sm_61)
 
 on:
-  workflow_dispatch: # allows manual triggering
+  workflow_dispatch:
   push:
     branches:
-      - master
-    paths: [
-      '.github/workflows/build-cuda-ubuntu.yml',
-      '**/CMakeLists.txt',
-      '**/.cmake',
-      '**/*.h',
-      '**/*.hpp',
-      '**/*.c',
-      '**/*.cpp',
-      '**/*.cu',
-      '**/*.cuh'
-    ]
-
+      - pascal
   pull_request:
     types: [opened, synchronize, reopened]
-    paths: [
-      '.github/workflows/build-cuda-ubuntu.yml',
-      'ggml/src/ggml-cuda/**',
-      'scripts/pascal/rule_check.py',
-      'tests/pascal/diag/rule-check.cu',
-      'docs/backend/pascal/rule-check.json'
-    ]
 
-cache-mode: none
 permissions:
   contents: read
 
@@ -36,7 +16,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Match the upstream UI release used by the Pascal build.
   HF_UI_VERSION: ${{ vars.LLAMA_CI_UI_VERSION || 'b12463' }}
   GGML_NLOOP: 3
   GGML_N_THREADS: 1
@@ -47,7 +26,7 @@ env:
 jobs:
   cuda:
     runs-on: ubuntu-24.04
-    container: ${{ github.repository == 'AlexSkellington/llama.cpp-pascal' && 'nvidia/cuda:12.9.2-devel-ubuntu24.04' || 'nvidia/cuda:12.6.2-devel-ubuntu24.04' }}
+    container: nvidia/cuda:12.9.2-devel-ubuntu24.04
 
     steps:
       - name: Clone
@@ -58,155 +37,43 @@ jobs:
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
-          apt update
-          apt install -y cmake build-essential ninja-build libgomp1 git libssl-dev jq python3 python3-venv python3-pip
+          apt-get update
+          apt-get install -y cmake build-essential ninja-build ccache libgomp1 git libssl-dev jq python3
 
-      - name: ccache
-        uses: ggml-org/ccache-action@v1.2.28
+      - name: Restore ccache
+        uses: actions/cache@v4
         with:
-          restore: false
-          save: false
+          path: ${{ github.workspace }}/.ccache
+          key: pascal-sm61-ccache-${{ hashFiles('ggml/src/ggml-cuda/CMakeLists.txt', 'ggml/CMakeLists.txt') }}-${{ github.sha }}
+          restore-keys: |
+            pascal-sm61-ccache-${{ hashFiles('ggml/src/ggml-cuda/CMakeLists.txt', 'ggml/CMakeLists.txt') }}-
+            pascal-sm61-ccache-
 
-      - name: ccache-buckets-restore
-        uses: ./.github/actions/ccache-buckets
+      - name: Build Pascal sm_61 with CMake
         env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN_CI }}
-        with:
-          key: cuda-ubuntu-24.04-cuda
-          folder: llama.cpp
-          hf_bucket: ggml-org/cache
-
-      - name: Build with CMake
-        # TODO: Drop GGML_CUDA_CCCL_VERSION when this job uses CTK >= 13.5, which bundles CCCL >= 3.5.
+          CCACHE_DIR: ${{ github.workspace }}/.ccache
+          CCACHE_BASEDIR: ${{ github.workspace }}
+          CCACHE_NOHASHDIR: "true"
+          CCACHE_MAXSIZE: 4G
+          CCACHE_SLOPPINESS: time_macros
         run: |
+          ccache -z
           cmake -S . -B build -G Ninja \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_CUDA_COMPILER_LAUNCHER=ccache \
             -DLLAMA_FATAL_WARNINGS=ON \
             -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CUDA_ARCHITECTURES=${{ github.repository == 'AlexSkellington/llama.cpp-pascal' && '61-real' || '89-real' }} \
+            -DCMAKE_CUDA_ARCHITECTURES=61-real \
             -DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-shlib-undefined \
             -DGGML_NATIVE=OFF \
             -DGGML_CUDA=ON \
+            -DGGML_CUDA_FA_QUANTS=f16-f16 \
             -DGGML_CUDA_CCCL_VERSION=v3.4.3
-          cmake --build build
+          cmake --build build --target llama-server llama-bench llama-completion llama-perplexity test-exact-fusion
+          ccache -s
 
       - name: Kernels follow Pascal arithmetic and zero-spill rules
-        if: ${{ github.repository == 'AlexSkellington/llama.cpp-pascal' }}
         run: |
           python3 scripts/pascal/rule_check.py --selftest
           python3 scripts/pascal/rule_check.py build --list
-
-      - name: ccache-buckets-save
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-        uses: ./.github/actions/ccache-buckets
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN_CACHE_OUTPUT }}
-        with:
-          key: cuda-ubuntu-24.04-cuda
-          folder: llama.cpp
-          evict-old-files: 1d
-          hf_bucket: ggml-org/cache
-          save: true
-
-  hip:
-    if: ${{ github.repository != 'AlexSkellington/llama.cpp-pascal' || vars.LLAMA_ENABLE_NON_PASCAL_CI == 'true' }}
-    runs-on: ubuntu-22.04
-    container: rocm/dev-ubuntu-22.04:6.3.4
-
-    steps:
-      - name: Clone
-        id: checkout
-        uses: actions/checkout@v6
-
-      - name: Dependencies
-        id: depends
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git cmake ninja-build rocblas-dev hipblas-dev libssl-dev rocwmma-dev jq python3-venv
-
-      - name: ccache
-        uses: ggml-org/ccache-action@v1.2.28
-        with:
-          restore: false
-          save: false
-
-      - name: ccache-buckets-restore
-        uses: ./.github/actions/ccache-buckets
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN_CI }}
-        with:
-          key: cuda-ubuntu-22.04-hip
-          folder: llama.cpp
-          hf_bucket: ggml-org/cache
-
-      - name: Build with native CMake HIP support
-        id: cmake_build
-        run: |
-          cmake -B build -S . -G Ninja \
-            -DCMAKE_HIP_COMPILER="$(hipconfig -l)/clang" \
-            -DGPU_TARGETS="gfx1030" \
-            -DGGML_HIP=ON
-          cmake --build build --config Release -j $(nproc)
-
-      - name: ccache-buckets-save
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-        uses: ./.github/actions/ccache-buckets
-        env:
-          HF_TOKEN: ${{ secrets.HF_TOKEN_CACHE_OUTPUT }}
-        with:
-          key: cuda-ubuntu-22.04-hip
-          folder: llama.cpp
-          evict-old-files: 1d
-          hf_bucket: ggml-org/cache
-          save: true
-# TODO: re-enable after optimizing the job to take less than 5 minutes (see https://github.com/ggml-org/llama.cpp/actions/runs/49231076615)
-
-#   musa:
-#     runs-on: ubuntu-22.04
-#     container: registry.mthreads.com/mcconline/musa_sdk:5.2.0-devel-ubuntu22.04-s5000
-#
-#     steps:
-#       - name: Clone
-#         id: checkout
-#         uses: actions/checkout@v6
-#
-#       - name: Dependencies
-#         id: depends
-#         run: |
-#           apt-get update
-#           apt-get install -y build-essential git cmake libssl-dev jq python3-venv musa-mualg-5-2 musa-muthrust-5-2 libmthreads-compute
-#
-#       - name: ccache
-#         uses: ggml-org/ccache-action@v1.2.28
-#         with:
-#           restore: false
-#           save: false
-#
-#       - name: ccache-buckets-restore
-#         uses: ./.github/actions/ccache-buckets
-#         env:
-#           HF_TOKEN: ${{ secrets.HF_TOKEN_CI }}
-#         with:
-#           key: cuda-ubuntu-22.04-musa
-#           folder: llama.cpp
-#           hf_bucket: ggml-org/cache
-#
-#       - name: Build with native CMake MUSA support
-#         id: cmake_build
-#         run: |
-#           cmake -B build -S . \
-#             -DGGML_MUSA=ON \
-#             -DMUSA_ARCHITECTURES=31
-#           cmake --build build --config Release -j $(nproc)
-#
-#       - name: ccache-buckets-save
-#         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-#         uses: ./.github/actions/ccache-buckets
-#         env:
-#           HF_TOKEN: ${{ secrets.HF_TOKEN_CACHE_OUTPUT }}
-#         with:
-#           key: cuda-ubuntu-22.04-musa
-#           folder: llama.cpp
-#           evict-old-files: 1d
-#           hf_bucket: ggml-org/cache
-#           save: true
-#

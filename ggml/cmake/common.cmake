@@ -117,17 +117,8 @@ function(ggml_cuda_fattn_instances DIR OUT_SRCS)
 
     set(SRCS "")
     foreach (COMBINATION IN LISTS FA_COMBINATIONS)
-        set(SRC "${DIR}/template-instances/fattn-vec-instance-${COMBINATION}.cu")
-        if (NOT EXISTS "${SRC}")
-            message(FATAL_ERROR "FlashAttention template instance \"${SRC}\" does not exist")
-        endif()
-        list(APPEND SRCS "${SRC}")
-
         file(GLOB TILE_SRCS "${DIR}/template-instances/fattn-tile-instance-${COMBINATION}-*.cu")
         list(APPEND SRCS ${TILE_SRCS})
-
-        file(GLOB MMA_SRCS "${DIR}/template-instances/fattn-mma-f16-instance-${COMBINATION}-*.cu")
-        list(APPEND SRCS ${MMA_SRCS})
     endforeach()
 
     set(${OUT_SRCS} ${SRCS} PARENT_SCOPE)

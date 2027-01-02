@@ -1,6 +1,5 @@
 #include <functional>
 #include "fwht.cuh"    // local patch kt-prefill r3
-#include "mmq-few.cuh" // local patch kt-prefill r3
 #include "common-arch.cuh"
 #include "common-context.cuh"
 #include "mmq-config.cuh"
@@ -8,7 +7,6 @@
 #include "quantize.cuh"
 #include "mmid.cuh"
 #include "ggml-cuda.h"
-#include "mmf.cuh"
 #include "mmvf.cuh"
 #include "mmvq.cuh"
 
@@ -893,7 +891,6 @@ bool lab_mmq_prefill_pair(ggml_backend_cuda_context & ctx, ggml_tensor * first, 
                 y->type != GGML_TYPE_F32 || y->src[2] || !ggml_is_quantized(w->type) ||
                 w->ne[0] != x->ne[0] || ggml_get_op_params_i32(y, 1) != GGML_HINT_NONE ||
                 ggml_cuda_should_use_mmvf(w, x->type, GGML_TYPE_F32, cc, warp, x->ne[1], false) ||
-                ggml_cuda_should_use_mmf(w->type, cc, warp, w->ne, w->nb, x->ne[1], false) ||
                 ggml_cuda_should_use_mmvq(w->type, cc, x->ne[1]) ||
                 !ggml_cuda_should_use_mmq(w->type, cc, x->ne[1], 0) ||
                 ggml_cuda_mmq_get_prec_src1(w->type, ggml_prec_get_src(y, 1), cc) == GGML_PREC_Q4) {
@@ -945,8 +942,6 @@ int ktp_mmq_prequant_layout(ggml_backend_cuda_context & ctx, const ggml_tensor *
             w->ne[0] != x->ne[0] || w->ne[2] != 1 || w->ne[3] != 1 || ggml_get_op_params_i32(mm, 1) != GGML_HINT_NONE ||
             ggml_cuda_op_mul_mat_use_fwht(mm) || ggml_nelements(mm) > INT32_MAX ||
             ggml_cuda_should_use_mmvf(w, x->type, GGML_TYPE_F32, cc, warp, x->ne[1], false) ||
-            ggml_cuda_should_use_mmf(w->type, cc, warp, w->ne, w->nb, x->ne[1], false) ||
-            ggml_cuda_should_use_mmq_few(w, x, nullptr, mm, cc) ||
             ggml_cuda_should_use_mmvq(w->type, cc, x->ne[1]) ||
             !ggml_cuda_should_use_mmq(w->type, cc, x->ne[1], 0) ||
             ggml_cuda_mmq_get_prec_src1(w->type, ggml_prec_get_src(mm, 1), cc) == GGML_PREC_Q4) {
