@@ -115,10 +115,10 @@
   {
    "name": "GGML_CUDA_ALEX_C_T_SPLIT",
    "kind": "env",
-   "default": "1",
+   "default": "1 (SM-aware Stream-K; legacy=<nsm only; 0=off)",
    "category": "mmq",
    "patch": "mmq-tiles",
-   "meaning": "Split MUL_MAT launches with fewer tiles than SMs into equal K ranges on Pascal (Alex_C.T)",
+   "meaning": "SM-aware Stream-K split for under-filled or wave-tail MUL_MAT launches on Pascal (Alex_C.T)",
    "read_at": [
     "ggml/src/ggml-cuda/mmq.cu:32"
    ],
@@ -181,12 +181,12 @@
   {
    "name": "GGML_CUDA_KTP_MMQ_Q5",
    "kind": "env",
-   "default": "1",
+   "default": "0 (opt-in =1)",
    "category": "mmq",
    "patch": "mmq-tiles",
-   "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
+   "meaning": "kt-prefill: opt-in Q5_K J=128 tile override (default off; J<=96 is 12-14% faster on P5000/P6000)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:551"
+    "ggml/src/ggml-cuda/mmq.cu:614"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -199,7 +199,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:552"
+    "ggml/src/ggml-cuda/mmq.cu:615"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -212,7 +212,7 @@
    "patch": "mmq-tiles",
    "meaning": "kt-prefill: Qwen4 dense MMQ tile overrides + batched quantize",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:550"
+    "ggml/src/ggml-cuda/mmq.cu:613"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -264,7 +264,7 @@
    "patch": "mmq-tiles",
    "meaning": "MoE K-quant MMQ 128-thread launch bounds (GGML_PREC_Q8_LPMOE)",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:534"
+    "ggml/src/ggml-cuda/mmq.cu:597"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -342,7 +342,7 @@
    "patch": "mmq-tiles",
    "meaning": "pf-moe-jwide: widen MoE MMQ J target 1.5x on sm_61",
    "read_at": [
-    "ggml/src/ggml-cuda/mmq.cu:593"
+    "ggml/src/ggml-cuda/mmq.cu:656"
    ],
    "origin": "pascal",
    "source": "ledger"

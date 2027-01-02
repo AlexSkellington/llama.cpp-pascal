@@ -1232,8 +1232,9 @@ static void launch_mul_mat_q_impl(ggml_backend_cuda_context & ctx, const mmq_arg
 
     const int k_chunks = (args.ncols_x + config.K_vram - 1) / config.K_vram;
     const bool Alex_C_T_split = GGML_CUDA_CC_IS_NVIDIA(cc) && cc < GGML_CUDA_CC_VOLTA;
-    const int Alex_C_T_blocks = Alex_C_T_split && !args.ids_dst && Alex_C_T_split_enabled() ?
-        Alex_C_T_split_blocks(ntiles_dst, k_chunks, nsm, config.occupancy) : 0;
+    const int Alex_C_T_mode   = Alex_C_T_split && !args.ids_dst ? Alex_C_T_split_mode() : 0;
+    const int Alex_C_T_blocks = Alex_C_T_mode > 0 ?
+        Alex_C_T_split_blocks(ntiles_dst, k_chunks, nsm, config.occupancy, J, nullptr, Alex_C_T_mode) : 0;
     if (Alex_C_T_blocks > 0) {
         PASCAL_FIRED("0210");
         PASCAL_FIRED_MODE("mmq-tiles", "auto");

@@ -26,13 +26,74 @@ bool ggml_cuda_mmq_row_innermost_enabled() {
     return on;
 }
 
-// Alex_C.T 0210: split small launches over all SMs, on by default; GGML_CUDA_ALEX_C_T_SPLIT=0 keeps one block per tile.
-bool Alex_C_T_split_enabled() {
-    static const bool on = [] {
+// Alex_C.T 0210: SM-aware Stream-K split on Pascal (default: 2 = SM-aware, legacy = < nsm only, 0 = off).
+int Alex_C_T_split_mode() {
+    static const int mode = [] {
         const char * e = getenv("GGML_CUDA_ALEX_C_T_SPLIT");
-        return pascal_mmq_tiles_enabled() && PASCAL_ON("0210", true) && !(e && e[0] == '0');
+        if (!pascal_mmq_tiles_enabled() || !PASCAL_ON("0210", true)) {
+            return 0;
+        }
+        if (!e || !e[0]) {
+            return 2;
+        }
+        if (e[0] == '0' || strcmp(e, "off") == 0) {
+            return 0;
+        }
+        if (strcmp(e, "legacy") == 0) {
+            return 1;
+        }
+        return 2;
     }();
-    return on;
+    return mode;
+}
+
+int Alex_C_T_split_blocks(const int ntiles, const int k_chunks, const int nsm, const int occupancy,
+        const int J, int * time, int mode) {
+    if (mode < 0) {
+        mode = Alex_C_T_split_mode();
+    }
+    if (mode <= 0 || ntiles <= 0 || k_chunks <= 0 || nsm <= 0) {
+        if (time) { *time = 0; }
+        return 0;
+    }
+    const int64_t work = int64_t(ntiles) * k_chunks;
+    // Legacy 0210 equal-K split for ntiles < nsm
+    int blocks = 0;
+    int best   = 5 * k_chunks - 8;
+    for (int s = 2; ntiles < nsm && s <= std::min(k_chunks, nsm * occupancy / ntiles); s++) {
+        const int q    = (k_chunks + s - 1) / s;
+        const int b    = ntiles * ((k_chunks + q - 1) / q);
+        const int cost = q * (b > nsm ? 11 : 5);
+        if (cost < best) {
+            best   = cost;
+            blocks = b;
+        }
+    }
+    if (mode >= 2 && blocks == 0 && occupancy >= 2 && ntiles < 4 * nsm && k_chunks >= 8) {
+        // SM-aware 2-blocks/SM Stream-K (b = nsm * occupancy: 60 on P6000, 40 on P5000, 28 on P4000, 20 on P2200, 16 on P2000).
+        // Keeping 2 resident blocks/SM (16 warps) saturates all 4 Pascal warp schedulers while eliminating wave tails.
+        // Cost model (calibrated on P6000/P5000): 2 concurrent blocks/SM = 10/chunk, 1 trailing block/SM = 7/chunk;
+        // fixup overhead scales with J (16 for J<=32 fitting in L2, 36 for J>32) and requires a >= 12% modeled gain.
+        const int b2 = nsm * occupancy;
+        if ((ntiles % b2) != 0 && work >= b2) {
+            const int m = (ntiles + nsm - 1) / nsm;
+            const int tiling_cost = ((m / 2) * 10 + (m % 2) * 7) * k_chunks;
+            const int q = int((work + b2 - 1) / b2);
+            const int fixup_cost = (J <= 32) ? 16 : 36;
+            const int sk_cost = q * 10 + fixup_cost;
+            // For small K (k_chunks < 16), restrict to J <= 32 and low wave fill (ntiles <= b2) where fixup fits in L2.
+            const bool k_ok = (k_chunks >= 16) || (J <= 32 && ntiles <= b2);
+            if (k_ok && sk_cost * 100 <= tiling_cost * 88) {
+                blocks = b2;
+                if (time) { *time = (sk_cost + 1) / 2; }
+                return blocks;
+            }
+        }
+    }
+    if (time) {
+        *time = best + 8;
+    }
+    return blocks;
 }
 
 static void ggml_cuda_mul_mat_q_switch_type(ggml_backend_cuda_context & ctx, const mmq_args & args, cudaStream_t stream, const ggml_prec prec_src1) {
@@ -345,18 +406,20 @@ static int Alex_C_T_tile_width(
     }
     const int J_min = k_quant ? J_now/3 + 1 : (J_now + 2)/3; // much narrower tiles than today's never paid off
     // time of a launch that 0210 splits, in 1/5 of a K chunk; 0 = not split
+    const int split_mode = Alex_C_T_split_mode();
     const auto split_time = [&](const ggml_cuda_mmq_config & c) {
         const int tiles = ((nrows + c.I - 1) / c.I) * ((ncols + c.J - 1) / c.J);
         int time = 0;
-        return c.stream_k && Alex_C_T_split_enabled() &&
-            Alex_C_T_split_blocks(tiles, (nk + c.K_vram - 1) / c.K_vram, nsm, c.occupancy, &time) > 0 ? time : 0;
+        return c.stream_k && split_mode > 0 &&
+            Alex_C_T_split_blocks(tiles, (nk + c.K_vram - 1) / c.K_vram, nsm, c.occupancy, c.J, &time, split_mode) > 0 ? time : 0;
     };
     const auto cost = [&](const ggml_cuda_mmq_config & c) -> int64_t {
-        const int64_t n    = Alex_C_T_tiles_per_sm(c, nrows, ncols, nsm);
-        const int64_t full = (20 + c.J) * (10*n + (n % 2 ? 3 : 0));
-        // 0210 splits the sum over K when there are few tiles: the same tile in less time
+        const int64_t n        = Alex_C_T_tiles_per_sm(c, nrows, ncols, nsm);
+        const int64_t k_chunks = (nk + c.K_vram - 1) / c.K_vram;
+        const int64_t full     = (20 + c.J) * (10*n + (n % 2 ? 3 : 0));
+        // 0210 splits the sum over K when tiles under-fill or leave a wave tail on nsm SMs
         const int time = split_time(c);
-        return time > 0 ? full * time / (5*((nk + c.K_vram - 1) / c.K_vram)) : full;
+        return time > 0 ? (20 + c.J) * (2 * int64_t(time)) / k_chunks : full;
     };
     const ggml_cuda_mmq_config config_now = ggml_cuda_mmq_get_config(type, J_now, fallback, cc, prec_src1);
     const bool split_now  = split_time(config_now) > 0;
@@ -548,7 +611,7 @@ static bool lab_mmq_mul_mat_q(
     bool ktp_q6_jcap = false;
     if (!ids && prec_src1 == GGML_PREC_Q8 && cc == 610) {
         static const bool ktp_q8 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q8"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
-        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
+        static const bool ktp_q5 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q5"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", e != nullptr && e[0] != '0'); }();
         static const bool ktp_q6 = [] { const char * e = getenv("GGML_CUDA_KTP_MMQ_Q6"); return pascal_mmq_tiles_enabled() && PASCAL_ON("kt-prefill", !(e && e[0] == '0')); }();
         if ((ktp_q8 && src0->type == GGML_TYPE_Q8_0 && fallback) ||
             (ktp_q5 && src0->type == GGML_TYPE_Q5_K && ne01 >= 4096)) {
