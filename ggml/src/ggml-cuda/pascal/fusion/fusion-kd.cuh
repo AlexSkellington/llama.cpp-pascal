@@ -167,13 +167,9 @@ static bool kd_prequant_ok(const ggml_tensor * y, const ggml_tensor * x, int cc)
     }
     const ggml_tensor * w   = y->src[0];
     const ggml_tensor * ids = y->op == GGML_OP_MUL_MAT_ID ? y->src[2] : nullptr;
-    if (ggml_cuda_should_use_mmq_few(w, x, ids, y, cc)) {
-        return false;
-    }
     if (y->op == GGML_OP_MUL_MAT) {
         const int ws = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
-        if (ggml_cuda_should_use_mmvf(w, x->type, y->type, cc, ws, x->ne[1], /*mul_mat_id =*/ false) ||
-                ggml_cuda_should_use_mmf(w->type, cc, ws, w->ne, w->nb, x->ne[1], /*mul_mat_id =*/ false)) {
+        if (ggml_cuda_should_use_mmvf(w, x->type, y->type, cc, ws, x->ne[1], /*mul_mat_id =*/ false)) {
             return false;
         }
     } else if (y->ne[2] > MMVQ_MOE_MAX_BATCH_SIZE) {

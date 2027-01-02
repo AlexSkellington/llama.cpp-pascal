@@ -1,6 +1,5 @@
 #include "ggml-pascal-modes.h"
 #include "gated_delta_net.cuh"
-#include "gated-delta-net-mma.cuh"
 #include "ggml-cuda/common-context.cuh"
 #include "ggml-cuda/common-launch.cuh"
 #include "ggml-cuda/common-reduce.cuh"
@@ -412,45 +411,6 @@ static void launch_gated_delta_net(
 
 #include "pascal/gdn/gdn-chunked.cuh"   // D5 fragment: 0049 v2: chunked GDN prefill for Pascal
 
-template <typename T>
-static ggml_cuda_gdn_mma_args<T> ggml_cuda_gdn_mma_args_from_tensor(const ggml_tensor * dst) {
-    const ggml_tensor * q     = dst->src[0];
-    const ggml_tensor * k     = dst->src[1];
-    const ggml_tensor * v     = dst->src[2];
-    const ggml_tensor * g     = dst->src[3];
-    const ggml_tensor * beta  = dst->src[4];
-    const ggml_tensor * state = dst->src[5];
-
-    const int64_t S_v = v->ne[0];
-    const int64_t H   = v->ne[1];
-    return {
-        (const T *) q->data,
-        (const T *) k->data,
-        (const T *) v->data,
-        (const float *) g->data,
-        (const float *) beta->data,
-        (const float *) state->data,
-        (float *) dst->data,
-        nullptr,
-        H,
-        q->ne[1],
-        v->ne[2],
-        v->ne[3],
-        v->ne[3] / q->ne[3],
-        (int64_t) (q->nb[1] / sizeof(T)),
-        (int64_t) (q->nb[2] / sizeof(T)),
-        (int64_t) (q->nb[3] / sizeof(T)),
-        (int64_t) (v->nb[1] / sizeof(T)),
-        (int64_t) (v->nb[2] / sizeof(T)),
-        (int64_t) (v->nb[3] / sizeof(T)),
-        (int64_t) (beta->nb[1] / sizeof(float)),
-        (int64_t) (beta->nb[2] / sizeof(float)),
-        (int64_t) (beta->nb[3] / sizeof(float)),
-        1.0f / sqrtf((float) S_v),
-        g->ne[0] == 1 && ggml_get_op_params_i32(dst, 0) < v->ne[2] && S_v == 128 && q->ne[0] == 128,
-    };
-}
-
 bool ggml_cuda_gated_delta_net_prologue_supported(int device, const ggml_tensor * dst, const ggml_cuda_gated_delta_net_fused_cache & cache) {
     const ggml_tensor * v = dst->src[2];
     if (v->ne[0] != 128 || dst->src[3]->ne[0] != 1 || ggml_get_op_params_i32(dst, 0) > 1) {
@@ -465,15 +425,10 @@ bool ggml_cuda_gated_delta_net_prologue_supported(int device, const ggml_tensor 
     if (v->ne[2] >= 256) {
         return false;
     }
-    const auto mma_runs = [&](auto type_tag) {
-        using T = decltype(type_tag);
-        ggml_cuda_gdn_mma_args<T> args = ggml_cuda_gdn_mma_args_from_tensor<T>(dst);
-        args.state_out = cache.data;
-        return ggml_cuda_gdn_mma_supported(device, args);
-    };
+    GGML_UNUSED(device);
     switch (dst->src[0]->type) {
-        case GGML_TYPE_F32:  return !mma_runs(float{});
-        case GGML_TYPE_BF16: return !mma_runs(nv_bfloat16{});
+        case GGML_TYPE_F32:
+        case GGML_TYPE_BF16: return true;
         default:             return false;
     }
 }
@@ -616,27 +571,7 @@ static void ggml_cuda_op_gated_delta_net_t(
         return;
     }
 
-    if (!src_pend) {
-        ggml_cuda_gdn_mma_args<T> args = ggml_cuda_gdn_mma_args_from_tensor<T>(dst);
-        args.state_out = state_d;
-        if (ggml_cuda_gdn_mma_launch(ctx.device, args, stream)) {
-            return;
-        }
-    } else if (!rep.keep && rep.st[0] == nullptr) {
-        // the chunked kernels (not KDA) do not replay: replay the pending tokens into the state output, then
-        // run the new tokens from there in place (each thread reads and writes the same state elements)
-        ggml_cuda_gdn_mma_args<T> args = ggml_cuda_gdn_mma_args_from_tensor<T>(dst);
-        args.state     = state_d;
-        args.state_out = state_d;
-        if (ggml_cuda_gdn_mma_supported(ctx.device, args)) {
-            gdn_replay_args rep_only = rep;
-            rep_only.keep = true;
-            GDN_LAUNCH_N(false, false, true, 0, rep_only);
-            ggml_cuda_gdn_mma_launch(ctx.device, args, stream);
-            return;
-        }
-    }
-    // local patch 0049: chunked prefill on GPUs without the MMA path. With rs_replay pending tokens (a long ubatch,
+    // local patch 0049: Pascal chunked prefill. With rs_replay pending tokens (a long ubatch,
     // no keep, no fused input stores) the pending tokens are replayed into the state output first and the chunked
     // scan then runs in place from there, mirroring the MMA branch above.
     if constexpr (std::is_same_v<T, float>) {   // written for F32 inputs

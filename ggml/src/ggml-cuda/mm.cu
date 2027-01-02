@@ -2,7 +2,6 @@
 #include "common-context.cuh"
 #include "mm.cuh"
 #include "convert.cuh"
-#include "fp8.cuh"
 #include "fusion.cuh"
 #include "fwht.cuh"
 #include "pascal/mtmd/alexct-had32.cuh" // Alex_C.T
@@ -10,7 +9,6 @@
 #include "pascal/allreduce/p2p-allreduce.cuh"   // lp0077_moe_seen
 #include "pascal/mmq/alex-c-t-dp2a.cuh"   // Alex_C.T: opt-in DP2A prefill matmul
 #include "pascal/mmq/alex-c-t-ffma.cuh"   // Alex_C.T: Pascal Tier-3 FP32/FFMA fused matmul (0233)
-#include "mmq-few.cuh"
 #include "mmvf.cuh"
 #include "mmvq.cuh"
 #include "mm-small-k.cuh"
@@ -982,12 +980,7 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         }
     }
 
-    // from a per-type number of src1 columns up to 24, few-row MMQ is faster than MMVF (F8_E4M3), MMVQ and MMQ
-    const bool use_mmq_few = ggml_cuda_should_use_mmq_few(src0, src1, nullptr, dst, cc);
-
-    if (!use_mmq_few && ggml_cuda_should_use_mmvf(src0, src1->type, dst->type, cc, warp_size, ne11, /*mul_mat_id =*/ false, ne12*ne13)) {
-        // The custom vector kernel can be used over batched cuBLAS GEMM.
-        // But this is only faster for GPUs without tensor cores or with a thin src0 matrix (particularly KQV in attention)
+    if (ggml_cuda_should_use_mmvf(src0, src1->type, dst->type, cc, warp_size, ne11, /*mul_mat_id =*/ false, ne12*ne13)) {
         ggml_cuda_mul_mat_vec_f(ctx, src0, src1, nullptr, dst);
         return false;
     }
@@ -1005,25 +998,10 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
         ggml_cuda_mul_mat_vec_f(ctx, src1, src0, nullptr, &dst_vec);
         return false;
     }
-    if (src1->type == GGML_TYPE_F32 && ggml_cuda_should_use_mmf(src0->type, cc, warp_size, src0->ne, src0->nb, ne11, /*mul_mat_id =*/ false)) {
-        if (dst->type != GGML_TYPE_F32) {
-            // MMF writes only F32
-            ggml_cuda_mul_mat_via_type(ctx, dst, GGML_TYPE_F32, [&](ggml_tensor * dst_f32) {
-                ggml_cuda_mul_mat_f(ctx, src0, src1, nullptr, dst_f32);
-            });
-            return false;
-        }
-        ggml_cuda_mul_mat_f(ctx, src0, src1, nullptr, dst);
-        return false;
-    }
-    if (!use_mmq_few && ggml_cuda_should_use_mmvq(src0->type, cc, ne11)) {
+    if (ggml_cuda_should_use_mmvq(src0->type, cc, ne11)) {
         const bool fold = scale_fold && ggml_cuda_should_fuse_mul_mat_vec_q(dst);
         ggml_cuda_mul_mat_vec_q(ctx, src0, src1, nullptr, dst, fold ? &fusion : nullptr);
         return fold;
-    }
-    if (use_mmq_few) {
-        ggml_cuda_mul_mat_q_few(ctx, src0, src1, nullptr, dst, scale_fold ? &fusion : nullptr);
-        return scale_fold;
     }
     // 0118: MMQ uses 32-bit dst offsets (int64 costs Pascal 8-10 %); a >2^31-element dst (all-logits output head
     // at a huge ubatch) takes the cuBLAS path instead
@@ -1033,13 +1011,6 @@ static bool ggml_cuda_mul_mat(ggml_backend_cuda_context & ctx, const ggml_tensor
     if (ggml_nelements(dst) <= INT32_MAX && ggml_cuda_should_use_mmq(src0->type, cc, ne11, /*n_experts =*/ 0)) {
         ggml_cuda_mul_mat_q(ctx, src0, src1, nullptr, dst, scale_fold ? &fusion : nullptr);
         return scale_fold;
-    }
-    if (src0->type == GGML_TYPE_F8_E4M3 && ggml_prec_get_acc(dst) != GGML_PREC_F32) {
-        const ggml_tensor * w_scale      = ggml_get_src_scale(dst, 0);
-        const ggml_tensor * weight_scale = w_scale && ggml_nelements(w_scale) == 1 ? w_scale : nullptr;
-        if (ggml_cuda_mul_mat_fp8(ctx, src0, src1, dst, weight_scale)) {
-            return weight_scale != nullptr;
-        }
     }
     // Alex_C.T: Pascal Tier-3 FP32/FFMA fused matmul (0233) for F16/BF16 mid-N (9..160) & skinny-M F32 routers (9..48)
     if (ggml_cuda_alex_c_t_ffma_mul_mat(ctx, src0, src1, dst)) {
@@ -1070,15 +1041,7 @@ bool ggml_cuda_mul_mat_id_needs_sync(const ggml_tensor * dst, const int cc) {
         }
     }
 
-    if (ggml_cuda_should_use_mmq_few(src0, src1, dst->src[2], dst, cc)) {
-        return false;
-    }
-
     if (ggml_cuda_should_use_mmq(src0->type, cc, src1->ne[2], /*n_experts=*/src0->ne[2])) {
-        return false;
-    }
-
-    if (src1->type == GGML_TYPE_F32 && ggml_cuda_should_use_mmf(src0->type, cc, warp_size, src0->ne, src0->nb, src1->ne[2], /*mul_mat_id=*/true)) {
         return false;
     }
 
@@ -1111,11 +1074,8 @@ static bool ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * 
 
     // [TAG_MUL_MAT_ID_CUDA_GRAPHS]
     if ((src1->type == GGML_TYPE_F32 || src1->type == GGML_TYPE_BF16) && (dst->type == GGML_TYPE_F32 || dst->type == GGML_TYPE_BF16)) {
-        // up to 24 tokens few-row MMQ is faster than MMQ, on DGX Spark also faster than MMVQ
-        const bool use_mmq_few = ggml_cuda_should_use_mmq_few(src0, src1, ids, dst, cc);
-
         static_assert(MMVQ_MAX_BATCH_SIZE == MMVF_MAX_BATCH_SIZE);
-        if (!use_mmq_few && ne2 <= (ggml_is_quantized(src0->type) ? MMVQ_MOE_MAX_BATCH_SIZE : MMVQ_MAX_BATCH_SIZE)) { // 0062 + upstream #32065
+        if (ne2 <= (ggml_is_quantized(src0->type) ? MMVQ_MOE_MAX_BATCH_SIZE : MMVQ_MAX_BATCH_SIZE)) { // 0062 + upstream #32065
             if (ggml_is_quantized(src0->type)) {
                 const int mmvq_mmid_max = get_mmvq_mmid_max_batch(src0->type, cc);
                 if (ne2 <= mmvq_mmid_max) {
@@ -1129,26 +1089,9 @@ static bool ggml_cuda_mul_mat_id(ggml_backend_cuda_context & ctx, ggml_tensor * 
             }
         }
 
-        if (use_mmq_few) {
-            ggml_cuda_mul_mat_q_few(ctx, src0, src1, ids, dst);
-            return false;
-        }
-
         if (ggml_cuda_should_use_mmq(src0->type, cc, ne12, /*n_experts=*/ne02)) {
             ggml_cuda_mul_mat_q(ctx, src0, src1, ids, dst, scale_fold ? &fusion : nullptr);
             return scale_fold;
-        }
-
-        if (src1->type == GGML_TYPE_F32 && ggml_cuda_should_use_mmf(src0->type, cc, warp_size, src0->ne, src0->nb, src1->ne[2], /*mul_mat_id=*/true)) {
-            if (dst->type != GGML_TYPE_F32) {
-                // MMF writes only F32
-                ggml_cuda_mul_mat_via_type(ctx, dst, GGML_TYPE_F32, [&](ggml_tensor * dst_f32) {
-                    ggml_cuda_mul_mat_f(ctx, src0, src1, ids, dst_f32);
-                });
-                return false;
-            }
-            ggml_cuda_mul_mat_f(ctx, src0, src1, ids, dst);
-            return false;
         }
     }
 

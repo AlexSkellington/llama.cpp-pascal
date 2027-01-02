@@ -248,7 +248,7 @@
    "patch": "mmvq-float",
    "meaning": "MMVF for Pascal small F32 matrices at 4..8 tokens",
    "read_at": [
-    "ggml/src/ggml-cuda/mmvf.cu:1203"
+    "ggml/src/ggml-cuda/mmvf.cu:1185"
    ],
    "origin": "pascal",
    "source": "ledger"

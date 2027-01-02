@@ -6,11 +6,9 @@
 #include "binbcast.cuh"
 #include "dsv4-hc.cuh"
 #include "fwht.cuh"
-#include "fp8.cuh"
 #include "gated_delta_net.cuh"
 #include "inkling2.cuh"
 #include "mm.cuh"
-#include "mmq-few.cuh"
 #include "mmvf.cuh"
 #include "mmvq.cuh"
 #include "moe-weighted-reduction.cuh"
@@ -22,7 +20,6 @@
 #include "ssm-scan.cuh"
 #include "topk-moe.cuh"
 #include "unary.cuh"
-#include "mmf.cuh"
 #include "pascal/fusion/kd-fuse.cuh"
 
 #include <algorithm>
@@ -188,11 +185,6 @@ bool ggml_cuda_should_fuse_mul_mat_vec_q(const ggml_tensor * tensor) {
         return false;
     }
 
-    // do not fuse the matmuls that few-row MMQ takes in ggml_cuda_mul_mat_id
-    if (tensor->op == GGML_OP_MUL_MAT_ID && ggml_cuda_should_use_mmq_few(src0, src1, tensor->src[2], tensor, cc)) {
-        return false;
-    }
-
     return use_mul_mat_vec_q;
 }
 
@@ -308,10 +300,7 @@ static bool ggml_cuda_should_fuse_mul_mat_q(const ggml_tensor * up, const ggml_t
     const int64_t ncols     = is_id ? y->ne[2]    : y->ne[1];
     const int64_t nchannels = is_id ? x_up->ne[2] : y->ne[2]*y->ne[3];
     const bool    use_mmvq  = is_id ? ncols <= get_mmvq_mmid_max_batch(x_up->type, cc) : ggml_cuda_should_use_mmvq(x_up->type, cc, ncols);
-    // do not fuse the matmuls that few-row MMQ takes in ggml_cuda_mul_mat; for MUL_MAT_ID the fused MMQ keeps the expert gate and up
-    if (!is_id && ggml_cuda_should_use_mmq_few(x_up, y, nullptr, up, cc)) {
-        return false;
-    }
+
     if (use_mmvq || !ggml_cuda_should_use_mmq(x_up->type, cc, ncols, /*n_experts =*/ is_id ? x_up->ne[2] : 0)) {
         return false;
     }
@@ -1618,8 +1607,7 @@ static bool ggml_cuda_mul_mat_vec_q_groupable(const ggml_tensor * node, const gg
             node->ne[0] != src0->ne[1] || node->ne[1] != src1->ne[1] || node->ne[0] > INT32_MAX / MMVQ_MAX_GROUP_SIZE) {
         return false;
     }
-    // the order of ggml_cuda_mul_mat for a quantized weight: few-row MMQ, then MMVQ
-    return ggml_cuda_should_use_mmvq(src0->type, cc, src1->ne[1]) && !ggml_cuda_should_use_mmq_few(src0, src1, nullptr, node, cc);
+    return ggml_cuda_should_use_mmvq(src0->type, cc, src1->ne[1]);
 }
 
 // consecutive MUL_MATs on one src1 in the MMVQ path: src1 is quantized once, the MUL_MATs of each weight type run in one launch

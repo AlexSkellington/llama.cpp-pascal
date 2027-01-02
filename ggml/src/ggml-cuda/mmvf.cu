@@ -1172,107 +1172,25 @@ bool ggml_cuda_should_use_mmvf(const ggml_tensor * src0, ggml_type type_src1, gg
         }
     }
 
-    const bool src0_small = (src0_ne[1] <= 512 || src0_ne[2]*src0_ne[3] == 1);
-    const bool src0_mmf   = src0_small && ggml_cuda_should_use_mmf(type_src0, cc, warp_size, src0_ne, src0_nb, ne11, /*mul_mat_id =*/ false);
-
-    // MMF uses 32 rows per block, so a matrix with few rows leaves most SMs idle: with a long K, MMVF (one block per row) is faster at small batch sizes while rows x batch is small relative to the SM count
-    // F32 only when src0 and src1 are 2D, because the budget does not count channels
-    if (GGML_CUDA_CC_IS_NVIDIA(cc) && src0_mmf && src0_ne[0] >= 1024 &&
-            (type_src0 == GGML_TYPE_BF16 || (type_src0 == GGML_TYPE_F32 && src0_ne[2]*src0_ne[3] == 1 && nchannels_y == 1))) {
-        const bool    blackwell = cc >= GGML_CUDA_CC_BLACKWELL;
-        const int     nsm       = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
-        // F32 MMF runs as TF32 at half the BF16 MMA rate, so F32 keeps the 8-column limit below cc 12.0 too (measured on an RTX 3090 Ti)
-        const int64_t max_ncols = (blackwell || type_src0 == GGML_TYPE_F32) ? MMVF_MAX_BATCH_SIZE : 5;
-        const int64_t max_k     = blackwell ? 6144 : 4096;
-        if (ne11 <= max_ncols && src0_ne[1]*ne11*256 <= nsm*std::min(src0_ne[0], max_k)) {
-            return true;
-        }
-    }
+    GGML_UNUSED(cc);
+    GGML_UNUSED(warp_size);
+    GGML_UNUSED(src0_ne);
+    GGML_UNUSED(src0_nb);
+    GGML_UNUSED(nchannels_y);
 
     switch (type_src0) {
-        case GGML_TYPE_F32:
-            if (GGML_CUDA_CC_IS_NVIDIA(cc)) {
-                if (ampere_mma_available(cc)) {
-                    return ne11 <= 3;
-                }
-                if (cc >= GGML_CUDA_CC_TURING) {
-                    return ne11 <= 4;
-                }
-                if (cc < GGML_CUDA_CC_VOLTA) {   // local patch 0080 selects the existing F32 MMVF family (GDN ssm_alpha/beta,
-                    // shared-expert gates) at 4..8 tokens: MMVF instead of cuBLAS sgemm / gemv (two-chat MTP decode)
-                    static const bool lp80 = [] { const char * e = getenv("GGML_CUDA_LP0080"); return pascal_mmvq_float_enabled() && PASCAL_ON("0080", !(e && atoi(e) == 0)); }();
-                    if (lp80 && ne11 > 3 && ne11 <= MMVF_MAX_BATCH_SIZE) {
-                        PASCAL_FIRED("0080");
-                        PASCAL_FIRED_MODE("mmvq-float", "fp32");
-                    }
-                    return ne11 <= (lp80 ? MMVF_MAX_BATCH_SIZE : 3);
-                }
-                return ne11 <= 3;
-            } else if (GGML_CUDA_CC_IS_AMD(cc)) {
-                if (fp32_mma_hardware_available(cc)) {
-                    return ne11 <= 3;
-                }
-                return ne11 <= MMVF_MAX_BATCH_SIZE;
+        case GGML_TYPE_F32: {
+            // local patch 0080 selects the existing F32 MMVF family (GDN ssm_alpha/beta,
+            // shared-expert gates) at 4..8 tokens: MMVF instead of cuBLAS sgemm / gemv (two-chat MTP decode)
+            static const bool lp80 = [] { const char * e = getenv("GGML_CUDA_LP0080"); return pascal_mmvq_float_enabled() && PASCAL_ON("0080", !(e && atoi(e) == 0)); }();
+            if (lp80 && ne11 > 3 && ne11 <= MMVF_MAX_BATCH_SIZE) {
+                PASCAL_FIRED("0080");
+                PASCAL_FIRED_MODE("mmvq-float", "fp32");
             }
-            return ne11 <= MMVF_MAX_BATCH_SIZE;
+            return ne11 <= (lp80 ? MMVF_MAX_BATCH_SIZE : 3);
+        }
         case GGML_TYPE_F16:
-            if (GGML_CUDA_CC_IS_NVIDIA(cc)) {
-                // MMF needs full row tiles, for other row counts MMVF still beats cuBLAS at small batch size
-                if (src0_small && !src0_mmf) {
-                    return ne11 <= MMVF_MAX_BATCH_SIZE;
-                }
-                if (ampere_mma_available(cc)) {
-                    return src0_small && ne11 == 1;
-                }
-                if (cc >= GGML_CUDA_CC_ADA_LOVELACE) {
-                    return src0_small && ne11 <= 4;
-                }
-                if (fp16_mma_hardware_available(cc)) {
-                    return src0_small && ne11 <= 3;
-                }
-                return ne11 <= MMVF_MAX_BATCH_SIZE;
-            } else if (GGML_CUDA_CC_IS_AMD(cc)) {
-                if (GGML_CUDA_CC_IS_RDNA(cc) && !ggml_cuda_should_use_mmf(type_src0, cc, warp_size, src0_ne, src0_nb, ne11, /*mul_mat_id =*/ false)) {
-                    return ne11 <= MMVF_MAX_BATCH_SIZE;
-                }
-                if (fp16_mma_hardware_available(cc)) {
-                    if (GGML_CUDA_CC_IS_RDNA3(cc) || GGML_CUDA_CC_IS_RDNA4_M(cc)) {
-                        return ne11 <= 3;
-                    }
-                    if (GGML_CUDA_CC_IS_RDNA4(cc)) {
-                        return ne11 <= 5;
-                    }
-                    return ne11 <= 2;
-                }
-                return ne11 <= MMVF_MAX_BATCH_SIZE;
-            }
-            return ne11 <= MMVF_MAX_BATCH_SIZE;
         case GGML_TYPE_BF16:
-            if (GGML_CUDA_CC_IS_NVIDIA(cc)) {
-                // MMF needs full row tiles, for other row counts MMVF still beats cuBLAS at small batch size
-                if (src0_small && !src0_mmf) {
-                    return ne11 <= MMVF_MAX_BATCH_SIZE;
-                }
-                if (ampere_mma_available(cc)) {
-                    return src0_small && ne11 == 1;
-                }
-                if (cc >= GGML_CUDA_CC_ADA_LOVELACE) {
-                    return src0_small && ne11 <= 4;
-                }
-                if (bf16_mma_hardware_available(cc)) {
-                    return src0_small && ne11 <= 3;
-                }
-                return ne11 <= MMVF_MAX_BATCH_SIZE;
-            } else if (GGML_CUDA_CC_IS_AMD(cc)) {
-                if (GGML_CUDA_CC_IS_RDNA(cc) && !ggml_cuda_should_use_mmf(type_src0, cc, warp_size, src0_ne, src0_nb, ne11, /*mul_mat_id =*/ false)) {
-                    return ne11 <= MMVF_MAX_BATCH_SIZE;
-                }
-                if (bf16_mma_hardware_available(cc)) {
-                    return ne11 <= 3;
-                }
-                return ne11 <= MMVF_MAX_BATCH_SIZE;
-            }
-            return ne11 <= MMVF_MAX_BATCH_SIZE;
         case GGML_TYPE_F8_E4M3:
             return ne11 <= MMVF_MAX_BATCH_SIZE;
         default:

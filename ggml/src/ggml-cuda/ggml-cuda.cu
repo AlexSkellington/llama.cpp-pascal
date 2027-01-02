@@ -41,7 +41,6 @@
 #include "ggml-cuda/im2col.cuh"
 #include "ggml-cuda/internal-ops.cuh"
 #include "ggml-cuda/mm.cuh"
-#include "ggml-cuda/mmq-few.cuh"   // pascal/mmq/ggml-cuda-moe-pair.cuh
 #include "ggml-cuda/mmvf.cuh"
 #include "ggml-cuda/mmvq.cuh"   // pascal/mmq/ggml-cuda-moe-pair.cuh
 #include "ggml-cuda/norm.cuh"
@@ -395,65 +394,7 @@ static ggml_cuda_device_info ggml_cuda_init() {
 #endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && !defined(GGML_USE_HGGC)
     total_vram = 0;
 
-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && !defined(GGML_USE_HGGC)
-#if defined(_WIN32)
-    // NVML is installed by the driver; its NVSMI directory is not added to PATH on Windows.
-    dl_handle_ptr library(LoadLibraryExW(L"nvml.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32));
-    if (!library) {
-        const DWORD size = GetEnvironmentVariableW(L"ProgramW6432", nullptr, 0);
-        if (size > 0) {
-            std::wstring path(size, L'\0');
-            const DWORD length = GetEnvironmentVariableW(L"ProgramW6432", &path[0], size);
-            if (length > 0 && length < size) {
-                path.resize(length);
-                path += L"\\NVIDIA Corporation\\NVSMI\\nvml.dll";
-                if (fs::path(path).is_absolute()) {
-                    library.reset(LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS));
-                }
-            }
-        }
-    }
-#else
-    dl_handle_ptr library(dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL));
-#endif // defined(_WIN32)
-    const auto get_symbol = [&](const char * name) {
-#if defined(_WIN32)
-        return library ? GetProcAddress(library.get(), name) : nullptr;
-#else
-        return library ? dlsym(library.get(), name) : nullptr;
-#endif // defined(_WIN32)
-    };
-    const auto init = reinterpret_cast<decltype(&nvmlInit_v2)>(get_symbol("nvmlInit_v2"));
-    const auto shutdown = reinterpret_cast<decltype(&nvmlShutdown)>(get_symbol("nvmlShutdown"));
-    const auto get_device = reinterpret_cast<decltype(&nvmlDeviceGetHandleByPciBusId_v2)>(get_symbol("nvmlDeviceGetHandleByPciBusId_v2"));
-    const auto get_brand = reinterpret_cast<decltype(&nvmlDeviceGetBrand)>(get_symbol("nvmlDeviceGetBrand"));
-    const bool nvml_initialized = init && shutdown && get_device && get_brand && init() == NVML_SUCCESS;
 
-    const auto should_use_fp32_acc = [&](const cudaDeviceProp & prop, const int cc) {
-        if (cc == GGML_CUDA_CC_GB10) {
-            return true;
-        }
-        if (!fast_bf16_hardware_available(cc) || !nvml_initialized) {
-            return false;
-        }
-
-        // CUDA and NVML device indices can differ, e.g. with CUDA_VISIBLE_DEVICES.
-        char pci_bus_id[32];
-        snprintf(pci_bus_id, sizeof(pci_bus_id), "%04x:%02x:%02x.0",
-                 (unsigned int) prop.pciDomainID, (unsigned int) prop.pciBusID, (unsigned int) prop.pciDeviceID);
-        nvmlDevice_t device = nullptr;
-        nvmlBrandType_t brand = NVML_BRAND_UNKNOWN;
-        bool prefer_fp32_acc = false;
-        if (get_device(pci_bus_id, &device) == NVML_SUCCESS && get_brand(device, &brand) == NVML_SUCCESS) {
-            prefer_fp32_acc = brand == NVML_BRAND_QUADRO ||
-                              brand == NVML_BRAND_QUADRO_RTX ||
-                              brand == NVML_BRAND_NVIDIA_RTX;
-        }
-        return prefer_fp32_acc;
-    };
-#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && !defined(GGML_USE_HGGC)
-
-    std::vector<std::pair<int, std::string>> turing_devices_without_mma;
     for (int id = 0; id < info.device_count; ++id) {
         const int physical_id = info.devices[id].physical_device;
 
@@ -534,31 +475,14 @@ static ggml_cuda_device_info ggml_cuda_init() {
 #else
         info.devices[id].smpbo = prop.sharedMemPerBlockOptin;
         info.devices[id].cc = 100*prop.major + 10*prop.minor;
-        if (info.devices[id].virtual_index == 0) {
-            info.devices[id].prefer_fp32_acc = should_use_fp32_acc(prop, info.devices[id].cc);
-        } else {
-            info.devices[id].prefer_fp32_acc = info.devices[physical_id].prefer_fp32_acc;
+        if (info.devices[id].cc != GGML_CUDA_CC_DP4A) {
+            GGML_ABORT("Pascal-only runtime: device %d (%s, compute capability %d.%d) is not Pascal sm_61",
+                       id, prop.name, prop.major, prop.minor);
         }
-        GGML_LOG_INFO("  Device %d: %s, compute capability %d.%d, VMM: %s, VRAM: %zu MiB\n",
+        info.devices[id].prefer_fp32_acc = false;
+        GGML_LOG_INFO("  Device %d: %s, compute capability %d.%d (Pascal sm_61), VMM: %s, VRAM: %zu MiB\n",
                       id, prop.name, prop.major, prop.minor, device_vmm ? "yes" : "no",
                       device_vram_mib);
-        std::string device_name(prop.name);
-        if (device_name == "NVIDIA GeForce MX450") {
-            turing_devices_without_mma.push_back({ id, device_name });
-        } else if (device_name == "NVIDIA GeForce MX550") {
-            turing_devices_without_mma.push_back({ id, device_name });
-        } else if (device_name.substr(0, 21) == "NVIDIA GeForce GTX 16") {
-            turing_devices_without_mma.push_back({ id, device_name });
-        }
-
-        // Temporary performance fix:
-        // Setting device scheduling strategy for iGPUs with cc121 to "spinning" to avoid delays in cuda synchronize calls.
-        // TODO: Check for future drivers the default scheduling strategy and
-        // remove this call again when cudaDeviceScheduleSpin is default.
-        if (prop.major == 12 && prop.minor == 1) {
-            CUDA_CHECK(cudaSetDevice(physical_id));
-            CUDA_CHECK(cudaSetDeviceFlags(cudaDeviceScheduleSpin));
-        }
 
         // local patch 0182: GGML_CUDA_SCHED=spin|yield|block chooses how host threads wait in CUDA synchronizations
         // (default: the driver's auto choice, which spins a whole core when the machine has many cores)
@@ -578,29 +502,6 @@ static ggml_cuda_device_info ggml_cuda_init() {
         }
 
 #endif  // defined(GGML_USE_HIP)
-    }
-
-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && !defined(GGML_USE_HGGC)
-    if (nvml_initialized) {
-        (void) shutdown();
-    }
-    library.reset();
-#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && !defined(GGML_USE_HGGC)
-
-    if (ggml_cuda_highest_compiled_arch(GGML_CUDA_CC_TURING) >= GGML_CUDA_CC_TURING && !turing_devices_without_mma.empty()) {
-        GGML_LOG_INFO("The following devices will have suboptimal performance due to a lack of tensor cores:\n");
-        for (size_t device_pos = 0; device_pos < turing_devices_without_mma.size(); device_pos++) {
-            GGML_LOG_INFO(
-                "  Device %d: %s\n", turing_devices_without_mma[device_pos].first, turing_devices_without_mma[device_pos].second.c_str());
-        }
-#if !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 13000
-        // CUDA 13 dropped compute_61, so the Pascal code can only be compiled with an older toolkit
-        GGML_LOG_INFO(
-            "Consider compiling with CUDA 12, -DCMAKE_CUDA_ARCHITECTURES=\"61-virtual;80-virtual\" and -DGGML_CUDA_FORCE_MMQ=ON to force the use of the Pascal code for Turing (CUDA 13 cannot compile for compute_61).\n");
-#else
-        GGML_LOG_INFO(
-            "Consider compiling with -DCMAKE_CUDA_ARCHITECTURES=\"61-virtual;80-virtual\" and -DGGML_CUDA_FORCE_MMQ=ON to force the use of the Pascal code for Turing.\n");
-#endif // !defined(GGML_USE_HIP) && !defined(GGML_USE_MUSA) && CUDART_VERSION >= 13000
     }
 
     for (int id = 0; id < info.device_count; ++id) {
