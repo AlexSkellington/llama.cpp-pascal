@@ -141,6 +141,13 @@ static void alexct_qk_launch_queries(ggml_backend_cuda_context & ctx, ggml_tenso
         case 1: launch(std::integral_constant<int, 1>{}); return;
         case 2: launch(std::integral_constant<int, 2>{}); return;
         case 3: launch(std::integral_constant<int, 3>{}); return;
+        case 5:
+        case 6:
+            if constexpr (!fold) {
+                launch(std::integral_constant<int, 3>{});
+                return;
+            }
+            [[fallthrough]];
         default: launch(std::integral_constant<int, 4>{}); return;
     }
 }

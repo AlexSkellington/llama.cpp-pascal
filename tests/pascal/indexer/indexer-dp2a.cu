@@ -119,7 +119,7 @@ static bool check(int batch, bool indexed) {
 
 int main() {
     bool ok = true;
-    for (int batch : {1, 2, 3, 4}) {
+    for (int batch : {1, 2, 3, 4, 5, 6, 7, 8}) {
         for (bool indexed : {false, true}) {
             ok &= check<block_q8_0>(batch, indexed);
             ok &= check<block_iq4_nl>(batch, indexed);
