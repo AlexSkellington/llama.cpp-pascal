@@ -13,7 +13,7 @@ static inline int lp166_default_rpb(int ncols, int nsm) {
     return LP166_DEFAULT_RPB(ncols);
 #else
     if (nsm >= 24) {
-        // P6000 (30 SMs): rpb=8 wins 1..2 tok (-5.4% / -0.6%), rpb=4 wins 3..5 tok (-2.0%, -40.2%, -26.1%)
+        // P6000 (30 SMs): rpb=8 wins 1..2 tok, rpb=4 wins 3..8 tok
         return ncols <= 2 ? 8 : 4;
     }
     // P5000 (20 SMs) down to P2000 (8 SMs): rpb=2 wins 1..2 & 5 tok (-5.5%, -29.5%), rpb=4 wins 3..4 tok (-0.8%, -44.3%)
@@ -27,7 +27,10 @@ static inline int lp166_default_rpb(int ncols, int nsm) {
     { GGML_TYPE_IQ4_XS, 2, 1, 4096, 8192, 1, 4, 4 }, \
     { GGML_TYPE_IQ4_XS, 3, 1, 4096, 8192, 1, 2, 4 }, \
     { GGML_TYPE_IQ4_XS, 4, 1, 4096, 8192, 1, 2, 4 }, \
-    { GGML_TYPE_IQ4_XS, 5, 1, 4096, 8192, 1, 2, 4 },
+    { GGML_TYPE_IQ4_XS, 5, 1, 4096, 8192, 1, 2, 4 }, \
+    { GGML_TYPE_IQ4_XS, 6, 1, 4096, 8192, 1, 2, 4 }, \
+    { GGML_TYPE_IQ4_XS, 7, 1, 4096, 8192, 1, 2, 4 }, \
+    { GGML_TYPE_IQ4_XS, 8, 1, 4096, 8192, 1, 2, 4 },
 #endif
 struct kt_entry { ggml_type type; int ncols; int kblocks; int mmin; int mmax; int nw; int rpb; int g; };
 static constexpr kt_entry kt_table[] = {
@@ -42,6 +45,9 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q6_K,   3,     1,  2048,   8192, 1, 2, 2 },
     { GGML_TYPE_Q6_K,   4,     1,  2048,   8192, 1, 2, 2 },
     { GGML_TYPE_Q6_K,   5,     1,  2048,   8192, 1, 2, 2 },
+    { GGML_TYPE_Q6_K,   6,     1,  2048,   8192, 1, 2, 2 },
+    { GGML_TYPE_Q6_K,   7,     1,  2048,   8192, 1, 2, 2 },
+    { GGML_TYPE_Q6_K,   8,     1,  2048,   8192, 1, 2, 2 },
     { GGML_TYPE_Q6_K,   1,     8, 62080, 248320, 2, 4, 1 }, // K 2048 output.weight
     { GGML_TYPE_Q5_K,   3,     8,  3072,  12288, 2, 2, 1 }, // K 2048 attn_qkv_gate
     // local patch kd-kt: IQ4_XS K 256 = one block per row, 8 lanes per block -> 4 lane groups of 8 lanes
@@ -53,11 +59,16 @@ static constexpr kt_entry kt_table[] = {
     { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 3, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 4, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 4, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 4, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 4, 8, 1, 0, 1, 8, 1 },
     { GGML_TYPE_Q8_0, 5, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 5, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 5, 8, 1, 0, 1, 4, 1 }, { GGML_TYPE_Q8_0, 5, 8, 1, 0, 1, 8, 1 },
+    { GGML_TYPE_Q8_0, 6, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 6, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 6, 8, 1, 0, 1, 4, 1 },
+    { GGML_TYPE_Q8_0, 7, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 7, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 7, 8, 1, 0, 1, 4, 1 },
+    { GGML_TYPE_Q8_0, 8, 8, 1, 0, 1, 1, 1 }, { GGML_TYPE_Q8_0, 8, 8, 1, 0, 1, 2, 1 }, { GGML_TYPE_Q8_0, 8, 8, 1, 0, 1, 4, 1 },
     // Skinny Q8_0 (kblocks >= 16, nrows <= max(32, 2*nsm), 1..3 cols): same nw=4 as default with rpb=1
     // (bit-identical: multiplies active blocks 4x on 24-row projections: -20.6%/-8.7%/-11.8% P6000, -17.3%/-8.1%/-10.2% P5000).
     { GGML_TYPE_Q8_0, 1, 16, 1, 0, 4, 1, 1 },
     { GGML_TYPE_Q8_0, 2, 16, 1, 0, 4, 1, 1 },
     { GGML_TYPE_Q8_0, 3, 16, 1, 0, 4, 1, 1 },
+    { GGML_TYPE_Q8_0, 6, 16, 1, 0, 2, 1, 1 },
+    { GGML_TYPE_Q8_0, 7, 16, 1, 0, 2, 1, 1 },
     // local patch pf-rpb: IQ4_XS K >= 2048, 4 warps (0010 default: 2) with 2/4/8 rows at 1 column, 1/4 at 2..3.
     { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 2, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 4, 1 }, { GGML_TYPE_IQ4_XS, 1, 8, 1, 0, 4, 8, 1 },
     { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 1, 1 }, { GGML_TYPE_IQ4_XS, 2, 8, 1, 0, 4, 4, 1 },
@@ -100,7 +111,7 @@ static int pf_dense_rpb(int ncols) {
 }
 
 static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows, int nsm) {
-    if (type == GGML_TYPE_Q8_0 && kblocks == 8 && pascal_mmvq_dispatch_enabled() && PASCAL_ON("0166", true) && nrows >= 1024 && ncols >= 1 && ncols <= 5) { // local patch 0166
+    if (type == GGML_TYPE_Q8_0 && kblocks == 8 && pascal_mmvq_dispatch_enabled() && PASCAL_ON("0166", true) && nrows >= 1024 && ncols >= 1 && ncols <= 8) { // local patch 0166
         static const int env_rpb = [] { const char * e = getenv("GGML_CUDA_LP166_RPB"); return e ? atoi(e) : -1; }();
         const int rpb = env_rpb >= 0 ? env_rpb : lp166_default_rpb(ncols, nsm);
         if (rpb == 1 || rpb == 2 || rpb == 4 || rpb == 8) {
@@ -112,13 +123,13 @@ static kt_shape kt_pick(ggml_type type, int ncols, int kblocks, int nrows, int n
             return {0, 0, 1};
         }
     }
-    if (type == GGML_TYPE_Q8_0 && kblocks >= 16 && ncols >= 1 && ncols <= 3) {
-        // Skinny Q8_0 matrices under-fill Pascal SMs at default rpb=4/2; drop to rpb=1 with same nw=4 (bit-identical).
+    if (type == GGML_TYPE_Q8_0 && kblocks >= 16 && ((ncols >= 1 && ncols <= 3) || ncols == 6 || ncols == 7)) {
+        // Skinny Q8_0 matrices under-fill Pascal SMs at default rpb=4/2; drop to rpb=1 with matching default nw (bit-identical).
         const int skinny_max = nsm * 2 > 32 ? nsm * 2 : 32;
         if (nrows <= skinny_max) {
             PASCAL_FIRED("kt");
             PASCAL_FIRED_MODE("mmvq-dispatch", "auto");
-            return {4, 1, 1};
+            return {ncols <= 4 ? 4 : 2, 1, 1};
         }
     }
     if (type == GGML_TYPE_IQ4_XS) { // local patch kd-kt: GGML_CUDA_KD_KT=0 restores the unmodified IQ4_XS dispatch

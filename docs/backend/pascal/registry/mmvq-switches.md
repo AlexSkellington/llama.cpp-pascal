@@ -4,16 +4,16 @@ From [mmvq.json](mmvq.json).
 
 | switch | kind | default | patch | meaning | read at | origin | source |
 |---|---|---|---|---|---|---|---|
-| `GGML_CUDA_KD_KT` | env | 1 | mmvq-dot | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:125` | pascal | ledger |
+| `GGML_CUDA_KD_KT` | env | 1 | mmvq-dot | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:136` | pascal | ledger |
 | `GGML_CUDA_KD_MMVF` | env | 1 | mmvq-float | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:218` | pascal | ledger |
 | `GGML_CUDA_KD_MMVF_R` | env | -1 (table) | mmvq-float | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/pascal/mmvq/mmvf-kd.cuh:231` | pascal | ledger |
 | `GGML_CUDA_KD_MOE` | env | 1 | mmvq-experts | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:46` | pascal | ledger |
 | `GGML_CUDA_KD_MOE_CFG` | env | unset (table: ncols 2..3 -> 4,1,1,1) | mmvq-experts | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kd-moe.cuh:51` | pascal | ledger |
 | `GGML_CUDA_KSCALE_INT_VMMQ` | build macro | undefined (build-time off-switch) | mmvq-dot | sm_61 mat-vec K-quant scale multiply in fp32 (vmmq_kscale_t) | `ggml/src/ggml-cuda/vecdotq.cuh:455` | pascal | ledger |
-| `GGML_CUDA_KT_MMVQ` | env | 1 | mmvq-dispatch | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:79` | pascal | ledger |
+| `GGML_CUDA_KT_MMVQ` | env | 1 | mmvq-dispatch | kt: per-shape dense MMVQ launch shapes on sm_61 (kt_table) | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:90` | pascal | ledger |
 | `GGML_CUDA_LP0080` | env | 1 | mmvq-float | MMVF for Pascal small F32 matrices at 4..8 tokens | `ggml/src/ggml-cuda/mmvf.cu:1203` | pascal | ledger |
 | `GGML_CUDA_LP145` | env | 1 | mmvq-dispatch | Tiny-K single-column MMVQ tier for IQ4_NL/IQ4_XS/Q8_0 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-lp72.cuh:54` | pascal | ledger |
-| `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | mmvq-dispatch | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:104` | pascal | ledger |
+| `GGML_CUDA_LP166_RPB` | env | -1 (use LP166_DEFAULT_RPB: ncols 1 -> 0/off, 2..3 -> 2) | mmvq-dispatch | Q8_0 K=256 (8 blocks) dense 1..3 col: 1 warp, rpb from LP166 | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:115` | pascal | ledger |
 | `GGML_CUDA_MMQ_MAGIC_I2F` | build macro | undefined (build-time) | mmvq-dot | pf-magic: magic-float I2F in Q4_K/Q5_K/Q6_K MMQ dots | `ggml/src/ggml-cuda/vecdotq.cuh:472` | pascal | ledger |
 | `GGML_CUDA_MMVQ_LOWBIT` | env | off (=1 dot products, =2 also grid tables in shared memory) | mmvq-dot | Alex_C.T low-bit MMVQ dot products for IQ2_XXS/XS/S and IQ3_XXS/S, same result bits | `ggml/src/ggml-cuda/mmvq.cu:56` | pascal | code |
 | `GGML_CUDA_PASCAL_BF16_MMVF` | env | 1 | mmvq-float | BF16 narrow matvec for sm_61 (K=256, 8192 rows, 1..4 cols) | `ggml/src/ggml-cuda/mmvf.cu:1045` | pascal | ledger |
@@ -21,7 +21,7 @@ From [mmvq.json](mmvq.json).
 | `GGML_CUDA_PASCAL_MMVQ_DOT` | env | unset (legacy; dp4a) | mmvq-dot | Unified Pascal MMVQ dot-product policy: off disables runtime overrides, dp4a uses standard DP4A + kd-kt, lowbit and lowbit-smem opt into IQ2/IQ3 low-bit dots. | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-mode.cuh:33` | pascal | code |
 | `GGML_CUDA_PASCAL_MMVQ_EXPERTS` | env | unset (legacy; auto) | mmvq-experts | Unified Pascal MoE MMVQ expert launch policy: off disables runtime overrides, auto uses kd-moe/0011/0062 tables, rpb8 selects 8 rows per block. | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-mode.cuh:56` | pascal | code |
 | `GGML_CUDA_PASCAL_MMVQ_FLOAT` | env | unset (legacy; fp32) | mmvq-float | Unified Pascal floating-point MMVF policy: off disables 0080/kd-mmvf/BF16-mmvf overrides, fp32 enables the sm_61 float matvec paths. | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-mode.cuh:74` | pascal | code |
-| `GGML_CUDA_PF_DENSE_RPB` | env | 0,0,0 | mmvq-dispatch | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:89` | pascal | ledger |
+| `GGML_CUDA_PF_DENSE_RPB` | env | 0,0,0 | mmvq-dispatch | pf-rpb: dense IQ4_XS K>=2048 rows-per-block override at 1..3 cols | `ggml/src/ggml-cuda/pascal/mmvq/mmvq-kt.cuh:100` | pascal | ledger |
 | `KD_KT_IQ4_ENTRIES` | build macro | build-time macro | mmvq-dot | IQ4_XS K=256 dense: 1 warp, 4 lane groups of 8 | `ggml/src/ggml-cuda/mmvq.cu:1716` | pascal | ledger |
 | `KD_MMVF_TABLE` | build macro | build-time macro | mmvq-float | kd-mmvf: unrolled K=2048 F32/F16/BF16 matvec with R rows per block | `ggml/src/ggml-cuda/mmvf.cu:774` | pascal | ledger |
 | `KD_MOE_TABLE` | build macro | build-time macro | mmvq-experts | kd-moe MoE launch shape (rpb/swap/w8/minb) for IQ4_XS K=2048 and Q4_K K=256 | `ggml/src/ggml-cuda/mmvq.cu:16` | pascal | ledger |
