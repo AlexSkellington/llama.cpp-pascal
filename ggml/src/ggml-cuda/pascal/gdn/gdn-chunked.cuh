@@ -188,7 +188,7 @@ gdn49_prep(const float * q, const float * k, const float * v, const float * g, c
 }
 
 template <bool keep_rs_t, int NC_T = LP49_NC>
-static __global__ void __launch_bounds__(NC_T*8, NC_T == LP49_NC ? 1 : 2)
+static __global__ void __launch_bounds__(NC_T*8, NC_T == LP49_NC ? 2 : 3)
 gdn49_scan(const float * q, const float * k, const float * v, const float * g, const float * beta,
            const float * W, const float * U, const float * QMg, const float * cumg, const float * suffixg,
            const float * curr_state, float * dst, float * state, int64_t H, int64_t n_tokens, int64_t n_main, int64_t nch,
@@ -200,7 +200,6 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
     __shared__ float4 Ws4[C][D4];
     __shared__ float4 Ks4[C][D4];
     __shared__ float4 Qs4[C][D4];
-    __shared__ float  Us[C][NC];
     __shared__ float  QMs[C][C + 1];
     __shared__ float  cum[C];
 #if defined(GGML_CUDA_SM61)
@@ -234,130 +233,89 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
         s[4*r + 0] = x.x; s[4*r + 1] = x.y; s[4*r + 2] = x.z; s[4*r + 3] = x.w;
     }
 
-    // v5: chunk ch+1's global inputs are fetched into registers while chunk ch computes
     constexpr int NKQ = C*(D/4)/NT, NU = C*NC/NT;
-    float4 pk[NKQ], pq[NKQ], pw[NKQ];
-    float  pu[NU], pqm = 0.0f, pcum = 0.0f;
-#if defined(GGML_CUDA_SM61)
-    float psuffix = 0.0f;
-#endif
-    auto fetch = [&](const int64_t ch) {
-        const int64_t t0 = ch*C;
-        const int Cn = (int) (n_main - t0 < C ? n_main - t0 : C);
-        const int64_t base = hb + ch;
-#pragma unroll
-        for (int x = 0; x < NKQ; ++x) {
-            const int e = tid + NT*x;
-            const int t = e / (D/4), w = e % (D/4);
-            pk[x] = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-            pq[x] = pk[x];
-            if (t < Cn) {
-                pk[x] = ((const float4 *) (kb + (t0 + t)*sq2))[w];
-                pq[x] = ((const float4 *) (qb + (t0 + t)*sq2))[w];
-            }
-            pw[x] = ((const float4 *) (W + (base*C + t)*D))[w];
-        }
-#pragma unroll
-        for (int x = 0; x < NU; ++x) {
-            const int e = tid + NT*x;
-            pu[x] = U[(base*C + e / NC)*D + blockIdx.z*NC + e % NC];
-        }
-        if (tid < C*C) {
-            pqm = QMg[base*C*C + tid];
-        }
-        if (tid < C) {
-            pcum = cumg[base*C + tid];
-#if defined(GGML_CUDA_SM61)
-            psuffix = suffixg[base*C + tid];
-#endif
-        }
-    };
-    if (nch > 0) {
-        fetch(0);
-    }
+    const bool b2 = (rg & 4) != 0, b1 = (rg & 2) != 0, b0 = (rg & 1) != 0;
+    const int t_off = (b1 ? 2 : 0) + (b0 ? 1 : 0);
+
     for (int64_t ch = 0; ch < nch; ++ch) {
         const int64_t t0 = ch*C;
         const int Cn = (int) (n_main - t0 < C ? n_main - t0 : C);
-        __syncthreads();
+        const int64_t base = hb + ch;
+        if (ch > 0) {
+            __syncthreads();
+        }
 #pragma unroll
         for (int x = 0; x < NKQ; ++x) {
             const int e = tid + NT*x;
             const int t = e / (D/4), w = e % (D/4);
-            Ks4[t][w] = pk[x];
-            Qs4[t][w] = pq[x];
-            Ws4[t][w] = pw[x];
+            float4 kz = make_float4(0.0f, 0.0f, 0.0f, 0.0f), qz = kz;
+            if (t < Cn) {
+                kz = ((const float4 *) (kb + (t0 + t)*sq2))[w];
+                qz = ((const float4 *) (qb + (t0 + t)*sq2))[w];
+            }
+            Ks4[t][w] = kz;
+            Qs4[t][w] = qz;
+            Ws4[t][w] = ((const float4 *) (W + (base*C + t)*D))[w];
         }
 #pragma unroll
         for (int x = 0; x < NU; ++x) {
             const int e = tid + NT*x;
-            Us[e / NC][e % NC] = pu[x];
+            Dl[e / NC][e % NC] = U[(base*C + e / NC)*D + blockIdx.z*NC + e % NC];
         }
         if (tid < C*C) {
-            QMs[tid / C][tid % C] = pqm;
+            QMs[tid / C][tid % C] = QMg[base*C*C + tid];
         }
         if (tid < C) {
-            cum[tid] = pcum;
+            cum[tid] = cumg[base*C + tid];
 #if defined(GGML_CUDA_SM61)
-            suffix[tid] = psuffix;
+            suffix[tid] = suffixg[base*C + tid];
 #endif
         }
         __syncthreads();
-        if (ch + 1 < nch) {
-            fetch(ch + 1);
-        }
 
-        // v3: all 16 rows' partial dots first (split accumulators), then the 32 reductions, then the stores
-        float pw[C], pq[C];
-#pragma unroll
-        for (int t = 0; t < C; ++t) {
-            float aw0 = 0.0f, aw1 = 0.0f, aq0 = 0.0f, aq1 = 0.0f;
-#pragma unroll
-            for (int r = 0; r < 4; ++r) {
-                const float4 a = Ws4[t][rg + 8*r], b = Qs4[t][rg + 8*r];
-                aw0 += a.x*s[4*r + 0] + a.y*s[4*r + 1];
-                aw1 += a.z*s[4*r + 2] + a.w*s[4*r + 3];
-                aq0 += b.x*s[4*r + 0] + b.y*s[4*r + 1];
-                aq1 += b.z*s[4*r + 2] + b.w*s[4*r + 3];
-            }
-            pw[t] = aw0 + aw1;
-            pq[t] = aq0 + aq1;
-        }
-        // v7: reduce-scatter over the 8 lanes of a column (28 shuffles instead of 32 x 3): lane rg ends with the 4 sums
-        // of value block 4*rg .. 4*rg+3 of [pw[0..15], pq[0..15]] (bit 2 of rg picks pw/pq, bits 1..0 the t quarter)
-        const bool b2 = rg & 4, b1 = rg & 2, b0 = rg & 1;
-        float r1[16], r2[8], r3[4];
-#pragma unroll
-        for (int i = 0; i < 16; ++i) {
-            const float keep = b2 ? pq[i] : pw[i];
-            const float send = b2 ? pw[i] : pq[i];
-            r1[i] = keep + __shfl_xor_sync(0xffffffffULL, send, 4, 8);
-        }
-#pragma unroll
-        for (int i = 0; i < 8; ++i) {
-            const float keep = b1 ? r1[8 + i] : r1[i];
-            const float send = b1 ? r1[i] : r1[8 + i];
-            r2[i] = keep + __shfl_xor_sync(0xffffffffULL, send, 2, 8);
-        }
-#pragma unroll
-        for (int i = 0; i < 4; ++i) {
-            const float keep = b0 ? r2[4 + i] : r2[i];
-            const float send = b0 ? r2[i] : r2[4 + i];
-            r3[i] = keep + __shfl_xor_sync(0xffffffffULL, send, 1, 8);
-        }
-        {
-            const int tq = (b1 ? 8 : 0) + (b0 ? 4 : 0);
+        // 4-row tiled dot + 8-lane reduce-scatter: exact same 28 shuffles and reduction tree, fits <=64 regs (2+ blk/SM)
+#pragma unroll 1
+        for (int q = 0; q < 4; ++q) {
+            const int tb = 4*q;
+            float pw[4], pq[4];
 #pragma unroll
             for (int i = 0; i < 4; ++i) {
-                const int t = tq + i;
-                if (!b2) {
-                    Dl[t][cl] = t < Cn ? Us[t][cl] - r3[i] : 0.0f;
-                } else {
-#if defined(GGML_CUDA_SM61)
-                    Os[t][cl] = __fmul_rn(cum[t], r3[i]);
-#else
-                    Os[t][cl] = expf(cum[t])*r3[i];
-#endif
+                const int t = tb + i;
+                float aw0 = 0.0f, aw1 = 0.0f, aq0 = 0.0f, aq1 = 0.0f;
+#pragma unroll
+                for (int r = 0; r < 4; ++r) {
+                    const float4 a = Ws4[t][rg + 8*r], b = Qs4[t][rg + 8*r];
+                    aw0 += a.x*s[4*r + 0] + a.y*s[4*r + 1];
+                    aw1 += a.z*s[4*r + 2] + a.w*s[4*r + 3];
+                    aq0 += b.x*s[4*r + 0] + b.y*s[4*r + 1];
+                    aq1 += b.z*s[4*r + 2] + b.w*s[4*r + 3];
                 }
+                pw[i] = aw0 + aw1;
+                pq[i] = aq0 + aq1;
+            }
+            float r1[4], r2[2];
+#pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                const float keep = b2 ? pq[i] : pw[i];
+                const float send = b2 ? pw[i] : pq[i];
+                r1[i] = keep + __shfl_xor_sync(0xffffffffULL, send, 4, 8);
+            }
+#pragma unroll
+            for (int i = 0; i < 2; ++i) {
+                const float keep = b1 ? r1[2 + i] : r1[i];
+                const float send = b1 ? r1[i] : r1[2 + i];
+                r2[i] = keep + __shfl_xor_sync(0xffffffffULL, send, 2, 8);
+            }
+            const float r3 = (b0 ? r2[1] : r2[0]) + __shfl_xor_sync(0xffffffffULL, b0 ? r2[0] : r2[1], 1, 8);
+            const int t = tb + t_off;
+            if (!b2) {
+                Dl[t][cl] = t < Cn ? Dl[t][cl] - r3 : 0.0f;
+            } else {
+#if defined(GGML_CUDA_SM61)
+                Os[t][cl] = __fmul_rn(cum[t], r3);
+#else
+                Os[t][cl] = expf(cum[t])*r3;
+#endif
             }
         }
         __syncthreads();
@@ -383,21 +341,17 @@ gdn49_scan(const float * q, const float * k, const float * v, const float * g, c
             for (int r = 0; r < 16; ++r) {
                 s[r] *= gl;
             }
-            float dj[C];
-#pragma unroll
+#pragma unroll 2
             for (int j = 0; j < C; ++j) {
 #if defined(GGML_CUDA_SM61)
-                dj[j] = j < Cn ? __fmul_rn(suffix[j], Dl[j][cl]) : 0.0f;
+                const float d = j < Cn ? __fmul_rn(suffix[j], Dl[j][cl]) : 0.0f;
 #else
-                dj[j] = j < Cn ? expf(cend - cum[j])*Dl[j][cl] : 0.0f;
+                const float d = j < Cn ? expf(cend - cum[j])*Dl[j][cl] : 0.0f;
 #endif
-            }
-#pragma unroll
-            for (int j = 0; j < C; ++j) {
 #pragma unroll
                 for (int r = 0; r < 4; ++r) {
                     const float4 a = Ks4[j][rg + 8*r];
-                    s[4*r + 0] += a.x*dj[j]; s[4*r + 1] += a.y*dj[j]; s[4*r + 2] += a.z*dj[j]; s[4*r + 3] += a.w*dj[j];
+                    s[4*r + 0] += a.x*d; s[4*r + 1] += a.y*d; s[4*r + 2] += a.z*d; s[4*r + 3] += a.w*d;
                 }
             }
         }
@@ -532,13 +486,14 @@ static bool lp49_chunked(ggml_backend_cuda_context & ctx, const float * q_d, con
     const int64_t nblk = H*n_seqs*(LP49_D/LP49_NC);
     const bool sm61 = ggml_cuda_info().devices[ctx.device].cc == GGML_CUDA_CC_DP4A;
     const char * mode = sm61 ? ggml_pascal_gdn_mode() : "auto";
+    static const bool legacy_nc32 = [] { const char * e = getenv("GGML_CUDA_KTP_GDN_NC"); return e && atoi(e) == 32; }();
+    const bool use_nc32 = sm61 && (std::strcmp(mode, "nc32") == 0 || legacy_nc32);
+    const bool grid_ok = use_nc32 ? (nblk >= 16 && nblk <= 2*(int64_t) nsm) : alex_c_t_gdn_scan_grid_ok(nblk, nsm);
     if (!ggml_pascal_mode_on(mode) || !on49 || S_v != LP49_D || S_k != LP49_D || n_tokens < 256 || !aligned || warp_size != 32 ||
-            !alex_c_t_gdn_scan_grid_ok(nblk, nsm)) {   // floor 16 blocks at 20 SMs, 4/5 of the SMs elsewhere (gdn-gate.h)
+            !grid_ok) {
         return false;
     }
     PASCAL_FIRED("0049");
-    static const bool legacy_nc32 = [] { const char * e = getenv("GGML_CUDA_KTP_GDN_NC"); return e && atoi(e) == 32; }();
-    const bool use_nc32 = sm61 && (std::strcmp(mode, "nc32") == 0 || legacy_nc32);
     if (sm61) {
         PASCAL_FIRED_MODE("gdn-kernels", use_nc32 ? "nc32" : "auto");
     }

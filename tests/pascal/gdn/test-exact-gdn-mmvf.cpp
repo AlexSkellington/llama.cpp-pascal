@@ -325,6 +325,8 @@ static int run_worker(const std::string & suite, const std::string & outpath) {
         res.push_back(run_gdn_case(backend, "gdn H=16 T=1024 K=4",               16, 1024,   4, false, 10));
         res.push_back(run_gdn_case(backend, "gdn H=16 T=256  K=1 (-inf reset)",  16,  256,   1, true,   5));
         res.push_back(run_gdn_case(backend, "gdn H=16 T=256  K=4 (-inf reset)",  16,  256,   4, true,   5));
+        res.push_back(run_gdn_case(backend, "gdn H=24 T=512  K=1",               24,  512,   1, false, 10));
+        res.push_back(run_gdn_case(backend, "gdn H=24 T=512  K=4",               24,  512,   4, false, 10));
     } else if (suite == "gdn-step") {
         for (const int64_t H : { 8, 16, 24, 32, 48 }) {
             for (const int64_t T : { 1, 2, 5 }) {
