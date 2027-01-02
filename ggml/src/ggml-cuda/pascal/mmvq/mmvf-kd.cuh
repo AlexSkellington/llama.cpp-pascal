@@ -226,19 +226,58 @@ static bool kd_mmvf_enabled() {
 #ifndef KD_MMVF_TABLE
 #define KD_MMVF_TABLE(nrows, ncols_dst, is_16bit) ((is_16bit) && (ncols_dst) >= 2 ? ((nrows) <= 128 ? 4 : 2) : 1)
 #endif
-// rows per block, measured on the P5000 (kd-bench); 0 = keep the unmodified kernel
+// rows per block, measured on P6000 (30 SMs) and P5000 (20 SMs), scaling across P2000..P6000; 0 = keep unmodified kernel
 static int kd_mmvf_rows(const int64_t nrows, const int64_t ncols_dst, const bool is_16bit) {
     static const int ovr = [] { const char * e = getenv("GGML_CUDA_KD_MMVF_R"); return e ? atoi(e) : -1; }();
     const int nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
     int R;
     if (ovr >= 0) {
         R = ovr;
-    } else if (PASCAL_ON("0226", true) && !is_16bit && nrows < 12 * nsm && ncols_dst >= 3 && nrows % 2 == 0) {
-        PASCAL_FIRED("0226");
-        R = 2;
-    } else if (PASCAL_ON("0226", true) && is_16bit && ncols_dst == 1 && nrows <= 128 && nrows % 4 == 0) {
-        PASCAL_FIRED("0226");
-        R = 4;
+    } else if (PASCAL_ON("0226", true)) {
+        if (is_16bit) {
+            if (ncols_dst == 1) {
+                if (nrows <= 128 && nrows % 4 == 0) {
+                    R = 4;
+                } else if (nrows <= 512) {
+                    R = (nsm >= 24 && nrows % 4 == 0) ? 4 : (nrows % 2 == 0 ? 2 : 1);
+                } else {
+                    R = 1;
+                }
+            } else if (ncols_dst >= 4 && (nsm >= 24 || nrows <= 128 || nrows > 512) && nrows % 4 == 0) {
+                R = 4;
+            } else if (nrows <= 128 && nrows % 4 == 0) {
+                R = 4;
+            } else {
+                R = 2;
+            }
+        } else {
+            if (ncols_dst == 1) {
+                R = (nrows <= 256 && nrows % 2 == 0) ? 2 : 1;
+            } else if (ncols_dst == 2) {
+                R = (nrows <= 256 && nrows % 2 == 0) ? 2 : 1;
+            } else if (ncols_dst == 3) {
+                if (nrows <= 256 && nrows % 4 == 0) {
+                    R = 4;
+                } else if (nrows <= 20 * nsm && nrows % 2 == 0) {
+                    R = 2;
+                } else {
+                    R = 1;
+                }
+            } else if (ncols_dst >= 4) {
+                if (nsm >= 24) {
+                    R = (nrows % 4 == 0) ? 4 : (nrows % 2 == 0 ? 2 : 1);
+                } else if (nrows <= 256) {
+                    R = (nrows % 2 == 0) ? 2 : 1;
+                } else {
+                    R = (nrows % 4 == 0) ? 4 : (nrows % 2 == 0 ? 2 : 1);
+                }
+            } else {
+                R = 1;
+            }
+        }
+        if (R != KD_MMVF_TABLE(nrows, ncols_dst, is_16bit)) {
+            PASCAL_FIRED("0226");
+        }
     } else {
         R = KD_MMVF_TABLE(nrows, ncols_dst, is_16bit);
     }
