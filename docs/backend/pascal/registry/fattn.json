@@ -297,7 +297,7 @@
    "meaning": "long-context GQA-6 decode on the DP4A tile using the 0024 fold layout",
    "read_at": [
     "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2793",
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3460"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3461"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -362,7 +362,7 @@
    "patch": "fattn-prefill",
    "meaning": "hidden keys (masked from every row) do not set the DP4A prefill V8T scale; =0 for an A/B against the old pre-pass",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2973"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:2974"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -375,7 +375,7 @@
    "patch": "fattn-prefill",
    "meaning": "opt-out for #32/#34/#35 staged Q8 prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3229"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3230"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -468,7 +468,7 @@
    "patch": "fattn-prefill",
    "meaning": "opt-out for #37 staged IQ4_NL-V prefill",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3293"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3294"
    ],
    "origin": "pascal",
    "source": "ledger"
@@ -481,7 +481,7 @@
    "patch": "fattn-decode-qk",
    "meaning": "opt-in: pack the IQ4_NL K and V pre-pass tiles of the 0111 prefill in one launch (Strata-derived); hidden keys are zero (0201)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3108"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3109"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -535,7 +535,7 @@
    "patch": "fattn-prefill",
    "meaning": "opt-in, unmeasured: stage any nq >= 128 and lift the 262144-row cap of the staged-V prefill shape",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3169"
+    "ggml/src/ggml-cuda/pascal/fattn/fattn-tile-lpt.cuh:3170"
    ],
    "origin": "#70",
    "source": "code (read by eye)"

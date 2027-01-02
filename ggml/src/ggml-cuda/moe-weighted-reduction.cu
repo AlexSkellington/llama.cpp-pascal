@@ -12,6 +12,18 @@ static bool kd_moe_wr_try(const float * experts, const float * expert_scale, con
             n_tokens * n_expert_used * n_embd >= INT32_MAX || n_tokens > 65535) {
         return false;
     }
+    if (n_tokens > 4 && (n_embd & 3) == 0 && (((uintptr_t) experts | (uintptr_t) dst) & 15) == 0) {
+        const int n_embd4 = (int) (n_embd / 4);
+        constexpr int threads = 256;
+        const dim3 blocks(n_tokens, (n_embd4 + threads - 1) / threads, 1);
+        switch (n_expert_used) {
+            case 4: kd_moe_wr_f32_vec4<4, exact><<<blocks, threads, 0, stream>>>((const float4 *) experts, expert_scale, weights, (float4 *) dst, n_embd4); return true;
+            case 6: kd_moe_wr_f32_vec4<6, exact><<<blocks, threads, 0, stream>>>((const float4 *) experts, expert_scale, weights, (float4 *) dst, n_embd4); return true;
+            case 8: kd_moe_wr_f32_vec4<8, exact><<<blocks, threads, 0, stream>>>((const float4 *) experts, expert_scale, weights, (float4 *) dst, n_embd4); return true;
+            case 10: kd_moe_wr_f32_vec4<10, exact><<<blocks, threads, 0, stream>>>((const float4 *) experts, expert_scale, weights, (float4 *) dst, n_embd4); return true;
+            default: return false;
+        }
+    }
     constexpr int threads = 256;
     const dim3 blocks(n_tokens, (n_embd + threads - 1) / threads, 1);
     switch (n_expert_used) {

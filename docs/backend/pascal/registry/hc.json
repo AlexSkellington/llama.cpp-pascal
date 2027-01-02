@@ -50,7 +50,7 @@
    "patch": "hc-execution",
    "meaning": "kt-prefill: Q6_K hc_up MUL_MAT -> DSV4_HC_PRE runs in the MMQ write-back",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:872"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:875"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"

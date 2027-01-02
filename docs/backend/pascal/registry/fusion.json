@@ -106,7 +106,7 @@
    "patch": "fusion-normalize",
    "meaning": "CONT(strided view) -> silu/sigmoid/softplus -> MUL in one launch (gated-attention output gate)",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:959"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:962"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -119,7 +119,7 @@
    "patch": "fusion-ops",
    "meaning": "CONT -> ADD chain over row-strided slices (-> SCALE) in one launch",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:1026"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:1029"
    ],
    "origin": "#70",
    "source": "code (read by eye)"
@@ -249,7 +249,7 @@
    "patch": "fusion-normalize",
    "meaning": "kt-prefill: RMS_NORM -> MUL -> MUL_MAT (MMQ, >= 128 cols): the norm writes the Q8_1 activation, same values and order",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:831"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:834"
    ],
    "origin": "pascal",
    "source": "code (read by eye)"
@@ -379,7 +379,7 @@
    "patch": "fusion-normalize",
    "meaning": "qwen4exp linear-attention gate chain (ADD->softplus->MUL [+ sigmoid beta]) in one kernel",
    "read_at": [
-    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:762"
+    "ggml/src/ggml-cuda/pascal/fusion/fusion-kd.cuh:765"
    ],
    "origin": "pascal",
    "source": "ledger"
